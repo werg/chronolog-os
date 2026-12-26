@@ -181,10 +181,10 @@ export const PYTHON_COMMANDS = Object.freeze(['python3', 'python', 'py'])
  * wheels unpacked as `wheel-files` (see `wheelFilesTree`). `readFile(path)` reads below the artifacts
  * directory.
  * @param {ContentAddressedStore} cas
- * @param {{ index: PythonImageIndex, readFile: ImageReader, inflateRaw?: InflateRaw }} options
+ * @param {{ index: PythonImageIndex, readFile: ImageReader, inflateRaw?: InflateRaw, continuation?: string | null }} options `continuation` as `pythonInterpreterPackage` takes it
  * @returns {Promise<Record<string, string>>}
  */
-export async function pythonImagePackages(cas, { index, readFile, inflateRaw = null } = /** @type {{ index: PythonImageIndex, readFile: ImageReader }} */ ({})) {
+export async function pythonImagePackages(cas, { index, readFile, inflateRaw = null, continuation = null } = /** @type {{ index: PythonImageIndex, readFile: ImageReader }} */ ({})) {
   if (index?.format !== PYTHON_IMAGE_FORMAT || typeof index.python?.files !== 'object' || !Array.isArray(index.libraries)) {
     throw new Error('PYTHON_IMAGE_INDEX_INVALID')
   }
@@ -224,7 +224,7 @@ export async function pythonImagePackages(cas, { index, readFile, inflateRaw = n
       const unpacked = await wheelFilesTree(store, wheels, { inflateRaw })
       if (unpacked !== null) map[WHEEL_FILES] = unpacked
     }
-    const ref = await pythonInterpreterPackage(store, { index, readFile })
+    const ref = await pythonInterpreterPackage(store, { index, readFile, continuation })
     for (const name of PYTHON_COMMANDS) map[name] = ref
     return map
   })
@@ -234,11 +234,13 @@ export async function pythonImagePackages(cas, { index, readFile, inflateRaw = n
  * The image's interpreter as one package (the ref of /pkg/python3): bin/python3.wasm, its library
  * at /pkg/<name>/lib and pythonEnv(). Core publishes the same files under its own `name` and
  * `version` (packages/core/python.mjs), so there is one Python whichever way it is installed.
+ * `continuation` is the image's Python job program (`pythonContinuation` in os.mjs): what a process of a job starts
+ * too, so no device makes one for `subprocess`, and the pinned job builds are those of its extension modules.
  * @param {ContentAddressedStore} cas
- * @param {{ index: PythonImageIndex, readFile: ImageReader, name?: string, version?: string }} options
+ * @param {{ index: PythonImageIndex, readFile: ImageReader, name?: string, version?: string, continuation?: string | null }} options
  * @returns {Promise<string>}
  */
-export async function pythonInterpreterPackage(cas, { index, readFile, name = 'python3', version = index?.python?.version } = /** @type {{ index: PythonImageIndex, readFile: ImageReader }} */ ({})) {
+export async function pythonInterpreterPackage(cas, { index, readFile, name = 'python3', version = index?.python?.version, continuation = null } = /** @type {{ index: PythonImageIndex, readFile: ImageReader }} */ ({})) {
   const python = index?.python
   if (index?.format !== PYTHON_IMAGE_FORMAT || typeof python?.files !== 'object') throw new Error('PYTHON_IMAGE_INDEX_INVALID')
   const read = async (/** @type {string} */ path) => {
@@ -269,6 +271,7 @@ export async function pythonInterpreterPackage(cas, { index, readFile, name = 'p
       // extension modules, which the pin vouches for: lazy references, fetched by a device only when
       // a run takes one.
       ...(Object.keys(builds).length > 0 && { builds }),
+      ...(continuation !== null && { continuation: Object.fromEntries(PYTHON_COMMANDS.map(command => [command, continuation])) }),
     },
   }, 'public')).ref
 }

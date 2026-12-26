@@ -7,11 +7,15 @@
 # A multi-call binary (LLVM_TOOL_LLVM_DRIVER_BUILD) picks its tool from argv[0]: clang, clang++,
 # wasm-ld, ar, ranlib, nm, objdump, objcopy, strip, size, readelf, c++filt. It starts no processes
 # (llvm-wasi.patch); the OS's cc driver (driver.c) runs the link. The recipe follows YoWASP's
-# (github.com/YoWASP/clang build.sh), without LTO, assertions or a JS runtime.
+# (github.com/YoWASP/clang build.sh), without LTO, assertions or a JS runtime. File modes, the umask
+# and malloc are libchronolog-posix's (`posix`).
 #
-#   $out/bin/llvm.wasm         the program (only wasi_snapshot_preview1 imports)
+# LLD reads a member of an archive when something needs what the archive's index says it defines
+# (llvm-wasi.patch). Upstream it parses all of them first, twice: 864 for libc in every link.
+#
+#   $out/bin/llvm.wasm         the program (wasi_snapshot_preview1 and the OS's own calls, for file modes)
 #   $out/share/licenses/       LLVM's licence files
-{ native, sdk }:
+{ native, sdk, posix }:
 let
   inherit (native) lib;
   rev = "895aa2c896ada719451be2e3673c83da8ddf1141";
@@ -63,11 +67,15 @@ let
   ];
   # Cross flags for the program. wasi-libc's mmap emulation backs LLVM's (unreached) file mappings;
   # clang and lld may need far more than a 64 KiB stack on C++ input.
-  cflags = "-D_WASI_EMULATED_MMAN";
+  cflags = "-isystem ${posix}/include -D_WASI_EMULATED_MMAN";
   ldflags = lib.concatStringsSep " " [
-    "-lwasi-emulated-mman" "-Wl,--max-memory=4294967296" "-Wl,-z,stack-size=8388608" "-Wl,--stack-first"
+    "-L${posix}/lib" "-Wl,--max-memory=4294967296" "-Wl,-z,stack-size=8388608" "-Wl,--stack-first"
     "-Wl,--strip-all" "$NIX_BUILD_TOP/pwd.o"
   ];
+  # For speed: a third less to compile a file than -Os, and a quarter more to download
+  optimize = "-O2 -DNDEBUG";
+  # After the objects, whose own main comes before the library's
+  libraries = "-lchronolog-posix -lwasi-emulated-mman";
 in native.stdenv.mkDerivation {
   pname = "chronolog-llvm-wasi";
   version = "23.1.0-${builtins.substring 0 12 rev}";
@@ -87,9 +95,10 @@ in native.stdenv.mkDerivation {
     ${sdk}/bin/clang -O2 -c ${./pwd.c} -o $NIX_BUILD_TOP/pwd.o
     cmake -G Ninja -S llvm -B $NIX_BUILD_TOP/wasm \
       -DCMAKE_TOOLCHAIN_FILE=${sdk}/share/cmake/wasi-sdk-p1.cmake -DWASI_SDK_PREFIX=${sdk} \
-      -DCMAKE_BUILD_TYPE=MinSizeRel \
+      -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS_RELEASE="${optimize}" -DCMAKE_CXX_FLAGS_RELEASE="${optimize}" \
       -DCMAKE_C_FLAGS="${cflags}" -DCMAKE_CXX_FLAGS="${cflags}" \
       -DCMAKE_EXE_LINKER_FLAGS="${ldflags}" \
+      -DCMAKE_C_STANDARD_LIBRARIES="${libraries}" -DCMAKE_CXX_STANDARD_LIBRARIES="${libraries}" \
       -DLLVM_NATIVE_TOOL_DIR=$NIX_BUILD_TOP/native/bin -DLLVM_HOST_TRIPLE=wasm32-wasip1 \
       -DLLVM_ENABLE_PROJECTS="clang;lld" -DLLVM_TOOL_LLVM_DRIVER_BUILD=ON \
       -DLLVM_ENABLE_THREADS=OFF -DLLVM_ENABLE_PIC=OFF -DLLVM_BUILD_STATIC=ON \
@@ -104,11 +113,11 @@ in native.stdenv.mkDerivation {
     runHook preInstall
     install -Dm444 $NIX_BUILD_TOP/wasm/bin/llvm $out/bin/llvm.wasm
     for p in llvm clang lld; do install -Dm444 $p/LICENSE.TXT $out/share/licenses/$p/LICENSE.TXT; done
-    # Only Preview 1 imports: the OS runs it as any other command.
+    # Only calls the OS has: it runs it as any other command.
     ${native.nodejs_24}/bin/node -e '
       const m = new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))
-      const bad = WebAssembly.Module.imports(m).filter(i => i.module !== "wasi_snapshot_preview1")
-      if (bad.length) { console.error("non-WASI imports:", bad); process.exit(1) }
+      const bad = WebAssembly.Module.imports(m).filter(i => i.module !== "wasi_snapshot_preview1" && i.module !== "wasi_ext")
+      if (bad.length) { console.error("imports the OS does not have:", bad); process.exit(1) }
     ' $out/bin/llvm.wasm
     runHook postInstall
   '';

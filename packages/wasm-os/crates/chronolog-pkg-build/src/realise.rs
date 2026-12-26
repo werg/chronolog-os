@@ -2,7 +2,7 @@
 //! build starts with, sources, and each derivation's outputs by running its builder as Nix does.
 
 use crate::aterm::{name_of, Derivation};
-use crate::plan::{fetching, in_the_os, sources, tasks, Have, Plan, Step, Task, Tool, BINARY_TOOLS};
+use crate::plan::{fetching, in_the_os, source_of, sources, tasks, Have, Plan, Step, Task, Tool, BINARY_TOOLS};
 use crate::{nar, os};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -258,7 +258,7 @@ impl Builder {
             Step::Tool(tool) => {
                 let curl = CURL.replace("@DOWNLOADS@", &self.downloads().to_string_lossy()).replace("@WANTED@", &format!("{WORK}/wanted"));
                 for output in &drv.outputs {
-                    put_tool(Path::new(&output.path), tool, &curl)?;
+                    put_tool(Path::new(&output.path), tool, &curl, &|| source_of(drv))?;
                 }
                 return Ok(None);
             }
@@ -467,21 +467,29 @@ pub fn commands(tasks: &[Task]) -> BTreeSet<&'static str> {
         Step::Tool(Tool::Commands(names) | Tool::Package(names, _)) => names.iter().map(|name| program_of(name)).collect(),
         Step::Tool(Tool::Compiler) => COMPILERS.iter().map(|(_, program)| *program).chain(BINARY_TOOLS.iter().copied()).collect(),
         Step::Tool(Tool::Curl) => vec!["cat", "sha256sum"],
+        Step::Tool(Tool::Python(..)) => vec!["python3"],
         _ => Vec::new(),
     })).collect()
 }
 
-fn put_tool(path: &Path, tool: Tool, curl: &str) -> Result<(), String> {
+fn put_tool(path: &Path, tool: Tool, curl: &str, source: &dyn Fn() -> Result<String, String>) -> Result<(), String> {
     let bin = path.join("bin");
     make_dir(&bin)?;
     let link = |name: &'static str| os::symlink(&format!("/bin/{}", program_of(name)), &bin.join(name));
+    let hooked = |hook: &str| {
+        let support = path.join("nix-support");
+        make_dir(&support)?;
+        write(&support.join("setup-hook"), hook)
+    };
     match tool {
         Tool::Commands(names) => names.iter().try_for_each(|name| link(name)),
         Tool::Package(names, hook) => {
             names.iter().try_for_each(|name| link(name))?;
-            let support = path.join("nix-support");
-            make_dir(&support)?;
-            write(&support.join("setup-hook"), hook)
+            hooked(hook)
+        }
+        Tool::Python(name, file, hook) => {
+            write_program(&bin.join(name), &format!("#!/bin/sh\nexec /bin/python3 {} \"$@\"\n", quoted(&format!("{}/{file}", source()?))))?;
+            hooked(hook)
         }
         Tool::Curl => write_program(&bin.join("curl"), curl),
         Tool::Compiler => {
@@ -489,10 +497,8 @@ fn put_tool(path: &Path, tool: Tool, curl: &str) -> Result<(), String> {
                 write_program(&bin.join(name), &CC.replace("@PROGRAM@", program))?;
             }
             BINARY_TOOLS.iter().try_for_each(|name| link(name))?;
-            let support = path.join("nix-support");
-            make_dir(&support)?;
-            write(&support.join("setup-hook"), HOOK)?;
-            write(&support.join("config.site"), SITE)
+            hooked(HOOK)?;
+            write(&path.join("nix-support/config.site"), SITE)
         }
     }
 }
@@ -504,7 +510,7 @@ mod tests {
     #[test]
     fn a_recipes_sh_is_bash_and_its_other_tools_have_their_own_names() {
         let dir = std::env::temp_dir().join(format!("pkg-build-tools-{}", std::process::id()));
-        let made = put_tool(&dir, Tool::Commands(&["bash", "sh", "sed"]), "");
+        let made = put_tool(&dir, Tool::Commands(&["bash", "sh", "sed"]), "", &|| Err("it needs no source".into()));
         let targets = ["bash", "sh", "sed"].map(|name| fs::read_link(dir.join("bin").join(name)).ok());
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(made, Ok(()));

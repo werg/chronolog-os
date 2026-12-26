@@ -3,10 +3,14 @@
  *   cc -pthread tests/threads-test.c && ./a.out <case> */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <malloc.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <signal.h>
 #include <stdatomic.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -461,10 +465,125 @@ static int shared(void) {
   return 0;
 }
 
+/* Semaphores with a name: for whoever opens it, in this process or another, as long as one has it. */
+static int named(void) {
+  sem_unlink("/a"), sem_unlink("/b");
+  sem_t *a = sem_open("/a", O_CREAT, 0600, 2), *b = sem_open("/b", O_CREAT | O_EXCL, 0600, 0), *again = sem_open("/a", O_CREAT, 0600, 9);
+  int value = -1;
+  sem_getvalue(again, &value);
+  printf("%d %d %d", a != SEM_FAILED && b != SEM_FAILED, a == again, value);
+  printf(" %d", sem_open("/a", O_CREAT | O_EXCL, 0600, 1) == SEM_FAILED && errno == EEXIST);
+  printf(" %d", sem_open("/none", 0) == SEM_FAILED && errno == ENOENT);
+  printf(" %d\n", sem_open("/none", O_CREAT, 0600, SEM_VALUE_MAX + 1u) == SEM_FAILED && errno == EINVAL);
+  sem_close(again);
+  fflush(stdout);
+  /* Two at a time, and each says when it is done; the children open them by name */
+  for (int i = 0; i < 5; i++) if (!fork()) {
+    sem_t *mine = sem_open("/a", 0), *done = sem_open("/b", 0);
+    for (int n = 0; n < 10; n++) { sem_wait(mine); sched_yield(); sem_post(mine); }
+    sem_post(done);
+    _exit(sem_close(done));
+  }
+  for (int i = 0; i < 5; i++) sem_wait(b);
+  while (wait(NULL) > 0) { }
+  sem_getvalue(a, &value);
+  /* One that nobody can find any more goes on, and the name is free for another */
+  printf("%d %d", value, sem_unlink("/a"));
+  printf(" %d", sem_unlink("/a") < 0 && errno == ENOENT);
+  sem_t *new = sem_open("/a", O_CREAT | O_EXCL, 0600, 7);
+  sem_post(a);
+  sem_getvalue(a, &value);
+  printf(" %d", value);
+  sem_getvalue(new, &value);
+  printf(" %d %d", value, new != a);
+  struct timespec until;
+  clock_gettime(CLOCK_REALTIME, &until);
+  until.tv_nsec += 20000000;
+  if (until.tv_nsec >= 1000000000) until.tv_nsec -= 1000000000, until.tv_sec++;
+  printf(" %d\n", sem_timedwait(b, &until) < 0 && errno == ETIMEDOUT);
+  printf("%d %d %d\n", sem_close(a), sem_close(b), sem_close(new));
+  sem_unlink("/a"), sem_unlink("/b");
+  return 0;
+}
+
+/* The heap: blocks of all sizes keep their bytes while three threads change theirs, and a child that is forked
+ * while another thread is allocating can allocate. */
+struct block { unsigned char *p; size_t n; unsigned char v; };
+static _Atomic int heap_bad, heap_stop;
+static void heap_check(const struct block *b, size_t n) {
+  for (size_t i = 0; i < n; i++) if (b->p[i] != b->v) { heap_bad++; return; }
+  if (b->p && ((uintptr_t)b->p % 16 || malloc_usable_size(b->p) < b->n)) heap_bad++;
+}
+static void *heap_thread(void *seed) {
+  unsigned x = 77 + (unsigned)(uintptr_t)seed;
+  struct block *at = calloc(1000, sizeof *at);
+  for (int i = 0; i < 40000; i++) {
+    x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+    struct block *b = &at[(x >> 4) % 1000];
+    size_t had = b->n, n = x & 7 ? (x >> 8) % 700 : (x >> 8) % 20000, align = 16u << (x >> 6 & 7);
+    heap_check(b, had);
+    switch (x >> 3 & 7) {
+      case 0: case 1:
+        b->p = realloc(b->p, n + 1), b->n = n;
+        heap_check(b, had < n ? had : n);
+        break;
+      case 2:
+        free(b->p);
+        b->p = aligned_alloc(align, n);
+        if ((uintptr_t)b->p % align) heap_bad++;
+        break;
+      case 3:
+        free(b->p);
+        *b = (struct block){.p = calloc(1, n)};
+        heap_check(b, n);
+        break;
+      default: free(b->p); b->p = malloc(n);
+    }
+    b->n = n, b->v = (unsigned char)x;
+    memset(b->p, b->v, n);
+  }
+  for (int i = 0; i < 1000; i++) heap_check(&at[i], at[i].n), free(at[i].p);
+  free(at);
+  return NULL;
+}
+static void *heap_busy(void *unused) {
+  for (size_t n = 0; !heap_stop; n++) { void *volatile p = malloc(n % 2000); free(p); }
+  return unused;
+}
+static int heap(void) {
+  pthread_t t[3];
+  for (uintptr_t i = 0; i < 3; i++) pthread_create(&t[i], NULL, heap_thread, (void *)i);
+  for (int i = 0; i < 3; i++) pthread_join(t[i], NULL);
+  void *volatile p; /* or the compiler answers */
+  void *aligned = NULL;
+  volatile size_t huge = (size_t)-64;
+  printf("%d", heap_bad);
+  errno = 0, p = malloc(huge);
+  printf(" %d", !p && errno == ENOMEM);
+  errno = 0, p = calloc(huge, 16);
+  printf(" %d", !p && errno == ENOMEM);
+  printf(" %d\n", posix_memalign(&aligned, 3, 8) == EINVAL && !aligned);
+  fflush(stdout);
+  pthread_create(&t[0], NULL, heap_busy, NULL);
+  int ended = 0;
+  for (int i = 0; i < 12; i++) {
+    sched_yield(); /* it goes on until its turn ends, wherever that is */
+    pid_t child = fork();
+    if (!child) { void *volatile q = malloc(100); free(q); _exit(q ? 3 : 4); }
+    int status;
+    waitpid(child, &status, 0);
+    ended += WEXITSTATUS(status);
+  }
+  heap_stop = 1;
+  pthread_join(t[0], NULL);
+  printf("%d\n", ended);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   static const struct { const char *name; int (*run)(void); } cases[] = {
     {"join", join}, {"reads", reads}, {"waits", waits}, {"leave", leave}, {"cancel", cancel},
-    {"signals", signals}, {"fork", fork_}, {"c11", c11}, {"attributes", attributes}, {"timers", timers}, {"shared", shared}};
+    {"signals", signals}, {"fork", fork_}, {"c11", c11}, {"attributes", attributes}, {"timers", timers}, {"shared", shared}, {"named", named}, {"heap", heap}};
   for (size_t i = 0; argc > 1 && i < sizeof cases / sizeof *cases; i++) if (!strcmp(argv[1], cases[i].name)) return cases[i].run();
   return 64;
 }

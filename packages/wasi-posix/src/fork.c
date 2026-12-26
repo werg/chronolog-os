@@ -23,7 +23,9 @@ pid_t fork(void) {
   int32_t child;
   if (!__chronolog_child_room()) { errno = EAGAIN; return -1; }
   for (size_t i = handler_count; i-- > 0;) if (handlers[i].prepare) handlers[i].prepare();
+  if (__chronolog_malloc_fork) __chronolog_malloc_fork(1);
   int rc = __chronolog_ext_fork(0, &child);
+  if (__chronolog_malloc_fork) __chronolog_malloc_fork(0);
   if (!rc && child) __chronolog_child_add(child);
   else if (!rc) {
     if (__chronolog_threads_none) __chronolog_threads_none();

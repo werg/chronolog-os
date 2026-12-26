@@ -7,13 +7,14 @@
   "source": {
    "bzip2": "/nix/store/kjvmv2cq4adn5l5m2gcm94jf1bsrri4y-chronolog-bzip2-wasi-1.0.8",
    "cpython": {
-    "build": "/nix/store/cxcc46b7hjxyp7snf7dalgbq09r15i7z-chronolog-cpython-wasi-3.13.18",
+    "build": "/nix/store/8i1wpqa5fx89x905qpjfb8fkm9hwk9g9-chronolog-cpython-wasi-3.13.18",
     "patches": [
      "cpython-processes.patch",
      "cpython-ctypes.patch",
      "cpython-wasm.patch",
      "cpython-threads.patch",
-     "cpython-sockets.patch"
+     "cpython-sockets.patch",
+     "cpython-limits.patch"
     ],
     "source": {
      "hash": "sha256-q7AQLm1K4CdQm8uCMn2d2FUVtEo7qK1TjPxemEcCn2g=",
@@ -25,7 +26,7 @@
    },
    "kind": "cpython-source-build",
    "libffi": "/nix/store/a875wfn04l927r1ysfcly2gpfdj99n88-chronolog-libffi-wasi-0.1.0",
-   "posix": "/nix/store/gsgw4bxdlg8jja9mz48l0dsvr0p0zw0b-chronolog-posix-wasi-sdk-0.1.0",
+   "posix": "/nix/store/ragbwb7y6abahmj3h3rs4ccfw60mybbl-chronolog-posix-wasi-sdk-0.1.0",
    "sdk": {
     "build": "/nix/store/6qjn8872hfw3lafjlyxm33hw922nbp6f-wasi-sdk-34.0",
     "version": "34.0"
@@ -33,11 +34,11 @@
    "xz": "/nix/store/v742fz6j7c8c6m9mpxfhl9vbraw4ys9p-chronolog-liblzma-wasi-5.8.4",
    "zlib": "/nix/store/d518bymncm9jqybx44v24wpfw9620zq6-chronolog-zlib-wasi-1.3.2",
    "image": "dynamic",
-   "wasmSha256": "b343f1141887597c5ba4cb08a1bd67e2282857b01648059b647e71800fed52f0",
+   "wasmSha256": "b26d783149e4e92c819ad021596f0f42fa8ce1899823076b4089ddd8d8b5c0d1",
    "packages": []
   },
   "files": {
-   "bin/python3.wasm": "2e4a94777e82f8f1a42140e8817e6e56a0c629dc4498bb14d8fbc3e04eac316a",
+   "bin/python3.wasm": "86b9c4ea732b39d6bce4ff2c65d69fe93a9c0cf5a84cc8ea30eaee1c444d6335",
    "include/python3.13/Python.h": "0660af70363eeea689133b9ee0dc3b0cf3e4afc62eed177354d8f9b725fbc86a",
    "include/python3.13/abstract.h": "725d6bffd92957476a3bb9de6fe4b3861fa0316a6cf2777566097a6522a253eb",
    "include/python3.13/bltinmodule.h": "1b5101b4b85409fd910032713906800bbb83580503036469c2a60ac8e80b8f72",
@@ -94,7 +95,7 @@
    "include/python3.13/cpython/pyhash.h": "6887779f8d5b19def285e74f3ebd5cb03fccec16d3a99c1f45ad51f50b6f71f1",
    "include/python3.13/cpython/pylifecycle.h": "bb1c3610aeb5ac18e5d993aa5ca33a87fe2db9f991329249ac160c5453d6f4ca",
    "include/python3.13/cpython/pymem.h": "a27c048ec9c90733fba0e2703b095e0c51f631b03a2c5aa8370c1494a0b9a5c0",
-   "include/python3.13/cpython/pystate.h": "f2786d0e3a2c2d00f72055a45c1a536f9ad1c744873714d3896a9856d0442fcf",
+   "include/python3.13/cpython/pystate.h": "3ffa36da5b16fc8ad45aaffd2525e285b929b430245ab97201ccf903aac594c3",
    "include/python3.13/cpython/pystats.h": "7e957b6b24c0ab2a3a1a8ffd5bbdb7710f4355af957db2e889b0350dd1177f1d",
    "include/python3.13/cpython/pythonrun.h": "16b97268e635a0c5183724e3cec2167e02dbcecdcd86b178f830684fccc7e98d",
    "include/python3.13/cpython/pythread.h": "9d79295df4a87c7188ed3b71f855c031210e3b44ec1a0680a87458e94849bf3d",
@@ -271,7 +272,7 @@
    "include/python3.13/pyatomic.h": "6b90d21219d5a30fbd98560d2104fe42b07b645450dafc1704b52f47f125f1e5",
    "include/python3.13/pybuffer.h": "c95edd830772e922f60f976ac0d98470b48a443ba198b0866a4096003c0740a4",
    "include/python3.13/pycapsule.h": "2205c7567f8472b55a6a829544f6c5d27083221050eecc6a64036709d0858cfc",
-   "include/python3.13/pyconfig.h": "31d127428bcdc7279be5f5f87f4bf8100392f1746c6c6e8964c2323b0502e227",
+   "include/python3.13/pyconfig.h": "91a693ac993276d0f88fa0ef3397d27cabecec482bcffea9f7b085f25475d955",
    "include/python3.13/pydtrace.h": "7ac591e56e12936a32e3b0b85dae803f8f00bdc91abe01799ca2e4ce69548555",
    "include/python3.13/pyerrors.h": "d7947aded270de2b45a9cdfa2e3d523d46655f0d8edad3ce69d405e0d9f51d1f",
    "include/python3.13/pyexpat.h": "d3564a35c027eb7a0e4ddbf8659769bf4be61b0c39666c79c555249fa8b0d099",
@@ -315,7 +316,6 @@
    "lib/python3.13/__pycache__/_compression.cpython-313.pyc": "38b58f4be33257ef377cdbb1a75ca003f2377e8ec70427992187a52d1691240d",
    "lib/python3.13/__pycache__/_ios_support.cpython-313.pyc": "7f6a2e031e80e153cee43818e372d3ca1dd287d4d54d573f5d2df1d948f27d78",
    "lib/python3.13/__pycache__/_markupbase.cpython-313.pyc": "8d7949319627bcd90d202684f655ec487ff019b4ab6c19cbd3f6f7de82e16315",
-   "lib/python3.13/__pycache__/_multiprocessing.cpython-313.pyc": "2c71f5a85d72fd48843213885d9e12e367614d131e64b606e6ba5c40f624bc46",
    "lib/python3.13/__pycache__/_opcode_metadata.cpython-313.pyc": "a5d6d4b2799601fa19d5a0d9c1da4eadf99ff4816b195801c5da32f186fd6513",
    "lib/python3.13/__pycache__/_osx_support.cpython-313.pyc": "4306562cd888c4750c808cbdd73f005da91b656450a8e51d470285f56758af38",
    "lib/python3.13/__pycache__/_py_abc.cpython-313.pyc": "4e8984a7781885114e84655533d82726e4f4cc757d85b0bda8cdabaad2ad30d9",
@@ -325,7 +325,7 @@
    "lib/python3.13/__pycache__/_pylong.cpython-313.pyc": "56b89a0624daf9692d922fe8908ee6f6560a5120bb43faa9c93047c3937a3530",
    "lib/python3.13/__pycache__/_sitebuiltins.cpython-313.pyc": "c66097d37afd52d2628e942a591503d4915939e92423dc3438909ffd81d06e20",
    "lib/python3.13/__pycache__/_strptime.cpython-313.pyc": "012450e1ee1514e8cf9064112803753ec45683d7193415d689294980971fcdcf",
-   "lib/python3.13/__pycache__/_sysconfigdata__wasi_wasm32-wasi-threads.cpython-313.pyc": "34d9b39fbb17b91d0a59612ea71a5fe5fcac209a9f159c6f7fd882f95aedcf10",
+   "lib/python3.13/__pycache__/_sysconfigdata__wasi_wasm32-wasi-threads.cpython-313.pyc": "dd703d1f72fabcf1d044cd132db797a9192037eb1cee68d9313abb965d7296a1",
    "lib/python3.13/__pycache__/_threading_local.cpython-313.pyc": "2eadd9b71396c454872cddf9bccb28dd80cf4d375b3a715944790f060856837a",
    "lib/python3.13/__pycache__/_weakrefset.cpython-313.pyc": "650c560884d2200856dab0032cee670ce4c941b81d053e386454b38933f4e092",
    "lib/python3.13/__pycache__/abc.cpython-313.pyc": "fd58292249c288c397c59b03f298165af9daacbe8922113d91c4ddf191c44918",
@@ -427,7 +427,7 @@
    "lib/python3.13/__pycache__/shutil.cpython-313.pyc": "a34242d276d7505ab39fdb22b96fb23774cd0ca03f58186dac4d1b9417a9f69a",
    "lib/python3.13/__pycache__/signal.cpython-313.pyc": "bedc5bbecb5a757ce9e327c0d8560b3883790b47be512242282712700571634d",
    "lib/python3.13/__pycache__/site.cpython-313.pyc": "008629494ba508bd8934df7ea28f9bc9233da07b3057903af887451fd81c6f9a",
-   "lib/python3.13/__pycache__/sitecustomize.cpython-313.pyc": "4d28cf64ef52a535a1307957481a381677c0b33d323e0915ec7f1c29892cac8f",
+   "lib/python3.13/__pycache__/sitecustomize.cpython-313.pyc": "57122aa1cc7f00b578438eea4de950d6b7923fd6830a179c337ac2fecebe1fc7",
    "lib/python3.13/__pycache__/smtplib.cpython-313.pyc": "8196a2fa6ad4e44ecaf06391fb14f228c008000545dc66b4954bb3f737a27873",
    "lib/python3.13/__pycache__/socket.cpython-313.pyc": "a3f65bf261fad124f32ecb90a47a6263a695d727332dd43f2e419369abf56a76",
    "lib/python3.13/__pycache__/socketserver.cpython-313.pyc": "c7034b31ec839239337a42d83009b4949f6a015febe2ee44fa3e1c0daf9d177f",
@@ -473,7 +473,6 @@
    "lib/python3.13/_compression.py": "3ad5d60627477a60939ee44fc1bb3a05dbe8fb52f0f75039b8f5d8f1a278b981",
    "lib/python3.13/_ios_support.py": "9ea3cf1835d877cdc944c7167e5460d9f8174c1aa4a601e0afa40dc894bc92ea",
    "lib/python3.13/_markupbase.py": "cb14dd6f2e2439eb70b806cd49d19911363d424c2b6b9f4b73c9c08022d47030",
-   "lib/python3.13/_multiprocessing.py": "c37448bfae0c75379f8fbab0a51fc7164acb453dd13fcb82b647e03659d1ad98",
    "lib/python3.13/_opcode_metadata.py": "9a27d5830732442110b5945ddac1668db17abb51c44882ba9d4a8536bcc0ea1c",
    "lib/python3.13/_osx_support.py": "363d3240acbba18a270bd3161f1ddb478f8492dc14fc451b2dc314db5c5ee09c",
    "lib/python3.13/_py_abc.py": "1cb1d58564945345e5dd6c8efda3c30022c43c90d465a742d79f99ce35f691d8",
@@ -534,7 +533,7 @@
    "lib/python3.13/_pyrepl/windows_eventqueue.py": "ca39efc778d55c97357fc8b95f25f1c9301f79f487ee7486f24bf872a87c3aa7",
    "lib/python3.13/_sitebuiltins.py": "f688c89b860d5839aff1047d4f3df6c9695f136e2ae8a167bbbfa51846bbdaa5",
    "lib/python3.13/_strptime.py": "42ace512e928d00bf6642f322d6ecae9112412f9b4d2d73ab89f8db3a79d0598",
-   "lib/python3.13/_sysconfigdata__wasi_wasm32-wasi-threads.py": "229e8084abc24ff6264c0cf31b482ee74c971b400f4796ac16175c1dc82f22e1",
+   "lib/python3.13/_sysconfigdata__wasi_wasm32-wasi-threads.py": "b0ababc8285de700140ffe8d3354252cb5f59e62c33bef1454e0b71b9679887b",
    "lib/python3.13/_threading_local.py": "c28a8fee862741e9173f5a76f0c680761b5f61e1dd9f2ca479b02c69c9ada4e7",
    "lib/python3.13/_weakrefset.py": "91895a451d06e9f521a1171b31b9b19bc9740f35af00d4fa106338ab7167c9ac",
    "lib/python3.13/abc.py": "e558702a95cdce3febd289da021715d2b92bc43995b8a1bc58dfa1c3d8010287",
@@ -1212,7 +1211,7 @@
    "lib/python3.13/site-packages/README.txt": "cba8fece8f62c36306ba27a128f124a257710e41fc619301ee97be93586917cb",
    "lib/python3.13/site-packages/chronolog-image.pth": "fa786a560ab2712b4cbe51ff8fe91f78fc082c31fb0c054f1a8768c16c310fa5",
    "lib/python3.13/site.py": "ea80b1f9fd676ec6d0c3ce8219d1ecfd103992e93e927c5d0a95a18443059f66",
-   "lib/python3.13/sitecustomize.py": "56b42dfcdc76785f7a89f90dc092dbca209afd647d552f66da40c3a6d208a39d",
+   "lib/python3.13/sitecustomize.py": "6ed40c8691f2ae4f449a1f543586848a3ca1353c771d7a8739bc76fbdf3488a4",
    "lib/python3.13/smtplib.py": "629af7be4bc592da4a7de91ded5d62fb7c98c7838cb77c865493aad4bf8bd948",
    "lib/python3.13/socket.py": "31752b3779d9fb78ee2f59264c989da6d838eb1342ec466d2dc526d580a36e7e",
    "lib/python3.13/socketserver.py": "ecbbe1a633801460399a8f10b39007aa0e13cdbdad507e39414000f097b769b5",
@@ -4119,10 +4118,10 @@
   "source": {
    "format": "chronolog-wheelhouse/v1",
    "platform": "wasi_0_0_0_wasm32",
-   "sha256": "51e114705a16457c9d61cc9f88c7964370c69189402543bbd830b59e4f4f40b4"
+   "sha256": "d7f8ca1a30d589ebe320c91713c3f65e1482b1cfc542b0bcd4405a98cedc20b2"
   },
   "files": {
-   "contourpy-1.3.3-cp313-cp313-wasi_0_0_0_wasm32.whl": "a41e493f2597bcdb276cb14077991ade896c7b2ae97f2320c975765ceda6bb47",
+   "contourpy-1.3.3-cp313-cp313-wasi_0_0_0_wasm32.whl": "abd682a22acd10eb3fb97c2f8c193165761ea81eeaba621260b38ee183fa2c8d",
    "contourpy-1.3.3-cp313-cp313-wasi_0_0_0_wasm32.whl.metadata": "c43cef86baef09cff9c77975e578fa8cca0c9454df40dc176938b499a63de54a",
    "cycler-0.12.1-py3-none-any.whl": "9ff3bc0cf93c782024d938846180b11604fa66e913bcf2386be7adf07439e77c",
    "cycler-0.12.1-py3-none-any.whl.metadata": "1777443d3b926b9051cf511ff6fabd52d9468374e442c455282b5c83c53a12c6",
@@ -4132,7 +4131,7 @@
    "kiwisolver-1.5.0-cp313-cp313-wasi_0_0_0_wasm32.whl.metadata": "bb843307a98b7bd2a7055f831cbfa2fe7c864716dea9d04c7a5c03e51f648b79",
    "matplotlib-3.11.2-cp313-cp313-wasi_0_0_0_wasm32.whl": "00a7e6d8121548f5873fbf288348dc1cf331828ecdf0f5b268f39db87881def7",
    "matplotlib-3.11.2-cp313-cp313-wasi_0_0_0_wasm32.whl.metadata": "ff762e3dfe40aecf214974ab1d57f52cb11b4c9c09a9dfd33832bd66bae4ecc6",
-   "numpy-2.5.4-cp313-cp313-wasi_0_0_0_wasm32.whl": "b10ad8fd4b9be1c9392020298420e9800137c0375ea3d79c64156a5ab813f8c8",
+   "numpy-2.5.4-cp313-cp313-wasi_0_0_0_wasm32.whl": "e7940b85a7e165fbfaeb56b18dae6894682f4354b0a7c59f32bc3758e10d660d",
    "numpy-2.5.4-cp313-cp313-wasi_0_0_0_wasm32.whl.metadata": "11e96926c51f4239a04e8148553a0d75d0dd842a4844ff3b5e71d35c10c22f0c",
    "packaging-26.3-py3-none-any.whl": "92dbfbf808b40e1ce6799d890d421bdee0d3427abeaba05c96b962fe67a1d613",
    "packaging-26.3-py3-none-any.whl.metadata": "70fdb89fc4d4a9a043bf7372b8972bcc883fddff34ab55e9cf80d73875384763",
@@ -4144,26 +4143,26 @@
    "pyparsing-3.3.2-py3-none-any.whl.metadata": "3311a8b949d70f71a2b9788a9327f11d9d5a6a8012d6c046ca254ad2de877f45",
    "python_dateutil-2.9.0.post0-py2.py3-none-any.whl": "67e362d764e710e9ae99d39ea524f6b2c835a3e39c0b4973ce0339922b51a7ef",
    "python_dateutil-2.9.0.post0-py2.py3-none-any.whl.metadata": "a461c53a71beba01525f93b8d839e132364fc52d635eb265ab4a9b61565f2b5c",
-   "scipy-1.18.1-cp313-cp313-wasi_0_0_0_wasm32.whl": "efba3a0bd7d66378067955850f28e9acfc00279b2fa977840ae6752a7fd1910c",
+   "scipy-1.18.1-cp313-cp313-wasi_0_0_0_wasm32.whl": "f7e8c53cb39a3566e172f0f93a1883781673d16e63b23d0a086648cdb7234fb4",
    "scipy-1.18.1-cp313-cp313-wasi_0_0_0_wasm32.whl.metadata": "aabe264af1b9d0ff86c2b5f1b904fe58e2a8a2a09aae733a993d94d50709bf64",
-   "scipy_openblas32-0.3.33-cp313-cp313-wasi_0_0_0_wasm32.whl": "2ec9b5c2370db2f6b43d3ba01b29ea0329fdc916ecd24ab6e92f0a3b97dd67fe",
+   "scipy_openblas32-0.3.33-cp313-cp313-wasi_0_0_0_wasm32.whl": "a05c8c1bfbfcf8c0617897857ed1a1d9cff50ef65b98ae9bce8a0a177eb3dc22",
    "scipy_openblas32-0.3.33-cp313-cp313-wasi_0_0_0_wasm32.whl.metadata": "33b26e8428d06142eea4d07a8344ed13544d8b1d56264f823af1e8ed9773fb9a",
    "setuptools-83.0.0-py3-none-any.whl": "4879c1162bd2d58109bf8ba549f7f95f14659a9c0fdef05ef0a8b8eb883362a1",
    "setuptools-83.0.0-py3-none-any.whl.metadata": "26e45e90de763c6938d93d1df2ecd6782a0f1514d41cbd22ebef4e0ab6475771",
-   "simple/contourpy/index.html": "e206a577a2aa92c5e93bbef48fd1038297eb0d30b91b1b3939fe959f5fcef8f0",
+   "simple/contourpy/index.html": "651eea470cbfc71049ea7e007574e16aa612af98f57ece6cc079e6a2be3bf0a8",
    "simple/cycler/index.html": "412035678208c6ac007491439c6551eca0d7781fe126fed408741668c8f92d78",
    "simple/fonttools/index.html": "f55ad44fb0ef634974f2095932157fc1c27c3e3ab5f9e07cea6b0083e5f24a93",
    "simple/index.html": "c5e0b97c341b3fc3eab82e2dc00beda3a92eb2b5a4b0195d1bbca0a203586bf2",
    "simple/kiwisolver/index.html": "c4d30c1078e5042e806d934fe13ee75cfa0eae22e377042dcdd724fd5e5f0cbc",
    "simple/matplotlib/index.html": "25b509530a707a51fb767988495054763ca665caf0890cac7903f8c4745eafcd",
-   "simple/numpy/index.html": "ea1bcb5b8e53739c1a5eba882b167b6462b7ee8e6a2350f371550eb109ad026e",
+   "simple/numpy/index.html": "6019a7882ddd8fd51795a21f17416c09694f0b0577b8b02ba836f07b49bc2925",
    "simple/packaging/index.html": "18868571b48bc4a8ce596a199fa248d6eaf57827ede3a7df53def1b9b2ea6033",
    "simple/pandas/index.html": "4e0a1e867ca5d76bd51b3fbff96badbcfa9fab0e48fbd2e7dc085c8d2b9849fe",
    "simple/pillow/index.html": "be97c3a1e16306f5360e5de006fa41d8eb43ad768bd083e34f4cfa8ede2f7cf3",
    "simple/pyparsing/index.html": "40a31408dbca73adbd65a4de610922b80fc3e49a080afab1d16670bfd3a8a7de",
    "simple/python-dateutil/index.html": "d8aab1b5633cb324afec47cebcfc09e8551111a357507648c9f83c48f66ad176",
-   "simple/scipy-openblas32/index.html": "d7d801baf51c7b7f0bdda7df08505be88c5c5ffb817db4a13994e3e15ceab54c",
-   "simple/scipy/index.html": "85d11943d30fae5353b939910d099e6b9484f5e14d0899c114e6980668122f51",
+   "simple/scipy-openblas32/index.html": "7556cda914c88db82e1f5a4fe87bb82ab83771baab163ae69580f972523bf223",
+   "simple/scipy/index.html": "8d86268ab6076c9dd7c8147f027de6368c16bb956306de74a7f4461b4beb629c",
    "simple/setuptools/index.html": "19f602be086fdaccd7a0b76ee96ecbc03d2675676c145cd77fe9c4c6c3c6b7f9",
    "simple/six/index.html": "981045009f138d856bd64a5207defe9182312f38ffa385b1dc007b2046949200",
    "simple/tzdata/index.html": "44b682f9ffdfadb2a6cf6c18f526c167efc81bcc263cfbec73a58db78eab1f66",
@@ -4174,7 +4173,7 @@
    "tzdata-2026.5-py2.py3-none-any.whl.metadata": "e0780e8b6dc8882ce87e871a9d4589d59cb05a0c2d64f58b1ba62cde1ee91f6a",
    "wheel-0.47.0-py3-none-any.whl": "bc54822490215ea6685002808d19944ec4ea879d05a52d9223fa545fe8511f9a",
    "wheel-0.47.0-py3-none-any.whl.metadata": "d6e8cbbfa21513ed46be4027e61784b131b12c5cafacbde6913ce5ad01767643",
-   "wheelhouse.json": "51e114705a16457c9d61cc9f88c7964370c69189402543bbd830b59e4f4f40b4"
+   "wheelhouse.json": "d7f8ca1a30d589ebe320c91713c3f65e1482b1cfc542b0bcd4405a98cedc20b2"
   }
  },
  "builds": {
@@ -4535,12 +4534,6 @@
     "source": "python-wheels/scipy-1.18.1-cp313-cp313-wasi_0_0_0_wasm32.whl!scipy/interpolate/_ppoly.cpython-313-wasm32-wasi-threads.so",
     "sourceSha256": "9bf1eaf2a13b6de8bc5adbf3b2fbd71cc55a56baa5adadb7068ac5de869b672c",
     "root": "513fdf64520d106f1cc157896e088d68d04e8649b3093bb5b1cf8ffe8df8f38a"
-   },
-   "57233c35e3751853ca7a5dcbe1ba4a5a174009b79e06ef103c2762c24778d7f0": {
-    "lowering": "main",
-    "source": "python3/bin/python3.wasm",
-    "sourceSha256": "2e4a94777e82f8f1a42140e8817e6e56a0c629dc4498bb14d8fbc3e04eac316a",
-    "root": "1c18eb1ef975456b76b3b9cda70444161c379d88ebc9343069f30c7afc91a0b7"
    },
    "572dde939aa61472aab8981464018385c55f10433372290ae1d2e454d6755b69": {
     "lowering": "side",
@@ -5244,6 +5237,12 @@
     "sourceSha256": "598190854a26c80ecb41fa26c8d8d72843cb2b545e0332a4f5be2020dd1040e3",
     "root": "c5696e3541f1e298555bdedcf27b303873fc0b30241fec6d1120954804dfa78d"
    },
+   "f17ac3197c6aa751d7d1196eb40567575935cdb76d368bc5b460437909c7c00a": {
+    "lowering": "main",
+    "source": "python3/bin/python3.wasm",
+    "sourceSha256": "86b9c4ea732b39d6bce4ff2c65d69fe93a9c0cf5a84cc8ea30eaee1c444d6335",
+    "root": "f5b80a4e20cff7f8ce1232657662f51ab176dc4bfd818d8eff5582f93c94e291"
+   },
    "f28c90c325b51a5413e037b27ecd88fffd9f4bc9441d2770c1e542c71059bbb3": {
     "lowering": "side",
     "source": "python-wheels/matplotlib-3.11.2-cp313-cp313-wasi_0_0_0_wasm32.whl!matplotlib/ft2font.cpython-313-wasm32-wasi-threads.so",
@@ -5341,7 +5340,6 @@
    "4e59731b947896b4ee464d953504bc15cb6690580dc64d5732d2461003cc50aa.wasm": "974b49905b2df88b739ac44c43e2e8876148414c007c8d246788bf719269e159",
    "4fe82fbd6ef53962c336c5c2a5718d954524cbc2753d56c63cf1d80ace5a3553.wasm": "8587dba89eac7102ef1288f3f289089d2204a39a92106962a3acf0e5a2784ad0",
    "526bb7d1506533c88f3e8aef14fc3c999ff12e06e2561faaf770f496717f3c81.wasm": "2f00205b05a759bfb173d863f47fdf29faf2e9b056a7b28cdd2e718eb3477b6c",
-   "57233c35e3751853ca7a5dcbe1ba4a5a174009b79e06ef103c2762c24778d7f0.wasm": "a1ce0fe8bb518de797c668c91234534b0d3a2772660383d45fb4405acb7dcbfc",
    "572dde939aa61472aab8981464018385c55f10433372290ae1d2e454d6755b69.wasm": "25963ba9f157100797297500bb90ac737c39800dd2dd2dae31a18500899feb22",
    "57a7df05366d9fbe300bb6b9040da61ee3f7e81ed85b67b076bd47467ccf2265.wasm": "470ba09ba0f117c01ebd5640fb8025a8787b47dbff92accad17104a48aa92a60",
    "5a0809b388dca7cf35712924beb55f459997168aea2a6b5e3d1fb4dfffdd3201.wasm": "3192ace200236e7a59f84359966472540eb54861f447a8038f0a5026dd9dba9e",
@@ -5459,6 +5457,7 @@
    "ed7493c77b0b45bd280eb5d8484921313fe64d89b25ce4506457a256310b26d7.wasm": "04b1b9743acb8d93bbe52bfd2060cf833db70a89dd6b426a3c79cba198e96982",
    "ee64c2985fcadb2ac4d5a5bd10a283a607b7687d7d9e182fb7c956811d8a3d29.wasm": "6f65e0f7e37763b4b10d45b03fe66aa15ff439cbebd3135cd72986926cb37565",
    "ef2bab1f72cc40243dcc9ff464bf1f6abe68522ad3b52e1bc461ead6fdfe3843.wasm": "e99a5dae3aac451166f00acd66734c2b567f07337da36aee8b47bdce387a8e75",
+   "f17ac3197c6aa751d7d1196eb40567575935cdb76d368bc5b460437909c7c00a.wasm": "d0b0acce07d0bbfcee08184a13c4e6b9ac7f54ad1630dcc91c64aab277e4b0b5",
    "f28c90c325b51a5413e037b27ecd88fffd9f4bc9441d2770c1e542c71059bbb3.wasm": "8e9161ac4a2aa519ff2b3414e749fe69e673f6e8d2b7a7becd8c41d84767f11f",
    "f2fc64c9425cf204d9f0dea8fedf43be5a59963066b392bdf4cfe4e62ad6634f.wasm": "1bbfff7c83d1bdb95e2b7fe1967589514b6c5f337773e519a790f441621057a3",
    "f50fcfd0c63433721e1339782d4a283f54f20ddfbd52f0b249ef42c72e5e7705.wasm": "0e66560dd8984613b60c566edab84d8abe6f5f9f1edcbafa42f90aefffdd44cb",

@@ -412,6 +412,43 @@ int library_loads(const char *path) {
   return found;
 }
 
+static const char OBJECTS[] = "chronolog.objects";
+
+int library_keep(const char *path, const char *object) {
+  Bytes in = whole_file(object), content = { NULL, 0, 0 }, section = { NULL, 0, 0 };
+  if (in.at == NULL) return LIBRARY_FAILED;
+  put_leb(&content, sizeof OBJECTS - 1);
+  put(&content, OBJECTS, sizeof OBJECTS - 1);
+  put(&content, in.at, in.n);
+  put_section(&section, 0, &content);
+  FILE *f = fopen(path, "ab");
+  const int kept = f != NULL && fwrite(section.at, 1, section.n, f) == section.n;
+  if (f == NULL || fclose(f) != 0 || !kept) return failed("it cannot be written");
+  free(in.at);
+  free(content.at);
+  free(section.at);
+  return LIBRARY_DONE;
+}
+
+int library_objects(const char *path, const char *object) {
+  Bytes in = whole_file(path);
+  int found = 0;
+  if (in.n > 8 && memcmp(in.at, "\0asm", 4) == 0) {
+    Reader all = { in.at + 8, in.at + in.n, 0 };
+    while (all.p < all.end && !all.bad && !found) {
+      const uint8_t id = byte(&all);
+      Reader r = part(&all, leb(&all));
+      if (id != 0 || !is(part(&r, leb(&r)), OBJECTS) || r.bad) continue;
+      FILE *f = fopen(object, "wb");
+      const size_t n = r.end - r.p;
+      found = f != NULL && fwrite(r.p, 1, n, f) == n;
+      if (f != NULL && fclose(f) != 0) found = 0;
+    }
+  }
+  free(in.at);
+  return found;
+}
+
 int library_finish(const char *path) {
   file = path;
   Bytes in = whole_file(path), out = { NULL, 0, 0 };

@@ -32,7 +32,7 @@ let
 in native.stdenv.mkDerivation {
   pname = "chronolog-cpython-wasi";
   inherit (python) version src;
-  patches = [ ./patches/cpython-processes.patch ./patches/cpython-ctypes.patch ./patches/cpython-wasm.patch ./patches/cpython-threads.patch ./patches/cpython-sockets.patch ];
+  patches = [ ./patches/cpython-processes.patch ./patches/cpython-ctypes.patch ./patches/cpython-wasm.patch ./patches/cpython-threads.patch ./patches/cpython-sockets.patch ./patches/cpython-limits.patch ];
   dontFixup = true;
   enableParallelBuilding = true;
   configurePhase = ''

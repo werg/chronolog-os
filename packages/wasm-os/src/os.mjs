@@ -19,7 +19,7 @@ import { inflateRawSync } from 'node:zlib'
 import { casRef, decodePackageNode, putBlobDag, putTreeDag, putWasiImage, putWasmContinuationProgram, readWasiImage, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { commandLimits, imagePackages, PYTHON_IMAGE_FORMAT, pythonImagePackages, pythonInterpreterPackage } from './preinstalled.mjs'
 import { clangImagePackages } from './clang-image.mjs'
-import { PROCESS_TREE_PREFIX, processTreeTopic, imageJobs, putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
+import { PROCESS_TREE_PREFIX, processTreeTopic, imageJobs, putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL, PYTHON_LIMITS, pythonEnv } from './jobs.mjs'
 import { STARTER_PACKAGES } from './starter-packages.mjs'
 import { pinnedWasiToolBuilds, putWasiToolPackage, toolBuildsIndex } from './wasi-package.mjs'
 export { prebuildWasiToolBuilds, putWasiToolPackage } from './wasi-package.mjs'
@@ -387,7 +387,7 @@ export function preinstalledPackages(cas, { dir = PREINSTALLED_DIR, includeCodin
 
 /**
  * The image's Python alone (python.json), for a run or an environment without the rest of the
- * image: `{ index, readFile, packages }`, `packages` as pythonImagePackages gives them (/pkg/python3
+ * image: `{ index, readFile, continuation, packages }`, `packages` as pythonImagePackages gives them (/pkg/python3
  * is the same ref as in an OS). PYTHON_IMAGE_MISSING without python.json.
  * @param {Cas} cas
  */
@@ -399,16 +399,33 @@ export function preinstalledPython(cas, { dir = PREINSTALLED_DIR } = {}) {
     const index = /** @type {PythonImageIndex} */ (JSON.parse(readFileSync(indexPath, 'utf8')))
     if (index.format !== PYTHON_IMAGE_FORMAT) throw new Error('PYTHON_IMAGE_INDEX_INVALID')
     const readFile = async (/** @type {string} */ path) => new Uint8Array(readFileSync(resolve(dir, 'artifacts', path)))
+    const continuation = await pythonContinuation(cas, dir, index)
     return {
       index,
       readFile,
+      continuation,
       packages: await pythonImagePackages(cas, {
         index,
         readFile,
         inflateRaw: inflateWheelMember,
+        continuation,
       }),
     }
   })
+}
+
+/**
+ * The image's Python job program (jobs.json), stored, or null where it is not of this interpreter and its memory: while
+ * an image is built, before scripts/build-job-programs.mjs.
+ * @param {Cas} cas @param {string} dir @param {PythonImageIndex} index
+ * @returns {Promise<string | null>}
+ */
+async function pythonContinuation(cas, dir, { python }) {
+  const path = resolve(dir, 'jobs.json'), job = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')).programs?.python3 : undefined
+  if (typeof job?.file !== 'string' || job.source !== python.files['bin/python3.wasm']) return null
+  const manifest = JSON.parse(readFileSync(resolve(dir, job.file.replace(/\.wasm$/u, '.json')), 'utf8'))
+  if (manifest.maxMemoryBytes !== (python.limits ?? PYTHON_LIMITS).maxMemoryBytes) return null
+  return putWasmContinuationProgram(cas, readContinuationFile(manifest, new Uint8Array(readFileSync(resolve(dir, job.file))), job.file), 'public')
 }
 
 /**
@@ -418,9 +435,9 @@ export function preinstalledPython(cas, { dir = PREINSTALLED_DIR } = {}) {
  * @param {Cas} cas
  */
 export async function preinstalledPythonRelease(cas, { name = 'cpython', dir = PREINSTALLED_DIR } = {}) {
-  const { index, readFile, packages } = await preinstalledPython(cas, { dir })
+  const { index, readFile, packages, continuation } = await preinstalledPython(cas, { dir })
   const version = `${index.python.version}-image.${packages.python3.slice('cas:sha256-'.length, 'cas:sha256-'.length + 12)}`
-  return { ref: await pythonInterpreterPackage(cas, { index, readFile, name, version }), version }
+  return { ref: await pythonInterpreterPackage(cas, { index, readFile, name, version, continuation }), version }
 }
 
 /** The image's packages as one node (Chronolog's `putWasiImage`): what its descriptors name. @param {Cas} cas @param {ImageDir} [options] @returns {Promise<CasRef>} */

@@ -13,6 +13,7 @@
 #include <sys/random.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -54,6 +55,10 @@ W pid_t wait4(pid_t pid, int *status, int options, struct rusage *usage) {
   return got;
 }
 W pid_t wait3(int *status, int options, struct rusage *usage) { return wait4(-1, status, options, usage); }
+
+/* A drive has no size (sys/statfs.h). */
+W int statfs(const char *path, struct statfs *out) { (void)path; (void)out; return fail(ENOSYS); }
+W int fstatfs(int fd, struct statfs *out) { (void)fd; (void)out; return fail(ENOSYS); }
 
 /* One CPU and one priority. */
 W int getpriority(int which, id_t who) { (void)which; (void)who; return 0; }
@@ -138,7 +143,6 @@ W char *get_current_dir_name(void) { return getcwd(NULL, 0); }
 W int euidaccess(const char *path, int mode) { return access(path, mode); }
 W int eaccess(const char *path, int mode) { return access(path, mode); }
 W char *secure_getenv(const char *name) { return getenv(name); }
-W void *memalign(size_t align, size_t size) { return aligned_alloc(align, size); }
 W void *valloc(size_t size) { return aligned_alloc(4096, size); }
 W int ftrylockfile(FILE *f) { (void)f; return 0; }
 W void flockfile(FILE *f) { (void)f; }

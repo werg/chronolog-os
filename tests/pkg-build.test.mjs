@@ -107,6 +107,14 @@ test('a package is built from its derivation in a private fork, installed, and n
   assert.deepEqual([again.built, again.ref, again.commands], [false, built.ref, built.commands])
 })
 
+test('a build that uses up its fuel tells what it printed until then', async t => {
+  const { app } = await openOs({ loops: planOf('echo compiled one file; while :; do :; done', '3') })
+  const builder = await createPackageBuilder(app, { approve: () => 'once', fetchFn: web, maxFuel: 2_000_000_000 })
+  t.after(() => builder.close())
+  const failed = await builder.build({ plan: '/mnt/loops.json' }).then(() => assert.fail('it was built'), error => error)
+  assert.deepEqual([failed.code, /compiled one file/u.test(failed.log), /more than the 1980000000 instructions/u.test(failed.message)], ['PKG_BUILD_FAILED', true, true], failed.message)
+})
+
 test('a refused download, other bytes, a failed builder and a missing tool each end the build by name', async t => {
   const { app } = await openOs({ plan: planOf(INSTALLS, '5'), fails: planOf('echo no such luck; exit 3', '3'), cmake: planOf(INSTALLS, '4').replaceAll('show.wasm', 'cmake-4.1').replace('builtin:fetchurl', '/bin/sh').replace(',"sha256","', ',"","').replace(sha256(PROGRAM), '') })
   const fetchFn = web

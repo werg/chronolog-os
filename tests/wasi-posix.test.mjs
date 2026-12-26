@@ -67,6 +67,12 @@ const expected = {
   // The one account, from USER and HOME; file calls the runtime cannot honour fail and say so.
   account: 'before: none\nann uid=1001 home=/home/ann\ngroup ann, bob unknown\nhome owned by 1001:1000\nsetuid(self)=0 setuid(0)=-1 EPERM\n',
   files: 'chown: self=0 other=-1 EPERM\nlock: 0, holder=none\nseek: stdin ESPIPE, pipe ESPIPE, closed EBADF\nrusage: self=0 maxrss=0 nivcsw=0 child=0,1,3 maxrss=0 nivcsw=0\nmkdtemp ok\nempty name: ENOENT\n',
+  input: '2 3 4 left\nno\n2 3 4 left\n2\n3 4 left\n2\n3 4 left\n3\n4 left\ngot one\ntwo is left\n',
+  directories: "before main: /tmp\nback: '', openat: /a/b, opendir: /c, copy: /a\nchdir: /c, through a link: /a/b, to nothing: -1 ENOENT\nfile: -1 ENOTDIR, closed: -1 EBADF, still in /a/b\n" +
+    "real: 'link/b/../../c/./far/file': /a/b/file, 'c//far/': /a/b, 'c/far/file/': ENOTDIR, 'c/far/file/.': ENOTDIR, 'c/far/file/..': ENOTDIR, " +
+    "'nothing': ENOENT, 'a/nothing/..': ENOENT, 'loop': ELOOP, '': ENOENT, '../../..//.': /\n",
+  control: "type 1 of 4\ntype 77 of 3\ndata 42 ab\nsent 3, received 3 'hi', with it nothing\n",
+  semaphore: 'init 0, wait 0, trywait -1 EAGAIN, timedwait -1 ETIMEDOUT\nposted by a handler: 0, left 0\npost 0, then 1, destroy 0\n',
   suspend: 'blocked: got=0\nsigsuspend: -1 EINTR got=10\nsigwait: 0 signal 10, handler ran 0\nnothing to wait for: -1 EDEADLK\nposix-test: cannot open it: No such file or directory\n',
 }
 const exits = { signals: 128 + 15, suspend: 4 }
@@ -74,7 +80,8 @@ const exits = { signals: 128 + 15, suspend: 4 }
 test('pipes, dup2, posix_spawn with file actions, popen, system and signals give exact results', async () => {
   const run = await batch()
   for (const [name, stdout] of Object.entries(expected)) {
-    const output = await run(name)
+    // Only a runtime with processes has links, and children that signal it
+    const output = await run(name, { processes: ['directories', 'semaphore'].includes(name) })
     if (stdout instanceof RegExp) assert.match(present(output.stdout, `${name} has no stdout`), stdout, name)
     else assert.equal(output.stdout, stdout, name)
     assert.equal(output.exitCode, exits[name] ?? 0, `${name} exit status`)

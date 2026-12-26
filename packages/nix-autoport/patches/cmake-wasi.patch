@@ -1,0 +1,192 @@
+--- a/Modules/CMakeDetermineSystem.cmake
++++ b/Modules/CMakeDetermineSystem.cmake
+@@ -57,7 +57,7 @@
+         ERROR_QUIET
+         RESULT_VARIABLE _uname_result)
+     endif()
+-    if(CMAKE_HOST_SYSTEM_NAME MATCHES "Linux|CYGWIN.*|MSYS.*|^GNU$|Android")
++    if(CMAKE_HOST_SYSTEM_NAME MATCHES "Linux|CYGWIN.*|MSYS.*|^GNU$|Android|^WASI$")
+       execute_process(COMMAND ${CMAKE_UNAME} -m
+         OUTPUT_VARIABLE CMAKE_HOST_SYSTEM_PROCESSOR
+         RESULT_VARIABLE val
+--- a/Modules/Platform/WASI.cmake
++++ b/Modules/Platform/WASI.cmake
+@@ -1 +1,6 @@
+ # WASI Platform
++
++# Where this is the host, it has directories as Unix does.
++if(NOT CMAKE_CROSSCOMPILING)
++  include(Platform/UnixPaths)
++endif()
+--- a/Source/cmConfigure.cmake.h.in
++++ b/Source/cmConfigure.cmake.h.in
+@@ -32,6 +32,7 @@
+ #cmakedefine CMake_DEFAULT_RECURSION_LIMIT @CMake_DEFAULT_RECURSION_LIMIT@
+ #define CMAKE_BIN_DIR "/@CMAKE_BIN_DIR@"
+ #define CMAKE_DATA_DIR "/@CMAKE_DATA_DIR@"
++#define CMAKE_WASI_PREFIX "@CMAKE_INSTALL_PREFIX@"
+ #define CMAKE_DOC_DIR "/@CMAKE_DOC_DIR@"
+ 
+ #define CM_FALLTHROUGH cmsys_FALLTHROUGH
+--- a/Source/cmSystemTools.cxx
++++ b/Source/cmSystemTools.cxx
+@@ -3065,6 +3065,11 @@
+   // The bootstrap cmake does not provide the other tools,
+   // so use the directory where they are about to be built.
+   std::string exe_dir = CMAKE_BOOTSTRAP_BINARY_DIR "/bin";
++#elif defined(__wasi__)
++  // The modules of a package are not beside its commands.
++  cmSystemToolsCMakeRoot = CMAKE_WASI_PREFIX CMAKE_DATA_DIR;
++  std::string exe_dir = cmSystemTools::GetFilenamePath(exe);
++  cmSystemToolsCMakeCommand = cmStrCat(exe_dir, "/cmake");
+ #else
+   // Find resources relative to our own executable.
+   std::string exe_dir = cmSystemTools::GetFilenamePath(exe);
+@@ -4252,6 +4257,9 @@
+   return "CYGWIN";
+ #elif defined(__ANDROID__)
+   return "Android";
++#elif defined(__wasi__)
++  // As Platform/WASI.cmake is called; uname() says "wasi".
++  return "WASI";
+ #else
+   static struct utsname uts_name;
+   static bool initialized = false;
+--- a/Utilities/cmlibuv/CMakeLists.txt
++++ b/Utilities/cmlibuv/CMakeLists.txt
+@@ -181,6 +181,22 @@
+     )
+ endif()
+ 
++if(CMAKE_SYSTEM_NAME STREQUAL "WASI")
++  list(APPEND uv_headers
++    include/uv/posix.h
++    )
++  list(APPEND uv_defines
++    _GNU_SOURCE
++    )
++  list(APPEND uv_sources
++    src/unix/no-fsevents.c
++    src/unix/no-proctitle.c
++    src/unix/posix-hrtime.c
++    src/unix/posix-poll.c
++    src/unix/wasi.c
++    )
++endif()
++
+ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+   list(APPEND uv_headers
+     include/uv/darwin.h
+--- a/Utilities/cmlibuv/include/uv/unix.h
++++ b/Utilities/cmlibuv/include/uv/unix.h
+@@ -70,6 +70,7 @@
+       defined(__NetBSD__)
+ # include "bsd.h"
+ #elif defined(__CYGWIN__) || \
++      defined(__wasi__)   || \
+       defined(__MSYS__)   || \
+       defined(__HAIKU__)  || \
+       defined(__QNX__)    || \
+--- a/Utilities/cmlibuv/src/unix/process.c
++++ b/Utilities/cmlibuv/src/unix/process.c
+@@ -905,6 +905,70 @@
+   return 0;
+ }
+ 
++#if defined(__wasi__)
++#include <spawn.h>
++
++/* fork() copies the whole memory of the process, which starting a program has no use for. Does in
++ * the parent what uv__process_child_init() does in the child. UV_ENOSYS: fork() has to. */
++static int uv__spawn_wasi(const uv_process_options_t* options,
++                          int stdio_count,
++                          int (*pipes)[2],
++                          pid_t* pid) {
++  posix_spawnattr_t attrs;
++  posix_spawn_file_actions_t actions;
++  sigset_t signals;
++  int from[8];
++  int err;
++  int fd;
++
++  /* The program is looked for in the environment it gets; posix_spawnp() looks in this one. */
++  if (options->env != NULL || stdio_count > (int) ARRAY_SIZE(from) ||
++      (options->flags & (UV_PROCESS_SETUID | UV_PROCESS_SETGID)))
++    return UV_ENOSYS;
++
++  posix_spawnattr_init(&attrs);
++  posix_spawnattr_setflags(&attrs, POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK |
++      (options->flags & UV_PROCESS_DETACHED ? POSIX_SPAWN_SETSID : 0));
++  sigfillset(&signals);
++  posix_spawnattr_setsigdefault(&attrs, &signals);
++  sigemptyset(&signals);
++  posix_spawnattr_setsigmask(&attrs, &signals);
++  posix_spawn_file_actions_init(&actions);
++
++  /* A descriptor below its place could be replaced before its turn: take a copy above them all. */
++  err = 0;
++  for (fd = 0; fd < stdio_count; fd++) {
++    from[fd] = pipes[fd][1];
++    if (from[fd] < 0 || from[fd] == fd)
++      continue;
++    if (from[fd] < stdio_count) {
++      from[fd] = fcntl(from[fd], F_DUPFD_CLOEXEC, stdio_count);
++      if (from[fd] < 0 && err == 0)
++        err = errno;
++    }
++  }
++  for (fd = 0; err == 0 && fd < stdio_count; fd++) {
++    if (from[fd] < 0 && fd < 3)
++      err = posix_spawn_file_actions_addopen(&actions, fd, "/dev/null", fd == 0 ? O_RDONLY : O_RDWR, 0);
++    else if (from[fd] >= 0)
++      err = posix_spawn_file_actions_adddup2(&actions, from[fd], fd);
++    if (from[fd] >= 0 && fd < 3)
++      uv__nonblock_fcntl(from[fd], 0);
++  }
++  if (err == 0 && options->cwd != NULL)
++    err = posix_spawn_file_actions_addchdir_np(&actions, options->cwd);
++  if (err == 0)
++    err = posix_spawnp(pid, options->file, &actions, &attrs, options->args, environ);
++
++  for (fd = 0; fd < stdio_count; fd++)
++    if (from[fd] >= 0 && from[fd] != pipes[fd][1])
++      uv__close(from[fd]);
++  posix_spawn_file_actions_destroy(&actions);
++  posix_spawnattr_destroy(&attrs);
++  return UV__ERR(err);
++}
++#endif
++
+ static int uv__spawn_and_init_child(
+     uv_loop_t* loop,
+     const uv_process_options_t* options,
+@@ -947,6 +1011,12 @@
+ 
+ #endif
+ 
++#if defined(__wasi__)
++  err = uv__spawn_wasi(options, stdio_count, pipes, pid);
++  if (err != UV_ENOSYS)
++    return err;
++#endif
++
+   /* This pipe is used by the parent to wait until
+    * the child has called `execve()`. We need this
+    * to avoid the following race condition:
+--- a/Utilities/cmlibuv/src/unix/wasi.c
++++ b/Utilities/cmlibuv/src/unix/wasi.c
+@@ -0,0 +1,14 @@
++/* What the machine is like: nothing that all devices agree on, so nothing is said. */
++#include "uv.h"
++#include "internal.h"
++
++int uv_uptime(double* uptime) { return UV_ENOSYS; }
++int uv_resident_set_memory(size_t* rss) { return UV_ENOSYS; }
++int uv_cpu_info(uv_cpu_info_t** infos, int* count) { return UV_ENOSYS; }
++int uv_interface_addresses(uv_interface_address_t** addresses, int* count) { return UV_ENOSYS; }
++int uv_exepath(char* buffer, size_t* size) { return UV_ENOSYS; }
++void uv_loadavg(double avg[3]) { avg[0] = avg[1] = avg[2] = 0; }
++uint64_t uv_get_free_memory(void) { return 0; }
++uint64_t uv_get_total_memory(void) { return 0; }
++uint64_t uv_get_constrained_memory(void) { return 0; }
++uint64_t uv_get_available_memory(void) { return 0; }

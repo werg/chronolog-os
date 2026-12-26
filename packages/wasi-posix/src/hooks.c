@@ -118,17 +118,19 @@ int32_t __imported_wasi_snapshot_preview1_poll_oneoff(int32_t in, int32_t out, i
   return rc;
 }
 
-/* The runtime passes the working directory in PWD; wasi-libc otherwise starts at "/". */
-__attribute__((constructor)) static void chronolog_initial_cwd(void) {
+/* The runtime passes the working directory in PWD, already without links and `..`; wasi-libc otherwise starts at "/".
+ * A program's own constructors, as those of C++ objects, may ask for it already: this library's come first. */
+int __chronolog_libc_chdir(const char *) __asm__("chdir");
+__attribute__((constructor(101))) static void chronolog_initial_cwd(void) {
   const char *pwd = getenv("PWD");
-  if (pwd && pwd[0] == '/') chdir(pwd);
+  if (pwd && pwd[0] == '/') __chronolog_libc_chdir(pwd);
   errno = 0; /* as a program finds it */
 }
 
 /* wasi-libc never names the program: getprogname, error() and err() would print none. The strings
  * are weak references, present only in a program that uses one of those. */
 extern __attribute__((weak)) char *__progname, *__progname_full;
-__attribute__((constructor)) static void chronolog_program_name(void) {
+__attribute__((constructor(101))) static void chronolog_program_name(void) {
   static char name[256];
   size_t count, size;
   if ((!&__progname && !&__progname_full) || __wasi_args_sizes_get(&count, &size) || !count) return;

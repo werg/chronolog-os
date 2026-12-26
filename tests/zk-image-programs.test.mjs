@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
-// Real proofs by Chronolog's pinned SP1 reference guest: of the image's `base64`, and of `cxx` (a small C++ program,
+// Real proofs by Chronolog's pinned SP1 reference guest: of the `base64` of an earlier image, and of `cxx` (a small C++ program,
 // Chronolog's fixture `cxx-exceptions`), which throws and catches and is proved as the plain Wasm the runtime runs
-// in its place. Each proof must be about the program as it is now, and say what running it says.
+// in its place. Each proof must say what running the program says. The programs are kept beside the proofs, since every
+// build of the image makes others; the image's own `base64` has to run for a proof with the same outcome.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -14,11 +15,10 @@ import { PREINSTALLED_DIR, requireImageFiles } from '../packages/wasm-os/src/os.
 import { verifyProcessProof } from '../packages/wasm-os/src/zk.mjs'
 
 /**
- * The bundle of a run of the program at `file` says what the run here says; with one byte
- * of its receipt changed it is refused. Returns the bundle and the refs of the program and of the module proved.
- * @param {{ name: string, file: string, args?: string[], stdin: string, maxFuel: number, stdout: string }} options
+ * A run of the program at `file` as a prover gets it, in a store of its own.
+ * @param {{ name: string, file: string, args?: string[], stdin: string, maxFuel: number }} options
  */
-async function proved({ name, file, args = [], stdin, maxFuel, stdout }) {
+async function recorded({ name, file, args = [], stdin, maxFuel }) {
   /** @type {any} each vendored package declares its own ContentAddressedStore class */
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const put = async (/** @type {Uint8Array} */ bytes) => casRef((await putBlobDag(cas, bytes, 'public')).hash)
@@ -29,6 +29,16 @@ async function proved({ name, file, args = [], stdin, maxFuel, stdout }) {
     descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxFuel, maxMemoryBytes: 16 * 1024 * 1024 },
     inputs: { args: [name, ...args], stdin, cwd: '/mnt', timeMs: 0, intentId: '0'.repeat(64) },
   })
+  return { put, program, module, run }
+}
+
+/**
+ * The bundle of a run of the program at `file` says what the run here says; with one byte
+ * of its receipt changed it is refused. Returns the bundle and the refs of the program and of the module proved.
+ * @param {{ name: string, file: string, args?: string[], stdin: string, maxFuel: number, stdout: string }} options
+ */
+async function proved({ stdout, ...options }) {
+  const { put, program, module, run } = await recorded(options), { name } = options
   const bundle = JSON.parse(readFileSync(new URL(`fixtures/zk/${name}.reference.bundle.json`, import.meta.url), 'utf8'))
   const { statement } = await verifyProcessProof(bundle, { expect: { module, stdout } })
   assert.deepEqual(statement, run.statement)
@@ -41,11 +51,19 @@ async function proved({ name, file, args = [], stdin, maxFuel, stdout }) {
   return { bundle, program, module }
 }
 
-test('a run of the image\'s base64 is proved, with the statement of running it', async () => {
-  requireImageFiles()
-  const { bundle, program, module } = await proved({ name: 'base64', file: join(PREINSTALLED_DIR, 'artifacts/basez/bin/basez'), stdin: 'proved in the full image', maxFuel: 100_000_000, stdout: 'cHJvdmVkIGluIHRoZSBmdWxsIGltYWdl\n' })
+const BASE64 = { name: 'base64', stdin: 'proved in the full image', maxFuel: 100_000_000 }
+
+test('a run of base64 is proved, with the statement of running it', async () => {
+  const { bundle, program, module } = await proved({ ...BASE64, file: fileURLToPath(new URL('fixtures/zk/base64.wasm', import.meta.url)), stdout: 'cHJvdmVkIGluIHRoZSBmdWxsIGltYWdl\n' })
   assert.equal(module, program, 'proved as it is')
   await assert.rejects(verifyProcessProof(bundle, { expect: { module: casRef('0'.repeat(64)) } }), /ZK_PROOF_MODULE_MISMATCH/u)
+})
+
+test('the image\'s base64 runs for a proof as it is, with the same outcome', async () => {
+  requireImageFiles()
+  const { run, program, module } = await recorded({ ...BASE64, file: join(PREINSTALLED_DIR, 'artifacts/basez/bin/basez') })
+  assert.equal(module, program)
+  assert.deepEqual([run.output.stdout, run.output.exitCode, run.statement.module], ['cHJvdmVkIGluIHRoZSBmdWxsIGltYWdl\n', 0, program])
 })
 
 test('a run of a program that throws and catches is proved as the module the runtime makes of it', async () => {

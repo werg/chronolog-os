@@ -26,6 +26,8 @@ pid_t tcgetpgrp(int);
 int tcsetpgrp(int, pid_t);
 char *ttyname(int);
 int ttyname_r(int, char *, size_t);
+int chdir(const char *) __asm__("__chronolog_chdir");
+int fchdir(int);
 pid_t fork(void);
 pid_t vfork(void);
 int execve(const char *, char *const [], char *const []);

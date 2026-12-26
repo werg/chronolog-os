@@ -23,15 +23,15 @@ pylifecycle.c: install handlers without SA_ONSTACK where it does not exist
      echo "#define _WASI_EMULATED_SIGNAL 1" >> confdefs.h
  
      if test "x$enable_wasm_pthreads" = xyes
-@@ -29474,7 +29474,5 @@
+@@ -29474,7 +29474,4 @@
      py_cv_module__gdbm=n/a
-     py_cv_module__multiprocessing=n/a
+-    py_cv_module__multiprocessing=n/a
 -    py_cv_module__posixshmem=n/a
 -    py_cv_module__posixsubprocess=n/a
      py_cv_module__scproxy=n/a
      py_cv_module__tkinter=n/a
      py_cv_module__interpreters=n/a
-@@ -29508,9 +29506,6 @@
+@@ -29508,9 +29505,6 @@
      py_cv_module__testimportmultiple=n/a
      py_cv_module__testmultiphase=n/a
      py_cv_module__testsinglephase=n/a

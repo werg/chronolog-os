@@ -34,4 +34,5 @@ for name in libintl net_if syslog sys_sysmacros; do eval "ac_cv_header_${name}_h
 ac_cv_device_macros=no
 ac_cv_member_struct_passwd_pw_gecos=no
 ac_cv_member_struct_passwd_pw_passwd=no
+ac_cv_broken_sem_getvalue=no
 unset name

@@ -9,22 +9,6 @@ import sys
 if not sys.executable.endswith('python3.wasm') and sys.prefix == '/pkg/python3':
     sys.executable = sys._base_executable = '/pkg/python3/bin/python3.wasm'
 
-# WASI has no users. Tools such as pip's platformdirs import getuid at module level; answer
-# with the account's uid, which the OS puts in UID (65534, nobody, without one).
-if not hasattr(os, 'getuid'):
-    def _uid():
-        uid = os.environ.get('UID', '')
-        return int(uid) if uid.isdigit() else 65534
-    os.getuid = os.geteuid = os.getgid = os.getegid = _uid
-# Nor file modes to mask: umask keeps the value it is given, as pip's wheel installer expects.
-if not hasattr(os, 'umask'):
-    _mask = [0o022]
-
-    def _umask(mask):
-        old, _mask[0] = _mask[0], mask
-        return old
-    os.umask = _umask
-
 
 def _mounted_libraries():
     """The libraries the environment mounts (CHRONOLOG_PYTHON_LIBDIRS, which its lock names: the

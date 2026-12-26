@@ -3,8 +3,8 @@
 //
 // Clang and LLD are one multi-call WASI program, /pkg/llvm, that picks its tool from argv[0]. It
 // cannot start processes itself, so this driver does what clang's own driver would: a compile,
-// preprocess or syntax check runs as one `clang` process (its -cc1 runs in-process); anything that
-// links first asks `clang -###` for the jobs it would run and then runs each one as an OS process
+// preprocess or syntax check of one file runs as one `clang` process (its -cc1 runs in-process); anything
+// that links or has several files first asks `clang -###` for the jobs it would run and then runs each one as an OS process
 // through posix_spawn (libchronolog-posix). The job lines are clang's own, so every option, input
 // kind and default library is exactly what wasi-sdk 34's clang does with this sysroot.
 //
@@ -35,6 +35,8 @@
 // and so uses the same exception flags as that program. Symbols stay hidden unless marked, as in
 // the image's own builds (wasi-sdk's default; a visible data symbol would become a GOT import of the
 // module itself): a library whose functions other code finds with dlsym needs -fvisibility=default.
+// The library keeps its objects too (library.h). A link that names a .so, by path or by -l, takes them from it, so a
+// program made here has all it needs in itself; GNU's linker would have it find the library when it starts.
 // A program that calls dlopen is linked a second time, as one that loads libraries: it has all of libc (and c++ all of
 // libc++), which a library takes from it, exports what it has and leaves the dl calls to the system.
 // A library's memory is the program's and not shared for the linker, which would else import a shared one. Its last step is
@@ -395,14 +397,119 @@ static int has(int argc, char **argv, const char *flag) {
   return 0;
 }
 
-// GNU ld options that wasm-ld does not have, which meson and setuptools add to every link.
+// GNU ld options that wasm-ld does not have, in one of the words after -Wl, or -Xlinker: 0 for none, 1 for a word to leave
+// out, 2 where the word after it is its value and is left out with it.
 static int gnu_ld_only(const char *a) {
-  static const char *opts[] = {"-Wl,--as-needed", "-Wl,--no-as-needed", "-Wl,--allow-shlib-undefined",
-                               "-Wl,--no-undefined", "-Wl,--start-group", "-Wl,--end-group", "-Wl,-z,relro",
-                               "-Wl,-z,now", "-Wl,-z,noexecstack", "-Wl,-O1", NULL};
-  for (int k = 0; opts[k]; k++)
-    if (eq(a, opts[k])) return 1;
-  return starts(a, "-Wl,--version-script=") || starts(a, "-Wl,-soname,") || starts(a, "-Wl,-rpath,");
+  static const char *flags[] = {"as-needed", "no-as-needed", "allow-shlib-undefined", "no-allow-shlib-undefined", "no-undefined",
+                                "start-group", "end-group", "enable-new-dtags", "disable-new-dtags", "sort-common", "warn-common",
+                                "copy-dt-needed-entries", "no-copy-dt-needed-entries", "default-symver", "relax", "no-relax", NULL};
+  static const char *valued[] = {"version-script", "soname", "rpath", "rpath-link", "hash-style", "exclude-libs", "dynamic-list", NULL};
+  if (eq(a, "-O1") || eq(a, "-(") || eq(a, "-)")) return 1;
+  if (a[0] != '-') return 0;
+  const char *name = a + (a[1] == '-' ? 2 : 1);
+  for (int k = 0; flags[k]; k++)
+    if (eq(name, flags[k])) return 1;
+  for (int k = 0; valued[k]; k++) {
+    size_t n = strlen(valued[k]);
+    if (strncmp(name, valued[k], n) == 0 && (name[n] == '\0' || name[n] == '=')) return name[n] ? 1 : 2;
+  }
+  return 0;
+}
+
+// The words of `a`, one -Wl,... argument, that wasm-ld knows, as such an argument, or NULL when none is left. `*value` says
+// that the first word is the value of an option left out before it, and is set for the next argument.
+static const char *known_to_wasm_ld(const char *a, int *value) {
+  char *words = xstrdup(a + 4), *left = xstrdup("-Wl");
+  for (char *w = words; w;) {
+    char *comma = strchr(w, ',');
+    if (comma) *comma = '\0';
+    char *next = comma ? comma + 1 : NULL;
+    const int out = *value ? 1 : gnu_ld_only(w);
+    *value = 0;
+    if (out == 2) *value = 1;
+    else if (out == 0 && eq(w, "-z") && next && !starts(next, "stack-size=")) *value = 1; // relro, now, defs, noexecstack
+    else if (out == 0) left = concat(left, concat(",", w));
+    w = next;
+  }
+  return left[3] ? left : NULL;
+}
+
+// Files made on the way, removed at the end.
+static Args made;
+
+static const char *temporary(void) {
+  char name[] = "/tmp/cc-XXXXXX.o";
+  int fd = mkstemps(name, 2);
+  if (fd < 0) return NULL;
+  close(fd);
+  const char *path = xstrdup(name);
+  push(&made, path);
+  return path;
+}
+
+// A file called `name` in a directory of its own, for what notes the name of its file.
+static const char *temporary_called(const char *name) {
+  char dir[] = "/tmp/cc-XXXXXX";
+  if (mkdtemp(dir) == NULL) return NULL;
+  push(&made, xstrdup(dir));
+  const char *path = concat(concat(dir, "/"), name);
+  push(&made, path);
+  return path;
+}
+
+static int remove_made(int rc) {
+  while (made.n > 0) remove(made.v[--made.n]);
+  return rc;
+}
+
+// The object that the shared library `path` keeps (library.h), in a file of its own, or NULL.
+static const char *objects_of(const char *path) {
+  const char *name = base(path), *so = strstr(name, ".so");
+  if (so == NULL || (so[3] != '\0' && so[3] != '.')) return NULL;
+  const char *object = temporary();
+  return object && library_objects(path, object) ? object : NULL;
+}
+
+// What to link in the place of argument `i`, a shared library by its path or by -l<name>: its object. NULL when it is
+// none, or an archive of that name comes no later in the -L directories.
+static const char *linked_library(int argc, char **argv, int i) {
+  const char *a = argv[i];
+  if (a[0] != '-') return i > 1 && eq(argv[i - 1], "-o") ? NULL : objects_of(a);
+  if (!starts(a, "-l") || a[2] == '\0') return NULL;
+  for (int k = 1; k < argc; k++) {
+    if (!starts(argv[k], "-L")) continue;
+    const char *dir = argv[k][2] ? argv[k] + 2 : k + 1 < argc ? argv[k + 1] : "";
+    const char *stem = concat(dir, a[2] == ':' ? concat("/", a + 3) : concat("/lib", a + 2));
+    struct stat st;
+    if (a[2] != ':' && stat(concat(stem, ".a"), &st) == 0) return NULL;
+    const char *path = a[2] == ':' ? stem : concat(stem, ".so");
+    if (stat(path, &st) == 0) return objects_of(path);
+  }
+  return NULL;
+}
+
+// Put into the library `output` the object that the inputs of its link, `job`, make together. Without one it is a library
+// all the same, for dlopen. The object has its own name in it, so that is the library's: one link gives the same bytes again.
+static void keep_objects(const Args *job, const char *output) {
+  static const char *valued[] = {"-o", "-m", "-z", "-T", "-e", "-y", "-soname", "-rpath", "-mllvm", "--export", "--entry", NULL};
+  const char *object = temporary_called(base(output));
+  if (object == NULL) return;
+  Args r = args_new();
+  push(&r, "wasm-ld");
+  push(&r, "-r");
+  push(&r, "-o");
+  push(&r, object);
+  for (int k = 1; k < job->n; k++) {
+    const char *a = job->v[k];
+    int skip = 0;
+    for (int v = 0; valued[v]; v++) skip |= eq(a, valued[v]);
+    if (skip) k++;
+    else if (a[0] != '-' ? !eq(base(a), "libchronolog-library.a")
+                         : starts(a, "-L") || starts(a, "-l") || eq(a, "--whole-archive") || eq(a, "--no-whole-archive")) push(&r, a);
+  }
+  char *said = NULL;
+  if (run(r.v, &said) == 0) library_keep(output, object);
+  free(said);
 }
 
 // Libraries a side module takes from the program that loads it rather than linking a copy.
@@ -412,6 +519,31 @@ static int loader_library(const char *a) {
   for (int k = 0; libs[k]; k++)
     if (eq(a, libs[k])) return 1;
   return starts(a, "-lwasi-emulated-");
+}
+
+// Whether a job of clang's is a compile: after its path comes the tool's name for the multi-call program, then -cc1 or -cc1as.
+static int compiles(const Args *job) {
+  return (job->n > 1 && starts(job->v[1], "-cc1")) || (job->n > 2 && starts(job->v[2], "-cc1"));
+}
+
+static void not_made(Args *unmade, const Args *job) {
+  for (int k = 1; k + 1 < job->n; k++)
+    if (eq(job->v[k], "-o")) push(unmade, job->v[k + 1]);
+}
+
+// How many files the command compiles, or more: clang starts a process for each when there are several.
+static int sources(int argc, char **argv) {
+  static const char *valued[] = {"-o", "-I", "-D", "-U", "-include", "-imacros", "-isystem", "-iquote", "-idirafter", "-MF", "-MT", "-MQ", "-Xclang", "-Xpreprocessor", NULL};
+  static const char *ends[] = {".c", ".i", ".ii", ".cc", ".cp", ".cpp", ".cxx", ".c++", ".C", ".CC", ".CPP", ".s", ".S", ".sx", ".m", ".mm", ".bc", ".ll", NULL};
+  int n = 0, language = has(argc, argv, "-x");
+  for (int i = 1; i < argc; i++) {
+    int file = argv[i][0] != '-' || eq(argv[i], "-"), known = language || eq(argv[i], "-");
+    for (int k = 0; file && i > 1 && valued[k]; k++) if (eq(argv[i - 1], valued[k])) file = 0;
+    const char *dot = strrchr(argv[i], '.');
+    for (int k = 0; file && !known && dot && ends[k]; k++) known = eq(dot, ends[k]);
+    n += file && known;
+  }
+  return n;
 }
 
 static int compiler(int argc, char **argv, int cxx) {
@@ -487,15 +619,38 @@ static int compiler(int argc, char **argv, int cxx) {
   push(&a, "-Qunused-arguments");
   if (colour > 0) push(&a, "-fcolor-diagnostics");
   if (shared) push(&a, "-fPIC");
+  int libraries = 0, value = 0;
   for (int i = 1; i < argc; i++) {
-    if (gnu_ld_only(argv[i]) || (shared && link && loader_library(argv[i]))) continue;
-    push(&a, argv[i]);
+    const char *object = link && !relocatable ? linked_library(argc, argv, i) : NULL;
+    if (object != NULL) {
+      push(&a, object);
+      libraries = 1;
+      continue;
+    }
+    if (shared && link && loader_library(argv[i])) continue;
+    const char *word = argv[i];
+    if (eq(word, "-Xlinker") && i + 1 < argc) {
+      const int out = value ? 1 : gnu_ld_only(argv[i + 1]);
+      value = out == 2;
+      if (out == 0) {
+        push(&a, word);
+        push(&a, argv[i + 1]);
+      }
+      i++;
+      continue;
+    }
+    if (starts(word, "-Wl,") && (word = known_to_wasm_ld(word, &value)) == NULL) continue;
+    push(&a, word);
   }
 
-  if (!link) return run_reported(a.v);
-  if (colour > 0) push(&a, "-Wl,--color-diagnostics");
+  if (!link && sources(argc, argv) < 2) return run_reported(a.v);
+  // Two libraries may have the same archive's objects, and a program its own function in the place of a library's
+  if (libraries) push(&a, "-Wl,--allow-multiple-definition");
+  if (colour > 0 && link) push(&a, "-Wl,--color-diagnostics");
 
-  if (shared) {
+  if (!link) {
+    // Compiled only: what a link gets is not for these
+  } else if (shared) {
     if (!nostdlib) push(&a, "-nostdlib");
     push(&a, "-Wl,--no-entry");
     push(&a, "-Wl,--unresolved-symbols=import-dynamic");
@@ -532,16 +687,18 @@ static int compiler(int argc, char **argv, int cxx) {
     return rc;
   }
   // Split before running anything: job lines, then the rest (warnings, -v output).
-  Args jobs[64];
+  Args *jobs = NULL;
   int count = 0;
   for (char *line = strtok(plan, "\n"); line; line = strtok(NULL, "\n")) {
     if (starts(line, " \"")) {
-      if (count == 64) {
-        fprintf(stderr, "%s: too many jobs\n", self);
-        return 2;
+      if (count % 64 == 0) {
+        Args *more = xmalloc((count + 64) * sizeof *more);
+        if (count) memcpy(more, jobs, count * sizeof *more);
+        free(jobs);
+        jobs = more;
       }
       Args job = parse_job(line);
-      if (shared && job.n > 0 && !(job.n > 2 && starts(job.v[2], "-cc1"))) {
+      if (shared && job.n > 0 && !compiles(&job)) {
         int kept = 0;
         for (int k = 0; k < job.n; k++)
           if (!eq(job.v[k], "--shared-memory")) job.v[kept++] = job.v[k];
@@ -549,7 +706,7 @@ static int compiler(int argc, char **argv, int cxx) {
         const char *finishing[] = { concat(lib, "/sysroot/lib/wasm32-wasip1-threads/libchronolog-library.a"), LIBRARY_LINK };
         for (size_t k = 0; k < sizeof finishing / sizeof *finishing; k++) push(&job, finishing[k]);
       }
-      if (program && job.n > 0 && !(job.n > 2 && starts(job.v[2], "-cc1"))) {
+      if (program && job.n > 0 && !compiles(&job)) {
         int kept = 0;
         for (int k = 0; k < job.n; k++)
           if (!eq(job.v[k], "-ldl")) job.v[kept++] = job.v[k];
@@ -568,9 +725,19 @@ static int compiler(int argc, char **argv, int cxx) {
   }
   // The temporary files the jobs pass between them, removed at the end as clang would.
   Args temps = args_new();
+  Args unmade = args_new();
+  int failed = 0;
   for (int j = 0; j < count; j++) {
     Args job = jobs[j];
     if (job.n < 1) continue;
+    // After an error the other files are compiled still, so all errors are told at once; nothing is linked
+    if (failed && !compiles(&job)) break;
+    int without = 0;
+    for (int k = 0; k < unmade.n; k++) without |= has(job.n, (char **)job.v, unmade.v[k]);
+    if (without) {
+      not_made(&unmade, &job);
+      continue;
+    }
     // A clang job's executable is clang itself (a path, or empty when clang cannot find itself)
     // and its arguments start with the tool name the multi-call binary dispatches on, then -cc1.
     // Any other job is the named tool with its arguments.
@@ -596,6 +763,7 @@ static int compiler(int argc, char **argv, int cxx) {
         rc = run_reported(job.v);
         if (rc == 0) rc = library_finish(output);
       }
+      if (rc == 0) keep_objects(&job, output);
     }
     if (rc == 0 && program && eq(job.v[0], "wasm-ld")) {
       const char *output = "a.out";
@@ -607,10 +775,13 @@ static int compiler(int argc, char **argv, int cxx) {
         rc = run_reported(job.v);
       }
     }
-    if (rc != 0) break;
+    if (rc != 0) {
+      if (!failed) failed = rc;
+      not_made(&unmade, &job);
+    }
   }
   for (int t = 0; t < temps.n; t++) unlink(temps.v[t]);
-  return rc;
+  return failed;
 }
 
 int main(int argc, char **argv) {
@@ -633,5 +804,6 @@ int main(int argc, char **argv) {
     if (eq(argv[i], "--driver-mode=g++") || eq(argv[i], "--driver-mode=cpp")) cxx = 1;
     if (eq(argv[i], "--driver-mode=gcc")) cxx = 0;
   }
-  return compiler(argc, argv, cxx);
+  made = args_new();
+  return remove_made(compiler(argc, argv, cxx));
 }

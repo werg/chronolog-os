@@ -17,6 +17,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <semaphore.h>
+#include <sys/uio.h>
+#include <sys/socket.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/file.h>
@@ -117,6 +120,12 @@ static int run(char *const argv[], const posix_spawn_file_actions_t *fa, int *st
   return waitpid(pid, status, 0) == pid ? 0 : errno;
 }
 
+
+static sem_t turn;
+static void on_turn(int signal) { (void)signal; sem_post(&turn); }
+
+static char first_directory[256];
+__attribute__((constructor)) static void before_main(void) { if (!getcwd(first_directory, sizeof first_directory)) first_directory[0] = 0; }
 
 int main(int argc, char **argv, char **envp) {
   if (envp != environ) return 3;
@@ -649,6 +658,74 @@ int main(int argc, char **argv, char **envp) {
     printf("setuid(self)=%d setuid(0)=%d %s\n", setuid(getuid()), setuid(0), errno == EPERM ? "EPERM" : strerror(errno));
     return 0;
   }
+  if (!strcmp(c, "input")) {
+    /* A shell that this program starts goes on in its input, takes what it wants and leaves the rest */
+    static const char *const commands[] = {"true", "echo no", "read a; echo $a", "head -n 1", "read a; sh -c 'read b; echo $b'"};
+    char rest[32];
+    for (int i = 0; i < 5; i++) {
+      FILE *f = fopen("/tmp/numbers", "w");
+      fputs("1\n2\n3\n4\n", f);
+      fclose(f);
+      int in = open("/tmp/numbers", O_RDONLY);
+      dup2(in, 0);
+      close(in);
+      check(read(0, rest, 2) == 2, "first line");
+      check(!system(commands[i]), commands[i]);
+      ssize_t n = read(0, rest, sizeof rest);
+      for (ssize_t k = 0; k < n; k++) putchar(rest[k] == '\n' ? ' ' : rest[k]);
+      puts("left");
+      fflush(stdout);
+    }
+    /* And from a pipe that stays open, no more than its line */
+    int p[2];
+    check(!pipe(p), "pipe");
+    check(write(p[1], "one\ntwo\n", 8) == 8, "write");
+    dup2(p[0], 0);
+    close(p[0]);
+    check(!system("read a; echo got $a"), "read");
+    check(read(0, rest, sizeof rest) == 4 && !memcmp(rest, "two\n", 4), "the second line");
+    puts("two is left");
+    return 0;
+  }
+  if (!strcmp(c, "directories")) {
+    printf("before main: %s\n", first_directory);
+    /* fchdir: back to where it was, by a descriptor from openat, from opendir and of a copy; not into a file or a closed one */
+    char base[] = "/tmp/dirsXXXXXX", at[4096];
+    check(mkdtemp(base) && !chdir(base) && !mkdir("a", 0755) && !mkdir("a/b", 0755) && !mkdir("c", 0755), "directories");
+    size_t n = strlen(base);
+    int here = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), a = open("a", O_RDONLY), b = openat(a, "b", O_RDONLY | O_DIRECTORY);
+    check(!chdir("c") && !fchdir(here) && getcwd(at, sizeof at), "back");
+    printf("back: '%s'", at + n);
+    check(!fchdir(b) && getcwd(at, sizeof at), "openat");
+    printf(", openat: %s", at + n);
+    DIR *d = opendir("../../c");
+    check(d && !fchdir(dirfd(d)) && getcwd(at, sizeof at), "opendir");
+    printf(", opendir: %s", at + n);
+    int copy = dup(a);
+    close(a);
+    check(!fchdir(copy) && getcwd(at, sizeof at), "copy");
+    printf(", copy: %s\n", at + n);
+    check(!chdir("b/../../c/.") && !symlink("a", "../link") && getcwd(at, sizeof at), "chdir");
+    printf("chdir: %s", at + n);
+    check(!chdir("../link/b") && getcwd(at, sizeof at), "chdir through a link");
+    printf(", through a link: %s", at + n);
+    printf(", to nothing: %d", chdir("nothing"));
+    printf(" %s\n", errno == ENOENT ? "ENOENT" : strerror(errno));
+    int file = open("file", O_CREAT | O_RDWR, 0644);
+    printf("file: %d", fchdir(file));
+    printf(" %s", errno == ENOTDIR ? "ENOTDIR" : strerror(errno));
+    printf(", closed: %d", fchdir(77));
+    printf(" %s, still in %s\n", errno == EBADF ? "EBADF" : strerror(errno), getcwd(at, sizeof at) + n);
+    check(!chdir(base) && !symlink("loop", "loop") && !symlink("../link/b/", "c/far"), "links");
+    const char *paths[] = {"link/b/../../c/./far/file", "c//far/", "c/far/file/", "c/far/file/.", "c/far/file/..", "nothing", "a/nothing/..", "loop", "", "../../..//."};
+    for (size_t i = 0; i < sizeof paths / sizeof *paths; i++) {
+      char *real = realpath(paths[i], i % 2 ? at : NULL);
+      printf("%s'%s': %s", i ? ", " : "real: ", paths[i], real ? strncmp(real, base, n) ? real : real + n : errno == ENOENT ? "ENOENT" : errno == ENOTDIR ? "ENOTDIR" : errno == ELOOP ? "ELOOP" : strerror(errno));
+      if (real != at) free(real);
+    }
+    putchar('\n');
+    return 0;
+  }
   if (!strcmp(c, "files")) {
     char name[] = "/tmp/partXXXXXX.txt";
     int fd = mkstemps(name, 4);
@@ -709,6 +786,56 @@ int main(int argc, char **argv, char **envp) {
     fflush(stdout);
     dup2(1, 2);
     err(4, "cannot open %s", "it");
+  }
+  if (!strcmp(c, "semaphore")) {
+    sem_t *sem = &turn;
+    int value = -1;
+    printf("init %d", sem_init(sem, 0, 1));
+    printf(", wait %d", sem_wait(sem));
+    int none = sem_trywait(sem);
+    printf(", trywait %d %s", none, errno == EAGAIN ? "EAGAIN" : strerror(errno));
+    struct timespec soon;
+    clock_gettime(CLOCK_REALTIME, &soon);
+    soon.tv_nsec += 20000000;
+    if (soon.tv_nsec >= 1000000000) soon.tv_sec++, soon.tv_nsec -= 1000000000;
+    int late = sem_timedwait(sem, &soon);
+    printf(", timedwait %d %s\n", late, errno == ETIMEDOUT ? "ETIMEDOUT" : strerror(errno));
+    signal(SIGUSR1, on_turn);
+    pid_t child;
+    char *kills[] = { "sh", "-c", "kill -USR1 $PPID", NULL };
+    int started = posix_spawnp(&child, "sh", NULL, NULL, kills, environ), came = started ? -1 : sem_wait(sem);
+    while (!started && waitpid(child, NULL, 0) < 0 && errno == EINTR) { }
+    sem_getvalue(sem, &value);
+    printf("posted by a handler: %d, left %d\n", came, value);
+    int posted = sem_post(sem);
+    sem_getvalue(sem, &value);
+    printf("post %d, then %d, destroy %d\n", posted, value, sem_destroy(sem));
+    return 0;
+  }
+  if (!strcmp(c, "control")) {
+    // Two pieces of control data, walked as a receiver walks them; then a plain message, with which none comes
+    union { char bytes[CMSG_SPACE(sizeof(int)) + CMSG_SPACE(3)]; struct cmsghdr align; } data;
+    struct msghdr m = {.msg_control = data.bytes, .msg_controllen = sizeof data.bytes};
+    memset(&data, 0, sizeof data);
+    struct cmsghdr *first = CMSG_FIRSTHDR(&m);
+    *first = (struct cmsghdr){.cmsg_len = CMSG_LEN(sizeof(int)), .cmsg_level = SOL_SOCKET, .cmsg_type = SCM_RIGHTS};
+    memcpy(CMSG_DATA(first), &(int){42}, sizeof(int));
+    struct cmsghdr *second = CMSG_NXTHDR(&m, first);
+    *second = (struct cmsghdr){.cmsg_len = CMSG_LEN(3), .cmsg_level = SOL_SOCKET, .cmsg_type = 77};
+    memcpy(CMSG_DATA(second), "ab", 3);
+    for (struct cmsghdr *at = CMSG_FIRSTHDR(&m); at; at = CMSG_NXTHDR(&m, at))
+      printf("type %d of %d\n", at->cmsg_type, (int)(at->cmsg_len - CMSG_LEN(0)));
+    printf("data %d %s\n", *(int *)CMSG_DATA(first), CMSG_DATA(second));
+    int ends[2];
+    char got_text[8] = "";
+    struct iovec out = {"hi", 3}, in = {got_text, sizeof got_text};
+    check(socketpair(AF_UNIX, SOCK_STREAM, 0, ends) == 0, "socketpair");
+    struct msghdr plain = {.msg_iov = &out, .msg_iovlen = 1};
+    printf("sent %zd", sendmsg(ends[0], &plain, 0));
+    m.msg_iov = &in, m.msg_iovlen = 1;
+    printf(", received %zd '%s'", recvmsg(ends[1], &m, 0), got_text);
+    printf(", with it %s\n", CMSG_FIRSTHDR(&m) ? "something" : "nothing");
+    return 0;
   }
   fprintf(stderr, "unknown case %s\n", c);
   return 2;

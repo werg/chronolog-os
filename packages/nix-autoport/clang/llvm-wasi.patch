@@ -436,22 +436,6 @@ diff --git a/llvm/lib/Support/Unix/Path.inc b/llvm/lib/Support/Unix/Path.inc
  }
  
  void expand_tilde(const Twine &path, SmallVectorImpl<char> &dest) {
-@@ -803,11 +814,15 @@
- }
- 
- unsigned getUmask() {
-+#if defined(__wasi__)
-+  return 0022;
-+#else
-   // Chose arbitary new mask and reset the umask to the old mask.
-   // umask(2) never fails so ignore the return of the second call.
-   unsigned Mask = ::umask(0);
-   (void)::umask(Mask);
-   return Mask;
-+#endif
- }
- 
- std::error_code setPermissions(const Twine &Path, perms Permissions) {
 @@ -922,7 +937,7 @@
    assert(Mode == mapped_file_region::readonly);
    if (!Mapping)
@@ -811,3 +795,174 @@ diff --git a/llvm/lib/Support/Unix/Path.inc b/llvm/lib/Support/Unix/Path.inc
    // If we don't have madvise, or it isn't beneficial, treat this as a no-op.
  #elif defined(POSIX_MADV_RANDOM)
    ::posix_madvise(Mapping, Size, POSIX_MADV_RANDOM);
+diff --git a/lld/wasm/Driver.cpp b/lld/wasm/Driver.cpp
+--- a/lld/wasm/Driver.cpp
++++ b/lld/wasm/Driver.cpp
+@@ -327,9 +327,23 @@
+     std::unique_ptr<Archive> file =
+         CHECK(Archive::create(mbref), path + ": failed to parse archive");
+ 
++    // What each member defines, by the archive's index: then only the members
++    // that are needed are read.
++    DenseMap<uint64_t, std::vector<StringRef>> defines;
++    const bool indexed = file->hasSymbolTable();
++    if (indexed)
++      for (const Archive::Symbol &sym : file->symbols())
++        defines[CHECK(sym.getMember(), path + ": bad archive index")
++                    .getChildOffset()]
++            .push_back(sym.getName());
++
+     for (const auto &[m, offset] : members) {
+       auto magic = identify_magic(m.getBuffer());
+-      if (magic == file_magic::wasm_object || magic == file_magic::bitcode)
++      if (magic == file_magic::wasm_object && indexed)
++        files.push_back(
++            make<ObjFile>(m, path, std::move(defines[offset])));
++      else if (magic == file_magic::wasm_object ||
++               magic == file_magic::bitcode)
+         files.push_back(createObjectFile(m, path, offset, true));
+       else
+         warn(path + ": archive member '" + m.getBufferIdentifier() +
+diff --git a/lld/wasm/InputFiles.cpp b/lld/wasm/InputFiles.cpp
+--- a/lld/wasm/InputFiles.cpp
++++ b/lld/wasm/InputFiles.cpp
+@@ -88,13 +88,13 @@
+   if (magic == file_magic::wasm_object) {
+     std::unique_ptr<Binary> bin =
+         CHECK(createBinary(mb), mb.getBufferIdentifier());
+-    auto *obj = cast<WasmObjectFile>(bin.get());
++    std::unique_ptr<WasmObjectFile> obj(cast<WasmObjectFile>(bin.release()));
+     if (obj->hasUnmodeledTypes())
+       fatal(toString(mb.getBufferIdentifier()) +
+             " file has unmodeled reference or GC types");
+     if (obj->isSharedObject())
+       return make<SharedFile>(mb);
+-    return make<ObjFile>(mb, archiveName, lazy);
++    return make<ObjFile>(mb, archiveName, lazy, std::move(obj));
+   }
+ 
+   assert(magic == file_magic::bitcode);
+@@ -401,6 +401,14 @@
+ void ObjFile::parseLazy() {
+   LLVM_DEBUG(dbgs() << "ObjFile::parseLazy: " << toString(this) << " "
+                     << wasmObj.get() << "\n");
++  if (!wasmObj) {
++    for (StringRef name : defines) {
++      symtab->addLazy(name, this);
++      if (!lazy)
++        break;
++    }
++    return;
++  }
+   for (const SymbolRef &sym : wasmObj->symbols()) {
+     const WasmSymbol &wasmSym = wasmObj->getWasmSymbol(sym.getRawDataRefImpl());
+     if (wasmSym.isUndefined() || wasmSym.isBindingLocal())
+@@ -414,16 +422,27 @@
+   }
+ }
+ 
+-ObjFile::ObjFile(MemoryBufferRef m, StringRef archiveName, bool lazy)
+-    : WasmFileBase(ObjectKind, m) {
+-  this->lazy = lazy;
++ObjFile::ObjFile(MemoryBufferRef m, StringRef archiveName,
++                 std::vector<StringRef> defines)
++    : WasmFileBase(ObjectKind, m, nullptr), defines(std::move(defines)) {
++  this->lazy = true;
+   this->archiveName = std::string(archiveName);
++}
+ 
++void ObjFile::checkObject() const {
+   // Currently we only do this check for regular object file, and not for shared
+   // object files.  This is because architecture detection for shared objects is
+   // currently based on a heuristic, which is fallable:
+   // https://github.com/llvm/llvm-project/issues/98778
+   checkArch(wasmObj->getArch());
++}
++
++ObjFile::ObjFile(MemoryBufferRef m, StringRef archiveName, bool lazy,
++                 std::unique_ptr<WasmObjectFile> parsed)
++    : WasmFileBase(ObjectKind, m, std::move(parsed)) {
++  this->lazy = lazy;
++  this->archiveName = std::string(archiveName);
++  checkObject();
+ 
+   // Unless we are processing this as a lazy object file (e.g. part of an
+   // archive file or within `--start-lib`/`--end-lib`, it's eagerly linked, so
+@@ -479,7 +498,14 @@
+   return 1;
+ }
+ 
+-WasmFileBase::WasmFileBase(Kind k, MemoryBufferRef m) : InputFile(k, m) {
++WasmFileBase::WasmFileBase(Kind k, MemoryBufferRef m,
++                           std::unique_ptr<WasmObjectFile> parsed)
++    : InputFile(k, m), wasmObj(std::move(parsed)) {
++  if (!wasmObj)
++    load();
++}
++
++void WasmFileBase::load() {
+   // Parse a memory buffer as a wasm file.
+   LLVM_DEBUG(dbgs() << "Reading object: " << toString(this) << "\n");
+   std::unique_ptr<Binary> bin = CHECK(createBinary(mb), toString(this));
+@@ -496,6 +522,13 @@
+   // Parse a memory buffer as a wasm file.
+   LLVM_DEBUG(dbgs() << "ObjFile::parse: " << toString(this) << "\n");
+ 
++  if (!wasmObj) {
++    load();
++    checkObject();
++    if (wasmObj->hasUnmodeledTypes())
++      fatal(toString(this) + " file has unmodeled reference or GC types");
++  }
++
+   if (!wasmObj->isRelocatableObject())
+     fatal(toString(this) + ": not a relocatable wasm file");
+ 
+diff --git a/lld/wasm/InputFiles.h b/lld/wasm/InputFiles.h
+--- a/lld/wasm/InputFiles.h
++++ b/lld/wasm/InputFiles.h
+@@ -89,19 +89,30 @@
+ 
+ class WasmFileBase : public InputFile {
+ public:
+-  explicit WasmFileBase(Kind k, MemoryBufferRef m);
++  // `parsed`: the file, for one that was parsed to tell what it is.
++  explicit WasmFileBase(Kind k, MemoryBufferRef m,
++                        std::unique_ptr<WasmObjectFile> parsed = nullptr);
+ 
+   // Returns the underlying wasm file.
+   const WasmObjectFile *getWasmObj() const { return wasmObj.get(); }
+ 
+ protected:
++  // Leaves the file unread until load().
++  WasmFileBase(Kind k, MemoryBufferRef m, std::nullptr_t) : InputFile(k, m) {}
++  void load();
++
+   std::unique_ptr<WasmObjectFile> wasmObj;
+ };
+ 
+ // .o file (wasm object file)
+ class ObjFile : public WasmFileBase {
+ public:
+-  ObjFile(MemoryBufferRef m, StringRef archiveName, bool lazy = false);
++  ObjFile(MemoryBufferRef m, StringRef archiveName, bool lazy = false,
++          std::unique_ptr<WasmObjectFile> parsed = nullptr);
++  // A member of an archive whose index says what it defines. It is read when
++  // one of these symbols is needed.
++  ObjFile(MemoryBufferRef m, StringRef archiveName,
++          std::vector<StringRef> defines);
+   static bool classof(const InputFile *f) { return f->kind() == ObjectKind; }
+ 
+   void parse(bool ignoreComdats = false);
+@@ -142,6 +153,11 @@
+   TableSymbol *getTableSymbol(uint32_t index) const;
+ 
+ private:
++  void checkObject() const;
++
++  // What the archive's index says it defines, for a file that is not read yet.
++  std::vector<StringRef> defines;
++
+   Symbol *createDefined(const WasmSymbol &sym);
+   Symbol *createUndefined(const WasmSymbol &sym, bool isCalledDirectly);
+ 

@@ -121,14 +121,14 @@ export function osSettlement(info, overrides = {}) {
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/u
 // The OS's caps: what its largest programs may use (2 GiB: CPython, the compilers, node) and what a member's run may
 // (os-topic.mjs gives a visitor less). Each program runs within its package's own limits
-// (`tool.limits`): the shell and the image's tools in 64 MiB and 1 GiB, the compiler in 2 GiB. A run's fuel is
+// (`tool.limits`): the shell and the image's tools in 1 GiB, the compiler in 2 GiB. A run's fuel is
 // the cap unless the run or the OS's policy asks for less; a program's package may give it less
 // (Chronolog's docs/WASI_PROCESSES.md, "Program limits").
 const DEFAULT_MAX_MEMORY = 2 * 1024 ** 3
-// The shell's own memory. It has no fuel budget of its own: every command it starts runs within it.
+// The shell's own memory, of which it takes what it uses: `tar`, `sort` and others are part of it. It has no fuel budget of its own: every command it starts runs within it.
 // With it every OS run has a limited program, which Chronolog proves once its process proofs
 // commit packages' limits (upstream DX20).
-export const SHELL_LIMITS = Object.freeze({ maxMemoryBytes: 64 * 1024 * 1024 })
+export const SHELL_LIMITS = Object.freeze({ maxMemoryBytes: 1024 ** 3 })
 
 /** The shell's package, /pkg/sh, of a stored shell module. @param {Cas} cas @param {CasRef} wasmRef @param {{ builds?: Record<string, string> | null }} [options] @returns {Promise<CasRef>} */
 export const putShellPackage = async (cas, wasmRef, { builds = null } = {}) =>

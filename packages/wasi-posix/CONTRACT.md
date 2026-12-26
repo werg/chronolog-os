@@ -24,11 +24,15 @@ wasm32-unknown-wasip1-cc -isystem $POSIX/include ... -L$POSIX/lib -lchronolog-po
   wasi-libc's header with `#include_next`. Including `signal.h` defines `_WASI_EMULATED_SIGNAL`.
 - The library replaces wasi-libc's `fcntl` (adds `F_DUPFD`, close-on-exec), `fstat` (pipes), and `open`,
   `openat` and `creat` (creation modes, `O_CLOEXEC`), and what all of its opens come down to, so that a
-  program that closed descriptor 3 or has a file there still opens files (`openat.c`). It also calls a `main` with `envp`, for which
+  program that closed descriptor 3 or has a file there still opens files (`openat.c`). `chdir` goes to the real path,
+  so `getcwd` has no links and `..` in it. It also calls a `main` with `envp`, for which
   wasi-libc traps.
 - New declarations: `pwd.h`, `grp.h`, `netdb.h`, `net/if.h`, `sys/socket.h`, `syslog.h`, `sys/resource.h`,
   `sched.h`, `ftw.h`, `utmpx.h`, `wordexp.h`, `libintl.h`, `mntent.h`, `err.h`'s functions and others. A
   function here does what this system can do or fails with an errno ("What is missing").
+- `fchdir` finds a directory by the path it was opened by, or that another descriptor of it was opened by: WASI does not
+  tell a descriptor's path. `ENOENT` where that directory has another name now.
+- `malloc` keeps blocks of up to 512 bytes by their size, and the others are dlmalloc's. A program with a `malloc` of its own keeps it.
 - `struct rusage` is whole; `getrusage`, `wait3` and `wait4` set what is not measured to 0. `getrusage` needs
   `-lwasi-emulated-process-clocks`, as wasi-libc's does.
 - `libchronolog-posix-base.a` is the library without the `--wrap` targets. A program that links an archive whole takes this one, as Python's interpreter does.
@@ -211,7 +215,7 @@ that too). `AF_INET6` is `EAFNOSUPPORT`, another address `ENETUNREACH`, or `EADD
   reading (`POLLERR`), which is how event loops notice that a child ended.
 - `MSG_PEEK`, `MSG_DONTWAIT`, `MSG_WAITALL` and `MSG_NOSIGNAL` work. `SO_ERROR` and `SO_TYPE` say how it is. The options that only tune a network
   are accepted, and those that are on or off read back; a time limit (`SO_RCVTIMEO`, `SO_SNDTIMEO`) is `ENOPROTOOPT`, as `poll` has one.
-- `sendmsg` passes no descriptors or credentials (`EOPNOTSUPP`). There are no `SOCK_SEQPACKET` and no raw sockets.
+- `sendmsg` passes no descriptors or credentials (`EOPNOTSUPP`), though `struct cmsghdr` and its macros are there, and `recvmsg` never has any. There are no `SOCK_SEQPACKET` and no raw sockets.
 
 ## File locks
 
@@ -243,7 +247,7 @@ variables (`PTHREAD_PROCESS_SHARED`, or not) work between processes in such memo
 ## What is missing
 
 These compile, link and fail, so a program can report it: FIFOs and device nodes (`mkfifo`, `mknod`),
-`sigaltstack`, pseudo-terminals and `wordexp`.
+`sigaltstack`, pseudo-terminals, `wordexp`, and `statfs` and `fstatfs`, as a drive has no size.
 
 ## Threads
 
@@ -258,8 +262,11 @@ the result. For `wasm32-wasip1` `pthread_create` fails with `ENOTSUP`.
 - **`pthread_exit`** works in the first thread too, and the program ends with status 0 when the last thread has. The functions of
   `pthread_cleanup_push` and of keys run; destructors of C++ objects in the calls that are left do not.
 - **`fork`** copies the thread that calls. `pthread_atfork` works.
-- A thread has 2 MiB of stack unless its attributes say otherwise. Scheduling policies other than `SCHED_OTHER` are `ENOTSUP`. Robust mutexes, priority
-  ceilings and semaphores with a name are not there, and processes share no memory that one could be in.
+- A thread has 2 MiB of stack unless its attributes say otherwise. Scheduling policies other than `SCHED_OTHER` are `ENOTSUP`. Robust mutexes and priority
+  ceilings are not there.
+- **Semaphores** work between threads, in shared memory between processes too, and by name (`sem_open`). A program for
+  `wasm32-wasip1` has those without a name for itself (`sem_init` with `pshared` is `ENOSYS`): `sem_wait` at 0 waits for a signal
+  whose handler posts, and says `EDEADLK` where none can come.
 - A function is called by its own type. `(void (*)(void *))pthread_mutex_unlock` as a cleanup function works; another function
   cast to a type that differs in its parameters or result ends the program.
 

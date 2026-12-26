@@ -21,7 +21,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: pkg-build --plan <file of nix build --plan> (--describe | --keep <directory>)";
+const USAGE: &str = "usage: pkg-build --plan <file of nix build --plan> (--describe | --keep <directory> [--fuel <most to use>])";
 const EX_TEMPFAIL: u8 = 75;
 
 fn run() -> Result<ExitCode, String> {
@@ -29,6 +29,7 @@ fn run() -> Result<ExitCode, String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let (file, keep) = match args[..] {
         ["--plan", file, "--describe"] => (file, None),
+        ["--plan", file, "--keep", keep, "--fuel", fuel] => return within(fuel.parse().map_err(|_| USAGE)?, &["--plan", file, "--keep", keep]),
         ["--plan", file, "--keep", keep] if keep.starts_with('/') => (file, Some(keep)),
         _ => return Err(USAGE.into()),
     };
@@ -57,6 +58,17 @@ fn run() -> Result<ExitCode, String> {
             std::fs::write(&list, json!(files).to_string()).map_err(|e| format!("{}: {e}", list.display()))?;
             Ok(ExitCode::from(EX_TEMPFAIL))
         }
+    }
+}
+
+/// Builds in a process of its own with at most `fuel`. A run that uses up its fuel ends without
+/// its output; this one goes on and says so, below what the build printed.
+fn within(fuel: u64, args: &[&str]) -> Result<ExitCode, String> {
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    let dir = std::env::current_dir().map_err(|e| e.to_string())?;
+    match os::run_within("/bin/pkg-build", &args, &std::env::vars().collect(), &dir.to_string_lossy(), os::To::Both, Some(fuel))? {
+        os::OUT_OF_FUEL => Err(format!("the build needs more than the {fuel} instructions it may use")),
+        status => Ok(ExitCode::from(status as u8)),
     }
 }
 

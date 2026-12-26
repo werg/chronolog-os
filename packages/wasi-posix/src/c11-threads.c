@@ -5,15 +5,9 @@
 #include <errno.h>
 #include <pthread.h>
 #include <sched.h>
-#include <semaphore.h>
 #include <stdint.h>
 #include <string.h>
 #include <threads.h>
-
-/* A semaphore with a name is for processes, which share no memory here. */
-sem_t *sem_open(const char *name, int flags, ...) { (void)name, (void)flags; errno = ENOSYS; return SEM_FAILED; }
-int sem_close(sem_t *s) { (void)s; errno = EINVAL; return -1; }
-int sem_unlink(const char *name) { (void)name; errno = ENOSYS; return -1; }
 
 static int answer(int rc) { return rc == 0 ? thrd_success : rc == EBUSY ? thrd_busy : rc == ETIMEDOUT ? thrd_timedout : thrd_error; }
 

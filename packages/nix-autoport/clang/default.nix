@@ -18,7 +18,7 @@
 { native }:
 let
   sdk = import ../python/wasi-sdk.nix { pkgs = native; };
-  llvm = import ./llvm.nix { inherit native sdk; };
+  llvm = import ./llvm.nix { inherit native sdk; posix = single; };
   sysroot = "${sdk}/share/wasi-sysroot";
   resource = "${sdk}/lib/clang/23";
 
@@ -71,6 +71,9 @@ let
     cp -r ${posix}/include $out/posix/include
     cp ${./NOTICES.txt} $out/THIRD_PARTY_NOTICES.txt
     chmod -R u+w $out
+    # Nothing here reads the libraries' debug information, which every program linked with them would carry:
+    # 230 KB of the 270 KB of an empty one.
+    find $out/sysroot/lib $out/resource/lib \( -name '*.a' -o -name '*.o' \) -exec ${sdk}/bin/llvm-strip -g {} \;
   '';
 
   tree = native.runCommand "chronolog-clang-tree" { passthru = { inherit llvm driver; }; } ''

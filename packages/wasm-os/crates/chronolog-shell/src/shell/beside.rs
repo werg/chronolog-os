@@ -34,6 +34,7 @@ impl Slot {
 pub(super) struct Beside {
     /// None once it was waited for.
     running: RefCell<Option<sdk::Running>>,
+    pub(super) pid: i32,
     status: Cell<i32>,
     name: String,
     /// Its command line.
@@ -68,6 +69,7 @@ impl Shell {
         env.remove("CHRONOLOG_TERMINAL");
         let running = sdk::start_path(path, argv, &env, &self.cwd, stdin.for_program())?;
         *slot.left.borrow_mut() = Some(Rc::new(Beside {
+            pid: running.pid(),
             running: RefCell::new(Some(running)),
             status: Cell::new(0),
             name: name.into(),

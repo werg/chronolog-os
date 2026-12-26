@@ -83,6 +83,9 @@ int __chronolog_record_lock(int fd, int cmd, struct flock *lock);
 __attribute__((weak)) void __chronolog_locks_close(int fd);
 __attribute__((weak)) void __chronolog_locks_none(void);
 
+/* malloc.c, where the program has no malloc of its own: 1 before a fork, 0 after it in both. */
+__attribute__((weak)) void __chronolog_malloc_fork(int before);
+
 /* fork's child has the one thread that called (threads.c), linked in with pthread_create. */
 __attribute__((weak)) void __chronolog_threads_none(void);
 __attribute__((weak)) void __chronolog_timers_none(void); /* and no timer (timers.c) */

@@ -51,9 +51,14 @@ pub enum Tool {
     /// These commands of a package, where the OS has the first of them, with the setup hook nixpkgs'
     /// package of the tool has.
     Package(&'static [&'static str], &'static str),
+    /// A command in Python that needs no building: this file of the source its recipe names runs it. With
+    /// nixpkgs' setup hook too.
+    Python(&'static str, &'static str, &'static str),
 }
 
 const PKG_CONFIG: Tool = Tool::Package(&["pkg-config", "pkgconf"], include_str!("cc/pkg-config-hook"));
+
+const CMAKE: Tool = Tool::Package(&["cmake", "ctest", "cpack"], include_str!("cc/cmake-hook"));
 
 const COREUTILS: &[&str] = &[
     "[", "arch", "b2sum", "base32", "base64", "basename", "basenc", "cat", "chgrp", "chmod", "chown", "chroot", "cksum", "comm", "cp",
@@ -74,6 +79,8 @@ const TOOLS: &[(&str, Tool)] = &[
     ("binutils-wrapper", Tool::Commands(BINARY_TOOLS)),
     ("bzip2", Tool::Commands(&["bzip2", "bunzip2", "bzcat"])),
     ("clang-wrapper", Tool::Compiler),
+    ("cmake", CMAKE),
+    ("cmake-minimal", CMAKE),
     ("coreutils", Tool::Commands(COREUTILS)),
     ("coreutils-full", Tool::Commands(COREUTILS)),
     ("curl", Tool::Curl),
@@ -95,6 +102,7 @@ const TOOLS: &[(&str, Tool)] = &[
     ("gnutar", Tool::Commands(&["tar"])),
     ("gzip", Tool::Commands(&["gzip", "gunzip", "zcat"])),
     ("patch", Tool::Commands(&["patch"])),
+    ("meson", Tool::Python("meson", "meson.py", include_str!("cc/meson-hook"))),
     ("ninja", Tool::Package(&["ninja"], include_str!("cc/ninja-hook"))),
     // It edits ELF files, and nothing built here is one
     ("patchelf", Tool::Commands(&[])),
@@ -109,10 +117,10 @@ const TOOLS: &[(&str, Tool)] = &[
 
 /// What cannot be built here, and is asked for by name so that it is said before anything runs.
 const ABSENT: &[(&str, &str)] = &[
-    ("cargo", "Rust programs need rustc"), ("clang", "a compiler"), ("cmake", "it builds with CMake"),
-    ("cmake-minimal", "it builds with CMake"), ("gcc", "a compiler"), ("ghc", "Haskell"),
+    ("cargo", "Rust programs need rustc"), ("clang", "a compiler"), ("cmake", "`pkg add cmake` brings it"),
+    ("cmake-minimal", "`pkg add cmake` brings it"), ("gcc", "a compiler"), ("ghc", "Haskell"),
     ("glibc", "the C library here is wasi-libc"), ("go", "Go programs need the Go compiler"), ("linux-headers", "there is no Linux kernel"),
-    ("llvm", "a compiler"), ("musl", "the C library here is wasi-libc"), ("ninja", "it builds with Ninja"), ("nodejs", "it needs Node"),
+    ("llvm", "a compiler"), ("musl", "the C library here is wasi-libc"), ("ninja", "`pkg add ninja` brings it"), ("nodejs", "it needs Node"),
     ("openjdk", "it needs Java"), ("perl", "its build scripts need Perl"), ("pkg-config-wrapper", "it needs pkg-config"),
     ("pkgconf-wrapper", "it needs pkg-config"), ("rustc", "Rust programs need rustc"),
 ];
@@ -194,6 +202,14 @@ fn used_by(drv: &Derivation) -> Result<String, String> {
     Ok(text)
 }
 
+/// Where the source of a recipe is.
+pub fn source_of(drv: &Derivation) -> Result<String, String> {
+    match drv.env.get("__json") {
+        Some(attrs) => serde_json::from_str::<Value>(attrs).ok().and_then(|attrs| attrs["src"].as_str().map(str::to_owned)),
+        None => drv.env.get("src").cloned(),
+    }.ok_or_else(|| "a recipe names no source".into())
+}
+
 /// What to do for the plan's roots, each after what it needs. `have` says what is at hand
 /// of a derivation. What a recipe fetches is known by its hash, so nixpkgs' cache can give it, whoever
 /// that is; its derivation runs only when the cache has none.
@@ -202,10 +218,10 @@ pub fn tasks(plan: &Plan, have: &dyn Fn(&Derivation) -> Have, there: &dyn Fn(&st
     let mut seen = BTreeSet::new();
     let mut users: BTreeMap<String, String> = BTreeMap::new();
     // With what it needs once that is in the order
-    let mut stack: Vec<(String, Option<Vec<String>>)> = plan.roots.iter().rev().map(|root| (root.clone(), None)).collect();
+    let mut stack: Vec<(String, Option<(Step, Vec<String>)>)> = plan.roots.iter().rev().map(|root| (root.clone(), None)).collect();
     while let Some((path, needs)) = stack.pop() {
-        if let Some(needs) = needs {
-            order.push(Task { path, step: Step::Run, needs });
+        if let Some((step, needs)) = needs {
+            order.push(Task { path, step, needs });
             continue;
         }
         if !seen.insert(path.clone()) {
@@ -218,6 +234,15 @@ pub fn tasks(plan: &Plan, have: &dyn Fn(&Derivation) -> Have, there: &dyn Fn(&st
             .filter(|tool| !matches!(tool, Tool::Package(names, _) if !there(names[0])));
         let step = match (tool, have(drv)) {
             (_, Have::Outputs) => Some(Step::Kept),
+            (Some(tool @ Tool::Python(..)), _) => {
+                let source = source_of(drv)?;
+                let from = drv.input_drvs.iter().map(|(input, _)| input).find(|input| {
+                    plan.derivations.get(*input).is_some_and(|made| made.outputs.iter().any(|o| o.path == source))
+                }).ok_or_else(|| format!("the plan lacks the source of {}", name_of(&path)))?.clone();
+                stack.push((path, Some((Step::Tool(tool), vec![from.clone()]))));
+                stack.push((from, None));
+                continue;
+            }
             (Some(tool), _) => Some(Step::Tool(tool)),
             (None, Have::Archive) if drv.is_fixed() => Some(Step::Archive),
             (None, Have::Nothing) if drv.is_fixed() => Some(Step::Ask),
@@ -248,7 +273,7 @@ pub fn tasks(plan: &Plan, have: &dyn Fn(&Derivation) -> Have, there: &dyn Fn(&st
                 users.entry(input.clone()).or_insert_with(|| path.clone());
             }
         }
-        stack.push((path, Some(needs.clone())));
+        stack.push((path, Some((Step::Run, needs.clone()))));
         stack.extend(needs.into_iter().rev().map(|input| (input, None)));
     }
     Ok(order)
@@ -332,7 +357,7 @@ mod tests {
     #[test]
     fn takes_a_package_for_its_tool_only_where_the_os_has_it() {
         let at = |name: &str| format!("/nix/store/{HASH}-{name}");
-        for (name, command, why) in [("perl-5.42", "perl", "Perl"), ("pkg-config-wrapper-0.29", "pkg-config", "pkg-config")] {
+        for (name, command, why) in [("perl-5.42", "perl", "Perl"), ("pkg-config-wrapper-0.29", "pkg-config", "pkg-config"), ("cmake-minimal-4.4.4", "cmake", "pkg add cmake")] {
             let p = plan(&[("x-1.0", &[name], &at(name)), (name, &[], "")]);
             let steps = tasks(&p, &|_| Have::Nothing, &|there| there == command).unwrap();
             assert!(matches!(steps[0].step, Step::Tool(Tool::Package(names, _)) if names[0] == command), "{name}");
@@ -342,20 +367,31 @@ mod tests {
     }
 
     #[test]
-    fn stands_nothing_in_for_glibcs_locales_and_refuses_glibc_and_every_cmake() {
+    fn runs_a_python_tool_from_its_source_alone() {
+        let at = |name: &str| format!("/nix/store/{HASH}-{name}");
+        let mut p = plan(&[
+            ("x-1.0", &["meson-1.12.1"], &at("meson-1.12.1")), ("meson-1.12.1", &["python3.13-setuptools-80", "source.tar.gz"], &at("python3.13-setuptools-80")),
+            ("python3.13-setuptools-80", &["glibc-2.44"], &at("glibc-2.44")), ("glibc-2.44", &[], ""), ("source.tar.gz", &[], ""),
+        ]);
+        let meson = format!("{}.drv", at("meson-1.12.1"));
+        assert!(tasks(&p, &|_| Have::Nothing, &|_| false).err().unwrap().contains("names no source"));
+        for (key, value) in [("src", at("source.tar.gz")), ("__json", json!({ "src": at("source.tar.gz") }).to_string())] {
+            p.derivations.get_mut(&meson).unwrap().env = [(key.to_owned(), value)].into();
+            let tasks = tasks(&p, &|_| Have::Nothing, &|_| false).unwrap();
+            assert_eq!(tasks.iter().map(|t| (name_of(&t.path), matches!(t.step, Step::Ask), matches!(t.step, Step::Tool(Tool::Python("meson", ..))))).collect::<Vec<_>>(),
+                [("source.tar.gz", true, false), ("meson-1.12.1", false, true), ("x-1.0", false, false)]);
+        }
+    }
+
+    #[test]
+    fn stands_nothing_in_for_glibcs_locales_and_refuses_glibc() {
         let at = |name: &str| format!("/nix/store/{HASH}-{name}");
         let p = plan(&[("x-1.0", &["glibc-locales-2.42"], &at("glibc-locales-2.42")), ("glibc-locales-2.42", &["glibc-2.44"], ""), ("glibc-2.44", &[], "")]);
         let tasks = tasks(&p, &|_| Have::Nothing, &|_| true).unwrap();
         assert_eq!(tasks.iter().map(|t| (name_of(&t.path), t.step)).collect::<Vec<_>>(),
             [("glibc-locales-2.42", Step::Tool(Tool::Commands(&[]))), ("x-1.0", Step::Run)]);
-        for name in ["glibc-2.44", "cmake-minimal-4.1.2"] {
-            let p = plan(&[("x-1.0", &[name], &at(name)), (name, &[], "")]);
-            assert!(tasks_error(&p).contains(&format!("needs {}, and", plain_name(name))), "{name}");
-        }
-    }
-
-    fn tasks_error(plan: &Plan) -> String {
-        tasks(plan, &|_| Have::Nothing, &|_| true).err().unwrap()
+        let p = plan(&[("x-1.0", &["glibc-2.44"], &at("glibc-2.44")), ("glibc-2.44", &[], "")]);
+        assert!(super::tasks(&p, &|_| Have::Nothing, &|_| true).err().unwrap().contains("needs glibc, and"));
     }
 
     #[test]

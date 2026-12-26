@@ -301,7 +301,7 @@ export async function createPackageBuilder(app, {
     const brought = new Set()
     for (;;) {
       onProgress(`building ${derivation.replace(/^.*?-|\.drv$/gu, '')}`)
-      ran = await run(['pkg-build', '--plan', plan, '--keep', DIR])
+      ran = await run(['pkg-build', '--plan', plan, '--keep', DIR, '--fuel', `${Math.floor(maxFuel * 0.99)}`])
       if (ran.exitCode !== DOWNLOAD_FIRST) break
       /** @type {{ name: string, store?: string, urls?: string[] }[]} */
       const wanted = JSON.parse(await fork.fs.read(`${DIR}/wanted.json`) ?? '[]')

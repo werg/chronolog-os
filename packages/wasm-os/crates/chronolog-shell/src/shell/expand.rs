@@ -4,7 +4,7 @@
 use crate::input::Input;
 use std::rc::Rc;
 use crate::glob::Glob;
-use super::{syntax, Shell};
+use super::{jobs::own_ids, syntax, Shell};
 use crate::coreutils;
 use std::borrow::Cow;
 use std::fs;
@@ -391,8 +391,9 @@ impl Shell {
             "@" | "*" => Value::List { items: self.pos_args.clone(), star: name == "*" },
             "?" => one(self.last_status.to_string()),
             "#" => one(self.pos_args.len().to_string()),
-            "$" => one("1".into()),
-            "!" => Value::One((!self.background.is_empty()).then(|| (self.background.len() + 1).to_string())),
+            "$" => one(own_ids()[0].to_string()),
+            "PPID" => one(own_ids()[1].to_string()),
+            "!" => Value::One(self.background.last().map(|job| job.pid.to_string())),
             "-" => one(self.flags()),
             "0" => one(self.arg0.clone()),
             "PWD" => one(self.cwd.clone()),

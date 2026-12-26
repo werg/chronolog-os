@@ -85,3 +85,14 @@ DIR *opendir(const char *path) {
   if (!*path) { errno = ENOENT; return NULL; }
   return __chronolog_libc_opendir(path);
 }
+
+/* The working directory is told as the system does, without links and `..`; wasi-libc keeps the words it was given. */
+int __chronolog_libc_chdir(const char *) __asm__("chdir");
+int __chronolog_chdir(const char *path) {
+  char *real = realpath(path, NULL);
+  if (!real) return -1;
+  int rc = __chronolog_libc_chdir(real), saved = errno;
+  free(real);
+  errno = saved;
+  return rc;
+}

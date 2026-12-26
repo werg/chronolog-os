@@ -27,7 +27,7 @@ extern __attribute__((weak)) char *__progname;
 /* The number the runtime knows the thread by; 0 for the first, whose number is the PID. */
 static _Thread_local int number;
 
-__attribute__((constructor)) static void default_stack(void) {
+__attribute__((constructor(101))) static void default_stack(void) {
   /* The first pthread_self() sets wasi-libc's own default, the size of this thread's stack. It is declared
    * to have no such effect, hence the barrier. */
   __asm__ volatile("" : : "r"(pthread_self()) : "memory");

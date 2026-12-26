@@ -145,6 +145,7 @@ const THREADS = {
   signals: '0\n-1 1 1\n1 0\nsigwait 1\n1 0\n1\n1 1\n0', fork: 'before child 9 1 1003\nbefore 4\n1\n0',
   c11: 'once\n1\n1\n0', attributes: 'starts 1 0 1048576\nrenamed\nstarts starts\n0',
   timers: '0 10 -1 1 1 1 1 0\n1 1 20000 20000 5 0\n1 1 3\n0 142 142 142 1\n0', shared: '0 0 0\nturn of 2\nturn of 1\nturn of 0\n60 3\n0',
+  named: '1 1 2 1 1 1\n2 0 1 3 7 1 1\n0 0 0\n0', heap: '0 1 1 1\n36\n0',
 }
 
 // The same of packages/wasi-posix/tests/sockets-test.c
@@ -289,9 +290,62 @@ test('cc builds a dynamic main and cc -shared its library; the main runs as a jo
   await runPromptJob(t, { main, lib })
 })
 
+test('strip changes a program and a library in place and keeps their modes; what cc makes has the modes the umask leaves', { timeout: 600_000 }, async t => {
+  const { sh } = await openOs(t)
+  const out = await sh(`cd /mnt && cc -g hello.c -o hello && chmod 750 hello && before=$(wc -c < hello) && strip hello && [ $(wc -c < hello) -lt $before ] && ./hello; echo "exit $?"
+cc -g -c hello.c && ar rcs libh.a hello.o && strip -g libh.a && ar t libh.a && stat -c '%a %n' hello libh.a && umask 077 && cc -c hello.c -o private.o && cc hello.c -o private && stat -c '%a %n' private.o private`, { files: { '/mnt/hello.c': HELLO } })
+  assert.deepEqual([out.stdout, out.stderr], ['hello from ./hello, 1 args\nexit 3\nhello.o\n750 hello\n644 libh.a\n600 private.o\n700 private\n', ''])
+})
+
+test('a link reads only what it needs of the libraries, so an empty program costs little to make and is small', { timeout: 600_000 }, async t => {
+  const { sh } = await openOs(t)
+  const files = { '/mnt/e.c': 'int main(void) { return 0; }\n' }
+  const compiled = await sh('cd /mnt && cc -c e.c', { files }), linked = await sh('cd /mnt && cc e.o -o e && wc -c < e')
+  assert.deepEqual([compiled.exitCode, linked.exitCode], [0, 0], linked.stderr)
+  assert.ok(Number(linked.stdout) < 60_000, linked.stdout)
+  assert.ok(linked.usage.wasmOps < 4 * compiled.usage.wasmOps, `${linked.usage.wasmOps} to link, ${compiled.usage.wasmOps} to compile`)
+})
+
+test('cc compiles several files in one call; an error in one leaves the others compiled and tells all errors', { timeout: 600_000 }, async t => {
+  const { sh } = await openOs(t)
+  const out = await sh(`cd /mnt && for i in $(seq 66); do echo "int f$i(void) { return $i; }" > f$i.c; done && cc -c f*.c && cc -o main main.c f*.c && ./main
+cc -fsyntax-only main.c f1.c && rm f1.o f2.o && cc -c f1.c bad.c f2.c worse.c -O1; echo "exit $?"; ls f1.o f2.o bad.o; ls /tmp`, { files: {
+    '/mnt/main.c': '#include <stdio.h>\nint f1(void), f66(void);\nint main(void) { printf("%d\\n", f1() + f66()); return 0; }\n',
+    '/mnt/bad.c': 'int bad(void) { return no_such; }\n', '/mnt/worse.c': 'int worse(void) { return none_either; }\n',
+  } })
+  assert.equal(out.stdout, '67\nexit 1\nf1.o\nf2.o\n', JSON.stringify(out).slice(0, 2000))
+  assert.match(out.stderr, /bad\.c:1:\d+: error: use of undeclared identifier 'no_such'[^]*worse\.c:1:\d+: error: use of undeclared identifier 'none_either'/u)
+})
+
+test('a program linked with a shared library has what it needs of it in itself', { timeout: 900_000 }, async t => {
+  const { sh } = await openOs(t)
+  const files = {
+    '/mnt/z.c': `#include <stdlib.h>
+static int made; __attribute__((constructor)) static void start(void) { made = 7; }
+_Thread_local int per = 3;
+int zadd(int a) { return a + made + per; }
+int zheap(void) { char *p = malloc(10); int r = p != 0; free(p); return r; }
+`,
+    '/mnt/y.c': 'int zadd(int); int ytwice(int a) { return 2 * zadd(a); }\n',
+    '/mnt/m.c': `#include <stdio.h>
+int zadd(int), ytwice(int), zheap(void);
+int main(void) { printf("%d %d %d\\n", zadd(1), ytwice(1), zheap()); return 0; }
+`,
+  }
+  // With options of GNU's linker that this one has not; by its path, by -l, and one library that needs the other
+  const out = await sh(`cd /mnt && cc -O2 -fPIC -c z.c y.c m.c && cc -shared -Wl,-soname,libz.so.1 -Wl,--version-script,z.map -Wl,-z,relro,-z,now -Xlinker -rpath -Xlinker /mnt -o libz.so.1.3 z.o -lc && ln -s libz.so.1.3 libz.so &&
+cc -shared -o liby.so y.o -L. -lz && cc -o m1 m.o libz.so.1.3 liby.so && cc -o m2 m.o -L. -ly -lz && cc -o m3 m.o -L. -ly &&
+rm lib*.so* && ./m1 && ./m2 && ./m3 && ls /tmp`, { files })
+  assert.equal(out.exitCode, 0, JSON.stringify(out).slice(0, 2000))
+  assert.equal(out.stdout, '11 22 1\n11 22 1\n11 22 1\n')
+  // A library made elsewhere has no objects: the link is refused
+  const other = await sh('cd /mnt && cc -O2 -fPIC -c y.c m.c && cc -c z.c && wasm-ld -shared --experimental-pic -o libz.so z.o; cc -o m m.o y.o -L. -lz', { files })
+  assert.notEqual(other.exitCode, 0)
+})
+
 test('each thread has its own thread_local variables of a library, also a thread that was there before it', { timeout: 900_000 }, async t => {
   const { sh } = await openOs(t)
-  const out = await sh('cd /mnt && c++ -O2 -shared lib.cc -o lib.so && cc -O2 -c main.c && c++ main.o -o main && ./main ./lib.so && cc -O2 alone.c -o alone && ls -l alone | tr -s " " | cut -d" " -f5', {
+  const out = await sh('cd /mnt && c++ -O2 -shared lib.cc -o lib.so && mv lib.so first.so && c++ -O2 -shared lib.cc -o lib.so && cmp first.so lib.so && cc -O2 -c main.c && c++ main.o -o main && ./main ./lib.so && cc -O2 alone.c -o alone && ls -l alone | tr -s " " | cut -d" " -f5', {
     files: { // wasm-ld's own list of where the variables are used crashes on a function from outside that is held and not called
       '/mnt/lib.cc': `extern "C" int abs(int); extern "C" __attribute__((visibility("default"))) int (*held())(int) { return abs; }
 #include <cstdio>

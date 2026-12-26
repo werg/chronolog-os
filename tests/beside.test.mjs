@@ -24,6 +24,8 @@ const CASES = [
 signal.signal(signal.SIGTERM, lambda *_: (print("bye"), sys.exit(7)))
 open("up", "w").close()
 while True: time.sleep(1)' & while [ ! -e up ]; do :; done; kill $!; wait %1; echo $?`, 'bye\n7\n', 0],
+  ['$$, $PPID and $! are the numbers all programs know', `cd /mnt; sh -c 'echo $$ > n; echo $PPID > p; while :; do sleep 1; done' & while ! [ -s p ]; do sleep 1; done
+[ $(cat n) = $! ] && [ $(cat p) = $$ ] && echo same; python3 -c 'import os, sys; print(os.getppid() == int(sys.argv[1])); os.kill(int(open("n").read()), 15)' $$; wait $!; echo $?`, 'same\nTrue\n143\n', 0, 'Terminated'],
   ['sleep passes beside a program that computes for ever', `python3 -c 'while True: pass' & sleep 1; echo up; kill -9 $!; wait $!; echo $?`, 'up\n137\n', 0, 'Killed'],
   ['timeout ends a program that computes for ever', `timeout 1 python3 -c 'print("on", flush=True)
 while True: pass'; echo $?; timeout 5 python3 -c 'print("in time"); exit(3)'; echo $?`, 'on\n124\nin time\n3\n', 0, 'Terminated'],

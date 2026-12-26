@@ -8,7 +8,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { LogService, createLogIdentity } from '@chronolog/peer-session'
+import { LogService, createLogIdentity, perfCounters } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { createOs, osImageRoot, runOnOs, storeImageBuilds } from '../packages/wasm-os/src/os.mjs'
 import { createOsTestSession } from './helpers.mjs'
@@ -67,4 +67,18 @@ test('a Python job takes the pinned build of the module it loads, and fetches no
   const taken = []
   for (const { source, root } of Object.values(index.jobBuilds.programs)) if (await held(g.app.cas, root)) taken.push(source.split('/').at(-1))
   assert.deepEqual(taken, ['_sqlite3.cpython-313-wasm32-wasi-threads.so'])
+})
+
+test('a Python that a job starts is the image\'s job program too, with its pinned modules: the device makes neither', gate, async t => {
+  const { ref, shared } = await sharedImage()
+  const g = await openJobOs(t, () => ({}), { os: { image: ref }, shared })
+  const made = () => perfCounters()['wasi-proc-v3.program-built'] ?? 0, before = made()
+  await g.exec(['python3', '-c', `import subprocess
+child = subprocess.run(["python3", "-c", "import _sqlite3; print(_sqlite3.sqlite_version)"], capture_output=True, text=True)
+print("child", child.returncode, child.stdout, child.stderr)`], 'py')
+  const done = present(await g.settle('py'))
+  assert.match(plain(done.stdout), /child 0 3\.\d+/u, plain(done.stderr))
+  assert.equal(made() - before, 0)
+  const [sqlite] = Object.values(index.jobBuilds.programs).filter(({ source }) => /_sqlite3/u.test(source))
+  assert.ok(await held(g.app.cas, sqlite.root))
 })

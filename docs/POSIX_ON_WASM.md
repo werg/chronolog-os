@@ -57,8 +57,8 @@ the next stdin delivery; that suspension is an ordinary checkpoint. Batch comman
 
 ## Signals
 
-Signals come from the terminal and from proc-tree `signal`/`resize`. A program sees them when it
-waits in a terminal read or a poll, where the library runs its handlers. `raise` and `kill` of
+Signals come from the terminal, from proc-tree `signal`/`resize` and from other processes of the job (`kill`). A program
+sees them when it waits, as in a read, a poll or `waitpid`, where the library runs its handlers. `raise` and `kill` of
 itself deliver at once. Default actions end the process with status 128 + signal, except the
 ignored ones (SIGCHLD, SIGWINCH, SIGURG, SIGCONT) and the stop signals, as there is no job control.
 
@@ -80,6 +80,7 @@ with real input in an OS and checks its exact output.
 | lua 5.4 | `os.execute`, `io.popen` | `PLAT=posix`, no readline |
 | bc | arbitrary precision, `-l` math library | no readline, no flex (the tarball ships the scanner) |
 | perl 5 | hashes, file loops, `POSIX`, backticks, `open '|-'`, `system`, exit status of `die` | `posix-overrides.nix`: no threads, loader, crypt or `Socket`; the library is in `share/perl5` |
+| cmake | configures, builds, installs and tests a project; `execute_process`, `-E tar` | `patches/cmake-wasi.patch`: a WASI part for its libuv, programs started without `fork` |
 | ninja | rebuilds only what changed | none |
 | nano | proc-tree terminal: type, `^O` save, `^X` exit | none |
 | ncurses | `curses-demo` in the library's test suite | `.#wasi-posix-ncurses` |
@@ -94,7 +95,6 @@ Every extension is linked into the one program, so a module with C code that did
 
 ## What is not provided
 
-Memory that processes share (a [map of a file](../packages/wasi-posix/CONTRACT.md#memory-maps) reaches
-others through the file), timers other than `alarm` and `setitimer`'s real-time one, sessions and job control, and a network:
+Timers other than `alarm` and `setitimer`'s real-time one, sessions and job control, and a network:
 [sockets](../packages/wasi-posix/CONTRACT.md#sockets) reach the processes of the same job. Programs that need a Linux kernel run in a
 Linux machine (see [VM](../packages/vm)), not through this stack.

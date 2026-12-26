@@ -14,7 +14,7 @@ LIBS = build/libchronolog-posix.a build/libchronolog-posix-base.a
 
 all: $(LIBS)
 
-build/%.o: src/%.c src/internal.h $(wildcard include/*.h include/*/*.h)
+build/%.o: src/%.c src/internal.h src/dlmalloc/malloc.c $(wildcard include/*.h include/*/*.h)
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(EXTRA) $(WARN) -std=c11 -D_GNU_SOURCE -isystem include -c $< -o $@
 

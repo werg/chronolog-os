@@ -20,6 +20,10 @@
 #define PF_LOCAL PF_UNIX
 #define AF_LOCAL AF_UNIX
 #endif
+#ifndef SOL_IP
+#define SOL_IP 0
+#define SOL_IPV6 41
+#endif
 #ifndef SOMAXCONN
 #define SOMAXCONN 4096
 #endif
@@ -52,6 +56,21 @@
 #endif
 #ifndef SO_REUSEPORT
 #define SO_REUSEPORT 15
+#endif
+/* Data beside a message, as wasi-libc's own source has it and leaves out. None is carried (CONTRACT.md):
+ * sending some says EOPNOTSUPP, and none arrives. */
+#ifndef CMSG_FIRSTHDR
+struct cmsghdr { socklen_t cmsg_len; int cmsg_level, cmsg_type; };
+#define CMSG_ALIGN(len) (((len) + sizeof(size_t) - 1) & (size_t)~(sizeof(size_t) - 1))
+#define CMSG_SPACE(len) (CMSG_ALIGN(len) + CMSG_ALIGN(sizeof(struct cmsghdr)))
+#define CMSG_LEN(len) (CMSG_ALIGN(sizeof(struct cmsghdr)) + (len))
+#define CMSG_DATA(cmsg) ((unsigned char *)((struct cmsghdr *)(cmsg) + 1))
+#define CMSG_FIRSTHDR(m) ((size_t)(m)->msg_controllen >= sizeof(struct cmsghdr) ? (struct cmsghdr *)(m)->msg_control : (struct cmsghdr *)0)
+#define CMSG_NXTHDR(m, cmsg) ((cmsg)->cmsg_len < sizeof(struct cmsghdr) || \
+  (long)(CMSG_ALIGN((cmsg)->cmsg_len) + sizeof(struct cmsghdr)) > (unsigned char *)(m)->msg_control + (m)->msg_controllen - (unsigned char *)(cmsg) \
+  ? (struct cmsghdr *)0 : (struct cmsghdr *)((unsigned char *)(cmsg) + CMSG_ALIGN((cmsg)->cmsg_len)))
+#define SCM_RIGHTS 1
+#define SCM_CREDENTIALS 2
 #endif
 #ifdef __cplusplus
 extern "C" {

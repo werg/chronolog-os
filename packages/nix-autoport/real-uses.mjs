@@ -109,6 +109,37 @@ echo junk > x.br; /bin/brotli -t x.br 2>/dev/null; echo rc=$?` },
     { does: 'writes checksums, verifies them and notices a change', stdout: 'a 7A6C86F1\nb 11CA8A66\nrc=0\nrc=1\n',
       sh: sh`printf one > a; printf two > b; /bin/cksfv a b | grep -v '^;' > s; cat s; /bin/cksfv -q -f s; echo rc=$?; printf tow > b; /bin/cksfv -q -f s 2>/dev/null; echo rc=$?` },
   ],
+  cmakeMinimal: [
+    { does: 'configures, builds, installs and tests a project', needs: ['make'], stdout: 'rc=0\n1\nrc=0\nloud=ON\nada\n1/2 Test #1: greets ...........................   Passed\n2/2 Test #2: fails ............................***Failed\n50% tests passed, 1 tests failed out of 2\n',
+      sh: sh`cat > CMakeLists.txt <<'E'
+cmake_minimum_required(VERSION 3.10)
+project(words NONE)
+option(LOUD "in capitals" OFF)
+configure_file(greet.in greet @ONLY)
+add_custom_command(OUTPUT all.txt COMMAND cat ${'$'}{CMAKE_BINARY_DIR}/greet ${'$'}{CMAKE_SOURCE_DIR}/who > all.txt DEPENDS who greet)
+add_custom_target(words ALL DEPENDS all.txt)
+install(FILES ${'$'}{CMAKE_BINARY_DIR}/all.txt DESTINATION share)
+enable_testing()
+add_test(NAME greets COMMAND sh -c "grep -q ada '${'$'}{CMAKE_BINARY_DIR}/all.txt'")
+add_test(NAME fails COMMAND sh -c "grep -q bob '${'$'}{CMAKE_BINARY_DIR}/all.txt'")
+E
+echo 'loud=@LOUD@' > greet.in; echo ada > who
+/bin/cmake -S . -B out -DLOUD=ON -DCMAKE_INSTALL_PREFIX="$PWD/to" > log; echo rc=$?; grep -c 'Build files have been written' log
+/bin/cmake --build out > log; echo rc=$?; /bin/cmake --install out > log; cat to/share/all.txt
+(cd out; /bin/ctest 2>/dev/null | grep -E '^ *[0-9].*(assed|ailed)' | sed 's/ *[0-9.]* sec.*//')` },
+    { does: 'runs a script and says what is wrong with another one', stdout: '-- a,b,c 2 0;0 A,B,C\nfacf7c7ae315fc177ccc74b3d837762f7257b6ded1e1f906b7d034f25590263d\nCMake Error at t.cmake:1 (nonsense):\n  Unknown CMake command "nonsense".\nf.txt\n',
+      sh: sh`cat > s.cmake <<'E'
+set(list c a b)
+list(SORT list)
+string(REPLACE ";" "," text "${'$'}{list}")
+file(WRITE f.txt "${'$'}{text}\n")
+file(SHA256 f.txt sum)
+execute_process(COMMAND sh -c "cat f.txt" COMMAND sh -c "tr a-z A-Z" OUTPUT_VARIABLE up RESULTS_VARIABLE rcs)
+string(JSON n GET [[{"a": [1, 2, 3]}]] a 1)
+message(STATUS "${'$'}{text} ${'$'}{n} ${'$'}{rcs} ${'$'}{up}${'$'}{sum}")
+E
+/bin/cmake -P s.cmake; echo 'nonsense(1)' > t.cmake; /bin/cmake -P t.cmake 2>&1 | head -2; /bin/cmake -E tar czf a.tgz f.txt; /bin/cmake -E tar tf a.tgz` },
+  ],
   cmark: [
     { does: 'turns Markdown into HTML and man', stdout: '<h1>Title</h1>\n<p>Some <em>text</em> &amp; a <a href="/u">link</a>.</p>\n<ol>\n<li>one</li>\n<li>two</li>\n</ol>\n.SH\nTitle\n.PP\nSome \\f[I]text\\f[] & a link (/u).\n.IP "1." 4\none\n.IP "2." 4\ntwo\n',
       sh: sh`printf '# Title\n\nSome *text* & a [link](/u).\n\n1. one\n2. two\n' > f.md; /bin/cmark f.md; /bin/cmark -t man f.md` },

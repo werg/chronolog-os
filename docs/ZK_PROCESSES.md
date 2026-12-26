@@ -10,6 +10,10 @@ Chronolog, specified in its `docs/WASI_PROCESS_PROOFS.md`) proves one `wasi-proc
 module, these arguments, environment and stdin, the drive entries and topic answers it read,
 this stdout, stderr and exit code, the drive writes it staged, this fuel.
 
+`zk verify` also accepts proofs made on SP1 (Hypercube 6.10, the section "SP1 Hypercube" of the same
+document), by the guest the pinned release names. The two kinds have the same bundle, certificate and
+statement; an SP1 bundle is larger. `chronolog zk prove` makes the RISC Zero kind.
+
 ```sh
 # On the owner's machine (native prover):
 chronolog zk prove --jet --stdin input.txt -- filter --count      # writes proof.json (a v2 bundle)
@@ -98,7 +102,7 @@ Chronolog's `docs/WASI_PROCESS_PROOFS.md`, "Adoption" and "Known false proofs".
 
 The shell's `/pkg/zk verify` runs as a derivation inside the OS reducer. The verifier is a part of
 Chronolog, so every device that executes such a run has it, with no option to set. Install the command with
-`installStarterPackages(app, { name, packages: ['zk'] })`. A bundle (about 300 KB) can reach
+`installStarterPackages(app, { name, packages: ['zk'] })`. A bundle (about 300 KB, of an SP1 proof about 1.1 MB) can reach
 the drive any way a file can, for instance as one vfs `writeFile { casRef }` of its blob; shell
 commands read files stored by reference like any other.
 

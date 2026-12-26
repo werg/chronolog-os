@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // Which packages of nixpkgs this OS builds itself: `pkg build <attr>` for each, in a scratch OS with the
-// image and `nix`, and one line of what came of it.
+// image, `nix`, and the build tools that the catalogue has beyond the image, and one line of what came of it.
 //   node scripts/self-build.mjs [--twice] [--logs <directory>] [--fuel <n>] <attr>...
 // --twice builds each in a second scratch OS too and compares the package refs, which must be the same.
 // --logs keeps what each failed or finished build said. Needs the image's files (scripts/fetch-os-image.mjs,
@@ -43,12 +43,14 @@ async function scratch() {
   const { app } = await openScratchLog(['vfs', 'os/dev'])
   await createOs(app, { name: 'dev' })
   const source = await loadNixCatalogue()
-  const nix = source.catalogue.packages.find(p => p.attr === 'nix')
-  if (!nix) throw new Error('the catalogue has no nix')
-  const commands = Object.fromEntries(nix.commands.map(c => [c.name, c.ref]))
-  await provideNixPackages(app.cas, source, Object.values(commands))
-  const installed = await installPackageBuild(app, /** @type {any} only what installing reads */ ({ name: 'nix', version: nix.version, ref: nix.commands[0].ref, commands }))
-  if (installed.outcome !== 'accepted') throw new Error(`nix was not installed: ${installed.code}`)
+  for (const attr of ['nix', 'cmakeMinimal', 'ninja']) {
+    const tool = source.catalogue.packages.find(p => p.attr === attr)
+    if (!tool) throw new Error(`the catalogue has no ${attr}`)
+    const commands = Object.fromEntries(tool.commands.map(c => [c.name, c.ref]))
+    await provideNixPackages(app.cas, source, Object.values(commands))
+    const installed = await installPackageBuild(app, /** @type {any} only what installing reads */ ({ name: attr, version: tool.version, ref: tool.commands[0].ref, commands }))
+    if (installed.outcome !== 'accepted') throw new Error(`${attr} was not installed: ${installed.code}`)
+  }
   const builder = await createPackageBuilder(app, { approve: () => 'once', fetchFn: fetchOnce, maxFuel: Number(values.fuel),
     onProgress: what => console.error(`  ${what}`) })
   return { app, builder }

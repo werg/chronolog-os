@@ -54,7 +54,7 @@ test('zk verify in the shell accepts a real process proof and refuses a changed 
   const accepted = await verify('proof.json', 'accepted.txt')
   assert.match(accepted, /^exit 0\n/u)
   assert.match(accepted, /cHJvdmVkIGluIHRoZSBmdWxsIGltYWdl/u)
-  assert.equal(await verify('changed.json', 'refused.txt'), 'exit 1\nzk: receipt does not verify\n')
+  assert.equal(await verify('changed.json', 'refused.txt'), 'exit 1\nzk: SP1 receipt does not verify\n')
   await app.sync()
   const state = await app.query('os/dev', null)
   const verdicts = async a => Promise.all(['/accepted.txt', '/refused.txt'].map(path => a.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })))

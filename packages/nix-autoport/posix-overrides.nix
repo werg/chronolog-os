@@ -62,6 +62,16 @@ final: prev: {
     '';
   });
 
+  # cmake: its libuv gets this system, on that library's poll() backend, and starts programs without
+  # fork(). Its modules are found by the package's path, since they are not beside the command.
+  cmakeMinimal = prev.cmakeMinimal.overrideAttrs (o: {
+    patches = (o.patches or [ ]) ++ [ ./patches/cmake-wasi.patch ];
+    # CMake's own name for the system, after nixpkgs' "WasiP1", which it does not count as a Unix; and iconv is in libc, whose directory needs no naming.
+    preConfigure = o.preConfigure + ''
+      configureFlags+=(-DCMAKE_SYSTEM_NAME=WASI -DUNIX=1 -DICONV_INCLUDE_DIR=${final.buildPackages.emptyDirectory})
+    '';
+  });
+
   # perl: nixpkgs cross-builds it with perl-cross, which only compiles its probes. No threads and no
   # loader: the extensions are linked in. The library goes to share/, which the converter carries.
   perl = (prev.perl.override { enableThreading = false; enableCrypt = false; }).overrideAttrs (o: {

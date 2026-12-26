@@ -447,7 +447,7 @@ in lib.genAttrs targets lazy // {
   recipe = { inherit nixpkgsRev overlaySha256; format = "chronolog-autoport-recipe/v1";
     posix = posixHook != null; goWasip1 = true; rustWasip1 = rustWasi != null; };
   # CPython with statically linked extension modules (python/default.nix): autoport.python.ext.<attr>,
-  # autoport.python.image.<name>. Its identity is python.recipe, separate from overlaySha256.
+  # autoport.python.image.<name>. Its python.json names what it was built from by store path.
   python = import ./python { inherit native; };
   # The OS's C/C++ toolchain (clang/default.nix): autoport.clang.tree for build-clang-image.mjs,
   # autoport.clang.llvm (Clang + LLD from source, the heavy part), autoport.clang.sysroot.

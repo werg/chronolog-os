@@ -1,0 +1,58 @@
+Calls nest as deep as on Linux. Upstream has lower limits for WASI, whose engines give a program little stack; ours
+ends at the program's own, which has 8 MiB, and a thread's half of it. Up to 600 bytes go for a level.
+
+--- a/Include/cpython/pystate.h
++++ b/Include/cpython/pystate.h
+@@ -220,9 +220,6 @@
+ #  define Py_C_RECURSION_LIMIT 3000
+ #elif defined(_Py_ADDRESS_SANITIZER)
+ #  define Py_C_RECURSION_LIMIT 4000
+-#elif defined(__wasi__)
+-   // Based on wasmtime 16.
+-#  define Py_C_RECURSION_LIMIT 5000
+ #else
+    // This value is duplicated in Lib/test/support/__init__.py
+ #  define Py_C_RECURSION_LIMIT 10000
+--- a/Parser/parser.c
++++ b/Parser/parser.c
+@@ -7,15 +7,7 @@
+ #  define D(x)
+ #endif
+ 
+-#ifdef __wasi__
+-#  ifdef Py_DEBUG
+-#    define MAXSTACK 1000
+-#  else
+-#    define MAXSTACK 4000
+-#  endif
+-#else
+-#  define MAXSTACK 6000
+-#endif
++#define MAXSTACK 6000
+ static const int n_keyword_lists = 9;
+ static KeywordToken *reserved_keywords[] = {
+     (KeywordToken[]) {{NULL, -1}},
+--- a/Python/marshal.c
++++ b/Python/marshal.c
+@@ -40,8 +40,6 @@
+  */
+ #if defined(MS_WINDOWS)
+ #  define MAX_MARSHAL_STACK_DEPTH 1000
+-#elif defined(__wasi__)
+-#  define MAX_MARSHAL_STACK_DEPTH 1500
+ // TARGET_OS_IPHONE covers any non-macOS Apple platform.
+ // It won't be defined on older macOS SDKs
+ #elif defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
+--- a/Modules/_threadmodule.c
++++ b/Modules/_threadmodule.c
+@@ -337,6 +337,10 @@
+     }
+ 
+     _PyThreadState_Bind(tstate);
++#ifdef __wasi__
++    // Its stack is half that of the first thread
++    tstate->c_recursion_remaining = Py_C_RECURSION_LIMIT / 2;
++#endif
+     PyEval_AcquireThread(tstate);
+     _Py_atomic_add_ssize(&tstate->interp->threads.count, 1);
+ 

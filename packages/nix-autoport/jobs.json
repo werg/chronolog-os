@@ -3,31 +3,31 @@
   "programs": {
     "awk": {
       "file": "jobs/gawk-gawk.continuation.wasm",
-      "source": "07bf4769d11639c4861a8d6ca8fc620914af824664c2b6af549e6d4085a4fa44"
+      "source": "f6133d00e16e77684b0266f867a1e4d03345f1ef441fc823aa9ca8afe6574e33"
     },
     "bc": {
       "file": "jobs/bc-bc.continuation.wasm",
-      "source": "1eb34ff05fa5f6532431245da7d12a35c65b6e4192e6877d8531c041b9b807d2"
+      "source": "c085c17bbaa29bef0135b92359a9ac2cde82a938cb4ae423934f89c9fc6de0f6"
     },
     "bison": {
       "file": "jobs/bison-bison.continuation.wasm",
-      "source": "292f6f6fb50ee2c47c7341ff4141206eeeb2f50ba969f0c5f02bc947f0c67fda"
+      "source": "c9f8ffc70da34b8bb716d3c6af405d4f90c4726f0bbdbc2f0d86870bf95273d0"
     },
     "dc": {
       "file": "jobs/bc-dc.continuation.wasm",
-      "source": "e8d6b4a0792231ee336f61c1b0a8e706529b568233537b6fb4332c959dcb9331"
+      "source": "664ca5c681f8fe516f265c0326afd1a7629ecfb857fef6972704a613c03b8f59"
     },
     "ed": {
       "file": "jobs/ed-ed.continuation.wasm",
-      "source": "d1dc5a675783eaef1f4bb38f0d0f05b07bd2d1fb31d3cf9f39584b3d8d6fe950"
+      "source": "89adc92a3821c9b8b12fe75f9ee9281df7fad4f78e36fd3b91ed856332d42495"
     },
     "funzip": {
       "file": "jobs/unzip-funzip.continuation.wasm",
-      "source": "df82e7960b9e20c140a0118c5457639fd3ccb52c15d39c2f561089600cb9c68b"
+      "source": "34ef2a0086597d853d36884983abd89816a42062ea152c833451f30414dd588d"
     },
     "gawk": {
       "file": "jobs/gawk-gawk.continuation.wasm",
-      "source": "07bf4769d11639c4861a8d6ca8fc620914af824664c2b6af549e6d4085a4fa44"
+      "source": "f6133d00e16e77684b0266f867a1e4d03345f1ef441fc823aa9ca8afe6574e33"
     },
     "ipython": {
       "aliasOf": "python3",
@@ -53,23 +53,23 @@
     },
     "less": {
       "file": "jobs/less-less.continuation.wasm",
-      "source": "02adbfc958747ee4320234541b23df68a711bc85a6980b8f203f88bee1c9d647"
+      "source": "4f9cb6b7ac61c9b62b6cbeecb1a6f268e6585ea02f63658dfd8897f1c12b3ab2"
     },
     "make": {
       "file": "jobs/gnumake-make.continuation.wasm",
-      "source": "2349564a4dd8713f1c8d9cd288a2dd60180a751ec8c06d61377e2358c1cd9ce6"
+      "source": "ceec30596f15ae4a33a74c5a04d6c40209834d7263a3958d75a1e1282c58476f"
     },
     "mpg123": {
       "file": "jobs/mpg123-mpg123.continuation.wasm",
-      "source": "2b655c7643136d6013b8b138582013fa23d9846f3987b8343036df5732200293"
+      "source": "d24525e5f30567cbda884930849ecc84849b86b8aafdc2ebd44f865f71d4c2ba"
     },
     "nano": {
       "file": "jobs/nano-nano.continuation.wasm",
-      "source": "1e8f268257d3f2ad41d1b526889aa359cdee8011622b46f5be8f7334989d8d90"
+      "source": "efa7d660c78ea734f0f2ee20f57190d4f92b2faefe6a96eae793e4c9ec341440"
     },
     "perl": {
       "file": "jobs/perl-perl.continuation.wasm",
-      "source": "13a976dae774254c275c0edc6a0ee518fcce81bc916e779a77620b4b552f169e"
+      "source": "21ac1c504eb58370f3d68714ea5d67c56f797b57cbeb19ba44c075d3e247ba6b"
     },
     "pip": {
       "aliasOf": "python3",
@@ -137,7 +137,7 @@
     },
     "python3": {
       "file": "jobs/cpython-python3.continuation.wasm",
-      "source": "2e4a94777e82f8f1a42140e8817e6e56a0c629dc4498bb14d8fbc3e04eac316a",
+      "source": "86b9c4ea732b39d6bce4ff2c65d69fe93a9c0cf5a84cc8ea30eaee1c444d6335",
       "argv": [
         "/pkg/python3/bin/python3.wasm"
       ],
@@ -158,23 +158,23 @@
     },
     "rnano": {
       "file": "jobs/nano-nano.continuation.wasm",
-      "source": "1e8f268257d3f2ad41d1b526889aa359cdee8011622b46f5be8f7334989d8d90"
+      "source": "efa7d660c78ea734f0f2ee20f57190d4f92b2faefe6a96eae793e4c9ec341440"
     },
     "sqlite3": {
       "file": "jobs/sqlite-sqlite3.continuation.wasm",
-      "source": "027c062ac235b933f1463a5a2c7115b32b254f61ade38f854bfb91f253f49ae7"
+      "source": "183dc1263e85d8852e81da47e0f80df24f367304546f9441d76503b835e450eb"
     },
     "unzip": {
       "file": "jobs/unzip-unzip.continuation.wasm",
-      "source": "3020c20ee2b5deb5d9088babb300f39fc41b9b908be43c6104829bf60fe65520"
+      "source": "dd85b9733b13e84810098a0d98bc4acb4d191b25f88e0f08cd43e7c8ec93978e"
     },
     "zip": {
       "file": "jobs/zip-zip.continuation.wasm",
-      "source": "74f42a0bb3a507a8eb4a5990baaae1fe17b15861c028ac81c9355e44b343d863"
+      "source": "1bd12bcbf10bd86a470ebf92409ed8d95dcbf98562b635c81f7607003be36b4a"
     },
     "zipcloak": {
       "file": "jobs/zip-zipcloak.continuation.wasm",
-      "source": "8f9bb2bce24f69dc2708f30ee65c5ea46b040dcb146712de7596bc452d4a0a20"
+      "source": "17bbdd65071bc959c4f97dd2eee70fe964654d5a36df2cd1fcdd0917e272827f"
     }
   }
 }

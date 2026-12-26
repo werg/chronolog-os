@@ -553,10 +553,20 @@ pub fn spawn_path(
     start_path(path, args, env, cwd, stdin)?.wait()
 }
 
+/// The number of this process and that of the one that started it (0: none did), where processes have numbers.
+pub fn process_ids() -> Option<[i32; 2]> {
+    let mut ids = [0i32; 2];
+    (unsafe { ext_proc_ids(ids.as_mut_ptr() as i32) } == 0).then_some(ids)
+}
+
+/// Send the process `pid` a signal; 0 only asks. Whether it is there.
+pub fn kill(pid: i32, signal: i32) -> bool {
+    unsafe { ext_proc_kill(pid, signal) == 0 }
+}
+
 /// End this program by a signal, as one that does not take it.
 pub fn die(signal: i32) -> ! {
-    let mut ids = [0i32; 2];
-    if unsafe { ext_proc_ids(ids.as_mut_ptr() as i32) } == 0 { unsafe { ext_proc_kill(ids[0], signal) }; }
+    if let Some([own, _]) = process_ids() { kill(own, signal); }
     std::process::exit(128 + signal)
 }
 
@@ -583,9 +593,11 @@ impl Running {
         true
     }
 
+    pub fn pid(&self) -> i32 { self.pid }
+
     /// Send it a signal: whether it took it.
     pub fn kill(&self, signal: i32) -> bool {
-        unsafe { ext_proc_kill(self.pid, signal) == 0 }
+        kill(self.pid, signal)
     }
 
     /// Wait for its end: its status and all it wrote.

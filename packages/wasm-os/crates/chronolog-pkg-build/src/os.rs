@@ -17,13 +17,15 @@ mod sys {
         fn fd_chmod(fd: i32, mode: u32) -> i32;
     }
 
-    pub fn run(path: &str, argv: &str, env: &str, dir: &str, output: Option<&File>) -> Result<i32, i32> {
-        // dup2(from, to), then the environment and the directory
-        let mut actions = match output.map(|file| file.as_raw_fd() as usize) {
-            Some(fd) => vec![[1, fd, 1], [1, fd, 2]],
-            None => vec![[1, 1, 2]],
+    pub fn run(path: &str, argv: &str, env: &str, dir: &str, output: To<'_>, fuel: Option<u64>) -> Result<i32, i32> {
+        // dup2(from, to), then the environment, the directory and the most fuel it may use, in two words
+        let mut actions = match output {
+            To::File(file) => vec![[1, file.as_raw_fd() as usize, 1], [1, file.as_raw_fd() as usize, 2]],
+            To::Output => vec![[1, 1, 2]],
+            To::Both => vec![],
         };
         actions.extend([[3, env.as_ptr() as usize, env.len()], [4, dir.as_ptr() as usize, dir.len()]]);
+        actions.extend(fuel.map(|fuel| [5, fuel as u32 as usize, (fuel >> 32) as usize]));
         let (mut pid, mut status) = (0, 0);
         // SAFETY: the pointers and lengths are those of live values; the host writes four bytes to the
         // last argument of each call that has one to write to.
@@ -70,7 +72,7 @@ mod sys {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    pub fn run(_path: &str, _argv: &str, _env: &str, _dir: &str, _output: Option<&File>) -> Result<i32, i32> {
+    pub fn run(_path: &str, _argv: &str, _env: &str, _dir: &str, _output: To<'_>, _fuel: Option<u64>) -> Result<i32, i32> {
         Err(52) // ENOSYS
     }
     pub fn mode(file: &File) -> Result<u32, i32> {
@@ -84,12 +86,30 @@ mod sys {
     }
 }
 
+/// Where a program's output and errors go.
+#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+pub enum To<'a> {
+    File(&'a File),
+    /// Both to this run's output.
+    Output,
+    /// Each to this run's own.
+    Both,
+}
+
+/// The exit status of a program that used all the fuel it was given: SIGXCPU.
+pub const OUT_OF_FUEL: i32 = 128 + 24;
+
 /// Runs the program at `path` until it ends. What it writes goes to `output`, or where this run's
 /// output goes. Its exit status is as a shell gives it.
 pub fn run(path: &str, args: &[String], env: &BTreeMap<String, String>, dir: &str, output: Option<&File>) -> Result<i32, String> {
+    run_within(path, args, env, dir, output.map_or(To::Output, To::File), None)
+}
+
+/// As `run`, with at most `fuel` for it and all it starts.
+pub fn run_within(path: &str, args: &[String], env: &BTreeMap<String, String>, dir: &str, output: To<'_>, fuel: Option<u64>) -> Result<i32, String> {
     let argv: String = std::iter::once(path).chain(args.iter().map(String::as_str)).flat_map(|a| [a, "\0"]).collect();
     let env: String = env.iter().flat_map(|(k, v)| [k, "=", v, "\0"]).collect();
-    match sys::run(path, &argv, &env, dir, output) {
+    match sys::run(path, &argv, &env, dir, output, fuel) {
         Ok(status) if status & 0x7f != 0 => Ok(128 + (status & 0x7f)),
         Ok(status) => Ok(status >> 8 & 0xff),
         Err(44) => Err(format!("{path} is not a program of this sandbox")),

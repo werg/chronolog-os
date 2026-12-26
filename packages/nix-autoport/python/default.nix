@@ -26,7 +26,6 @@
 #                           which scipy imports BLAS and LAPACK from
 #   python.mkImage          { name, exts, entry ? null, ldflags ? [], optimize ? false, dynamic ? false }
 #                           -> image; `entry` replaces python.o (main), e.g. with a reactor entry object
-#   python.recipe           what an output's identity covers
 { native }:
 let
   lib = native.lib;
@@ -80,10 +79,6 @@ let
     python3 -I ${./wheelhouse.py} --out $out ${lib.concatStringsSep " " (lib.attrValues wheels ++ pureWheels)}
   '';
 
-  recipeFiles = lib.filesystem.listFilesRecursive ./.;
-  recipeSha256 = builtins.hashString "sha256" (lib.concatMapStrings (f:
-    "${lib.removePrefix (toString ./.) (toString f)}:${builtins.hashFile "sha256" f}\n") recipeFiles);
-
   images = {
     base = mkImage { name = "base"; exts = [ ]; };
     numpy = mkImage { name = "numpy"; exts = [ exts.numpy ]; };
@@ -127,5 +122,4 @@ in {
   ext = exts;
   wheel = wheels;
   image = images;
-  recipe = { format = "chronolog-python-recipe/v1"; inherit recipeSha256; sdk = sdk.version; python = cpython.version; };
 }

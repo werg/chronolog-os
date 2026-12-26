@@ -6,14 +6,17 @@ use crate::input::Input;
 use crate::coreutils::access_names;
 use crate::support::unsupported;
 use std::time::{Duration, Instant};
+use chronolog_proc_sdk as sdk;
 use super::beside::{Beside, Slot, AT_ONCE};
 use super::{Shell, Token};
 use std::io::Write;
 use std::rc::Rc;
 
-/// What was started with `&`. The first is process 2, for `$!`, `wait` and `kill`.
+/// What was started with `&`.
 #[derive(Clone)]
 pub(super) struct Job {
+    /// The number of its process. One that the shell did itself has a number past all processes.
+    pub(super) pid: i32,
     status: i32,
     /// When its sleep is over, on the shell's clock.
     ends: f64,
@@ -50,10 +53,19 @@ fn duration(word: &str) -> Option<f64> {
     number.parse::<f64>().ok().filter(|n| *n >= 0.0).map(|n| n * unit)
 }
 
+/// No process has this number or one above it (Linux's PID_MAX_LIMIT).
+const PAST_PROCESSES: i32 = 4_194_304;
+
+/// `$$` and `$PPID`. Where processes have no numbers this is the first of all.
+pub(super) fn own_ids() -> [i32; 2] {
+    sdk::process_ids().unwrap_or([1, 0])
+}
+
 impl Shell {
     /// Keep the job that `tokens` were, which ran with `status`.
     pub(super) fn started(&mut self, tokens: &[Token], status: i32, beside: Option<Rc<Beside>>, stdin: &Rc<Input>, stderr: &mut Vec<u8>) {
-        let mut job = Job { status, ends: self.now(), text: String::new(), waited: false, beside };
+        let own = self.background.len() as i32 + if sdk::process_ids().is_some() { PAST_PROCESSES } else { 2 };
+        let mut job = Job { pid: beside.as_ref().map_or(own, |beside| beside.pid), status, ends: self.now(), text: String::new(), waited: false, beside };
         if let Some(beside) = &job.beside { job.text.clone_from(&beside.text); }
         // A job that only sleeps has done nothing yet that shows
         if matches!(tokens.first(), Some(Token::Word(w)) if w == "sleep") && !tokens.iter().any(|t| matches!(t, Token::Pipe | Token::AndIf | Token::OrIf)) {
@@ -204,7 +216,10 @@ impl Shell {
         let index = match word.strip_prefix('%') {
             Some("" | "%" | "+") => self.background.len().checked_sub(1),
             Some(number) => number.parse::<usize>().ok()?.checked_sub(1),
-            None => word.parse::<usize>().ok()?.checked_sub(2),
+            None => {
+                let pid = word.parse::<i32>().ok()?;
+                return self.background.iter().position(|job| job.pid == pid);
+            }
         };
         index.filter(|&i| i < self.background.len())
     }
@@ -254,8 +269,8 @@ impl Shell {
         }
         let mut rc = 0;
         for target in targets {
-            // `$$` is 1
-            if target == "1" {
+            let pid = target.parse::<i32>().ok();
+            if pid == Some(own_ids()[0]) {
                 self.signalled(number, stdin, stdout, stderr);
                 continue;
             }
@@ -279,7 +294,8 @@ impl Shell {
                     number != 0 && !job.waited
                 }
             } else {
-                false
+                // Any other process there is
+                pid.is_some_and(|pid| pid > 0 && sdk::kill(pid, number))
             };
             if !found {
                 let _ = writeln!(stderr, "sh: kill: ({target}) - No such process");
@@ -351,7 +367,7 @@ impl Shell {
         let running: Vec<usize> = (0..self.background.len()).filter(|&index| self.runs(index)).collect();
         for (at, &index) in running.iter().enumerate() {
             let _ = if args.first().is_some_and(|a| a == "-p") {
-                writeln!(stdout, "{}", index + 2)
+                writeln!(stdout, "{}", self.background[index].pid)
             } else {
                 let mark = match running.len() - at { 1 => '+', 2 => '-', _ => ' ' };
                 writeln!(stdout, "[{}]{mark}  {:<27}{} &", index + 1, "Running", self.background[index].text)
@@ -418,9 +434,9 @@ impl Shell {
             let _ = writeln!(stderr, "{cmd}: invalid regular expression");
             return 2;
         };
-        let found: Vec<(usize, String)> = self.background.iter().enumerate()
+        let found: Vec<(i32, String)> = self.background.iter().enumerate()
             .filter(|(index, _)| self.runs(*index))
-            .map(|(index, job)| (index + 2, job.text.clone()))
+            .map(|(_, job)| (job.pid, job.text.clone()))
             .filter(|(_, text)| regex.is_match(if full { text } else { text.split(' ').next().unwrap_or(text) }))
             .collect();
         for (pid, text) in &found {
@@ -439,7 +455,7 @@ impl Shell {
     /// that still run and `ps` itself. The usual columns that
     /// the shell has no figure for hold `-`.
     pub(super) fn ps(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-        let (mut columns, mut pids): (Vec<(String, String)>, Option<Vec<usize>>) = (Vec::new(), None);
+        let (mut columns, mut pids): (Vec<(String, String)>, Option<Vec<i32>>) = (Vec::new(), None);
         let (mut full, mut bsd, mut users) = (false, false, false);
         let mut i = 0;
         while let Some(arg) = args.get(i) {
@@ -503,12 +519,14 @@ impl Shell {
             }).collect();
         }
         let user = access_names(&self.identity).0;
-        // `$$` is 1; `ps` comes after every job
-        let mut processes = vec![(1, 0, "S", "sh".to_string())];
+        // `ps`, which the shell does itself, comes after every job
+        let [own, parent] = own_ids();
+        let mut processes = vec![(own, parent, "S", "sh".to_string())];
         processes.extend(self.background.iter().enumerate()
             .filter(|(index, _)| self.runs(*index))
-            .map(|(index, job)| (index + 2, 1, if job.beside.is_some() { "R" } else { "S" }, job.text.clone())));
-        processes.push((self.background.len() + 2, 1, "R", std::iter::once("ps").chain(args.iter().map(String::as_str)).collect::<Vec<_>>().join(" ")));
+            .map(|(_, job)| (job.pid, own, if job.beside.is_some() { "R" } else { "S" }, job.text.clone())));
+        let last = if sdk::process_ids().is_some() { PAST_PROCESSES } else { 2 } + self.background.len() as i32;
+        processes.push((last, own, "R", std::iter::once("ps").chain(args.iter().map(String::as_str)).collect::<Vec<_>>().join(" ")));
         if let Some(pids) = &pids { processes.retain(|p| pids.contains(&p.0)); }
         let rows: Vec<Vec<String>> = processes.iter().map(|(pid, parent, state, line)| columns.iter().map(|(name, _)| match name.as_str() {
             "" => "-".to_string(),

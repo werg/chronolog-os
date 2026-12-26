@@ -128,6 +128,7 @@ The terminal files a request in `/mnt/.chronolog/builds`. The page it was typed 
 
 - **Where it runs.** In a private fork of the OS on the device that asked. Nobody else runs the build; the log gets the finished package. The build runs in a worker, so the page stays usable, and closing the page stops it. A phone refuses at once, since a build may take 2 GB of memory; any other device tries.
 - **What runs.** The derivations of [the plan](#the-plan) as Nix writes them, nixpkgs' `stdenv` included, by the guest program `pkg-build` (`packages/wasm-os/crates/chronolog-pkg-build`). Each has its environment, structured attributes and checks (`doCheck`, `doInstallCheck`), and the paths of its outputs where it has their placeholders.
+- **What it may use.** 10^12 instructions in all (`maxFuel`). `pkg-build` runs the build in a process of its own with a little less than that, so a build that uses it up still ends with `log.txt` holding what it printed until then, and the message says how much it was allowed.
 - **Downloads.** The person is asked about each origin, as for `chronolog fetch`. A fixed output comes from `cache.nixos.org` by its store path when that has it, else from the addresses its derivation tries. Either way it must have the hash the recipe names, so nobody need trust the origin. A download is at most 256 MiB.
 - **What is installed.** The WebAssembly programs in `bin` and the data in `share`, without documentation. Each program is first started with `--version`, and one that does not run ends the build. Scripts are left out; `result.json` names them.
 - **A build is also a claim.** `chronolog-build/nix/v1` names it by its derivation, the OS image and the installed packages that took the place of a tool. The device claims its result when it attests, and a result that trusted signers claimed alike is taken without building.
@@ -138,9 +139,9 @@ Three things differ from a build by Nix on Linux:
 - `NIX_BUILD_CORES` is 1.
 - `noAuditTmpdir` is set. That check looks in ELF files for the build directory by way of named pipes, and the sandbox has neither.
 
-Perl, pkg-config and Ninja are packages of the OS: `perl` and `pkgconf` are in the image, `ninja` is in the catalogue (`pkg add ninja`). Where the OS has the command, it is the tool of a recipe, with the setup hook nixpkgs' package has (`PERL5LIB`, `PKG_CONFIG_PATH`, Ninja's build phases). A build that uses one is named by the installed package too.
+Perl, pkg-config, CMake and Ninja are packages of the OS: `perl` and `pkgconf` are in the image, `cmake` and `ninja` in the catalogue (`pkg add cmake`). Where the OS has the command, it is the tool of a recipe, with the setup hook nixpkgs' package has (`PERL5LIB`, `PKG_CONFIG_PATH`, the phases of CMake and Ninja). A build that uses one is named by the installed package too. Meson is a program in Python: a recipe that uses it runs it from the source that nixpkgs' own recipe for Meson names, and nothing is to be installed.
 
-A recipe that needs a tool the OS lacks is refused before anything runs, with the name of the tool and what needs it. CMake, Rust and Go are such tools, and so are Perl, pkg-config and Ninja in an OS without their packages.
+A recipe that needs a tool the OS lacks is refused before anything runs, with the name of the tool and what needs it. Rust and Go are such tools, and so are Perl, pkg-config, CMake and Ninja in an OS without their packages.
 
 [`node scripts/self-build.mjs <attr>...`](../scripts/self-build.mjs) says which packages of nixpkgs a checkout builds, what each build costs and, with `--twice`, whether two OSes make the same package.
 

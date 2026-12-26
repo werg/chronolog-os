@@ -401,7 +401,7 @@ signature, so every device applies the same limit. A number set for the OS
 command may ask for less. Each
 program runs within its package's own limits (`tool.limits`): the image's
 CPython 256 billion fuel and 2 GiB, the C compiler 1000 billion and
-2 GiB, node 2 GiB, the other image commands 1 GiB (the shell itself 64 MiB), and
+2 GiB, node 2 GiB, the shell and the other image commands 1 GiB, and
 those of them that start no other program 100 billion. An operator can
 set the OS's caps when creating a dedicated OS with
 `createOs(app, { name: 'python', maxFuel: 18_000_000_000 })`. A manifest
