@@ -34,3 +34,10 @@ test('a Python module that changed since the image was made is named', async () 
   const path = 'python3.13/chronolog_hot.py', bytes = new TextEncoder().encode('# another')
   assert.throws(() => checkPythonDrivers({ [path]: bytes }), /the image has another python3\.13\/chronolog_hot\.py: run scripts\/build-python-image\.ts --drivers/u)
 })
+
+test('a package that the catalogue has in another build than the image is named', async () => {
+  const { checkNixCatalogue } = await import('../scripts/check-image-consistency.ts')
+  const image = [{ attr: 'gnused', narHash: 'sha256-a' }, { attr: 'jq', narHash: 'sha256-b' }]
+  assert.deepEqual(checkNixCatalogue([...image, { attr: 'only-here', narHash: 'sha256-c' }], image), { cataloguedImagePackages: 2 })
+  assert.throws(() => checkNixCatalogue([{ attr: 'gnused', narHash: 'sha256-old' }], image), /another build than the image of gnused: run scripts\/build-nix-catalogue\.ts/u)
+})
