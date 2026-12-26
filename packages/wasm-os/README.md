@@ -30,6 +30,26 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### From 0.14.0 to 0.15.0
+
+0.15.0 needs Chronolog 0.6.0, and goes with `@chronolog/wasm-os-tools` 0.11.0, `@chronolog/wasm-os-apps` 0.8.0 and
+`@chronolog/wasm-os-nixpkgs` 0.6.0. Take all of them together: programs of an earlier set are refused as
+`proc:wasi:module_rejected`.
+
+- Compiled builds and checkpoints of Chronolog 0.4 don't fit. Fuel is counted by new rules, so limits and expected counts
+  may need new numbers, and a proof made before is refused: prove again what was proved.
+- Python extension modules are named `cpython-313-wasm32-wasi-threads`. Build your own again.
+- The image is larger, about 265 MB packed. A device that holds all of it needs a store of more than 256 MB, the
+  default of `NativeBytesStore.open`: give it `quotaBytes`.
+- A device converts a program that can be stopped before its first start, for the shell a second or two. A host that calls
+  `storeOsImageBuilds(cas)` serves the image's finished builds, and its devices take those.
+- A descriptor of your own needs `processes: 'posix-processes-v1'` for file modes, `fork` and signals. `createOs` sets it.
+- `POSIX_WASI_EXT_IMPORTS` is gone: whether a program can be installed is the runtime's own answer.
+- Programs have threads, sockets between the processes of a job, and shared memory. Python has `threading`,
+  `multiprocessing` and asyncio's own event loop.
+- `cc` takes several files and makes shared libraries. `pkg build` has CMake, Ninja and Meson, and `pkg build zlib`
+  installs the headers and archives as `zlib-dev`, where `cc`, pkg-config and CMake find them.
+
 ### From 0.13.4 to 0.14.0
 
 0.14.0 needs Chronolog 0.4.0. Make pages, their logs and their OS anew: 0.4.0 reads no earlier log or
