@@ -12,10 +12,11 @@
 // or CI run (actions/cache) reads no network.
 // When every indexed file is present and matches (checked once; .image-fetched beside the index keeps
 // what was found there), nothing is fetched; --verify checks every file's digest again. A new index
-// replaces the files an earlier one brought. Files that neither has (a local rebuild) are never
-// replaced unless --force: index them with scripts/pack-os-image.ts.
+// replaces the files of any earlier one, however they came here. Files that no committed index names
+// (a local rebuild) are never replaced unless --force: index them with scripts/pack-os-image.ts.
 // The image's other indexes (preinstalled.json, jobs.json, python.json, tool-builds.json) name files
 // too: one that image-files.json does not have, or has otherwise, is an error (`imageGap`).
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -213,6 +214,15 @@ function installedIndex(dir: string): Pick<ImageFilesIndex, 'archive' | 'files'>
   } catch { return null }
 }
 
+/** The latest indexes committed before in `dir`: what they name is published, so a file of theirs is no local rebuild. */
+function committedIndexes(dir: string): Pick<ImageFilesIndex, 'files'>[] {
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', maxBuffer: 2 ** 26, stdio: ['ignore', 'pipe', 'ignore'] })
+  try {
+    return git('log', '--format=%H', '-30', '--', OS_IMAGE_INDEX).split('\n').filter(Boolean)
+      .map(commit => JSON.parse(git('show', `${commit}:./${OS_IMAGE_INDEX}`)) as Pick<ImageFilesIndex, 'files'>)
+  } catch { return [] } // no checkout, or a shallow one
+}
+
 /** Keep a checked archive where `fetchOsImage` looks before the network. */
 export function cacheOsImage(bytes: Uint8Array, digest: string, cacheDir = imageCacheDir()) {
   const path = join(cacheDir, `${digest}.tar.zst`)
@@ -238,7 +248,9 @@ export async function fetchOsImage({ dir = IMAGE_DIR, archive = null, verify = f
     return { fetched: false, reason: 'present' }
   }
   // Never replace files someone built here (scripts/nix-autoport.ts, build-python-image.ts, ...).
-  const changed = force ? null : firstLocalChange(dir, installed ? [index, installed] : [index])
+  const known = installed ? [index, installed] : [index]
+  let changed = force ? null : firstLocalChange(dir, known)
+  if (changed !== null) changed = firstLocalChange(dir, [...known, ...committedIndexes(dir)])
   if (changed !== null) {
     fail(`OS_IMAGE_LOCAL_CHANGES:${changed}: the image files differ from image-files.json; ` +
       'index them with scripts/pack-os-image.ts, or replace them with scripts/fetch-os-image.ts --force')

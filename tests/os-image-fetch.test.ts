@@ -3,6 +3,7 @@
 // sha256 and then file by file against image-files.json, and are kept in a local cache. A tiny
 // synthetic image stands for the real one (packed by scripts/pack-os-image.ts).
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -94,6 +95,26 @@ test('a new index replaces what the last one brought, and still no local rebuild
   assert.equal((await fetchOsImage({ dir, archive: next.archivePath, cacheDir })).fetched, true)
   assert.equal(readFileSync(join(dir, 'artifacts/hello/bin/hello'), 'utf8'), '\0asm hello 2')
   assert.deepEqual([existsSync(join(dir, 'artifacts/hello/share/README')), existsSync(join(dir, 'jobs'))], [false, false], 'what the new image lacks goes')
+})
+
+test('the files of any image committed before are replaced, whoever put them here, and a local rebuild among them is not', async () => {
+  const { dir, cacheDir } = image('history')
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, stdio: 'pipe' })
+  git('init', '-q')
+  git('add', 'image-files.json')
+  git('commit', '-q', '-m', 'an earlier image')
+  // Copied here without a download, as after packing them: nothing notes where they are from
+  for (const [path, data] of FILES) {
+    mkdirSync(join(dir, path, '..'), { recursive: true })
+    writeFileSync(join(dir, path), data)
+  }
+  const next = image('history-next', [['artifacts/hello/bin/hello', utf8('\0asm hello 2'), 0o755]])
+  writeFileSync(join(dir, 'image-files.json'), readFileSync(join(next.dir, 'image-files.json')))
+  writeFileSync(join(dir, 'artifacts/hello/share/README'), 'rebuilt\n')
+  await assert.rejects(fetchOsImage({ dir, archive: next.archivePath, cacheDir }), /^Error: OS_IMAGE_LOCAL_CHANGES:artifacts\/hello\/share\/README: /u)
+  writeFileSync(join(dir, 'artifacts/hello/share/README'), 'hello\n')
+  assert.equal((await fetchOsImage({ dir, archive: next.archivePath, cacheDir })).fetched, true)
+  assert.equal(readFileSync(join(dir, 'artifacts/hello/bin/hello'), 'utf8'), '\0asm hello 2')
 })
 
 test('a checked archive installs every indexed file, keeps modes, and is served from the cache afterwards', async () => {
