@@ -412,21 +412,21 @@ export async function bindOsTopic(app: OsBindApp, topic: string, { accountsTopic
 }
 
 /**
- * Bind the opt-in mail ledger and sudo vote against the same OS account namespace. `minQuorum`
+ * Bind the opt-in mail, sudo vote and, where `requests` names a topic, the requests of programs against the same OS account namespace. `minQuorum`
  * raises every sudo request's quorum to at least that many yes votes. `voters` says whose requests
  * and ballots count: `members`, `signed-in` (the default: members and signed-in guests) or
  * `anyone` (anonymous guests too, which lets one person vote many times). For root runs, bind the
  * OS topic with `sudoTopic` set to the same sudo topic.
  */
 export async function bindOsServicesFromBytes(app: OsBindApp, options: OsServicesFromBytesOptions & { domain?: string } = ({} as OsServicesFromBytesOptions & { domain?: string })) {
-  const { mail = 'mail', sudo = 'sudo' } = options
+  const { mail = 'mail', sudo = 'sudo', requests = null } = options
   const bindings = await prepareOsServiceBindingsFromBytes(app, { ...options, pendingAccounts: false })
   const results = await app.session.bindTopics(bindings)
   for (const [i, bound] of results.entries()) {
     if (bound.ok === false) throw new Error(`OS_SERVICE_BIND_REFUSED:${bindings[i]?.topic}:${bound.code ?? 'refused'}`)
   }
   await app.sync()
-  return { mail, sudo }
+  return { mail, sudo, requests }
 }
 
 /** The mail ledger and the sudo vote. */
@@ -434,6 +434,7 @@ export interface OsServicesFromBytesOptions {
   accountsTopic: string
   mail?: string | null // its topic; null for no mail
   sudo?: string | null // its topic; null for no sudo
+  requests?: string | null // the topic where programs ask for a person's signature; none by default
   minQuorum?: number
   voters?: string
 }
@@ -443,10 +444,10 @@ export type PrepareOsServiceBindingsFromBytesOptions = OsServicesFromBytesOption
  * same batch introduces the accounts topic in this domain.
  */
 export async function prepareOsServiceBindingsFromBytes(app: Pick<OsBindApp, 'cas' | 'session'>, {
-  accountsTopic, domain, mail = 'mail', sudo = 'sudo', minQuorum = 1, voters = 'signed-in', pendingAccounts = false,
+  accountsTopic, domain, mail = 'mail', sudo = 'sudo', requests = null, minQuorum = 1, voters = 'signed-in', pendingAccounts = false,
 }: PrepareOsServiceBindingsFromBytesOptions = ({} as PrepareOsServiceBindingsFromBytesOptions)): Promise<BindTopicParams[]> {
   checkSudoRules({ minQuorum, voters })
-  const topics = ([['mail', mail], ['sudo', sudo]].filter(([, topic]) => topic !== null) as [string, string][])
+  const topics = ([['mail', mail], ['sudo', sudo], ['requests', requests]].filter(([, topic]) => topic !== null) as [string, string][])
   const resolvedDomain = resolveTopicDomain(app, topics[0]?.[1] ?? accountsTopic, domain)
   const accountsDomain = app.session.domainOfTopic(accountsTopic)
   if (!topics.length || new Set(topics.map(([, topic]) => topic)).size !== topics.length ||
@@ -464,10 +465,10 @@ export async function prepareOsServiceBindingsFromBytes(app: Pick<OsBindApp, 'ca
  * rules stay: only `setSudoRules` changes those. A topic is bound again (needs `bind`) only when it
  * differs; one that is not bound is left alone. Returns the topics bound again.
  */
-export async function upgradeOsServicesFromBytes(app: OsBindApp, { accountsTopic, mail = 'mail', sudo = 'sudo' }: Pick<OsServicesFromBytesOptions, 'accountsTopic' | 'mail' | 'sudo'>) {
+export async function upgradeOsServicesFromBytes(app: OsBindApp, { accountsTopic, mail = 'mail', sudo = 'sudo', requests = 'requests' }: Pick<OsServicesFromBytesOptions, 'accountsTopic' | 'mail' | 'sudo' | 'requests'>) {
   const program = await putOsServices(app)
   const upgraded: string[] = []
-  for (const [exportName, topic] of ([['mail', mail], ['sudo', sudo]] as [string, string | null][])) {
+  for (const [exportName, topic] of ([['mail', mail], ['sudo', sudo], ['requests', requests]] as [string, string | null][])) {
     const bound = topic === null ? undefined : boundTopic(app, topic)
     if (topic === null || !bound) continue
     if (await bindServiceAgain(app, topic, { ...program, exportName, config: osServiceConfig(exportName, { ...rulesOf(bound), accountsTopic }) })) upgraded.push(topic)

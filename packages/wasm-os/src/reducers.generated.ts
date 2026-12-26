@@ -603,6 +603,74 @@ nameOf('recent', 'Read the newest requests (at most 32); pass nowMs to see expir
 query: querySudo,
 apply: applySudo,
 })
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const REQUEST_CHARS = 16_384
+
+const MAX_OPEN = 32, KEPT_ANSWERED = 256
+const byTime = (a , b ) => a.timeMs - b.timeMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+const fits = (value ) => JSON.stringify(value).length <= REQUEST_CHARS
+
+function openRequest(state , input , tx , ctx , index ) {
+if (!fieldsMatch(input, ['kind', 'body']) || typeof input.kind !== 'string' || !/^[a-z][a-z0-9.-]{0,63}$/u.test(input.kind) || !fits(input.body)) return fail('requests', 'invalid_request')
+const requestedBy = accountOf(tx, ctx)
+if (requestedBy === null) return fail('requests', 'no_account')
+const open = Object.values(state.requests).filter(r => r.status === 'open' && r.requestedBy.principal === requestedBy.principal)
+if (open.length >= MAX_OPEN) return fail('requests', 'too_many_open')
+const id = \`\${tx.opId}:\${tx.updateIndex ?? 0}:\${index}\`
+if (Object.hasOwn(state.requests, id)) return fail('requests', 'duplicate_request')
+const request = { id, kind: input.kind, body: input.body, requestedBy, timeMs: tx.authorTimestampMs, status: 'open', answer: null }
+return { ok: true, state: { ...state, requests: { ...state.requests, [id]: request } } }
+}
+
+
+function answerRequest(state , input , tx , ctx ) {
+if (!fieldsMatch(input, ['id', 'status', 'note']) || (input.status !== 'declined' && input.status !== 'sent') || !fits(input.note)) return fail('requests', 'invalid_answer')
+const request = typeof input.id === 'string' && Object.hasOwn(state.requests, input.id) ? state.requests[input.id] : undefined
+if (request === undefined) return fail('requests', 'unknown_request')
+const by = accountOf(tx, ctx)
+if (by === null) return fail('requests', 'no_account')
+if (by.identity !== 'member' && by.principal !== request.requestedBy.principal) return fail('requests', 'not_yours')
+if (request.status !== 'open') return fail('requests', 'answered')
+const next = { ...state.requests, [request.id]: { ...request, status: input.status, answer: { by, timeMs: tx.authorTimestampMs, note: input.note } } }
+const answered = Object.values(next).filter(r => r.status !== 'open').sort(byTime)
+for (const old of answered.slice(0, Math.max(0, answered.length - KEPT_ANSWERED))) delete next[old.id]
+return { ok: true, state: { ...state, requests: next } }
+}
+
+export const requests = (signedTopic )('requests', 'v1', { requests: {} }, {
+commands: [
+nameOf('request', 'Ask a person to do something with their own key: { kind, body }'),
+nameOf('answer', 'Say that a request was declined or sent: { id, status, note }'),
+],
+staged: ['request'],
+queries: [
+nameOf('get', 'Read a request by ID'),
+nameOf('open', 'Read the open requests, oldest first (at most 32)'),
+nameOf('recent', 'Read the newest requests (at most 32)'),
+],
+query: (state, req) => {
+if (req.query === 'get') return typeof req.id === 'string' && Object.hasOwn(state.requests, req.id) ? state.requests[req.id] : null
+const all = Object.values(state.requests).sort(byTime)
+return req.query === 'open' ? all.filter(r => r.status === 'open').slice(0, RECENT_MAX) : all.reverse().slice(0, RECENT_MAX)
+},
+apply: (state, action, input, tx, ctx, index) => action === 'request' ? openRequest(state, input, tx, ctx, index)
+: action === 'answer' ? answerRequest(state, input, tx, ctx) : fail('requests', 'unknown_command'),
+})
 `,
 'os-topic.mjs': `
 
@@ -731,7 +799,7 @@ export { FIRST_UID, RESULTS_KEPT } from './accounts.mjs'
 
 
 export const JOB_SLICE_FUEL = 1_000_000_000
-const WRITE_TOPIC_RE = /^(?:db|sql|source|wm|mail|sudo|procs)(\\/[A-Za-z0-9_.-]+)?$/u
+const WRITE_TOPIC_RE = /^(?:db|sql|source|wm|mail|sudo|requests|procs)(\\/[A-Za-z0-9_.-]+)?$/u
 const CUSTOM_WRITE_TOPIC_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}(?:\\/[A-Za-z0-9_.-]{1,64})*$/u
 const FORBIDDEN_WRITE_TOPIC = (t ) => t === 'vfs' || t === 'effects' || t.startsWith('os/') || t.startsWith('vm/')
 

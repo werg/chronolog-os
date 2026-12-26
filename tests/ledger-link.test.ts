@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: MIT
-// Rows of another domain in a command (docs/VERIFIABLE_COMPUTING.md §2): the program asks for what it
+// What ties an OS to a ledger, or any other domain (docs/VERIFIABLE_COMPUTING.md §2): rows shown to a
+// command, requests for a person's signature, and results for a ledger's checkers. With rows, the program asks for what it
 // needs, each device checks the rows before it runs, and they are part of the run's record. What the
 // caller doesn't allow stays unread, and nothing of a run that asked applies.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/peer-session/kernel'
-import { claimOsAccount, createOs, runOnOs } from '../packages/wasm-os/src/os.ts'
-import { checkRun, exportRun, recordsOf } from '../packages/wasm-os/src/run-record.ts'
-import { quickSettlement } from './helpers.ts'
+import { answerRequest, onceOfRequest, openRequests } from '../packages/wasm-os/src/requests.ts'
+import { bindOsServices, claimOsAccount, createOs, runOnOs } from '../packages/wasm-os/src/os.ts'
+import { checkRun, evaluateRuns, exportRun, recordsOf } from '../packages/wasm-os/src/run-record.ts'
+import { promptly, quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
 
 const ACCOUNTS = `export default {
@@ -34,21 +36,18 @@ json.dump([shown('ann'), shown('bob')], open('/mnt/report.json', 'w'))
 async function openRoom() {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() }), creator = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator, domains: [
-    { domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] },
+    { domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'requests'] },
     { domain: 'bank', finality: quickSettlement(host), topics: ['accounts'] },
   ] })
   const app = await LogApplicationSession.open({ genesis, host, identity: creator, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false, derive: { policy: { mode: 'execute' }, attest: true } })
   const module = 'cas:sha256-' + await app.cas.put(new TextEncoder().encode(ACCOUNTS), [], 'public')
   assert.ok((await app.session.bindTopic({ domain: 'bank', topic: 'accounts', module, initialState: {} })).ok)
   await createOs(app, { name: 'dev' })
+  await bindOsServices(app, { mail: null, sudo: null, requests: 'requests' })
   await claimOsAccount(app, { name: 'dev', accountName: 'ada' })
-  await app.write('accounts', 'set', { who: 'ann', has: 41 })
-  // Rows can be shown once enough signers signed a state that has them
-  for (let tries = 0; await app.show('bank', [{ path: balance('ann').path, taker: null }], { self: true }) === null; tries++) {
-    assert.ok(tries < 300, 'the bank\'s state is signed')
-    await new Promise(resolve => setTimeout(resolve, 100))
-    await app.sync()
-  }
+  // A row can be shown once enough signers signed a state that has it
+  const set = await app.submit({ updates: [{ topic: 'accounts', command: 'set', input: { who: 'ann', has: 41 } }] })
+  await promptly(set.finalized(), 'the write in the bank turns final')
   return app
 }
 
@@ -77,6 +76,13 @@ test('a program is shown the rows it asks for, where its caller allows them, and
   const bundle = await exportRun(present(recorded), app.cas)
   assert.equal((await checkRun(bundle)).verdict, 'confirmed')
   assert.match(JSON.stringify(bundle.record.inputs), /CHRONOLOG_SHOWN/u)
+
+  // A ledger's checker runs it again and gets the exit code and the output's hash, whatever the bundle says of it
+  const id = Uint8Array.from(Buffer.from(bundle.runId, 'hex')), hash = bundle.outputRoot.slice('cas:sha256-'.length)
+  const lying = { ...bundle, outputRoot: 'cas:sha256-' + '0'.repeat(64) }
+  for (const said of [bundle, lying]) assert.equal(Buffer.from(present(await evaluateRuns(async () => said)(id))).toString('hex'), '00000000' + hash)
+  assert.equal(await evaluateRuns(async () => null)(id), null, 'a checker without the run says nothing')
+  await assert.rejects(evaluateRuns(async () => bundle)(new Uint8Array(32)), { code: 'RUN_BUNDLE_INVALID' })
 })
 
 test('a caller cannot make rows up: the variable is the log\'s, and rows that no signer signed are refused', async () => {
@@ -88,4 +94,27 @@ test('a caller cannot make rows up: the variable is the log\'s, and rows that no
   root[0] = (root[0] ?? 0) ^ 1
   const op = await app.submit({ updates: [{ topic: 'os/dev', command: 'run', input: { command: { argv: REPORT } } }], shown: { ...shown, rows: [{ ...present(row), root }] } })
   assert.equal((await op.materialized()).rejectionCode, 'shown:word')
+})
+
+test('a program asks for a payment, and only a person answers', async () => {
+  const app = await room
+  const asks = (body: string, command = 'request') => runOnOs(app, { name: 'dev', argv: ['python3', '-c', `import chronolog; chronolog.topic_write('requests', '${command}', ${body})`] })
+  const pay = { to: 'ann', asset: 'eur', amount: '5' }
+  assert.equal((await asks(JSON.stringify({ kind: 'ledger.pay', body: pay }))).result?.exitCode, 0)
+  const [request, ...others] = await openRequests(app, { kind: 'ledger.pay' })
+  assert.equal(others.length, 0)
+  assert.deepEqual([request?.body, request?.requestedBy.user, request?.status], [pay, 'ada', 'open'])
+  const { id } = present(request)
+
+  // The program can't say that it was paid
+  const answer = await asks(`{"id": "${id}", "status": "sent", "note": None}`, 'answer')
+  assert.match(answer.code ?? '', /^requests:invalid_staged_write/u)
+
+  const once = onceOfRequest({ logId: app.logId, id })
+  assert.match(once, /^[0-9a-f]{64}$/u)
+  assert.notEqual(once, onceOfRequest({ logId: app.logId, id: id + '0' }))
+  const sent = await answerRequest(app, { id, status: 'sent', note: { once } })
+  assert.deepEqual([sent.status, sent.answer?.by.user, sent.answer?.note], ['sent', 'ada', { once }])
+  assert.deepEqual(await openRequests(app), [])
+  await assert.rejects(answerRequest(app, { id, status: 'declined', operationId: 'again' }), { code: 'requests:answered' })
 })

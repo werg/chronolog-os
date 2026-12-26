@@ -69,6 +69,20 @@ await runOnOs(app, { name: 'dev', cmd: 'python3 report.py', shows: ['ledger'] })
 - A row that nobody signed yet can't be shown (`OS_ROWS_UNAVAILABLE`), and one that was shown says how things stood under that root. A payment that must see the last state is for the ledger to check.
 - A program in a terminal gets only the rows it was started with.
 
+### How a program asks for a payment
+
+It leaves a request in the topic `requests` (`bindOsServices(app, { requests: 'requests' })`), with a `kind` that says who understands the body:
+
+```python
+chronolog.topic_write('requests', 'request', {'kind': 'ledger.pay', 'body': {…}})
+```
+
+A page reads `openRequests(app, { kind })`, makes a transaction of it, and shows its person the ledger's own review of that transaction. Then it records `sent` or `declined` with `answerRequest`. A program can leave requests and never answer them. The transaction carries `onceOfRequest({ logId, id })`, so a ledger carries out one request once at most, whoever sends it and however often. `sent` says that somebody signed it. That it went through is the ledger's to show, by that id's mark.
+
+### How a contract relies on a run
+
+The ledger's checkers are given `evaluateRuns(find)` as their `evaluate` (its `checkProcessResult`). A checker runs the record with that run id again and signs what came out, whatever its bundle claims: the exit code and the output's hash, 36 bytes. A checker that lacks the bundle or part of its content signs nothing. The contract reads the result once enough checkers signed the same.
+
 **A payment and a change of the drive are two steps.** The ledger and the OS come to their decisions separately, and neither waits for the other. A request has an id that the ledger carries out once. The OS sees that it is paid when it is shown the mark the payment left, and goes on from there.
 
 ## 3. Where something comes from
@@ -97,9 +111,9 @@ Two things can't be run again: what a web server answered, and what an enclave c
 |---|---|
 | Proofs of runs, of several together, of long runs' steps and of compilations | built ([ZK_PROCESSES.md](ZK_PROCESSES.md)) |
 | Run records: export, running one again, proving one and checking it by a proof | built (§1) |
-| Checking one by the signatures of checkers | §1: the ledger's `ResultChecker` records results; the OS doesn't hand it runs yet |
 | Rows of a ledger, or of any other domain or log, for a command | built (§2); the helpers `chronolog.shown` and `chronolog shown` come with the next OS image |
-| Requests for payment | §2: not built |
+| Requests of programs, with one id for "once"; a checker's evaluation of a run | built (§2) |
+| The page's side with the ledger's client, its review and limits, and a package with the ledger's helpers for programs | §2: not built |
 | Origins | §3: the last command of a file is known ([provenance.ts](../packages/wasm-os/src/provenance.ts)); the chain is not built |
 | Trees of steps | §4: not built |
 | Rules for agents | §5: accounts, permissions and the OS's policy are there; limits by amount are the ledger's |

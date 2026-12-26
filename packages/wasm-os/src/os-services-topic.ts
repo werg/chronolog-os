@@ -1,4 +1,4 @@
-// The mail ledger and the sudo vote share the OS account namespace, not its drive.
+// Mail, the sudo vote and the requests of programs share the OS account namespace, not its drive.
 import { sha256 } from 'chronolog:crypto'
 import { componentProgram } from 'chronolog/reducer'
 import {
@@ -192,4 +192,72 @@ export const sudo = (signedTopic as typeof signedTopic<SudoState>)('sudo', 'v2',
   ],
   query: querySudo,
   apply: applySudo,
+})
+
+/**
+ * What a program asks a person to do with their own key, such as a payment. The program holds no key and
+ * does nothing itself: a page shows its person the request, and what they sign is made there.
+ */
+export interface OsRequest {
+  id: string
+  kind: string // who carries it out knows what the body of this kind means (`ledger.pay`)
+  body: unknown
+  requestedBy: Signer
+  timeMs: number
+  status: 'open' | 'declined' | 'sent'
+  /** `sent` says that somebody signed it, not that it went through. That is for the domain it went to to show (shown-rows.ts) */
+  answer: { by: Signer, timeMs: number, note: unknown } | null
+}
+export type RequestsState = { format: string, requests: Readonly<Record<string, OsRequest>> }
+const REQUEST_CHARS = 16_384
+/** Open ones of one account, and answered ones altogether: the oldest answered go first. */
+const MAX_OPEN = 32, KEPT_ANSWERED = 256
+const byTime = (a: OsRequest, b: OsRequest) => a.timeMs - b.timeMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+const fits = (value: unknown) => JSON.stringify(value).length <= REQUEST_CHARS
+
+function openRequest(state: RequestsState, input: unknown, tx: ServiceTx, ctx: ServiceContext, index: number): StagedOutcome<RequestsState> {
+  if (!fieldsMatch(input, ['kind', 'body']) || typeof input.kind !== 'string' || !/^[a-z][a-z0-9.-]{0,63}$/u.test(input.kind) || !fits(input.body)) return fail('requests', 'invalid_request')
+  const requestedBy = accountOf(tx, ctx)
+  if (requestedBy === null) return fail('requests', 'no_account')
+  const open = Object.values(state.requests).filter(r => r.status === 'open' && r.requestedBy.principal === requestedBy.principal)
+  if (open.length >= MAX_OPEN) return fail('requests', 'too_many_open')
+  const id = `${tx.opId}:${tx.updateIndex ?? 0}:${index}`
+  if (Object.hasOwn(state.requests, id)) return fail('requests', 'duplicate_request')
+  const request: OsRequest = { id, kind: input.kind, body: input.body, requestedBy, timeMs: tx.authorTimestampMs, status: 'open', answer: null }
+  return { ok: true, state: { ...state, requests: { ...state.requests, [id]: request } } }
+}
+
+/** Whoever asked, or a member, answers once. A program can't: a run may leave requests here and nothing else. */
+function answerRequest(state: RequestsState, input: unknown, tx: ServiceTx, ctx: ServiceContext): StagedOutcome<RequestsState> {
+  if (!fieldsMatch(input, ['id', 'status', 'note']) || (input.status !== 'declined' && input.status !== 'sent') || !fits(input.note)) return fail('requests', 'invalid_answer')
+  const request = typeof input.id === 'string' && Object.hasOwn(state.requests, input.id) ? state.requests[input.id] : undefined
+  if (request === undefined) return fail('requests', 'unknown_request')
+  const by = accountOf(tx, ctx)
+  if (by === null) return fail('requests', 'no_account')
+  if (by.identity !== 'member' && by.principal !== request.requestedBy.principal) return fail('requests', 'not_yours')
+  if (request.status !== 'open') return fail('requests', 'answered')
+  const next = { ...state.requests, [request.id]: { ...request, status: input.status, answer: { by, timeMs: tx.authorTimestampMs, note: input.note } } as OsRequest }
+  const answered = Object.values(next).filter(r => r.status !== 'open').sort(byTime)
+  for (const old of answered.slice(0, Math.max(0, answered.length - KEPT_ANSWERED))) delete next[old.id]
+  return { ok: true, state: { ...state, requests: next } }
+}
+
+export const requests = (signedTopic as typeof signedTopic<RequestsState>)('requests', 'v1', { requests: {} }, {
+  commands: [
+    nameOf('request', 'Ask a person to do something with their own key: { kind, body }'),
+    nameOf('answer', 'Say that a request was declined or sent: { id, status, note }'),
+  ],
+  staged: ['request'],
+  queries: [
+    nameOf('get', 'Read a request by ID'),
+    nameOf('open', 'Read the open requests, oldest first (at most 32)'),
+    nameOf('recent', 'Read the newest requests (at most 32)'),
+  ],
+  query: (state, req) => {
+    if (req.query === 'get') return typeof req.id === 'string' && Object.hasOwn(state.requests, req.id) ? state.requests[req.id] : null
+    const all = Object.values(state.requests).sort(byTime)
+    return req.query === 'open' ? all.filter(r => r.status === 'open').slice(0, RECENT_MAX) : all.reverse().slice(0, RECENT_MAX)
+  },
+  apply: (state, action, input, tx, ctx, index) => action === 'request' ? openRequest(state, input, tx, ctx, index)
+    : action === 'answer' ? answerRequest(state, input, tx, ctx) : fail('requests', 'unknown_command'),
 })

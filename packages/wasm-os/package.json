@@ -201,6 +201,10 @@
       "types": "./dist/provenance.d.ts",
       "default": "./dist/provenance.js"
     },
+    "./requests": {
+      "types": "./dist/requests.d.ts",
+      "default": "./dist/requests.js"
+    },
     "./run-record": {
       "types": "./dist/run-record.d.ts",
       "default": "./dist/run-record.js"

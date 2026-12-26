@@ -366,6 +366,32 @@ export async function checkRun(value: unknown, { known, maxFuel }: { known?: Con
   return verdictOn(bundle, () => rerun(bundle.record, cas, maxFuel === undefined ? {} : { maxFuel }))
 }
 
+/** An outcome as a contract reads it, 36 bytes: the exit code (big-endian; all ones where the run was refused) and the hash of the whole output. */
+export function resultOfRun({ output, outputRoot }: { output: JsonValue, outputRoot: string }): Uint8Array {
+  const exitCode = isRecord(output) && Number.isSafeInteger(output.exitCode) ? output.exitCode as number : 0xffffffff
+  const result = new Uint8Array(36)
+  new DataView(result.buffer).setUint32(0, exitCode)
+  result.set((parseCasRef(outputRoot).match(/../gu) ?? []).map(byte => parseInt(byte, 16)), 4)
+  return result
+}
+
+/**
+ * What a ledger's checker asks to agree to a result (`evaluate` of chronolog-ledger's `checkProcessResult`):
+ * runs the record with this id again and answers what came out, whatever its bundle claims. Null where `find`
+ * has no bundle or content is missing: this checker can't say then, and signs nothing.
+ */
+export function evaluateRuns(find: (runId: string) => Promise<unknown>, options: { known?: ContentAddressedStore, maxFuel?: number } = {}) {
+  return async (run: Uint8Array): Promise<Uint8Array | null> => {
+    const runId = Array.from(run, byte => byte.toString(16).padStart(2, '0')).join('')
+    const value = await find(runId)
+    if (value === null || value === undefined) return null
+    const bundle = readRunBundle(value)
+    if (bundle.runId !== runId) throw new RunRecordError('RUN_BUNDLE_INVALID', `of another run, ${bundle.runId}`)
+    const check = await checkRun(bundle, options)
+    return check.verdict === 'incomplete' ? null : resultOfRun(check)
+  }
+}
+
 function toBase64(bytes: Uint8Array): string {
   let s = ''
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))

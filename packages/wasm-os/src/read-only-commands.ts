@@ -36,5 +36,5 @@ export default Object.freeze({
     'lua', 'patch', 'wasm-tools', 'tree-sitter', 'wcc', 'rustc', 'cargo', 'oxc', 'nano', 'bc', 'git', 'rg', 'fd', 'jq', 'pkg', 'chronolog',
   ]),
   /** Topics a run may stage writes to when its OS's policy names none (`osWriteCapability`). */
-  standardWrites: '^(?:db|sql|source|wm|mail|sudo)(?:/[A-Za-z0-9_.-]+)?$',
+  standardWrites: '^(?:db|sql|source|wm|mail|sudo|requests)(?:/[A-Za-z0-9_.-]+)?$',
 })

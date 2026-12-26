@@ -898,8 +898,8 @@ export function jobDescriptors(config: { jobs?: JobMap } | null | undefined) {
 /** `name`: the OS whose accounts sign */
 export type OsServicesOptions = Partial<import('./os-browser.ts').OsServicesFromBytesOptions> & { name?: string }
 /** `upgradeOsServicesFromBytes` for the OS `name`: bring bound mail and sudo to this package's program. */
-export function upgradeOsServices(app: OsBindApp, { name = 'dev', accountsTopic = osTopic(name), mail, sudo }: Pick<OsServicesOptions, 'name' | 'accountsTopic' | 'mail' | 'sudo'> = {}) {
-  return upgradeOsServicesFromBytes(app, { accountsTopic, mail, sudo })
+export function upgradeOsServices(app: OsBindApp, { name = 'dev', accountsTopic = osTopic(name), mail, sudo, requests }: Pick<OsServicesOptions, 'name' | 'accountsTopic' | 'mail' | 'sudo' | 'requests'> = {}) {
+  return upgradeOsServicesFromBytes(app, { accountsTopic, mail, sudo, requests })
 }
 
 /** Bind the signed mail ledger and sudo vote. */

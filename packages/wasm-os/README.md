@@ -356,6 +356,9 @@ Set either service topic to `null` to omit it. The CLI accepts
   transaction time. Use a subsequent command to read committed mail; the
   runtime refuses a read of a topic after staging a write to it in that run.
   The topic is readable to log readers, not private mail.
+- **Requests** (only where `requests` names a topic): programs ask a person to do something
+  with their own key, such as a payment. `@chronolog/wasm-os/requests` has the page's side
+  ([how](../../docs/VERIFIABLE_COMPUTING.md#how-a-program-asks-for-a-payment)).
 - **Sudo (root by consensus):** there is no uid 0 and no administrator
   approval. `sudo <command...>` (the same as `chronolog sudo`) stages
   `request {argv, cwd, quorum}` and needs `writes: ['sudo']`. The page passes
@@ -429,8 +432,8 @@ or the whole write is refused. So its signed write is the run alone. A topic tak
 such commands only from the topics its binding names: bind your own database or
 process tree with `config: { takesFrom: COMMAND_SENDERS }` (`jobs.ts`), or its
 part is refused with `APPLY_NOT_TAKEN:<topic>`. `writes` is what a
-run may write (by default the domain's `db`, `sql`, `source`, `wm`, `mail` and
-`sudo` topics, or its policy's `writes`), never a guess from the command. Route new commands through these topics, not
+run may write (by default the domain's `db`, `sql`, `source`, `wm`, `mail`,
+`sudo` and `requests` topics, or its policy's `writes`), never a guess from the command. Route new commands through these topics, not
 files in `/var/mail`, `/var/spool/sudo`, or `/var/run/bus`. Those files are
 ordinary VFS data. No preexisting log reducer or file is migrated in place.
 
