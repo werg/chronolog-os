@@ -35,6 +35,14 @@ Every program runs as a **process reducer**: a deterministic function that takes
 
 ## Use it
 
+```js
+import { openSandbox } from '@chronolog/wasm-os'
+
+const box = await openSandbox(app, { name: 'dev' })
+await box.run('python3 -c "print(2**100)" > /mnt/out.txt')
+const trial = await box.fork({ label: 'experiment' }) // CoW branch sharing 4 KiB pages
+```
+
 - **Put the sandbox in your app.** Install [`@chronolog/wasm-os`](packages/wasm-os/README.md) and follow the [sandbox guide](docs/AGENTIC_SANDBOX_GUIDE.md) to create a computer on a Chronolog log and run commands in it.
 - **Have an agent build a shared page.** Every [Tendriller](https://tendriller.dev/) page comes with a Chronolog OS sandbox. Start with [Build your first Tendriller application](https://github.com/werg/tendriller/blob/main/docs/BUILD_AN_APP.md).
 - **Connect an agent to a running computer.** See [Use a Desktop from your terminal](docs/TERMINAL.md).
