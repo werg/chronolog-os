@@ -11,13 +11,15 @@
  * has it without the rest of this library, and so without a mask (WASI_ALONE). */
 #include <errno.h>
 #include <fcntl.h>
-#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <wasi/api.h>
+#ifndef WASI_ALONE
+#include <sys/resource.h>
+__attribute__((weak)) rlim_t __chronolog_rlimit_cur(int resource);
+#endif
 
 __attribute__((weak)) void __chronolog_created_mode(int fd, mode_t mode);
-__attribute__((weak)) rlim_t __chronolog_rlimit_cur(int resource);
 int __chronolog_umask(void);
 /* Linked in with fchdir. */
 __attribute__((weak)) void __chronolog_opened(int fd, int at, const char *path);
