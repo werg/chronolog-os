@@ -6,8 +6,12 @@
 // the run's inputs, in CHRONOLOG_SHOWN. Which rows it needs only the program knows. So it asks for one
 // it lacks, by the command `want` to `chronolog/shown`. Nothing of that run applies. It answers what it `wants`,
 // and whoever started it starts it again with these rows, if the program may have them.
-import type { LogRef, ShownWithKeys, ShowRow } from '@chronolog/peer-session'
+import type { LogRef } from '@chronolog/peer-session'
 import type { OsApp, WantedRow } from './shapes.ts'
+
+type Show = NonNullable<OsApp['show']>
+type ShowRow = Parameters<Show>[1][number]
+type ShownWithKeys = NonNullable<Awaited<ReturnType<Show>>>
 
 /**
  * What a command may be shown: rows of these domains of its log, or what the function makes of a wanted

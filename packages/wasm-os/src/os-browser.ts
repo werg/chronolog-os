@@ -1143,9 +1143,9 @@ async function runCommand(app: OsApp, {
     const simulate = app.simulate.bind(app)
     const attempt = () => simulate({ updates, operationId: id, ...shown, ...stoppable }).catch(async error => { throw await notRecorded(app, error, id) })
     let sim = await attempt()
-    const rows = new Map<string, WantedRow>()
+    const rows = new Map<string, import('./shapes.ts').WantedRow>()
     for (let round = 0; shows !== null; round++) {
-      const wants = (sim.outcomes[0]?.result as { wants?: readonly WantedRow[] } | null | undefined)?.wants
+      const wants = (sim.outcomes[0]?.result as Partial<import('./shapes.ts').WantsRows> | null | undefined)?.wants
       if (wants === undefined) break
       const known = rows.size
       for (const row of wants) rows.set(JSON.stringify(row), row)
@@ -1156,7 +1156,7 @@ async function runCommand(app: OsApp, {
     }
     const simState = (sim.states?.[topic] as OsState | undefined), ran = (sim.outcomes?.[0]?.result as RunRecord | undefined)
     const allAccepted = Array.isArray(sim.outcomes) && sim.outcomes.length > 0 && sim.outcomes.every(o => o.outcome === 'accepted')
-    const modified = ephemeral !== 'always' && allAccepted && isOsRunModifying(simState, sim.outcomes[0], before)
+    const modified = ephemeral !== 'always' && allAccepted && isOsRunModifying(simState, sim.outcomes[0] as RanOutcome | undefined, before)
     if (ephemeral === 'always' || !modified) {
       if (!allAccepted) {
         const reason = refusalReason(sim) ?? 'os:refused'

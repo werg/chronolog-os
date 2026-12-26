@@ -333,6 +333,8 @@ export interface RunRecord {
   unsaved?: readonly StagedCommand[] // with `applyDrive: false`: the drive commands it left out
   result: RunResult
 }
+/** What a run answers that ended for want of rows (`run.asks`): nothing it did applies. */
+export type WantsRows = Pick<RunRecord, 'opId' | 'principal' | 'user'> & { wants: readonly WantedRow[], result: null }
 /** a record the topic keeps, with its write's ids */
 export type KeptRun = RunRecord & { factId: string, operationId: string, timeMs: number }
 /**

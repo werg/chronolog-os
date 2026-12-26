@@ -95,7 +95,7 @@ export type RunContext = import('./shapes.ts').OsContext<OsConfig | undefined>
  * What a command answers: the state after it, or `keep` for the state as it was; a run's record as
  * `result`; and the commands it sends to other topics.
  */
-export type OsOutcome = Refusal | { ok: true, state?: OsState, keep?: true, result?: import('./shapes.ts').RunRecord, applies?: SentCommands[] }
+export type OsOutcome = Refusal | { ok: true, state?: OsState, keep?: true, result?: import('./shapes.ts').RunRecord | import('./shapes.ts').WantsRows, applies?: SentCommands[] }
 /** what a derivation looked up on its drive, by path */
 export type ReadSet = Record<string, { kind: unknown, contentRef?: unknown, size?: unknown, target?: unknown } | null>
 /** What the shell derivation answers: a refusal code, or how the command ended and what it asks to write. */
