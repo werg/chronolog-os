@@ -2,13 +2,13 @@
 //! build starts with, sources, and each derivation's outputs by running its builder as Nix does.
 
 use crate::aterm::{name_of, Derivation};
-use crate::plan::{fetching, in_the_os, source_of, sources, tasks, Have, Plan, Step, Task, Tool, BINARY_TOOLS};
+use crate::plan::{fetching, in_the_os, only_scripts, source_of, sources, tasks_with, wanted_outputs, Have, Plan, Record, Step, Task, Tool, BINARY_TOOLS};
 use crate::{nar, os};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 const STORE: &str = "/nix/store";
@@ -38,6 +38,8 @@ pub struct Wanted {
 pub enum From {
     /// nixpkgs' cache, which names it by this store path.
     Cache(String),
+    /// The cache's record of this store path.
+    Record(String),
     /// Any of these, each of which has the whole file.
     Addresses(Vec<String>),
 }
@@ -49,6 +51,8 @@ pub struct Builder {
     pub kept: PathBuf,
     /// Whether the package's own tests run too, where its recipe has them run.
     pub check: bool,
+    /// Whether everything is built here, also what nixpkgs' cache has and serves here.
+    pub from_source: bool,
 }
 
 fn told(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
@@ -91,6 +95,36 @@ fn copy(from: &Path, to: &Path) -> Result<(), String> {
     os::make_old(to).map_err(told(to))
 }
 
+/// Removes what is compiled for another computer, programs and libraries, and answers whether there was any.
+fn drop_compiled(path: &Path) -> Result<bool, String> {
+    let kind = fs::symlink_metadata(path).map_err(told(path))?.file_type();
+    if kind.is_dir() {
+        let mut any = false;
+        for entry in fs::read_dir(path).map_err(told(path))?.collect::<Vec<_>>() {
+            any |= drop_compiled(&entry.map_err(told(path))?.path())?;
+        }
+        return Ok(any);
+    }
+    if !kind.is_file() {
+        return Ok(false);
+    }
+    let mut start = Vec::new();
+    File::open(path).and_then(|file| file.take(8).read_to_end(&mut start)).map_err(told(path))?;
+    let compiled = start.starts_with(b"\x7fELF") || start == b"!<arch>\n";
+    if compiled {
+        fs::remove_file(path).map_err(told(path))?;
+    }
+    Ok(compiled)
+}
+
+fn remove(path: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(path) {
+        Ok(entry) if entry.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+        Err(_) => Ok(()),
+    }.map_err(told(path))
+}
+
 fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
@@ -131,14 +165,7 @@ fn shell_attrs(attrs: &Map<String, Value>) -> String {
 /// What a recipe writes, as `builtins.placeholder`, where it means the path of one of its own outputs.
 /// Nix puts the path there when the builder starts.
 fn placeholder(output: &str) -> String {
-    const DIGITS: &[u8] = b"0123456789abcdfghijklmnpqrsvwxyz";
-    let hash = Sha256::digest(format!("nix-output:{output}"));
-    let at = |i: usize| u16::from(hash.get(i).copied().unwrap_or(0));
-    let digits = (0..52).rev().map(|n| {
-        let (byte, bit) = (n * 5 / 8, n * 5 % 8);
-        char::from(DIGITS[usize::from((at(byte) | at(byte + 1) << 8) >> bit) & 31])
-    });
-    std::iter::once('/').chain(digits).collect()
+    format!("/{}", nar::base32(&Sha256::digest(format!("nix-output:{output}"))))
 }
 
 /// `text` with the paths of `drv`'s outputs where it has their placeholders.
@@ -198,12 +225,37 @@ impl Builder {
         for dir in [Path::new(STORE), Path::new(WORK), &self.downloads()] {
             make_dir(dir)?;
         }
-        let tasks = tasks(&self.plan, &|drv| self.have(drv), &in_the_os)?;
+        let record = |path: &str| self.record(path);
+        let (tasks, missing) = loop {
+            let tasks = tasks_with(&self.plan, &|drv| self.have(drv), &in_the_os, &record)?;
+            let asked: Vec<_> = tasks.iter().flat_map(|t| t.ask.iter().map(|path| Wanted { name: name_of(path).to_owned(), from: From::Record(path.clone()) })).collect();
+            if !asked.is_empty() {
+                return Ok(Done::Wanted(asked));
+            }
+            let mut missing = Vec::new();
+            let mut all_serve = true;
+            for task in tasks.iter().filter(|t| t.step == Step::Cached) {
+                let outputs = wanted_outputs(&self.plan, &self.plan.derivations[&task.path], &record)?;
+                let to_come: Vec<_> = outputs.iter().filter(|path| self.archive_of(path).is_none()).collect();
+                missing.extend(to_come.iter().map(|path| (task.path.clone(), path.to_string())));
+                for path in outputs.iter().filter(|path| to_come.is_empty() && !exists(Path::new(path))) {
+                    if !self.take(path, only_scripts(&task.path))? {
+                        // It is built here, with all of its outputs
+                        outputs.iter().try_for_each(|path| remove(Path::new(path)))?;
+                        all_serve = false;
+                        break;
+                    }
+                }
+            }
+            if all_serve {
+                break (tasks, missing);
+            }
+        };
         self.put_sources(&sources(&self.plan, &tasks))?;
         let first = fetching(&self.plan, &tasks);
         let (fetches, rest): (Vec<&Task>, Vec<&Task>) = tasks.iter().partition(|t| first.contains(&t.path));
-        let mut wanted = Vec::new();
-        let mut waiting = BTreeSet::new();
+        let mut wanted: Vec<_> = missing.iter().map(|(_, path)| Wanted { name: name_of(path).to_owned(), from: From::Cache(path.clone()) }).collect();
+        let mut waiting: BTreeSet<&String> = missing.iter().map(|(task, _)| task).collect();
         // Derivations that fetch one file in different ways have one output, which is made or asked for once
         let outputs = |task: &Task| self.plan.derivations[&task.path].outputs.iter().map(|o| o.path.as_str()).collect::<Vec<_>>();
         let (mut made, mut awaited) = (BTreeSet::new(), BTreeSet::new());
@@ -211,7 +263,7 @@ impl Builder {
             if made.contains(&outputs(task)) {
                 continue;
             }
-            if awaited.contains(&outputs(task)) || task.needs.iter().any(|need| waiting.contains(need)) {
+            if waiting.contains(&task.path) || awaited.contains(&outputs(task)) || task.needs.iter().any(|need| waiting.contains(need)) {
                 waiting.insert(&task.path);
                 continue;
             }
@@ -247,6 +299,51 @@ impl Builder {
         }
     }
 
+    fn record(&self, store_path: &str) -> Record {
+        if self.from_source || exists(&self.archive_at(store_path, "absent")) {
+            return Record::Nothing;
+        }
+        fs::read_to_string(self.archive_at(store_path, "narinfo")).map_or(Record::Unknown, |text| Record::parse(&text))
+    }
+
+    fn archive_of(&self, store_path: &str) -> Option<(PathBuf, &'static str)> {
+        ARCHIVES.iter().map(|(ending, unpack)| (self.archive_at(store_path, ending), *unpack)).find(|(file, _)| exists(file))
+    }
+
+    /// The bytes of the archive under `store_path` as Nix makes it, which the cache has packed.
+    fn read_archive(&self, store_path: &str) -> Result<Vec<u8>, String> {
+        let name = name_of(store_path);
+        let (mut file, unpack) = self.archive_of(store_path).ok_or_else(|| format!("the archive of {name} is gone"))?;
+        if !unpack.is_empty() {
+            let plain = PathBuf::from(format!("{WORK}/archive"));
+            let to = File::create(&plain).map_err(told(&plain))?;
+            let status = os::run(unpack, &["-dc".into(), file.to_string_lossy().into_owned()], &BTreeMap::new(), "/", Some(&to))?;
+            if status != 0 {
+                return Err(format!("the archive of {name} was not unpacked (status {status})"));
+            }
+            file = plain;
+        }
+        fs::read(&file).map_err(told(&file))
+    }
+
+    /// Puts an output from the cache in the store, or answers that it does not serve here: it holds
+    /// what a compiler made for another computer. Where only scripts are used, that is left out.
+    fn take(&self, store_path: &str, scripts: bool) -> Result<bool, String> {
+        let (name, to) = (name_of(store_path), Path::new(store_path));
+        let Record::Has { nar_hash, .. } = self.record(store_path) else { return Err(format!("the record of {name} is gone")) };
+        let archive = self.read_archive(store_path)?;
+        if nar::base32(&Sha256::digest(&archive)) != nar_hash {
+            return Err(format!("{name} is not what nixpkgs' cache signed"));
+        }
+        nar::unpack(&archive, to).map_err(|e| format!("the archive of {name} is damaged: {e}"))?;
+        if drop_compiled(to)? && !scripts {
+            write(&self.archive_at(store_path, "absent"), "")?;
+            return Ok(false);
+        }
+        println!("took {name} from nixpkgs' cache");
+        Ok(true)
+    }
+
     fn archive_at(&self, store_path: &str, ending: &str) -> PathBuf {
         let hash = store_path.strip_prefix("/nix/store/").and_then(|name| name.get(..32)).unwrap_or(store_path);
         self.downloads().join(format!("{hash}.{ending}"))
@@ -271,24 +368,14 @@ impl Builder {
                 }
                 return Ok(None);
             }
+            Step::Cached => return Ok(None),
             Step::Ask => {
                 let output = drv.output("out").ok_or_else(|| format!("{name} has no output"))?;
                 return Ok(Some(From::Cache(output.path.clone())));
             }
             Step::Archive => {
                 let output = drv.output("out").ok_or_else(|| format!("{name} has no output"))?;
-                let found = ARCHIVES.iter().map(|(ending, unpack)| (self.archive_at(&output.path, ending), unpack)).find(|(file, _)| exists(file));
-                let (mut file, unpack) = found.ok_or_else(|| format!("the archive of {name} is gone"))?;
-                if !unpack.is_empty() {
-                    let plain = PathBuf::from(format!("{WORK}/archive"));
-                    let to = File::create(&plain).map_err(told(&plain))?;
-                    let status = os::run(unpack, &["-dc".into(), file.to_string_lossy().into_owned()], &BTreeMap::new(), "/", Some(&to))?;
-                    if status != 0 {
-                        return Err(format!("the archive of {name} was not unpacked (status {status})"));
-                    }
-                    file = plain;
-                }
-                nar::unpack(&fs::read(&file).map_err(told(&file))?, Path::new(&output.path)).map_err(|e| format!("the archive of {name} is damaged: {e}"))?;
+                nar::unpack(&self.read_archive(&output.path)?, Path::new(&output.path)).map_err(|e| format!("the archive of {name} is damaged: {e}"))?;
             }
             Step::Fetch => {
                 let url = drv.env.get("url").ok_or_else(|| format!("{name} has no address"))?;

@@ -532,6 +532,13 @@ static int compiles(const Args *job) {
   return (job->n > 1 && starts(job->v[1], "-cc1")) || (job->n > 2 && starts(job->v[2], "-cc1"));
 }
 
+// Whether `dir` is one of the compiler's own library directories. Clang names those itself, by what the link needs. CMake
+// asks each language's compiler for them and names C's in a link of C++ too: before Clang's own, the libc++abi without
+// exceptions would be found first.
+static int own_libraries(const char *dir) {
+  return starts(dir, "/pkg/") && (strstr(dir, "/lib/sysroot/lib/") != NULL || strstr(dir, "/lib/resource/lib/") != NULL);
+}
+
 static void not_made(Args *unmade, const Args *job) {
   for (int k = 1; k + 1 < job->n; k++)
     if (eq(job->v[k], "-o")) push(unmade, job->v[k + 1]);
@@ -634,6 +641,11 @@ static int compiler(int argc, char **argv, int cxx) {
       continue;
     }
     if (shared && link && loader_library(argv[i])) continue;
+    if (eq(argv[i], "-L") && i + 1 < argc && own_libraries(argv[i + 1])) {
+      i++;
+      continue;
+    }
+    if (starts(argv[i], "-L") && own_libraries(argv[i] + 2)) continue;
     const char *word = argv[i];
     if (eq(word, "-Xlinker") && i + 1 < argc) {
       const int out = value ? 1 : gnu_ld_only(argv[i + 1]);

@@ -137,6 +137,29 @@ test('C++ with exceptions compiles in the OS and runs as a command', { timeout: 
   assert.deepEqual(same.stdout.trim().split('\n').map(line => line.split(/\s+/u)[0]), Array(3).fill(built.stdout.trim().split(/\s+/u)[0]))
 })
 
+test("a link of C++ named C's library directories first, as CMake does, still finds the exceptions", { timeout: 600_000 }, async t => {
+  const { sh } = await openOs(t)
+  const files = {
+    '/mnt/half.c': 'int half(int n) { return n / 2; }\n',
+    '/mnt/main.cc': `#include <cstdio>
+#include <stdexcept>
+extern "C" int half(int);
+int main() {
+  try { if (half(4) == 2) throw std::runtime_error("half"); } catch (const std::exception &e) { printf("caught %s\\n", e.what()); }
+}
+`,
+  }
+  // CMake reads the directories from the linker's call that each compiler shows
+  const dirs = await sh('cd /mnt && cc -v half.c -Wl,--no-entry -o half.wasm 2>&1 | tr " " "\\n" | tr -d \'"\' | grep "^-L/pkg/" | sort -u', { files })
+  assert.match(dirs.stdout, /noeh/u, JSON.stringify(dirs).slice(0, 2000))
+  const named = dirs.stdout.trim().split('\n')
+  const out = await sh(`cd /mnt && cc -c half.c && c++ -c main.cc && c++ ${named.join(' ')} main.o half.o -o one && c++ ${named.map(dir => '-L ' + dir.slice(2)).join(' ')} main.o half.o -o two && ./one && ./two`)
+  assert.equal(out.stdout, 'caught half\ncaught half\n', JSON.stringify(out).slice(0, 2000))
+  // A directory of the program's own is searched as before, and one that holds no such library is an error
+  const own = await sh('cd /mnt && mkdir lib && ar rcs lib/libhalf.a half.o && c++ main.o -Llib -lhalf -o three && ./three; c++ main.o -L. -lhalf -o four; echo "exit $?"')
+  assert.match(own.stdout, /^caught half\nexit [1-9]/u, JSON.stringify(own).slice(0, 2000))
+})
+
 // What packages/wasi-posix/tests/threads-test.c prints on Linux (glibc 2.43), and its exit status
 const THREADS = {
   join: '8000 8000 8428 7\n0', reads: 'line 0\nline 1\nline 2\n0', waits: '-1 1\n0\n1\n0 1\n0',

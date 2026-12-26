@@ -62,6 +62,9 @@ const expected = {
   ].join('\n') + '$', 'u'),
   children: 'children: 128 spawned, then EAGAIN; reaped 128\n',
   script: './script: an argument\nexit 6\n',
+  // What Linux prints: a name without a slash is looked for in PATH's directories, in their order
+  found: '/tmp/two/say: after the commands\ninstead of sh: -c exit 1\nsh itself\nby a link\nclosed: Permission denied\nnowhere: No such file or directory\n' +
+    'two/say: No such file or directory\n: No such file or directory\nin the working directory\n/tmp/two/say: exec\n',
   // Paths go through descriptor 3, which a program may have closed or given to a file
   root: "open works, wrote 3, fopen reads 'new', opendir works\n".repeat(3),
   // The one account, from USER and HOME; file calls the runtime cannot honour fail and say so.
@@ -81,7 +84,7 @@ test('pipes, dup2, posix_spawn with file actions, popen, system and signals give
   const run = await batch()
   for (const [name, stdout] of Object.entries(expected)) {
     // Only a runtime with processes has links, and children that signal it
-    const output = await run(name, { processes: ['directories', 'semaphore'].includes(name) })
+    const output = await run(name, { processes: ['directories', 'semaphore', 'found'].includes(name) })
     if (stdout instanceof RegExp) assert.match(present(output.stdout, `${name} has no stdout`), stdout, name)
     else assert.equal(output.stdout, stdout, name)
     assert.equal(output.exitCode, exits[name] ?? 0, `${name} exit status`)

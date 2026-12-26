@@ -74,6 +74,10 @@ int32_t __chronolog_ext_fork(void *control, int32_t *pid) CHRONOLOG_EXT(fork);
 /* Children the process has spawned and not yet reaped (process.c). */
 /* posix_spawn's work for exec: the errno of an exec that failed. */
 int __chronolog_exec(const char *command, char *const argv[], char *const envp[]);
+/* posix_spawnp, or execvpe where `pid` is NULL. */
+#include <spawn.h>
+int __chronolog_spawn_found(pid_t *__restrict pid, const char *file, const posix_spawn_file_actions_t *,
+                            const posix_spawnattr_t *__restrict, char *const argv[], char *const envp[]);
 int __chronolog_child_room(void);   /* 0 when posix_spawn must refuse with EAGAIN */
 void __chronolog_child_add(int pid);
 int __chronolog_child_take(int pid);   /* pid > 0: 1 if it was ours; pid <= 0: any child pid or 0 */

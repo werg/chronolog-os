@@ -329,9 +329,55 @@ int posix_spawn(pid_t *restrict pid, const char *restrict path, const posix_spaw
   return spawn(pid ? pid : &child, path, fa, attr, argv, envp);
 }
 
-/* Every PATH entry that names a command directory resolves to the package namespace. */
+/* Whether PATH's directory `dir`, `len` bytes long, is one that has the commands of the OS. */
+static int has_commands(const char *dir, size_t len) {
+  char name[32], found[32];
+  while (len > 1 && dir[len - 1] == '/') len--;
+  return len + 3 <= sizeof name && snprintf(name, sizeof name, "%.*s/x", (int)len, dir) > 0
+    && !__chronolog_command_path(name, found, sizeof found) && !strcmp(found, "/pkg/x");
+}
+
+/* Starts `file` as execvp and posix_spawnp find it: a name without a slash in the directories of this process's PATH, in their
+ * order. The commands of the OS are in several of them at once, so they are looked for at the first. */
+int __chronolog_spawn_found(pid_t *restrict pid, const char *file, const posix_spawn_file_actions_t *fa,
+                            const posix_spawnattr_t *restrict attr, char *const argv[], char *const envp[]) {
+  if (!*file || strchr(file, '/')) return spawn(pid, file, fa, attr, argv, envp);
+  const char *dir = getenv("PATH");
+  if (!dir) dir = "/bin";
+  char *path = malloc(PATH_MAX);
+  if (!path) return ENOMEM;
+  int rc = ENOENT, denied = 0, commands = 0;
+  for (;;) {
+    size_t len = strcspn(dir, ":");
+    int here = 0;
+    if (len && has_commands(dir, len)) {
+      here = !commands;
+      commands = 1;
+      if (here) strcpy(path, strlen(file) < PATH_MAX ? file : "");
+    } else {
+      struct stat st;
+      int n = snprintf(path, PATH_MAX, "%.*s/%s", len ? (int)len : 1, len ? dir : ".", file);
+      if (n < PATH_MAX && !lstat(path, &st)) {
+        /* A link may lead to a command, which is no file */
+        here = S_ISLNK(st.st_mode) || (S_ISREG(st.st_mode) && st.st_mode & 0111);
+        denied |= !here;
+      }
+    }
+    if (here) {
+      rc = spawn(pid, path, fa, attr, argv, envp);
+      if (rc == EACCES || rc == EISDIR) denied = 1;
+      else if (rc != ENOENT && rc != ENOTDIR) break;
+    }
+    rc = denied ? EACCES : ENOENT;
+    if (!dir[len]) break;
+    dir += len + 1;
+  }
+  free(path);
+  return rc;
+}
+
 int posix_spawnp(pid_t *restrict pid, const char *restrict file, const posix_spawn_file_actions_t *fa,
                  const posix_spawnattr_t *restrict attr, char *const argv[restrict], char *const envp[restrict]) {
   pid_t child;
-  return spawn(pid ? pid : &child, file, fa, attr, argv, envp);
+  return __chronolog_spawn_found(pid ? pid : &child, file, fa, attr, argv, envp);
 }

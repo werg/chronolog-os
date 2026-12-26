@@ -59,6 +59,16 @@ pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// A SHA-256 as Nix writes it in its own 32 digits.
+pub fn base32(hash: &[u8]) -> String {
+    const DIGITS: &[u8] = b"0123456789abcdfghijklmnpqrsvwxyz";
+    let at = |i: usize| u16::from(hash.get(i).copied().unwrap_or(0));
+    (0..52).rev().map(|n| {
+        let (byte, bit) = (n * 5 / 8, n * 5 % 8);
+        char::from(DIGITS[usize::from((at(byte) | at(byte + 1) << 8) >> bit) & 31])
+    }).collect()
+}
+
 /// The SHA-256 of a text, in hexadecimal.
 pub fn text_hash(text: &str) -> String {
     hex(&Sha256::digest(text))

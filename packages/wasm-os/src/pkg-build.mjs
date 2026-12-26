@@ -32,8 +32,14 @@ const DIR = '/mnt/.chronolog/nix'
 const DOWNLOAD_FIRST = 75
 /** A shell's status for a command that is not there. */
 const NOT_FOUND = 127
-/** nixpkgs' cache. What is taken from it is checked against the recipe's hash, so nobody need trust it. */
+/**
+ * nixpkgs' cache. A source from it is checked against the recipe's hash. What was built is known by the cache's
+ * signature only, with the key that Nix itself comes with.
+ */
 const CACHE = 'https://cache.nixos.org/'
+const CACHE_KEYS = Object.freeze({ 'cache.nixos.org-1': '6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=' })
+/** How many files are downloaded at once. */
+const DOWNLOADS_AT_ONCE = 8
 /** How it packs an archive, and the ending `pkg-build` knows that by. */
 const ARCHIVE_ENDINGS = new Map([['zstd', 'nar.zst'], ['xz', 'nar.xz'], ['none', 'nar']])
 
@@ -45,6 +51,7 @@ const ARCHIVE_ENDINGS = new Map([['zstd', 'nar.zst'], ['xz', 'nar.xz'], ['none',
  * @typedef {{ attr: string } | { dir: string } | { url: string, sha256?: string }} EvaluatedSource
  * @typedef {EvaluatedSource | { plan: string }} BuildSource
  */
+/** @typedef {{ check?: boolean, fromSource?: boolean }} BuildOptions see the builder's `build` */
 /** @typedef {{ name: string, aliasOf?: string }} BuiltCommand */
 /** @typedef {{ format: string, name: string, pname: string, version: string, commands: BuiltCommand[], data: string[], dev: string[], libraries: { pname: string, version: string, dev: string[] }[], leftOut: { name: string, reason: string }[] }} BuiltPackage what pkg-build writes */
 /**
@@ -71,6 +78,7 @@ const ARCHIVE_ENDINGS = new Map([['zstd', 'nar.zst'], ['xz', 'nar.xz'], ['none',
  * @property {number} [maxFuel]
  * @property {Device} [device] (default: this browser's `navigator`)
  * @property {(message: string) => void} [onProgress]
+ * @property {Readonly<Record<string, string>>} [cacheKeys] whose signature on what was built is trusted: public keys by name (default: nixpkgs' own)
  */
 
 /**
@@ -132,17 +140,44 @@ export function buildSource(/** @type {string} */ text, cwd = '/mnt') {
   return { dir: '/' + parts.join('/') }
 }
 
+/** @param {string} record @param {string} name */
+const recordField = (record, name) => new RegExp(`^${name}: (.*)$`, 'mu').exec(record)?.[1]
+
+/**
+ * Whether a cache's record is of this store path and one of the keys signed what it says of the content: its
+ * hash, its size and what it refers to. The address and the packing are not signed, and need not be.
+ * @param {string} record
+ * @param {string} path
+ * @param {Readonly<Record<string, string>>} keys
+ */
+async function isSigned(record, path, keys) {
+  const [hash, size, references] = ['NarHash', 'NarSize', 'References'].map(name => recordField(record, name) ?? '')
+  if (recordField(record, 'StorePath') !== path || !hash) return false
+  const said = new TextEncoder().encode(['1', path, hash, size, references.split(' ').filter(Boolean).map(name => `/nix/store/${name}`).join(',')].join(';'))
+  const bytes = (/** @type {string} */ base64) => Uint8Array.from(atob(base64), c => c.charCodeAt(0))
+  for (const [, name, signature] of record.matchAll(/^Sig: ([^:\n]+):([0-9A-Za-z+/=]+)$/gmu)) {
+    if (!Object.hasOwn(keys, name)) continue
+    try {
+      const key = await crypto.subtle.importKey('raw', bytes(keys[name]), 'Ed25519', false, ['verify'])
+      if (await crypto.subtle.verify('Ed25519', key, bytes(signature), said)) return true
+    } catch {
+      continue
+    }
+  }
+  return false
+}
+
 /**
  * The spec of a build (Chronolog's `buildKey` makes its key): the derivation, the OS image, whose
  * programs the build ran, and the installed packages that take the place of one of them. Installed libraries
  * are named too: a recipe's compiler does not look in `/usr`, but nothing keeps a build from doing so. One whose own
- * tests ran is another build.
- * @param {{ derivation: string, uses: readonly string[], image: string, packages: Readonly<Record<string, string>>, check?: boolean }} build
+ * tests ran is another build, and so is one that took nothing from nixpkgs' cache.
+ * @param {{ derivation: string, uses: readonly string[], image: string, packages: Readonly<Record<string, string>>, check?: boolean, fromSource?: boolean }} build
  */
-export async function nixBuildSpec({ derivation, uses, image, packages, check = false }) {
+export async function nixBuildSpec({ derivation, uses, image, packages, check = false, fromSource = false }) {
   const libraries = Object.keys(packages).filter(name => name.endsWith(DEV_PACKAGE))
   const own = [...new Set([...uses, 'pkg-build', ...libraries])].filter(name => Object.hasOwn(packages, name)).sort().map(name => [name, packages[name]])
-  return { format: NIX_BUILD_FORMAT, source: await sha256(JSON.stringify([NIX_BUILD_FORMAT, derivation, image, own, ...(check ? ['check'] : [])])), profile: { builder: 'pkg-build' }, limits: {} }
+  return { format: NIX_BUILD_FORMAT, source: await sha256(JSON.stringify([NIX_BUILD_FORMAT, derivation, image, own, ...(check ? ['check'] : []), ...(fromSource ? ['source'] : [])])), profile: { builder: 'pkg-build' }, limits: {} }
 }
 
 /** The sources of large programs are over 100 MB. */
@@ -160,7 +195,7 @@ const isPhone = device => device?.userAgentData?.mobile ?? /Mobi/u.test(device?.
  * @param {PackageBuildOptions} options
  */
 export async function createPackageBuilder(app, {
-  name = 'dev', domain, approve, relay = null, fetchFn = globalThis.fetch, maxFuel = PKG_BUILD_FUEL, onProgress = () => {},
+  name = 'dev', domain, approve, relay = null, fetchFn = globalThis.fetch, maxFuel = PKG_BUILD_FUEL, onProgress = () => {}, cacheKeys = CACHE_KEYS,
   device = /** @type {Device | undefined} */ (globalThis.navigator),
 }) {
   const topic = osTopic(name)
@@ -200,13 +235,32 @@ export async function createPackageBuilder(app, {
   /** Why the cache gave nothing, by the file's name. @type {Map<string, string>} */
   const notCached = new Map()
 
-  /** Brings what the cache has under a store path, or a word that it has nothing to give. @param {string} what @param {string} path */
-  async function bringCached(what, path) {
+  /** What the cache says of each store path, or why it says nothing. @type {Map<string, Promise<Uint8Array | string>>} */
+  const records = new Map()
+
+  /** @param {string} path */
+  function recordOf(path) {
     const hash = path.slice('/nix/store/'.length, '/nix/store/'.length + 32)
     if (!/^[0-9a-z]{32}$/u.test(hash)) throw failure('PKG_BUILD_FAILED', `${path} is not a path of the store`)
+    const record = records.get(hash) ?? download(`${CACHE}${hash}.narinfo`)
+    records.set(hash, record)
+    return { hash, record }
+  }
+
+  /** Brings the cache's record of a store path when its signature holds, or a word that there is none to go by. @param {string} path */
+  async function bringRecord(path) {
+    const { hash, record } = recordOf(path)
+    const info = await record
+    if (typeof info !== 'string' && await isSigned(new TextDecoder().decode(info), path, cacheKeys)) await keep(`${DIR}/downloads/${hash}.narinfo`, info)
+    else await keep(`${DIR}/downloads/${hash}.absent`, new Uint8Array())
+  }
+
+  /** Brings what the cache has under a store path, or a word that it has nothing to give. @param {string} what @param {string} path */
+  async function bringCached(what, path) {
+    const { hash, record } = recordOf(path)
     onProgress(`downloading ${what} from ${new URL(CACHE).host}`)
-    const info = await download(`${CACHE}${hash}.narinfo`)
-    const field = (/** @type {string} */ name) => typeof info === 'string' ? undefined : new RegExp(`^${name}: (.*)$`, 'mu').exec(new TextDecoder().decode(info))?.[1]
+    const info = await record
+    const field = (/** @type {string} */ name) => typeof info === 'string' ? undefined : recordField(new TextDecoder().decode(info), name)
     const url = field('URL'), ending = ARCHIVE_ENDINGS.get(field('Compression') ?? 'none')
     const archive = url && ending && /^nar\/[0-9a-z.]+$/u.test(url) ? await download(CACHE + url) : typeof info === 'string' ? info : 'invalid'
     if (typeof archive === 'string') {
@@ -257,17 +311,19 @@ export async function createPackageBuilder(app, {
 
   /**
    * With `check` the package's own tests run too, as its recipe has them: they may take many times as long as the build.
+   * With `fromSource` nothing that is already built is taken from nixpkgs' cache: scripts and data that a build uses
+   * are made here as well.
    * @param {BuildSource} source
-   * @param {{ check?: boolean }} [options]
+   * @param {BuildOptions} [options]
    * @returns {Promise<PackageBuild>}
    */
-  async function build(source, { check = false } = {}) {
+  async function build(source, options = {}) {
     fork = await sandbox.fork({ follow: false })
     fuel = 0
     try {
       await fork.fs.mkdir(`${DIR}/downloads`, { parents: true })
       for (const [path, blob] of downloads) await fork.fs.write(path, blob)
-      return await buildIn(source, check)
+      return await buildIn(source, options)
     } catch (error) {
       if (error instanceof Error) Object.assign(error, { fuel })
       throw error
@@ -278,10 +334,10 @@ export async function createPackageBuilder(app, {
 
   /**
    * @param {BuildSource} source
-   * @param {boolean} check
+   * @param {BuildOptions} options
    * @returns {Promise<PackageBuild>}
    */
-  async function buildIn(source, check) {
+  async function buildIn(source, { check = false, fromSource = false }) {
     const started = performance.now()
     if (isPhone(device)) throw failure('PKG_BUILD_PHONE', 'a build takes up to 2 GB of memory, more than a phone gives a page; build it on a computer, and the package is here too once it is installed')
     const { packages: installed, image } = await fork.inspect({ repoMap: false })
@@ -298,7 +354,7 @@ export async function createPackageBuilder(app, {
     const described = await must(['pkg-build', '--plan', plan, '--describe'], 'PKG_BUILD_IMPOSSIBLE')
     /** @type {{ derivation: string, uses: string[] }} */
     const { derivation, uses } = JSON.parse(described.stdout)
-    const spec = await nixBuildSpec({ derivation, uses, image: JSON.stringify(image), packages, check })
+    const spec = await nixBuildSpec({ derivation, uses, image: JSON.stringify(image), packages, check, fromSource })
     const key = buildKey(spec)
     const builds = await app.session.programBuilds({ domain: resolvedDomain, topic })
     const known = await builds.find(key)
@@ -312,17 +368,26 @@ export async function createPackageBuilder(app, {
     const brought = new Set()
     for (;;) {
       onProgress(`building ${derivation.replace(/^.*?-|\.drv$/gu, '')}`)
-      ran = await run(['pkg-build', '--plan', plan, '--keep', DIR, ...(check ? ['--check'] : []), '--fuel', `${Math.floor(maxFuel * 0.99)}`])
+      ran = await run(['pkg-build', '--plan', plan, '--keep', DIR, ...(check ? ['--check'] : []), ...(fromSource ? ['--from-source'] : []), '--fuel', `${Math.floor(maxFuel * 0.99)}`])
       if (ran.exitCode !== DOWNLOAD_FIRST) break
-      /** @type {{ name: string, store?: string, urls?: string[] }[]} */
+      /** @type {{ name: string, store?: string, record?: string, urls?: string[] }[]} */
       const wanted = JSON.parse(await fork.fs.read(`${DIR}/wanted.json`) ?? '[]')
       for (const file of wanted) {
-        const id = file.store ?? (file.urls ?? []).join('\n')
+        const id = file.record ? `record ${file.record}` : file.store ?? (file.urls ?? []).join('\n')
         if (brought.has(id)) throw failure('PKG_BUILD_DOWNLOAD', `the build does not take the ${file.name} it was given`)
         brought.add(id)
-        if (file.store) await bringCached(file.name, file.store)
-        else await bring(file.name, file.urls ?? [])
       }
+      if (wanted.some(file => file.record)) onProgress(`asking ${new URL(CACHE).host} what it has`)
+      const queue = wanted.values()
+      const fetchNext = async () => {
+        const { value: file } = queue.next()
+        if (file?.record) await bringRecord(file.record)
+        else if (file?.store) await bringCached(file.name, file.store)
+        else if (file) await bring(file.name, file.urls ?? [])
+        return file !== undefined
+      }
+      // The first alone: who allows its origin is not asked again for the others
+      if (await fetchNext()) await Promise.all(Array.from({ length: DOWNLOADS_AT_ONCE }, async () => { while (await fetchNext()); }))
     }
     if (!ran.ok) throw failure('PKG_BUILD_FAILED', ran.stderr.trim() || `the build ended with status ${ran.exitCode ?? ran.code}`, { log: ran.stdout, exitCode: ran.exitCode, reason: ran.code })
 
@@ -382,12 +447,12 @@ export async function installPackageBuild(app, built, { name = 'dev', domain, op
  * `pkg build`: builds `source` and installs it.
  * @param {Session} app
  * @param {BuildSource | string} source
- * @param {PackageBuildOptions & { check?: boolean }} options `check` as for the builder's `build`
+ * @param {PackageBuildOptions & BuildOptions} options
  */
 export async function buildPackage(app, source, options) {
   const builder = await createPackageBuilder(app, options)
   try {
-    const built = await builder.build(typeof source === 'string' ? buildSource(source) : source, { check: options.check })
+    const built = await builder.build(typeof source === 'string' ? buildSource(source) : source, { check: options.check, fromSource: options.fromSource })
     return { ...built, installed: await installPackageBuild(app, built, options) }
   } finally {
     await builder.close()
@@ -420,7 +485,7 @@ export function servePackageBuilds(app, { drive = 'vfs', onError = error => cons
   /** @param {string} id */
   async function serve(id) {
     const sandbox = await openSandbox(app, { name, domain: resolvedDomain })
-    /** @type {{ source?: unknown, cwd?: unknown, check?: unknown } | null} */
+    /** @type {{ source?: unknown, cwd?: unknown, check?: unknown, fromSource?: unknown } | null} */
     const request = JSON.parse(await sandbox.fs.read(`/mnt${BUILDS}/${id}.json`) ?? 'null')
     if (typeof request?.source !== 'string') return
     /** @type {Record<string, unknown>} */
@@ -430,7 +495,7 @@ export function servePackageBuilds(app, { drive = 'vfs', onError = error => cons
     let content = []
     try {
       builder ??= await createPackageBuilder(app, options)
-      const built = await builder.build(buildSource(request.source, typeof request.cwd === 'string' ? request.cwd : '/mnt'), { check: request.check === true })
+      const built = await builder.build(buildSource(request.source, typeof request.cwd === 'string' ? request.cwd : '/mnt'), { check: request.check === true, fromSource: request.fromSource === true })
       const { log: said, ...rest } = built
       log = said
       content = contentOf(built)

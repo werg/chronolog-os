@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // Which packages of nixpkgs this OS builds itself: `pkg build <attr>` for each, in a scratch OS with the
 // image, `nix`, and the build tools that the catalogue has beyond the image, and one line of what came of it.
-//   node scripts/self-build.mjs [--twice] [--check] [--logs <directory>] [--fuel <n>] <attr>...
-// --check runs each package's own tests too. --twice builds each in a second scratch OS too and compares the package refs, which must be the same.
+//   node scripts/self-build.mjs [--twice] [--check] [--from-source] [--logs <directory>] [--fuel <n>] <attr>...
+// --from-source takes nothing built from nixpkgs' cache, --check runs each package's own tests too. --twice builds each in a second scratch OS too and compares the package refs, which must be the same.
 // --logs keeps what each failed or finished build said. Needs the image's files (scripts/fetch-os-image.mjs,
 // scripts/fetch-clang-image.mjs) and the network, for nixpkgs' sources. Exits with 1 if a build was
 // refused or two builds of a package differ.
@@ -16,10 +16,10 @@ import { createOs } from '../packages/wasm-os/src/os.mjs'
 import { createPackageBuilder, installPackageBuild, PKG_BUILD_FUEL } from '../packages/wasm-os/src/pkg-build.mjs'
 
 const { values, positionals: attrs } = parseArgs({ allowPositionals: true, options: {
-  twice: { type: 'boolean', default: false }, check: { type: 'boolean', default: false }, logs: { type: 'string' }, fuel: { type: 'string', default: String(PKG_BUILD_FUEL) },
+  twice: { type: 'boolean', default: false }, check: { type: 'boolean', default: false }, 'from-source': { type: 'boolean', default: false }, logs: { type: 'string' }, fuel: { type: 'string', default: String(PKG_BUILD_FUEL) },
 } })
 if (!attrs.length) {
-  console.error('usage: node scripts/self-build.mjs [--twice] [--check] [--logs <directory>] [--fuel <n>] <attr>...')
+  console.error('usage: node scripts/self-build.mjs [--twice] [--check] [--from-source] [--logs <directory>] [--fuel <n>] <attr>...')
   process.exit(2)
 }
 if (values.logs) mkdirSync(values.logs, { recursive: true })
@@ -61,7 +61,7 @@ async function attempt({ builder }, attr) {
   const started = performance.now()
   const seconds = () => ((performance.now() - started) / 1000).toFixed(0)
   try {
-    const built = await builder.build({ attr }, { check: values.check })
+    const built = await builder.build({ attr }, { check: values.check, fromSource: values['from-source'] })
     if (values.logs) writeFileSync(join(values.logs, `${attr}.log`), built.log)
     return { built, line: `built fuel=${(built.fuel / 1e9).toFixed(1)}e9 seconds=${seconds()} commands=${Object.keys(built.commands).join(',')} ref=${built.ref}` }
   } catch (error) {

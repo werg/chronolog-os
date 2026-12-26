@@ -45,12 +45,15 @@ const PROGRAM = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 1, 4, 1, 0x60, 
 const ADDRESS = 'https://example.org/show.wasm'
 const CACHED = `https://cache.nixos.org/${'1'.repeat(32)}.narinfo`
 
-/** Answers the program at its address, and says that nixpkgs' cache has none. @param {URL | RequestInfo} url */
-const web = async url => String(url) === CACHED ? new Response('', { status: 404 }) : new Response(PROGRAM)
+const WORD = `https://cache.nixos.org/${'8'.repeat(32)}.narinfo`
 
-/** A Nix archive of one file. @param {Uint8Array} file */
-function archive(file) {
-  const strings = ['nix-archive-1', '(', 'type', 'regular', 'contents', file, ')'].map(value => Buffer.from(value))
+/** Answers the program at its address, and says that nixpkgs' cache has none. @param {URL | RequestInfo} url */
+const web = async url => String(url).endsWith('.narinfo') ? new Response('', { status: 404 }) : new Response(PROGRAM)
+
+/** A Nix archive of one file, in these directories. @param {Uint8Array} file @param {string[]} [within] */
+function archive(file, within = []) {
+  const strings = ['nix-archive-1', ...within.flatMap(name => ['(', 'type', 'directory', 'entry', '(', 'name', name, 'node']), '(', 'type', 'regular', 'contents', file, ')',
+    ...within.flatMap(() => [')', ')'])].map(value => Buffer.from(value))
   return Buffer.concat(strings.flatMap(value => {
     const size = Buffer.alloc(8)
     size.writeUInt32LE(value.length)
@@ -98,7 +101,7 @@ test('a package is built from its derivation in a private fork, installed, and n
   assert.equal(built.built, true)
   assert.deepEqual([built.name, built.version, Object.keys(built.commands)], ['show', '2.0', ['show']])
   assert.match(built.log, /building\n1\n2\n[^]*\n50000\nbuilt show-2\.0/u)
-  assert.deepEqual(asked, [CACHED, ADDRESS])
+  assert.deepEqual(asked, [WORD, CACHED, ADDRESS])
   assert.equal(await sandbox.fs.exists('/mnt/.chronolog/nix'), false, 'the build itself is on no one else\'s drive')
 
   assert.equal((await installPackageBuild(app, built)).outcome, 'accepted')
@@ -169,12 +172,50 @@ test('what a recipe fetches comes from the cache of nixpkgs, which cannot pass o
   const { app } = await openOs({ plan: planOf(INSTALLS, '6') })
   /** @param {Uint8Array} file */
   const build = file => buildPackage(app, { plan: '/mnt/plan.json' }, { approve: () => 'once', fetchFn: async url => {
+    if (String(url) === WORD) return web(url)
     if (String(url) === CACHED) return new Response('URL: nar/a1.nar\nCompression: none\n')
     assert.equal(String(url), 'https://cache.nixos.org/nar/a1.nar')
     return new Response(archive(file))
   } })
   await assert.rejects(build(PROGRAM.slice(0, -1)), { code: 'PKG_BUILD_FAILED', message: /show\.wasm is not what its recipe names/u })
   assert.equal((await build(PROGRAM)).built, true)
+})
+
+test('what only scripts and data are in comes built from the cache, with its signature and nothing else', async t => {
+  const { app } = await openOs(Object.fromEntries(['cached', 'forged', 'changed', 'compiled', 'source'].map((name, i) => [name, planOf(`cat $word/include/word.h; ${INSTALLS}`, 'fghij'[i])])))
+  const { publicKey, privateKey } = /** @type {CryptoKeyPair} */ (await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']))
+  const cacheKeys = { 'test-1': Buffer.from(await crypto.subtle.exportKey('raw', publicKey)).toString('base64') }
+  /** SHA-256 in Nix's own digits @param {Uint8Array} bytes */
+  const nix32 = bytes => {
+    let left = BigInt('0x' + Buffer.from(createHash('sha256').update(bytes).digest()).reverse().toString('hex')), digits = ''
+    for (let i = 0; i < 52; i++, left >>= 5n) digits = '0123456789abcdfghijklmnpqrsvwxyz'[Number(left & 31n)] + digits
+    return digits
+  }
+  /** Builds a plan where the cache has this file as the header of `word`. @param {string} plan @param {string | Uint8Array} header @param {{ served?: Uint8Array, signed?: string, fromSource?: boolean }} [how] */
+  const build = async (plan, header, { served, signed, fromSource } = {}) => {
+    const path = storePath('word-1.0', '8'), content = archive(Buffer.from(header), ['include', 'word.h'])
+    const said = `1;${path};sha256:${nix32(content)};${content.length};${path}`
+    const signature = Buffer.from(await crypto.subtle.sign('Ed25519', privateKey, Buffer.from(signed ?? said))).toString('base64')
+    /** @type {string[]} */
+    const asked = []
+    const builder = await createPackageBuilder(app, { approve: () => 'once', cacheKeys, fetchFn: async url => {
+      asked.push(String(url))
+      if (String(url) === WORD) return new Response(`StorePath: ${path}\nURL: nar/w.nar\nCompression: none\nNarHash: sha256:${nix32(content)}\nNarSize: ${content.length}\nReferences: ${path.slice(11)}\nSig: test-1:${signature}\n`)
+      return String(url).endsWith('/w.nar') ? new Response(new Uint8Array(served ?? content)) : web(url)
+    } })
+    t.after(() => builder.close())
+    const { log, built } = await builder.build({ plan: `/mnt/${plan}.json` }, { fromSource })
+    return { log, built, asked: asked.filter(url => url === WORD || url.endsWith('/w.nar')).length }
+  }
+  const cached = await build('cached', '#define WORD "signed"\n')
+  assert.match(cached.log, /took word-1\.0 from nixpkgs' cache\n[^]*#define WORD "signed"\nbuilding/u)
+  assert.deepEqual([cached.built, /built word/u.test(cached.log), cached.asked], [true, false, 2])
+  for (const other of [await build('forged', '#define WORD "forged"\n', { signed: 'something else' }), await build('compiled', '\x7fELF of another computer'),
+    await build('source', '#define WORD "signed"\n', { fromSource: true })]) {
+    assert.match(other.log, /built word-1\.0\n[^]*#define WORD "hello"\nbuilding/u, 'it is built here')
+  }
+  await assert.rejects(build('changed', '#define WORD "signed"\n', { served: archive(Buffer.from('#define WORD "other"\n'), ['include', 'word.h']) }),
+    { code: 'PKG_BUILD_FAILED', message: /word-1\.0 is not what nixpkgs' cache signed/u })
 })
 
 test('two derivations that fetch one file are asked for once, and a recipe\'s placeholder is its output', async () => {
@@ -189,7 +230,7 @@ test('two derivations that fetch one file are asked for once, and a recipe\'s pl
   /** @type {string[]} */
   const asked = []
   const built = await buildPackage(app, { plan: '/mnt/plan.json' }, { approve: ({ url }) => { asked.push(url); return 'once' }, fetchFn: web })
-  assert.deepEqual([built.built, Object.keys(built.commands), asked], [true, ['show'], [CACHED, ADDRESS]])
+  assert.deepEqual([built.built, Object.keys(built.commands), asked], [true, ['show'], [WORD, CACHED, ADDRESS]])
 })
 
 test('the compiler that stands in for a recipe\'s says that this is a Unix', async () => {
@@ -219,11 +260,11 @@ test('`pkg build` in a terminal files a request, and the page answers it beside 
 })
 
 test('a build keeps to the OS as it was at its beginning, and the next one takes what has changed', async t => {
-  const { app, sandbox } = await openOs({ plan: planOf(`echo first; ${INSTALLS}`, '8') })
+  const { app, sandbox } = await openOs({ plan: planOf(`echo first; ${INSTALLS}`, 'k') })
   /** @type {string[]} */
   const asked = []
   const builder = await createPackageBuilder(app, { approve: () => 'once', fetchFn: async url => {
-    if (!asked.length) await sandbox.fs.write('/mnt/plan.json', planOf(`echo second; ${INSTALLS}`, '9'))
+    if (!asked.length) await sandbox.fs.write('/mnt/plan.json', planOf(`echo second; ${INSTALLS}`, 'l'))
     asked.push(String(url))
     return web(url)
   } })
@@ -232,7 +273,7 @@ test('a build keeps to the OS as it was at its beginning, and the next one takes
   assert.match(first.log, /first\nbuilding\nbuilt show-2\.0/u)
   const second = await builder.build({ plan: '/mnt/plan.json' })
   assert.match(second.log, /second\nbuilding\nbuilt show-2\.0/u)
-  assert.deepEqual(asked, [CACHED, ADDRESS], 'what was downloaded serves both builds')
+  assert.deepEqual(asked, [WORD, CACHED, ADDRESS], 'what was downloaded serves both builds')
 })
 
 test('closing a builder stops the build that runs, and leaves nothing of it', async () => {

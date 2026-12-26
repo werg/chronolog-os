@@ -380,6 +380,42 @@ int main(int argc, char **argv, char **envp) {
     printf("sigaction(SIGKILL): %d %s\n", sigaction(SIGKILL, &(struct sigaction){0}, NULL), errno == EINVAL ? "EINVAL" : strerror(errno));
     return 0;
   }
+  if (!strcmp(c, "found")) {
+    /* A name without a slash is looked for in the directories of PATH, in their order. */
+    int status = 0;
+    const char *hello = "#!/bin/sh\necho \"$0: $*\"\n";
+    const struct { const char *path, *text; mode_t mode; } files[] = {
+      {"/tmp/one/say", hello, 0644}, {"/tmp/two/say", hello, 0755}, {"/tmp/one/closed", hello, 0644}, {"/tmp/one/sh", "#!/bin/sh\necho \"instead of sh: $*\"\n", 0755},
+      {"/tmp/two/here", "#!/bin/sh\necho in the working directory\n", 0755},
+    };
+    check(mkdir("/tmp/one", 0755) == 0 && mkdir("/tmp/two", 0755) == 0 && mkdir("/tmp/two/closed", 0755) == 0, "mkdir");
+    for (size_t i = 0; i < sizeof files / sizeof *files; i++) {
+      int fd = open(files[i].path, O_CREAT | O_WRONLY, files[i].mode);
+      /* open gives this mode only in a program that also uses fchmod (CONTRACT.md) */
+      check(fd >= 0 && write(fd, files[i].text, strlen(files[i].text)) > 0 && fchmod(fd, files[i].mode) == 0 && close(fd) == 0, "write a script");
+    }
+    check(symlink("/bin/sh", "/tmp/two/shell") == 0, "symlink");
+    const struct { const char *path, *argv[4]; } calls[] = {
+      {"/tmp/one:/bin:/tmp/two", {"say", "after the commands"}}, {"/tmp/one:/bin", {"sh", "-c", "exit 1"}}, {"/bin:/tmp/one", {"sh", "-c", "echo sh itself"}},
+      {"/nothing:/tmp/two", {"shell", "-c", "echo by a link"}}, {"/tmp/one:/tmp/two", {"closed"}}, {"/tmp/one:/bin:/tmp/two", {"nowhere"}},
+      {"/tmp/one:/tmp/two", {"two/say"}}, {"/tmp/one", {""}}, {"/bin::/tmp/one", {"here"}},
+    };
+    check(chdir("/tmp/two") == 0, "chdir");
+    for (size_t i = 0; i < sizeof calls / sizeof *calls; i++) {
+      pid_t pid;
+      setenv("PATH", calls[i].path, 1);
+      fflush(stdout);
+      int rc = posix_spawnp(&pid, calls[i].argv[0], NULL, NULL, (char *const *)calls[i].argv, environ);
+      if (rc) printf("%s: %s\n", calls[i].argv[0], strerror(rc));
+      else check(waitpid(pid, &status, 0) == pid, "wait");
+    }
+    /* The PATH of the caller counts, not the one the program gets. */
+    setenv("PATH", "/tmp/two", 1);
+    fflush(stdout);
+    execvpe("say", (char *[]){"say", "exec", NULL}, (char *[]){"PATH=/bin", NULL});
+    printf("exec: %s\n", strerror(errno));
+    return 1;
+  }
   if (!strcmp(c, "regress")) {
     int status;
     /* addopen into slot 0 after an adddup2 onto the slot the parent's open lands on. */

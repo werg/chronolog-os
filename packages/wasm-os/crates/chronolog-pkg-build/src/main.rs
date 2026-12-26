@@ -2,12 +2,14 @@
 //! build uses, or why it cannot be built here.
 //!
 //! `pkg-build --plan FILE --keep DIR`: builds a package from its derivation, as `nix build --plan`
-//! writes it, with the programs of this OS, and with `--check` runs its own tests too. `pkg build` runs it
+//! writes it, with the programs of this OS, and with `--check` runs its own tests too. What the build uses is taken
+//! from nixpkgs' cache where that serves here, or with `--from-source` built as well. `pkg build` runs it
 //! (src/pkg-build.mjs).
 //!
 //! Exit status 0: DIR/package holds the package, and DIR the outputs. 75: DIR/wanted.json names files to
 //! download to DIR/downloads first: `store`, an output that nixpkgs' cache may have (`<store hash>.nar.zst`,
-//! `.nar.xz` or `.nar`, or an empty `<store hash>.absent`), or `urls`, addresses that each have the file
+//! `.nar.xz` or `.nar`, or an empty `<store hash>.absent`), `record`, one whose record there is wanted
+//! (`<store hash>.narinfo`, once its signature is checked, or `.absent`), or `urls`, addresses that each have the file
 //! (`<SHA-256 of the address>`). 1: it was not built, and the output says why.
 
 mod aterm;
@@ -22,19 +24,17 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: pkg-build --plan <file of nix build --plan> (--describe | --keep <directory> [--check] [--fuel <most to use>])";
+const USAGE: &str = "usage: pkg-build --plan <file of nix build --plan> (--describe | --keep <directory> [--check] [--from-source] [--fuel <most to use>])";
 const EX_TEMPFAIL: u8 = 75;
 
 fn run() -> Result<ExitCode, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let check = args.contains(&"--check");
-    let args: Vec<&str> = args.into_iter().filter(|arg| *arg != "--check").collect();
+    let (flags, args): (Vec<&str>, Vec<&str>) = args.into_iter().partition(|arg| ["--check", "--from-source"].contains(arg));
     let (file, keep) = match args[..] {
         ["--plan", file, "--describe"] => (file, None),
         ["--plan", file, "--keep", keep, "--fuel", fuel] => {
-            let same: &[&str] = &["--plan", file, "--keep", keep, "--check"];
-            return within(fuel.parse().map_err(|_| USAGE)?, if check { same } else { &same[..4] });
+            return within(fuel.parse().map_err(|_| USAGE)?, &[&["--plan", file, "--keep", keep], &flags[..]].concat());
         }
         ["--plan", file, "--keep", keep] if keep.starts_with('/') => (file, Some(keep)),
         _ => return Err(USAGE.into()),
@@ -47,7 +47,7 @@ fn run() -> Result<ExitCode, String> {
         return Ok(ExitCode::SUCCESS);
     };
     let kept = PathBuf::from(keep);
-    let builder = Builder { plan, kept: kept.clone(), check };
+    let builder = Builder { plan, kept: kept.clone(), check: flags.contains(&"--check"), from_source: flags.contains(&"--from-source") };
     match builder.run()? {
         Done::Built(drv) => {
             let made_by = |path: &str| builder.plan.derivations.values().find(|drv| drv.outputs.iter().any(|o| o.path == path));
@@ -58,6 +58,7 @@ fn run() -> Result<ExitCode, String> {
         Done::Wanted(files) => {
             let files: Vec<_> = files.into_iter().map(|wanted| match wanted.from {
                 From::Cache(path) => json!({ "name": wanted.name, "store": path }),
+                From::Record(path) => json!({ "name": wanted.name, "record": path }),
                 From::Addresses(urls) => json!({ "name": wanted.name, "urls": urls }),
             }).collect();
             println!("to download first: {}", files.iter().filter_map(|f| f["name"].as_str()).collect::<Vec<_>>().join(", "));

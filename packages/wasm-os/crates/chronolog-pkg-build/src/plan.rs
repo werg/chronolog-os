@@ -157,6 +157,8 @@ pub enum Step {
     /// The same, before anybody looked for it there.
     Ask,
     Tool(Tool),
+    /// Built already for nixpkgs' cache, and nothing in it is a program for another computer.
+    Cached,
     /// `builtin:fetchurl`, which Nix does itself.
     Fetch,
     Run,
@@ -178,6 +180,109 @@ pub struct Task {
     pub step: Step,
     /// The derivations whose outputs it uses.
     pub needs: Vec<String>,
+    /// The outputs whose records in nixpkgs' cache are to be read before it is known what this task is.
+    pub ask: Vec<String>,
+    /// The sources that what the cache has refers to.
+    pub sources: Vec<String>,
+}
+
+/// What nixpkgs' cache has under a store path, from its record there (`.narinfo`), whose signature is checked by who fetched it.
+pub enum Record {
+    Unknown,
+    /// None, or nothing that can be used here.
+    Nothing,
+    Has { nar_hash: String, references: Vec<String> },
+}
+
+impl Record {
+    pub fn parse(text: &str) -> Self {
+        let field = |name: &str| text.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(": "));
+        match field("NarHash").and_then(|hash| hash.strip_prefix("sha256:")) {
+            Some(hash) => Self::Has {
+                nar_hash: hash.to_owned(),
+                references: field("References").unwrap_or_default().split_whitespace().map(|name| format!("/nix/store/{name}")).collect(),
+            },
+            None => Self::Nothing,
+        }
+    }
+}
+
+/// What a build uses of these are scripts and data, though there are programs for another computer beside
+/// them, which are left out: a build that looks for one finds that there is none.
+const SCRIPTS_OF: &[&str] = &["gettext"];
+
+pub fn only_scripts(drv_path: &str) -> bool {
+    SCRIPTS_OF.contains(&plain_name(name_of(drv_path)))
+}
+
+/// The outputs of a plan by their paths, and which of them another derivation or a record names.
+struct Named<'p> {
+    made_by: BTreeMap<&'p str, &'p String>,
+    named: BTreeSet<String>,
+}
+
+fn hash_of(path: &str) -> &str {
+    path.strip_prefix("/nix/store/").and_then(|name| name.get(..32)).unwrap_or(path)
+}
+
+impl<'p> Named<'p> {
+    fn new(plan: &'p Plan, record: &dyn Fn(&str) -> Record) -> Result<Self, String> {
+        let (mut made_by, mut named) = (BTreeMap::new(), BTreeSet::new());
+        for (path, drv) in &plan.derivations {
+            let own: BTreeSet<&str> = drv.outputs.iter().map(|o| hash_of(&o.path)).collect();
+            for output in drv.outputs.iter().filter(|o| !o.path.is_empty()) {
+                made_by.insert(output.path.as_str(), path);
+                if let Record::Has { references, .. } = if drv.is_fixed() { Record::Nothing } else { record(&output.path) } {
+                    named.extend(references.iter().map(|path| hash_of(path)).filter(|hash| !own.contains(hash)).map(str::to_owned));
+                }
+            }
+            let text = used_by(drv)?;
+            named.extend(text.split("/nix/store/").skip(1).filter_map(|rest| rest.get(..32)).filter(|hash| !own.contains(hash)).map(str::to_owned));
+        }
+        Ok(Self { made_by, named })
+    }
+
+    /// Whether the cache's outputs of a derivation serve here, with the derivations and the sources they
+    /// refer to: `Err` with the outputs to ask about, `Ok(None)` when it is to be built. A program for
+    /// Linux refers to its C library, which nothing here is or stands in for.
+    #[allow(clippy::type_complexity)]
+    fn cached(&self, plan: &Plan, path: &str, record: &dyn Fn(&str) -> Record) -> Result<Option<(Vec<String>, Vec<String>)>, Vec<String>> {
+        let (mut needs, mut sources, mut ask) = (BTreeSet::new(), BTreeSet::new(), Vec::new());
+        let outputs: Vec<&str> = self.wanted(&plan.derivations[path]).collect();
+        if outputs.is_empty() {
+            return Ok(None);
+        }
+        for output in outputs {
+            match record(output) {
+                Record::Unknown => ask.push(output.to_owned()),
+                Record::Nothing => return Ok(None),
+                Record::Has { references, .. } => for reference in references {
+                    match self.made_by.get(reference.as_str()) {
+                        Some(made) if *made == path => {}
+                        // The libraries of programs that are left out are not needed
+                        Some(made) if !absent(made) && (tool_of(made).is_some() || !only_scripts(path)) => { needs.insert((*made).clone()); }
+                        None if plan.sources.contains_key(&reference) => { sources.insert(reference); }
+                        _ if only_scripts(path) => {}
+                        _ => return Ok(None),
+                    }
+                },
+            }
+        }
+        if ask.is_empty() { Ok(Some((needs.into_iter().collect(), sources.into_iter().collect()))) } else { Err(ask) }
+    }
+
+    fn wanted<'d>(&self, drv: &'d Derivation) -> impl Iterator<Item = &'d str> + use<'_, 'd, 'p> {
+        drv.outputs.iter().map(|o| o.path.as_str()).filter(|path| self.named.contains(hash_of(path)))
+    }
+}
+
+/// Those of a derivation's outputs that anything in the plan names.
+pub fn wanted_outputs<'d>(plan: &Plan, drv: &'d Derivation, record: &dyn Fn(&str) -> Record) -> Result<Vec<&'d str>, String> {
+    Ok(Named::new(plan, record)?.wanted(drv).collect())
+}
+
+fn absent(drv_path: &str) -> bool {
+    ABSENT.iter().any(|(name, _)| *name == plain_name(name_of(drv_path))) && tool_of(drv_path).is_none()
 }
 
 /// Attributes that say what a finished output may refer to. A name that only they hold is not needed to build.
@@ -214,14 +319,24 @@ pub fn source_of(drv: &Derivation) -> Result<String, String> {
 /// of a derivation. What a recipe fetches is known by its hash, so nixpkgs' cache can give it, whoever
 /// that is; its derivation runs only when the cache has none.
 pub fn tasks(plan: &Plan, have: &dyn Fn(&Derivation) -> Have, there: &dyn Fn(&str) -> bool) -> Result<Vec<Task>, String> {
+    tasks_with(plan, have, there, &|_| Record::Nothing)
+}
+
+/// The same, where what nixpkgs' cache has of a derivation is taken instead of building it, if it serves here:
+/// `record` says what the cache has under a path. What was asked for is built, whatever the cache has.
+pub fn tasks_with(plan: &Plan, have: &dyn Fn(&Derivation) -> Have, there: &dyn Fn(&str) -> bool, record: &dyn Fn(&str) -> Record) -> Result<Vec<Task>, String> {
+    let named = Named::new(plan, record)?;
+    let mut asking = false;
     let mut order = Vec::new();
     let mut seen = BTreeSet::new();
     let mut users: BTreeMap<String, String> = BTreeMap::new();
     // With what it needs once that is in the order
-    let mut stack: Vec<(String, Option<(Step, Vec<String>)>)> = plan.roots.iter().rev().map(|root| (root.clone(), None)).collect();
+    #[allow(clippy::type_complexity)]
+    let mut stack: Vec<(String, Option<(Step, Vec<String>, Vec<String>)>)> = plan.roots.iter().rev().map(|root| (root.clone(), None)).collect();
     while let Some((path, needs)) = stack.pop() {
-        if let Some((step, needs)) = needs {
-            order.push(Task { path, step, needs });
+        if let Some((step, needs, rest)) = needs {
+            let (ask, sources) = if step == Step::Cached { (Vec::new(), rest) } else { (rest, Vec::new()) };
+            order.push(Task { path, step, needs, ask, sources });
             continue;
         }
         if !seen.insert(path.clone()) {
@@ -239,7 +354,7 @@ pub fn tasks(plan: &Plan, have: &dyn Fn(&Derivation) -> Have, there: &dyn Fn(&st
                 let from = drv.input_drvs.iter().map(|(input, _)| input).find(|input| {
                     plan.derivations.get(*input).is_some_and(|made| made.outputs.iter().any(|o| o.path == source))
                 }).ok_or_else(|| format!("the plan lacks the source of {}", name_of(&path)))?.clone();
-                stack.push((path, Some((Step::Tool(tool), vec![from.clone()]))));
+                stack.push((path, Some((Step::Tool(tool), vec![from.clone()], Vec::new()))));
                 stack.push((from, None));
                 continue;
             }
@@ -250,10 +365,31 @@ pub fn tasks(plan: &Plan, have: &dyn Fn(&Derivation) -> Have, there: &dyn Fn(&st
             _ => None,
         };
         if let Some(step) = step {
-            order.push(Task { path, step, needs: Vec::new() });
+            order.push(Task { path, step, needs: Vec::new(), ask: Vec::new(), sources: Vec::new() });
             continue;
         }
+        let mut ask = Vec::new();
+        if !plan.roots.contains(&path) && !drv.is_fixed() {
+            match named.cached(plan, &path, record) {
+                Ok(Some((needs, sources))) => {
+                    for need in &needs {
+                        users.entry(need.clone()).or_insert_with(|| path.clone());
+                    }
+                    stack.push((path, Some((Step::Cached, needs.clone(), sources))));
+                    stack.extend(needs.into_iter().rev().map(|input| (input, None)));
+                    continue;
+                }
+                Ok(None) => {}
+                Err(outputs) => ask = outputs,
+            }
+        }
+        asking |= !ask.is_empty();
         if let Some((name, why)) = ABSENT.iter().find(|(name, _)| *name == plain_name(name_of(&path))) {
+            // What the cache has may do without it
+            if asking {
+                order.push(Task { path, step: Step::Run, needs: Vec::new(), ask, sources: Vec::new() });
+                continue;
+            }
             // Through what: the package itself comes first
             let mut chain = Vec::new();
             let mut at = &path;
@@ -273,7 +409,7 @@ pub fn tasks(plan: &Plan, have: &dyn Fn(&Derivation) -> Have, there: &dyn Fn(&st
                 users.entry(input.clone()).or_insert_with(|| path.clone());
             }
         }
-        stack.push((path, Some((Step::Run, needs.clone()))));
+        stack.push((path, Some((Step::Run, needs.clone(), ask))));
         stack.extend(needs.into_iter().rev().map(|input| (input, None)));
     }
     Ok(order)
@@ -294,7 +430,8 @@ pub fn fetching(plan: &Plan, tasks: &[Task]) -> BTreeSet<String> {
 /// The input sources the tasks read, with those that a text among them names.
 pub fn sources(plan: &Plan, tasks: &[Task]) -> BTreeSet<String> {
     let mut pending: Vec<&str> = tasks.iter().filter(|t| t.step == Step::Run)
-        .flat_map(|t| plan.derivations[&t.path].input_srcs.iter().map(String::as_str)).collect();
+        .flat_map(|t| plan.derivations[&t.path].input_srcs.iter().map(String::as_str))
+        .chain(tasks.iter().flat_map(|t| t.sources.iter().map(String::as_str))).collect();
     let mut out = BTreeSet::new();
     while let Some(path) = pending.pop() {
         if out.insert(path.to_owned()) {
@@ -309,6 +446,7 @@ pub fn sources(plan: &Plan, tasks: &[Task]) -> BTreeSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nar;
     use serde_json::json;
 
     const HASH: &str = "00000000000000000000000000000000";
@@ -364,6 +502,61 @@ mod tests {
             let refused = tasks(&p, &|_| Have::Nothing, &|_| false).err().unwrap();
             assert!(refused.contains("the sandbox has none") && refused.contains(why), "{refused}");
         }
+    }
+
+    #[test]
+    fn takes_scripts_from_the_cache_and_builds_programs() {
+        // Each name with a hash of its own, as in a store
+        let at = |name: &str| format!("/nix/store/{}-{name}", nar::base32(name.as_bytes()).chars().rev().take(32).collect::<String>());
+        let names = ["x-1.0", "stdenv-linux", "zlib-1.3", "gettext-1.0", "autoconf-2.73", "perl-5.42", "bash-5.3", "glibc-2.44", "xgcc-16.2"];
+        let inputs = |name: &str| -> &[&str] {
+            match name {
+                "x-1.0" => &names[1..5],
+                "autoconf-2.73" => &["stdenv-linux", "perl-5.42", "bash-5.3"],
+                "bash-5.3" | "glibc-2.44" | "perl-5.42" => &[],
+                "xgcc-16.2" => &["glibc-2.44"],
+                _ => &["bash-5.3"],
+            }
+        };
+        let mut p = plan(&names.map(|name| (name, inputs(name), "")));
+        let own: Vec<(String, String)> = names.iter().map(|name| (format!("/nix/store/{HASH}-{name}"), at(name))).collect();
+        let renamed = |text: &str| own.iter().fold(text.to_owned(), |text, (from, to)| text.replace(from, to));
+        p.roots = vec![renamed(&p.roots[0])];
+        p.derivations = std::mem::take(&mut p.derivations).into_iter().map(|(path, mut drv)| {
+            let name = name_of(&path).to_owned();
+            drv.outputs.iter_mut().for_each(|o| o.path = renamed(&o.path));
+            drv.input_drvs = drv.input_drvs.into_iter().map(|(input, outputs)| (renamed(&input), outputs)).collect();
+            drv.env = [("needs".to_owned(), inputs(&name).iter().map(|name| at(name)).collect::<Vec<_>>().join(" "))].into();
+            (renamed(&path), drv)
+        }).collect();
+        p.sources.insert(at("setup.sh"), json!({ "text": "" }));
+
+        let steps = |record: &dyn Fn(&str) -> Record| -> Result<Vec<(String, Step, usize)>, String> {
+            let tasks = tasks_with(&p, &|_| Have::Nothing, &|_| true, record)?;
+            Ok(tasks.iter().map(|t| (name_of(&t.path).to_owned(), t.step, t.ask.len())).filter(|(_, step, _)| !matches!(step, Step::Tool(_))).collect())
+        };
+        let step = |name: &str, step: Step, ask: usize| (name.to_owned(), step, ask);
+        // First it asks, for all but what was asked for and the tools
+        assert_eq!(steps(&|_| Record::Unknown).unwrap(), [step("stdenv-linux", Step::Run, 1), step("zlib-1.3", Step::Run, 1),
+            step("gettext-1.0", Step::Run, 1), step("autoconf-2.73", Step::Run, 1), step("x-1.0", Step::Run, 0)]);
+        // Then it builds what is a program for Linux, but for one of which only scripts are used
+        let has = |names: &[&str]| Record::parse(&format!("NarHash: sha256:abc\nReferences: {}\n", names.iter().map(|name| at(name)[11..].to_owned()).collect::<Vec<_>>().join(" ")));
+        let record = |path: &str| match name_of(path) {
+            "zlib-1.3" => has(&["glibc-2.44"]),
+            "gettext-1.0" => has(&["glibc-2.44", "xgcc-16.2", "bash-5.3", "gettext-1.0"]),
+            "autoconf-2.73" => has(&["perl-5.42", "bash-5.3", "autoconf-2.73"]),
+            "stdenv-linux" => has(&["bash-5.3", "setup.sh"]),
+            _ => has(&[]),
+        };
+        assert_eq!(steps(&record).unwrap(), [step("stdenv-linux", Step::Cached, 0), step("zlib-1.3", Step::Run, 0),
+            step("gettext-1.0", Step::Cached, 0), step("autoconf-2.73", Step::Cached, 0), step("x-1.0", Step::Run, 0)]);
+        let tasks = tasks_with(&p, &|_| Have::Nothing, &|_| true, &record).unwrap();
+        assert_eq!(sources(&p, &tasks).into_iter().collect::<Vec<_>>(), [at("setup.sh")]);
+        assert!(tasks.iter().any(|t| name_of(&t.path) == "perl-5.42"), "with the tools it refers to");
+        // What refers to something the plan does not know is built
+        let strange = |path: &str| if name_of(path) == "autoconf-2.73" { has(&["other-1.0"]) } else { record(path) };
+        assert!(steps(&strange).unwrap().contains(&step("autoconf-2.73", Step::Run, 0)));
+        assert!(matches!(Record::parse("NarHash: md5:abc\n"), Record::Nothing));
     }
 
     #[test]

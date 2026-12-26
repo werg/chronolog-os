@@ -222,6 +222,10 @@ let
         "-Dwith-system-includedir=/usr/include"
         "-Dwith-system-libdir=/usr/lib"
       ];
+      # Libraries are archives here, so a link names all that one of them needs, as on Windows.
+      postPatch = (o.postPatch or "") + ''
+        substituteInPlace libpkgconf/personality.c --replace-fail '.name = "default",' '.name = "default", .want_default_static = true,'
+      '';
       postInstall = (o.postInstall or "") + "\nln -s pkgconf $out/bin/pkg-config\n";
     });
     pkg-config = prev.pkg-config-unwrapped;

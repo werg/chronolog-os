@@ -13,10 +13,16 @@ static int run(const char *path, char *const argv[], char *const envp[]) {
   return -1;
 }
 
+/* The same for a program that PATH finds. */
+static int run_found(const char *file, char *const argv[], char *const envp[]) {
+  errno = __chronolog_spawn_found(NULL, file, NULL, NULL, argv, envp);
+  return -1;
+}
+
 int execve(const char *path, char *const argv[], char *const envp[]) { return run(path, argv, envp); }
 int execv(const char *path, char *const argv[]) { return run(path, argv, environ); }
-int execvpe(const char *file, char *const argv[], char *const envp[]) { return run(file, argv, envp); }
-int execvp(const char *file, char *const argv[]) { return run(file, argv, environ); }
+int execvpe(const char *file, char *const argv[], char *const envp[]) { return run_found(file, argv, envp); }
+int execvp(const char *file, char *const argv[]) { return run_found(file, argv, environ); }
 
 #define COLLECT(first, last_is_env)                                     \
   va_list ap;                                                           \
@@ -33,5 +39,5 @@ int execvp(const char *file, char *const argv[]) { return run(file, argv, enviro
   va_end(ap);
 
 int execl(const char *path, const char *arg, ...) { COLLECT(arg, 0) return run(path, argv, envp); }
-int execlp(const char *file, const char *arg, ...) { COLLECT(arg, 0) return run(file, argv, envp); }
+int execlp(const char *file, const char *arg, ...) { COLLECT(arg, 0) return run_found(file, argv, envp); }
 int execle(const char *path, const char *arg, ...) { COLLECT(arg, 1) return run(path, argv, envp); }
