@@ -71,7 +71,11 @@ let
     installPhase = ''make install'';
   };
 
-  mrustcHost = native.stdenv.mkDerivation {
+  # The host mrustc writes the metadata that is committed, so it must answer alike on x86-64 and
+  # aarch64. C++ leaves the order in which a call's arguments are evaluated open, and GCC chooses
+  # per target; Clang goes left to right everywhere, as in mrustcWasi. `char` is signed on x86 and
+  # unsigned on ARM, and Clang would fuse a multiply and an add where the target can.
+  mrustcHost = native.clangStdenv.mkDerivation {
     pname = "mrustc-host";
     version = "0.11-${builtins.substring 0 12 mrustcRev}";
     src = mrustcSrc;
@@ -79,8 +83,8 @@ let
     dontConfigure = true;
     buildPhase = ''
       jobs=''${NIX_BUILD_CORES:-1}
-      make -j$jobs bin/mrustc
-      make -j$jobs -C tools/minicargo
+      make -j$jobs CXX="$CXX" CXXFLAGS_EXTRA="-fsigned-char -ffp-contract=off" bin/mrustc
+      make -j$jobs CXX="$CXX" -C tools/minicargo
     '';
     installPhase = ''
       install -Dm755 bin/mrustc $out/bin/mrustc
