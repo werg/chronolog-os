@@ -73,6 +73,12 @@ JavaScriptCore is the CMake build of `build-jsc.sh` with `USE_BUN_EVENT_LOOP`.
 `port/test/imports*.ts` check that a module's second and later static imports read their own modules: with
 JavaScriptCore's 4-byte import slots they read the first one's (`webkit.patch`, `JSModuleEnvironment`).
 
+### The C library's names
+
+The headers of `packages/wasi-posix` give some functions other symbols (`chmod` is `chronolog_chmod`), where
+wasi-libc's own do less or nothing. Rust declares the C library's functions itself, so `link/renames.py`, which reads
+the names from the headers, renames what the Rust library imports before the link.
+
 ### What is missing fails when it is reached
 
 `link.sh` puts a function for every name no library has (`<work dir>/link/absent.txt`, 326 names) that prints

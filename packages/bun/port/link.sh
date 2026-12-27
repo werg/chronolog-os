@@ -13,6 +13,10 @@ DEFINES="-D_GNU_SOURCE -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_MMAN -D_WASI_EMU
 
 # `ar` keeps one member for each name, and two directories have files of the same name
 mkdir -p "$W/link"
+# Rust declares the C library's functions itself, so it would miss the names that the library's headers give some of them
+python3 "$HERE/link/renames.py" "$POSIX/include" "$RUST_LIB" "$W/link/rust.a"
+"$SDK/bin/llvm-ranlib" "$W/link/rust.a"
+RUST_LIB=$W/link/rust.a
 "$SDK/bin/clang" $TARGET $DEFINES -O2 -I"$HERE/epoll/include" -isystem "$POSIX/include" -c "$HERE/epoll/epoll.c" -o "$W/link/epoll.o"
 C="$SDK/bin/clang $TARGET $DEFINES -O2 -isystem $POSIX/include"
 $C -c "$HERE/link/absent.c" -o "$W/link/absent.o"

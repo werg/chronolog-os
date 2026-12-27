@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 // Objects that Bun's Rust hands to JavaScript, and `WebAssembly`. Each of the first three once trapped: a wrapper's
 // pointer is 4 bytes and was copied as 8. The last line counts.
 /** What this file uses of Bun's own global; the types of `bun` would take the place of Node's in the whole checkout. */
@@ -30,11 +30,25 @@ try { new MessageChannel().port1.postMessage(module); } catch (error) { refused 
 check("a module cannot be posted yet", refused, "DataCloneError");
 // What C++ hands to Rust, Rust frees: one allocator for both
 const pages = "/tmp/wrappers-pages";
+rmSync(pages, { recursive: true, force: true });
 mkdirSync(pages, { recursive: true });
 writeFileSync(`${pages}/a.tsx`, "");
 for (let i = 0; i < 100; i++) {
   const router = new Bun.FileSystemRouter({ dir: pages, style: "nextjs", fileExtensions: [".tsx", ".ts", ".jsx"] });
   if (i === 99) check("a router with a list of extensions", router.match("/a")?.name, "/a");
 }
+// Rust calls the C library by the names that its headers give: wasi-libc's `chmod` fails, and its `stat` says no mode
+chmodSync(`${pages}/a.tsx`, 0o700);
+check("a file's mode", statSync(`${pages}/a.tsx`).mode & 0o777, 0o700);
+copyFileSync(`${pages}/a.tsx`, `${pages}/b.tsx`);
+check("and its copy's", statSync(`${pages}/b.tsx`).mode & 0o777, 0o700);
+// `cp` once had no code for this system and failed with an unnamed error
+cpSync(`${pages}/a.tsx`, `${pages}/c.tsx`);
+check("cp of a file", statSync(`${pages}/c.tsx`).mode & 0o777, 0o700);
+mkdirSync(`${pages}/from`, { recursive: true });
+writeFileSync(`${pages}/from/x`, "x");
+symlinkSync("x", `${pages}/from/link`);
+cpSync(`${pages}/from`, `${pages}/to`, { recursive: true, force: true });
+check("cp of a folder with a link", readFileSync(`${pages}/to/link`, "utf8"), "x");
 console.log(`${passed} passed, ${failed} failed`);
 process.exitCode = failed ? 1 : 0;
