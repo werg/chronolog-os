@@ -14,6 +14,8 @@ did can be checked by somebody who wasn't there.
 | 4 | [Go, and the C parts of Podman](#4-go-and-the-c-parts-of-podman) | the kernel calls of 4.2 | An unmodified Go server and `os/exec` run; crun runs a container |
 | 5 | [Disputes, agents, evidence](#5-disputes-agents-evidence) | origins and job steps on main | One wrong step in a long job costs its author the bond |
 
+**Beside this plan:** [programs are built for Linux](LINUX_TARGET.md), 64-bit programs included. It begins once Bun's known faults are fixed, and part 4 builds on it.
+
 Parts 1 and 2 decide whether agent programs are usable, so they go first. Part 3 needs a browser more than it needs code and can run
 beside them. Part 4 is the largest. The three pieces of part 5 don't depend on each other.
 
