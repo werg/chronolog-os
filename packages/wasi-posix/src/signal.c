@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* Signal dispositions and masks. Signals from the host (terminal ISIG characters, proc-tree
- * `signal`) are taken with wasi_ext.sig_next and handled when the process would wait: in a
- * terminal read or a poll. raise() and kill() of the own process handle them at once. Of another
+ * `signal`) are taken with wasi_ext.sig_next and handled when the process would wait (in a terminal
+ * read or a poll), and after a read or write of a program that has handlers. An interpreter asks in its
+ * loops with __chronolog_signals_poll. raise() and kill() of the own process handle them at once. Of another
  * process's signal the runtime takes the default action itself, unless sig_catch named it.
  * Each thread has its own mask. A signal for the process goes to any thread that does not block it. */
 #include <errno.h>
@@ -107,6 +108,7 @@ _Noreturn static void die(int sig) {
 
 /* What the runtime leaves to this process: the signals that a handler takes, that are ignored or that are blocked. */
 static unsigned long long told;
+static int handles; /* some signal has a handler of the program's */
 static void tell(void) {
   unsigned long long caught = blocked;
 #ifdef _REENTRANT
@@ -115,7 +117,12 @@ static void tell(void) {
   for (struct chronolog_thread *self = (void *)pthread_self(), *t = self->next; t != self; t = t->next)
     if (!*THREADS_OWN(t, apart)) caught |= *THREADS_OWN(t, blocked);
 #endif
-  for (int s = 1; s <= MAX_SIGNAL; s++) if (actions[s].sa_handler != SIG_DFL) caught |= BIT(s);
+  handles = 0;
+  for (int s = 1; s <= MAX_SIGNAL; s++) {
+    if (actions[s].sa_handler == SIG_DFL) continue;
+    caught |= BIT(s);
+    handles |= actions[s].sa_handler != SIG_IGN;
+  }
   if (caught == told) return;
   told = caught;
   __chronolog_ext_sig_catch((uint32_t)caught, (uint32_t)(caught >> 32));
@@ -176,6 +183,7 @@ static int deliver(int sig) {
 
 static int deliver_pending(void) {
   int interrupted = 0;
+  if (!((pending | directed) & ~blocked)) return 0;
   for (int s = 1; s <= MAX_SIGNAL; s++) {
     if (((pending | directed) & BIT(s)) && !(blocked & BIT(s))) {
       if (directed & BIT(s)) directed &= ~BIT(s);
@@ -190,6 +198,7 @@ static int deliver_pending(void) {
 #ifdef _REENTRANT
 /* A signal that this thread blocks is for one that does not, or that is in sigwait for it. */
 static void offer(void) {
+  if (!(pending & blocked & ~awaited)) return;
   for (int s = 1; s <= MAX_SIGNAL; s++) {
     if (!(pending & blocked & ~awaited & BIT(s))) continue;
     for (struct chronolog_thread *self = (void *)pthread_self(), *t = self->next; t != self; t = t->next) {
@@ -241,6 +250,9 @@ int __chronolog_signals_dispatch(void) {
   offer();
   return (interrupted || (suspended && handled != before)) || ((pending | directed) & awaited);
 }
+
+/* Between two things that do not wait: handlers of what has come run now. */
+void __chronolog_signals_poll(void) { if (handles) __chronolog_signals_dispatch(); }
 
 unsigned long __chronolog_signals_handled(void) { return handled; }
 
