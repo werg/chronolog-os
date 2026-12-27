@@ -33,4 +33,5 @@ const t1 = performance.now(), { output } = await run()
 const o = output as Record<string, unknown>
 if (o.stdoutRef) { const { readBlobDag } = await import('@chronolog/records'); process.stdout.write(Buffer.from(await readBlobDag(cas, String(o.stdoutRef).replace('cas:sha256-', '') as never, 'public' as never) as Uint8Array)) } else process.stdout.write(String(o.stdout ?? '')); process.stderr.write(String(o.stderr ?? ''))
 const { stdout, stderr, commands: _, ...rest } = o
+process.exitCode = o.rejected ? 1 : Number(o.exitCode ?? 1)
 console.error(`[${o.exitCode ?? o.rejected}] put ${(t1 - t0).toFixed(0)} ms, run ${(performance.now() - t1).toFixed(0)} ms`, JSON.stringify(rest).slice(0, 600))
