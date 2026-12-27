@@ -70,6 +70,28 @@
       "file": "jobs/nano-nano.continuation.wasm",
       "source": "1d6b4383987ae0a930a65d39873a2d4ccad7ebfca6a615c9d7f4c0f584d17cc8"
     },
+    "node": {
+      "file": "jobs/node.continuation.wasm",
+      "source": "d13d9aa441d33d79abcb928583778a24e9211f4599e6b429d94febb622d99c00",
+      "argv": [
+        "node"
+      ],
+      "maxFuel": 256000000000
+    },
+    "npm": {
+      "aliasOf": "node",
+      "argv": [
+        "npm"
+      ],
+      "maxFuel": 256000000000
+    },
+    "npx": {
+      "aliasOf": "node",
+      "argv": [
+        "npx"
+      ],
+      "maxFuel": 256000000000
+    },
     "perl": {
       "file": "jobs/perl-perl.continuation.wasm",
       "source": "f04a03744353e89ea597f584e741d8e21450e85a1396b845bf55a6e7399081dd"
@@ -165,7 +187,7 @@
     },
     "sh": {
       "file": "jobs/sh.continuation.wasm",
-      "source": "b40a304a5cd8eef355f6679d1cd06b2d2df67c2f5b638a1cbca753e4e99fa803",
+      "source": "cab8d642c907fd84a60dd73f8b4fc4e06147179a1bd8ee625be76bbf1bb30724",
       "argv": [
         "sh"
       ],

@@ -280,18 +280,21 @@ export async function buildPythonImage({
   wheelhouse = null,
   builds = false,
   bytecode = false,
+  audited = false,
 }: {
   from: string
   libraryNames?: readonly string[]
   wheelhouse?: string | null
   builds?: boolean
   bytecode?: boolean
+  /** The modules' builds are made and checked elsewhere (packages/image). */
+  audited?: boolean
 }): Promise<{ index: BuiltPythonIndex, files: Map<string, Uint8Array> }> {
   const slot = imageSlot(from)
   wheelhouse ??= existsSync(join(from, 'wheels')) ? join(from, 'wheels') : null
   const house = wheelhouse ? readWheelhouse(wheelhouse) : null
   // What a run compiles, made once: audited, and shipped when `builds`
-  const modules = pythonModuleBuilds(slot, house)
+  const modules = audited ? [] : pythonModuleBuilds(slot, house)
   auditCompileBudget(modules)
   const pythonWasm = slot.files['bin/python3.wasm']
   if (!pythonWasm) throw new Error('PYTHON_IMAGE_MISSING_INTERPRETER')

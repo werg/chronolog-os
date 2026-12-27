@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import test from 'node:test'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
@@ -36,6 +37,10 @@ test('run Linux tooling in the actual WASI shell over the VFS', async t => {
   assert.equal(await run('printf "%s" hello | cat > msg && cat < msg | cat'), 'hello')
   assert.equal(await run('set -o pipefail && false | true', '', 1), '')
   assert.equal(await run('sh -c "echo err >&2" 2> log && cat log'), 'err\n')
+  // A sum of files leaves the input to what comes after it, one of the input reads it
+  assert.equal(await run('for sum in md5sum sha1sum sha256sum sha512sum; do $sum msg >/dev/null || exit 1; done; cat', 'left'), 'left')
+  assert.equal(await run('[ -n "$(sha256sum msg)" ] && cat > after && cat after', 'written'), 'written')
+  assert.equal(await run('sha256sum | cut -c1-8; cat', 'read'), createHash('sha256').update('read').digest('hex').slice(0, 8) + '\n')
 
   // Compound commands and pipes execute in isolated environments. A trap
   // belongs to the shell which installed it and sees the terminating status.

@@ -136,7 +136,9 @@ export const ENV_PRESETS = Object.freeze({
       python3: 'image:python3',
       ...pythonPackages,
       js: 'starter:js',
-      node: 'starter:node',
+      node: 'image:node',
+      npm: 'image:node',
+      npx: 'image:node',
       rg: 'starter:rg',
       fd: 'starter:fd',
       jq: 'starter:jq',
@@ -425,6 +427,7 @@ export type LockProgress = { phase: 'lock', name: string, spec: string, index: n
  * - `<channel>:<pkgName>[@<version>]` -> signed `chronolog/registry` channel log in `channels`
  * - `cas:sha256-...` -> pinned CAS package ref directly
  * - `image:python3` -> the image's Python (python.json), the same /pkg/python3 an OS runs
+ * - `image:node` -> the image's Node.js (node.json) as `node`, `npm` or `npx`
  * - `python-lib:<version>` / `pypi:<name>==<version>` -> a Python library at /pkg/<mount>/lib, which
  *   the lock names in `policy.env.CHRONOLOG_PYTHON_LIBDIRS` (as it does any library package, a Core
  *   one too) for the image's Python to put on its path; `precompile` adds its bytecode,
@@ -537,7 +540,13 @@ export async function lockEnv(manifest: EnvManifest, {
       lockedPackages[mountName] = lib
       continue
     }
-    // The image's Python (python.json), the one the OS runs: the same /pkg/python3 package.
+    // The image's Python (python.json) and Node.js (node.json), the ones the OS runs: the same packages.
+    if (spec === 'image:node' && ['node', 'npm', 'npx'].includes(mountName)) {
+      const { preinstalledNode } = await import('./os.ts')
+      const { index, packages: image } = await preinstalledNode(cas)
+      lockedPackages[mountName] = { ref: image[mountName]!, source: spec, version: mountName === 'node' ? index.node : index.npm }
+      continue
+    }
     if (spec.startsWith('image:')) {
       if (spec !== 'image:python3' || !['python3', 'python', 'py'].includes(mountName)) throw new Error('ENV_IMAGE_SPEC_INVALID:' + spec)
       const { preinstalledPython } = await import('./os.ts')

@@ -83,6 +83,7 @@ export async function putProcTreeProgram(cas: Session['cas']) {
       'kernel-runs.mjs': REDUCERS['kernel-runs.mjs'],
       'live-lines.mjs': REDUCERS['live-lines.mjs'],
       'live-tree.mjs': REDUCERS['live-tree.mjs'],
+      'processes.mjs': REDUCERS['processes.mjs'],
     },
     exports: { '.': 'index.mjs' }, builtins: ['chronolog:derive', 'chronolog:crypto', 'chronolog:prolly'],
   }, 'public')

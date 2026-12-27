@@ -9,6 +9,7 @@
 //   lib/programs/    programs of the OS under the names that npm packages look for
 import { casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { withCasBatch } from './internal/util.ts'
+import { NODE_LIMITS } from './program-forms.ts'
 import { pinnedWasiToolBuilds, putWasiToolPackage, toolLimits } from './wasi-package.ts'
 
 import type { ContentAddressedStore } from '@chronolog/peer-session/kernel'
@@ -26,8 +27,7 @@ export interface NodeImageIndex {
 export const NODE_IMAGE_FORMAT = 'chronolog-os-node-image/v1'
 export const NODE_COMMANDS = Object.freeze(['node', 'npm', 'npx'])
 export const NODE_PROGRAM = 'bin/node.wasm'
-/** Memory that a program does not use costs nothing. TypeScript needs over 100 MiB for the smallest program. */
-export const NODE_LIMITS = Object.freeze({ maxMemoryBytes: 2 * 1024 ** 3 })
+export { NODE_LIMITS }
 /** What a Node.js cannot start without, and what npm is. */
 export const NODE_IMAGE_REQUIRED = Object.freeze([NODE_PROGRAM, 'lib/node-lib.qjsb', 'lib/node-lib.qjsb.index', 'lib/node-lib/internal/bootstrap/node.js',
   'lib/include/node/node_api.h', 'lib/npm/bin/npm-cli.js', 'lib/npm/npmrc', 'lib/programs/esbuild'])

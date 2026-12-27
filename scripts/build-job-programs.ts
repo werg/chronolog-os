@@ -64,11 +64,13 @@ export function assertCompileBudget(bytes: Uint8Array, code: string, label: stri
  * The job program of one command binary: Chronolog's resumable compiler, stopping where the
  * program waits and at the first fuel check after its quantum's fuel (`polls: 'io+fuel'`), so a
  * program that never waits still runs in bounded slices and takes signals between them. Its memory is at most `maxMemoryBytes`.
+ * With `residency`, as everything a job compiles itself: a step then reads only the pages it touches, small ones are noted
+ * instead of saved, and the program can run live. Without it each step reads the whole memory again once that is over 128 MiB.
  */
 export async function buildJobProgram(bytes: Uint8Array, { maxMemoryBytes = JOB_MEMORY_BYTES } = {}) {
   return compileWasmContinuation(bytes, compileOptions({ maxMemoryBytes }))
 }
-const compileOptions = (limits: { maxMemoryBytes: number }) => ({ ...limits, allowWasi: true, polls: ('io+fuel' as const) })
+const compileOptions = (limits: { maxMemoryBytes: number }) => ({ ...limits, allowWasi: true, residency: true, polls: ('io+fuel' as const) })
 
 /**
  * `buildJobProgram` of the binary at `path`, run in a child process of its own: `{ wasm, manifest }`, the same bytes and manifest as building it here.

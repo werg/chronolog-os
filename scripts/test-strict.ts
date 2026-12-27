@@ -4,7 +4,8 @@
 import { run } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { resolve, relative } from 'node:path'
-import { globSync } from 'node:fs'
+import { existsSync, globSync } from 'node:fs'
+import { fetchClangImage } from './fetch-clang-image.ts'
 import { fetchOsImage } from './fetch-os-image.ts'
 
 const tests = (...names: string[]) => names.map(name => 'tests/' + name + '.test.ts')
@@ -86,5 +87,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (!(error instanceof Error && error.message.startsWith('OS_IMAGE_LOCAL_CHANGES'))) throw error
     console.error(error.message)
   }
+  // Without its folder the image has no Clang; an older one is not what clang.json names
+  if (existsSync(resolve(root, 'packages/nix-autoport/artifacts/clang'))) await fetchClangImage()
   if (!(await checkTests(files)).ok) process.exitCode = 1
 }

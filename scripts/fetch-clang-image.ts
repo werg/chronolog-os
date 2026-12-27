@@ -86,34 +86,26 @@ async function readArchive(source: string): Promise<Uint8Array> {
   return new Uint8Array(await response.arrayBuffer())
 }
 
-async function main() {
-  const { values } = parseArgs({ options: {
-    archive: { type: 'string' }, sha256: { type: 'string' },
-    index: { type: 'string', default: join(repo, 'packages/nix-autoport/clang.json') },
-    out: { type: 'string' },
-  } })
-  const source = values.archive ?? CLANG_IMAGE_ARCHIVE.url
-  const expected = values.sha256 ?? CLANG_IMAGE_ARCHIVE.sha256
-  if (typeof source !== 'string' || !source || typeof expected !== 'string') {
-    fail('CLANG_IMAGE_ARCHIVE_UNPINNED: no published archive is pinned yet (CLANG_IMAGE_ARCHIVE in packages/wasm-os/src/clang-image.ts); ' +
-      'pass --archive <path or URL> --sha256 <hex>, or build it: scripts/build-clang-image.ts')
-  }
-  let index
-  try {
-    index = JSON.parse(readFileSync(values.index, 'utf8'))
-  } catch {
-    fail(`CLANG_IMAGE_INDEX_MISSING:${values.index}`)
-  }
-  const out = resolve(values.out ?? join(dirname(values.index), 'artifacts', index?.dir ?? 'clang'))
-  const present = (path: string, digest: string) => { try { return sha256(readFileSync(join(out, path))) === digest } catch { return false } }
-  if (values.archive === undefined && Object.entries((index as { files: Record<string, string> }).files).every(([path, digest]) => present(path, digest))) {
-    console.log('clang: every indexed file is present')
-    return
-  }
-  const files = unpackClangImage(await readArchive(source), { index, sha256: expected })
-  installClangImage(files, out)
-  const bytes = [...files.values()].reduce((n, b) => n + b.length, 0)
-  console.log(`clang ${index.llvm}: ${files.size} files, ${(bytes / 2 ** 20).toFixed(1)} MiB checked into ${out}`)
+/** Whether each file `index` names is in `out`, as it names it. */
+function isPresent(index: ClangImageIndex, out: string) {
+  return Object.entries(index.files ?? {}).every(([path, digest]) => { try { return sha256(readFileSync(join(out, path))) === digest } catch { return false } })
 }
 
-if (process.argv[1] === import.meta.filename) await main()
+/** Fetch the archive into `out` unless its files are there; one that is named is always read. Answers what it did. */
+export async function fetchClangImage({ indexPath = join(repo, 'packages/nix-autoport/clang.json'), out, archive, sha256: expected = CLANG_IMAGE_ARCHIVE.sha256 }: {
+  indexPath?: string, out?: string | undefined, archive?: string | undefined, sha256?: string | undefined
+} = {}) {
+  let index: ClangImageIndex
+  try { index = JSON.parse(readFileSync(indexPath, 'utf8')) as ClangImageIndex } catch { return fail(`CLANG_IMAGE_INDEX_MISSING:${indexPath}`) }
+  const to = resolve(out ?? join(dirname(indexPath), 'artifacts', index.dir ?? 'clang'))
+  if (archive === undefined && isPresent(index, to)) return 'clang: every indexed file is present'
+  const files = unpackClangImage(await readArchive(archive ?? CLANG_IMAGE_ARCHIVE.url), { index, sha256: expected })
+  installClangImage(files, to)
+  const bytes = [...files.values()].reduce((n, b) => n + b.length, 0)
+  return `clang ${index.llvm}: ${files.size} files, ${(bytes / 2 ** 20).toFixed(1)} MiB checked into ${to}`
+}
+
+if (process.argv[1] === import.meta.filename) {
+  const { values } = parseArgs({ options: { archive: { type: 'string' }, sha256: { type: 'string' }, index: { type: 'string' }, out: { type: 'string' } } })
+  console.log(await fetchClangImage({ ...values.index !== undefined && { indexPath: values.index }, archive: values.archive, sha256: values.sha256, out: values.out }))
+}

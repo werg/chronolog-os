@@ -32,7 +32,7 @@
     "build:wasm-os:tree-sitter": "node scripts/build-tree-sitter.ts",
     "test:models": "node scripts/private-tmp.ts node scripts/verify-models.ts",
     "test:portable": "node scripts/private-tmp.ts node scripts/test-strict.ts --group portable",
-    "test:rust": "PATH=$HOME/.cargo/bin:$PATH node scripts/private-tmp.ts sh -c 'cargo test --locked --manifest-path packages/wasm-os/Cargo.toml -p chronolog-heap -p chronolog-proc-sdk -p chronolog-shell -p chronolog-wat -p chronolog-tools -p chronolog-build -p chronolog-pkg-build -p chronolog-rustc'",
+    "test:rust": "PATH=$HOME/.cargo/bin:$PATH node scripts/private-tmp.ts sh -c 'cargo test --locked --manifest-path packages/wasm-os/Cargo.toml -p chronolog-heap -p chronolog-proc-sdk -p chronolog-shell -p chronolog-wat -p chronolog-jq -p chronolog-tools -p chronolog-build -p chronolog-pkg-build -p chronolog-rustc'",
     "typecheck": "node scripts/check-no-js.ts && node scripts/build-reducers.ts --check && node node_modules/typescript/bin/tsc -p tsconfig.json && node node_modules/typescript/bin/tsc -p tsconfig.browser.json && node node_modules/typescript/bin/tsc -p tsconfig.strict.json && node scripts/lint-types.ts",
     "lint:types": "node scripts/lint-types.ts",
     "check:consistency": "node scripts/check-image-consistency.ts",

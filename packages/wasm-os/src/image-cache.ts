@@ -117,6 +117,15 @@ function hashFileIfExists(hash: import('node:crypto').Hash, label: string, path:
   return bytes
 }
 
+/** What decides an image besides the files that its indexes name: the modules that store and bind it, and what Python starts with. */
+export const IMAGE_SOURCES = Object.freeze([
+  'os.mjs', 'os-browser.mjs', 'os-topic.mjs', 'accounts.mjs', 'processes.mjs', 'preinstalled.mjs', 'program-forms.mjs', 'continuation-file.mjs',
+  'clang-image.mjs', 'rust-image.mjs', 'node-image.mjs', 'jobs.mjs', 'nix-catalogue.mjs', 'wasi-package.mjs',
+  'cpython.mjs', 'starter-packages.mjs', 'effect-jobs.mjs',
+  'chronolog.py', 'chronolog_ipython.py', 'chronolog_kernel.py', 'chronolog_pip.py',
+  'sitecustomize.py', 'chronolog_pytest.py', 'chronolog_hot.py', 'chronolog_jit.py', 'chronolog_kernels.py', 'chronolog_adapt.py',
+])
+
 export interface ComputeImageCacheKeyOptions {
   dir: string
   shellWasmPath: string
@@ -125,15 +134,20 @@ export interface ComputeImageCacheKeyOptions {
 }
 /**
  * Deterministic cache key covering every input to `osImageRoot(cas, { dir })`:
- * the image manifests (`preinstalled.json`, `python.json`, `tool-builds.json`, `jobs.json`, `clang.json`), job file
- * stats, `chronolog-shell.wasm`, `os-topic.mjs` and `accounts.mjs`.
+ * every index of the image (`preinstalled.json`, `python.json`, `node.json` and so on), job file stats,
+ * `chronolog-shell.wasm` and IMAGE_SOURCES.
  */
 export function computeImageCacheKey({ dir, shellWasmPath, osTopicPath, accountsPath }: ComputeImageCacheKeyOptions) {
   const hash = createHash('sha256')
   hash.update(IMAGE_CAS_PACK_FORMAT + '\0')
-  hashFileIfExists(hash, 'preinstalled', resolve(dir, 'preinstalled.json'))
-  hashFileIfExists(hash, 'python', resolve(dir, 'python.json'))
-  hashFileIfExists(hash, 'toolBuilds', resolve(dir, 'tool-builds.json'))
+  for (const name of existsSync(dir) ? readdirSync(dir).filter(file => file.endsWith('.json') && file !== 'package.json').sort() : []) {
+    const bytes = hashFileIfExists(hash, name, resolve(dir, name))
+    try {
+      // A toolchain that is named and not fetched is not in the image
+      const at = (JSON.parse(bytes!.toString('utf8')) as { dir?: unknown } | null)?.dir
+      if (typeof at === 'string') hash.update(`installed:${existsSync(resolve(dir, 'artifacts', at))}\0`)
+    } catch { /* Its bytes are in the key */ }
+  }
   const jobsBytes = hashFileIfExists(hash, 'jobs', resolve(dir, 'jobs.json'))
   if (jobsBytes) {
     try {
@@ -149,25 +163,12 @@ export function computeImageCacheKey({ dir, shellWasmPath, osTopicPath, accounts
       }
     } catch {}
   }
-  const clangBytes = hashFileIfExists(hash, 'clang', resolve(dir, 'clang.json'))
-  if (clangBytes) {
-    try {
-      const clang = JSON.parse(clangBytes.toString('utf8'))
-      const installed = typeof clang?.dir === 'string' && existsSync(resolve(dir, 'artifacts', clang.dir))
-      hash.update(`clangInstalled:${installed ? '1' : '0'}\0`)
-    } catch {}
-  }
   hashFileIfExists(hash, 'shell', shellWasmPath)
   hashFileIfExists(hash, 'osTopic', osTopicPath)
   hashFileIfExists(hash, 'accounts', accountsPath)
   const srcDir = dirname(osTopicPath)
   const srcExt = osTopicPath.endsWith('.ts') ? '.ts' : osTopicPath.endsWith('.mjs') ? '.mjs' : '.js'
-  for (const name of [
-    'os-browser.mjs', 'os.mjs', 'jobs.mjs', 'preinstalled.mjs', 'wasi-package.mjs', 'clang-image.mjs', 'effect-jobs.mjs',
-    'cpython.mjs', 'starter-packages.mjs', 'nix-catalogue.mjs', 'nix-catalogue.json',
-    'chronolog.py', 'chronolog_ipython.py', 'chronolog_kernel.py', 'chronolog_pip.py',
-    'sitecustomize.py', 'chronolog_pytest.py', 'chronolog_hot.py', 'chronolog_jit.py', 'chronolog_kernels.py', 'chronolog_adapt.py',
-  ]) {
+  for (const name of [...IMAGE_SOURCES, 'nix-catalogue.json']) {
     const file = name.endsWith('.mjs') ? name.slice(0, -4) + srcExt : name
     hashFileIfExists(hash, `src:${name}`, resolve(srcDir, file))
   }

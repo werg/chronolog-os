@@ -13,11 +13,13 @@
 //!   chronolog pkg install <name> <cas-ref> [description...] | install <name>=<cas-ref>...   (root only)
 //!   chronolog sudo [--topic <sudo>] <command...> | --vote <id> yes|no   (also bare `sudo`)
 //!   chronolog env [--json]
-//!   chronolog proc [ps|list|describe] [--topic <procs>]
+//!   chronolog proc [ps|list|signal <pid> <signal>]   (all processes of the OS)
+//!   chronolog proc [--topic <procs>] <ps|describe|send|signal> ...   (those of one tree)
 //!   chronolog utc
 
 use crate::input::Input;
 use crate::pkg;
+use crate::processes;
 use crate::shell::ProcessIdentity;
 use chronolog_proc_sdk as sdk;
 use serde_json::{json, Value};
@@ -50,7 +52,7 @@ pub fn run(
         "cas" => cmd_cas(&args[1..], stdin, stdout, stderr),
         "pkg" => pkg::run(&args[1..], cwd, env, std::fs::read_to_string(pkg::LIST).ok().as_deref(), stdout, stderr),
         "env" => cmd_env(&args[1..], cwd, env, stdout),
-        "proc" => cmd_proc(&args[1..], stdout, stderr),
+        "proc" => cmd_proc(&args[1..], env, stdout, stderr),
         "mail" => cmd_mail(&args[1..], identity, stdout, stderr),
         "sudo" => cmd_sudo(&args[1..], cwd, env, stdout, stderr),
         "preview" => match stage_preview(&args[1..], cwd, env) {
@@ -514,7 +516,8 @@ pub(crate) fn stage_command(topic: &str, action: &str, input: Value, label: &str
     }
 }
 
-fn cmd_proc(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn cmd_proc(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let everywhere = !matches!(args.first().map(String::as_str), Some("--topic" | "-t"));
     let (topic, args) = match topic_args(args, "procs") {
         Ok(v) => v,
         Err(e) => { let _ = writeln!(stderr, "chronolog proc: {e}"); return 2; }
@@ -530,6 +533,16 @@ fn cmd_proc(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 
             return 2;
         }
         let payload = args.get(2).map(String::as_str).unwrap_or(if sub == "signal" { "SIGINT" } else { "{}" });
+        if everywhere && sub == "signal" {
+            let Some(number) = processes::signal_number(payload) else {
+                let _ = writeln!(stderr, "chronolog proc: unknown signal: {payload}");
+                return 2;
+            };
+            return match processes::signal(env, pid, number) {
+                Ok(()) => { let _ = writeln!(stdout, "staged signal -> {pid}"); 0 }
+                Err(why) => { let _ = writeln!(stderr, "chronolog proc: {pid}: {why}"); 1 }
+            };
+        }
         let (action, input) = if sub == "signal" {
             ("signal", json!({ "pid": pid, "signal": payload }))
         } else {
@@ -545,7 +558,11 @@ fn cmd_proc(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 
             return 2;
         }
     };
-    match sdk::query_topic(topic, &json!({ "query": query, "arguments": {} })) {
+    let answer = match env.get("CHRONOLOG_OS_TOPIC").filter(|_| everywhere && query == "tree") {
+        Some(os) => processes::list(os, env),
+        None => sdk::query_topic(topic, &json!({ "query": query, "arguments": {} })),
+    };
+    match answer {
         Ok(val) => {
             let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&val).unwrap_or_default());
             0

@@ -80,6 +80,13 @@ guest permissions and replica replay. The real interpreter test in
 `tests/python-jobs.test.ts` compares the original and forked prompt,
 checkpoint, RAM, input result and cumulative fuel.
 
+A signal from a shell to another process tree is one more command of the write that
+ran the shell (`chronolog/signals`, processes.ts): all of the write counts or none, as with
+its files, and the tree applies the `signal` transition that it has. The list a shell
+reads is a query of the run. The models' state space is therefore unchanged.
+`tests/os-processes.test.ts` checks who may send one, that a stopped live game reaches its
+window, that executing and trusting replicas list the same, and which reads a run has.
+
 ### What is known about determinism
 
 "The same" here means the same bytes. Proven means that a test compares all of them each time it runs; sampled means that some were compared, so that a difference can still be there.

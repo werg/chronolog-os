@@ -41,6 +41,19 @@ export function imageFiles(dir = IMAGE_DIR) {
   return out.sort()
 }
 
+/** The archive of the image in `dir`, and its index (image-files.json). The same files give the same bytes. */
+export function packImage(dir = IMAGE_DIR, repository = 'werg/chronolog-os') {
+  const paths = imageFiles(dir)
+  const files = Object.fromEntries(paths.map(path => [path, sha256(readFileSync(join(dir, path)))]))
+  const tar = execFileSync('tar', ['--format=posix', '--pax-option=delete=atime,delete=ctime', '--mtime=@0',
+    '--owner=0', '--group=0', '--numeric-owner', '--mode=a+r,go-w', '--no-recursion', '--null', '-C', dir, '-T', '-', '-cf', '-'],
+  { input: paths.join('\0') + '\0', maxBuffer: 2 ** 31 })
+  const archive = execFileSync('zstd', ['-12', '-T1', '-c'], { input: tar, maxBuffer: 2 ** 31 })
+  const digest = sha256(archive), tag = `os-image-${digest.slice(0, 12)}`, name = `${tag}.tar.zst`
+  const url = `https://github.com/${repository}/releases/download/${tag}/${name}`
+  return { archive, tag, index: { format: OS_IMAGE_FILES_FORMAT, archive: { name, url, sha256: digest, bytes: archive.length }, files } }
+}
+
 async function main() {
   const { values } = parseArgs({ options: {
     out: { type: 'string', default: join(repo, 'dist') },
@@ -57,25 +70,15 @@ async function main() {
   }
   const { compileJobs, refreshPythonJobBuilds } = await import('./build-python-job-builds.ts')
   await refreshPythonJobBuilds({ jobs: compileJobs(values.jobs), log: line => console.log(line) })
-  const paths = imageFiles()
-  const files = Object.fromEntries(paths.map(path => [path, sha256(readFileSync(join(IMAGE_DIR, path)))]))
-  const tar = execFileSync('tar', ['--format=posix', '--pax-option=delete=atime,delete=ctime', '--mtime=@0',
-    '--owner=0', '--group=0', '--numeric-owner', '--mode=a+r,go-w', '--no-recursion', '--null', '-C', IMAGE_DIR, '-T', '-', '-cf', '-'],
-  { input: paths.join('\0') + '\0', maxBuffer: 2 ** 31 })
-  const archive = execFileSync('zstd', ['-12', '-T1', '-c'], { input: tar, maxBuffer: 2 ** 31 })
-  const digest = sha256(archive)
-  const tag = `os-image-${digest.slice(0, 12)}`
-  const name = `${tag}.tar.zst`
+  const { archive, tag, index } = packImage(IMAGE_DIR, values.repo), { name, url, sha256: digest } = index.archive, paths = Object.keys(index.files)
   mkdirSync(values.out, { recursive: true })
   const archivePath = join(values.out, name)
   writeFileSync(archivePath, archive)
-  const url = `https://github.com/${values.repo}/releases/download/${tag}/${name}`
-  const index = { format: OS_IMAGE_FILES_FORMAT, archive: { name, url, sha256: digest, bytes: archive.length }, files }
   writeFileSync(join(IMAGE_DIR, OS_IMAGE_INDEX), JSON.stringify(index, null, 1) + '\n')
   const gap = imageGap(IMAGE_DIR, readImageIndex())
   if (gap !== null) throw new Error(gap)
   cacheOsImage(archive, digest)
-  const plain = Object.keys(files).reduce((n, path) => n + readFileSync(join(IMAGE_DIR, path)).length, 0)
+  const plain = paths.reduce((n, path) => n + readFileSync(join(IMAGE_DIR, path)).length, 0)
   console.log(`os image: ${paths.length} files, ${(plain / 2 ** 20).toFixed(1)} MiB -> ${archivePath} (${(archive.length / 2 ** 20).toFixed(1)} MiB, sha256 ${digest})`)
   console.log(`wrote packages/nix-autoport/${OS_IMAGE_INDEX}`)
   console.log('publish it with:')

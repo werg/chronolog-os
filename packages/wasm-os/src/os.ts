@@ -71,7 +71,7 @@ import { openSandbox } from './sandbox.ts'
 import { REDUCERS } from './reducers.generated.ts'
 import { applyEnv, ENV_PRESETS } from './env.ts'
 import { checkNixCatalogue, NIX_CATALOGUE_MOUNT, putNixCatalogueMount } from './nix-catalogue.ts'
-import { computeImageCacheKey, defaultImageCacheDir, loadImageCasPack, saveImageCasPack } from './image-cache.ts'
+import { computeImageCacheKey, defaultImageCacheDir, IMAGE_SOURCES, loadImageCasPack, saveImageCasPack } from './image-cache.ts'
 export { computeImageCacheKey, defaultImageCacheDir, loadImageCasPack, saveImageCasPack } from './image-cache.ts'
 
 import type { Cas, CasRef, JobMap, JobSpec, JsonObject, OsApp, OsConfig, OsDescription, PackageRefs, Session } from './shapes.ts'
@@ -339,13 +339,12 @@ export function preinstalledPackages(cas: Cas, { dir = PREINSTALLED_DIR, include
     const readFile = async (path: string) => new Uint8Array(readFileSync(resolve(dir, 'artifacts', path)))
     const clang = installedClangIndex(dir)
     const rust = installedRustIndex(dir)
-    const node = installedNodeIndex(dir)
     const toolBuilds = installedToolBuilds(dir)
     const [codingPkgs, clangPkgs, rustPkgs, nodePkgs, pythonPkgs, commands] = await Promise.all([
       includeCodingTools ? defaultCodingPackages(cas, { toolBuilds }) : Promise.resolve({}),
       clang ? clangImagePackages(cas, { index: clang, readFile }) : Promise.resolve({}),
       rust ? rustImagePackages(cas, { index: rust, readFile }) : Promise.resolve({}),
-      node ? nodeContinuation(cas, dir, node).then(continuation => nodeImagePackages(cas, { index: node, readFile, toolBuilds, continuation })) : Promise.resolve({}),
+      installedNodeIndex(dir) ? preinstalledNode(cas, { dir }).then(node => node.packages) : Promise.resolve({}),
       existsSync(resolve(dir, 'python.json')) ? preinstalledPython(cas, { dir }).then(python => python.packages) : Promise.resolve({}),
       imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), readFile, toolBuilds }),
     ])
@@ -423,6 +422,17 @@ export async function preinstalledPythonRelease(cas: Cas, { name = 'cpython', di
   if (!pyRef) throw new Error('PREINSTALLED_PYTHON_MISSING')
   const version = `${index.python.version}-image.${pyRef.slice('cas:sha256-'.length, 'cas:sha256-'.length + 12)}`
   return { ref: await pythonInterpreterPackage(cas, { index, readFile, name, version, continuation }), version }
+}
+
+/** The image's Node.js (node.json): its index and its packages (`node`, `npm`, `npx`) in `cas`, the same refs as in an OS. NODE_IMAGE_MISSING without it. */
+export function preinstalledNode(cas: Cas, { dir = PREINSTALLED_DIR }: ImageDir = {}) {
+  return cached(cas, `node:${dir}`, async () => {
+    const index = installedNodeIndex(dir)
+    if (!index) throw new Error('NODE_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs, or build it (scripts/build-node-image.ts)')
+    requireImageFiles(dir)
+    const readFile = async (path: string) => new Uint8Array(readFileSync(resolve(dir, 'artifacts', path)))
+    return { index, packages: await nodeImagePackages(cas, { index, readFile, toolBuilds: installedToolBuilds(dir), continuation: await nodeContinuation(cas, dir, index) }) }
+  })
 }
 
 /** The image's packages as one node (Chronolog's `putWasiImage`): what its descriptors name. */
@@ -670,13 +680,6 @@ const IMAGE_KEYS = Object.freeze(['derive', 'programs', 'jobs', 'image', 'osImag
 const sha256 = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 // The OS sources that turn an image into packages, descriptors and a reducer (a reducer's as stored,
 // so a comment in it changes no digest).
-const IMAGE_SOURCES = Object.freeze([
-  'os.mjs', 'os-browser.mjs', 'os-topic.mjs', 'accounts.mjs', 'preinstalled.mjs',
-  'clang-image.mjs', 'rust-image.mjs', 'node-image.mjs', 'jobs.mjs', 'nix-catalogue.mjs', 'wasi-package.mjs',
-  'cpython.mjs', 'starter-packages.mjs', 'effect-jobs.mjs',
-  'chronolog.py', 'chronolog_ipython.py', 'chronolog_kernel.py', 'chronolog_pip.py',
-  'sitecustomize.py', 'chronolog_pytest.py', 'chronolog_hot.py', 'chronolog_jit.py', 'chronolog_kernels.py', 'chronolog_adapt.py',
-])
 let kernelVersion: string | undefined
 const chronologVersion = () => kernelVersion ??= JSON.parse(readFileSync(resolve(dirname(fileURLToPath(
   import.meta.resolve('@chronolog/peer-session/kernel'))), 'package.json'), 'utf8')).version

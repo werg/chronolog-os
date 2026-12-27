@@ -24,7 +24,7 @@ Object.assign(globalThis, { __osTopicStubs: stubs })
 const stubbed = stripTypeScriptTypes(readFileSync(resolve(src, 'os-topic.ts'), 'utf8'), { mode: 'strip' })
   .replace("import { derive } from 'chronolog:derive'", 'const derive = (...args) => globalThis.__osTopicStubs.derive(...args)')
   .replace("import { sha256 } from 'chronolog:crypto'", 'const { sha256 } = globalThis.__osTopicStubs')
-  .replaceAll("from './accounts.ts'", `from '${pathToFileURL(resolve(src, 'accounts.ts')).href}'`)
+  .replaceAll(/from '\.\/((?:accounts|processes)\.ts)'/gu, (_, name: string) => `from '${pathToFileURL(resolve(src, name)).href}'`)
 const { default: os } = await import(`data:text/javascript,${encodeURIComponent(stubbed)}`)
 
 const config = osTopicConfig('cas:sha256-' + '1'.repeat(64))
@@ -120,7 +120,7 @@ test('a run installs only what its write brings, under the names its signer may 
 
   const lacks = run([add('new'), remove('mine')])
   assert.deepEqual([lacks.keep, lacks.state, lacks.result.brings], [true, undefined, [two]])
-  assert.deepEqual([inputs.env.CHRONOLOG_OS_TOPIC, inputs.env.CHRONOLOG_NEEDS_VOTE, inputs.writes], ['os/dev', '["python3","theirs"]', ['os/dev']])
+  assert.deepEqual([inputs.env.CHRONOLOG_OS_TOPIC, inputs.env.CHRONOLOG_NEEDS_VOTE, inputs.writes], ['os/dev', '["python3","theirs"]', ['os/dev', 'chronolog/signals']])
   const done = run([add('new'), remove('mine')], { brings: [two] })
   assert.deepEqual([Object.keys(done.state.packages), done.state.packages.new.addedBy, done.result.packages], [['theirs', 'new'], mine, { new: two, mine: null }])
   assert.deepEqual(Object.keys(run([remove('mine'), add('mine')], { brings: [two] }).state.packages), ['theirs', 'mine'])
@@ -132,8 +132,21 @@ test('a run installs only what its write brings, under the names its signer may 
   assert.deepEqual(run([add('new')], { brings: ['figlet'] }), { ok: false, code: 'os:invalid_brings' })
   for (const who of [{ guest: { account: 'visitor' } }, { config: osTopicConfig(one, { installs: 'administrators' }) }]) {
     assert.deepEqual(run([add('new')], { brings: [two], ...who }), { ok: false, code: 'os:admin_only' })
-    assert.deepEqual([inputs.env.CHRONOLOG_NEEDS_VOTE, inputs.writes], ['["*"]', []], 'its programs cannot even stage one')
+    assert.deepEqual([inputs.env.CHRONOLOG_NEEDS_VOTE, inputs.writes], ['["*"]', ['chronolog/signals']], 'its programs cannot even stage one')
   }
   run([], { input: { pure: true } })
   assert.deepEqual([inputs.env.CHRONOLOG_OS_TOPIC, inputs.writes], [undefined, []], 'a run without an identity installs nothing')
+})
+
+test('a signal of a run goes to a process tree, or nothing of the run counts', () => {
+  stubs.derive = () => answer
+  const send = (topic: string) => {
+    const signal = { command: 'signal', arguments: { topic, pid: 'a', signal: 'SIGTERM' } }
+    answer = { output: { exitCode: 0, writes: { 'chronolog/signals': [signal] } }, reads: null }
+    const tx = { author: 'a'.repeat(64), opId: 'op-1', operationId: 'o-1', authorTimestampMs: 0, clockMs: 0, intent: 'run', payload: { command: { cmd: 'kill 1234567' } }, updates: [{ topic: 'os/dev', input: {} }], updateIndex: 0 }
+    const { ok, code, applies } = os.reduce(osTopicState(), tx, ctx)
+    return ok ? applies : code
+  }
+  assert.deepEqual(send('proc-tree/a'), [{ topic: 'proc-tree/a', commands: [{ command: 'signal', arguments: { pid: 'a', signal: 'SIGTERM' } }] }])
+  assert.equal(send('vfs'), 'os:invalid_signal')
 })

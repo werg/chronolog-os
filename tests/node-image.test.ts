@@ -4,7 +4,9 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
+import { ENV_PRESETS, lockEnv } from '../packages/wasm-os/src/env.ts'
 import { NODE_IMAGE_REQUIRED, nodeImageIndex, nodeImagePackages } from '../packages/wasm-os/src/node-image.ts'
+import { preinstalledNode } from '../packages/wasm-os/src/os.ts'
 import { buildNodeImage, firstNodeDifference } from '../scripts/build-node-image.ts'
 import { nodeJobs, shellJobs } from '../scripts/build-job-programs.ts'
 import { ownedTempDir } from '../scripts/owned-temp-dir.ts'
@@ -52,4 +54,15 @@ test('npm and npx are jobs of Node.js under their own names, as bash is of the s
   assert.deepEqual([jobs.npm.aliasOf, jobs.npx.aliasOf], ['node', 'node'])
   const shell = shellJobs('jobs/sh.continuation.wasm', 'cd')
   assert.deepEqual([shell.sh.argv, shell.bash.argv, shell.bash.aliasOf], [['sh'], ['bash'], 'sh'])
+})
+
+test("an environment's node, npm and npx are the image's, and no other name is", { timeout: 120_000 }, async () => {
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const { index, packages } = await preinstalledNode(cas)
+  const lock = await lockEnv({ format: 'chronolog-env/v1', packages: { node: 'image:node', npx: 'image:node' } }, { cas })
+  assert.deepEqual(lock.packages, {
+    node: { ref: packages.node, source: 'image:node', version: index.node }, npx: { ref: packages.npx, source: 'image:node', version: index.npm },
+  })
+  assert.equal(ENV_PRESETS.coding.packages.npm, 'image:node')
+  await assert.rejects(lockEnv({ format: 'chronolog-env/v1', packages: { js: 'image:node' } }, { cas }), /ENV_IMAGE_SPEC_INVALID:image:node/u)
 })

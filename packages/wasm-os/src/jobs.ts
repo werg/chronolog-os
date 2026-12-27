@@ -7,10 +7,11 @@
 // One small static import: a terminal page loads `foregroundArgv` alone.
 import { readContinuationFile } from './continuation-file.ts'
 import { PYTHON_FUEL, PYTHON_LIMITS } from './program-forms.ts'
-export { PYTHON_FUEL, PYTHON_LIMITS }
 import { OS_PATH } from './accounts.ts'
 import { resolveTopicDomain } from './internal/util.ts'
+import { isTree, type Asker, type OsProcess } from './processes.ts'
 const kernel = () => import('@chronolog/peer-session/kernel')
+export { PYTHON_FUEL, PYTHON_LIMITS }
 
 // A tree address is stable across retries and independent of window ownership.
 // A fork stays on its parent's topic, even though its own PID differs.
@@ -52,6 +53,15 @@ export function isProcessTreeTopic(topic: unknown): topic is string {
 
 export function processTreeRoot(topic: unknown): string | null {
   return isProcessTreeTopic(topic) ? topic.slice(PROCESS_TREE_PREFIX.length) : null
+}
+
+/**
+ * The processes of the OS `os/<name>`, as `ps` in a shell of it lists them: one source, read from the trees now. `as` is who asks, for `may`.
+ * A signal to one is its tree's own command (`signal { pid, signal }` to its `topic`).
+ */
+export async function listProcesses(app: Pick<import('./shapes.ts').Session, 'query' | 'session'>, { name = 'dev', as = {} }: { name?: string, as?: Asker } = {}): Promise<OsProcess[]> {
+  const trees = app.session.topicNames().filter(isTree).sort()
+  return trees.length === 0 ? [] : app.query<OsProcess[]>(`os/${name}`, { query: 'processes', trees, as: { ...as } })
 }
 
 /**

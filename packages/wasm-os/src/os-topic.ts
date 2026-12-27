@@ -74,6 +74,9 @@
 //! A run's `result.reads` names each drive path it looked up (`/mnt/…`) with what it found there by
 //! content, or null for a path that was not there (at most 64; past that only `readsOver`: how many,
 //! or true where Chronolog no longer names them).
+//! - `{ query: 'processes', trees: [topic], as?: { principal, identity, admin } }`: the processes of these trees that have not ended,
+//!   with a number for each (processes.ts). A run that sends one a signal puts it at `chronolog/signals`, and it goes to the
+//!   process's tree with the run's other writes; that tree says whether the signer may
 //! - `{ query: 'describe' }` — unified `chronolog-tool/v1` descriptor for humans and agents
 
 import { derive } from 'chronolog:derive'
@@ -94,7 +97,9 @@ import {
   sudoExecution,
   sudoGrantCode,
   sending,
+  guestPrincipal,
 } from './accounts.ts'
+import { processesOf, sendSignals, SIGNALS_TOPIC } from './processes.ts'
 
 import type { CasRef, DriveRead, JsonObject, JobMap, KeptRun, OsAccount, OsConfig, OsPackage, OsPolicy, OsState, PackageRefs, PermissionRule, ProcPermissions, RanCommand, Refusal, RunCommand, RunUsage, SentCommands, StagedCommand, Tty, WantedRow } from './shapes.ts'
 export type RunTx = import('./shapes.ts').OsTx<Record<string, unknown>>
@@ -142,7 +147,7 @@ const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/u
 /** Beyond the 8 bits of an exit code (packages/wasm-os/crates/chronolog-js/quickjs_main.c). */
 const NEEDS_TERMINAL = 65536
 const RESERVED_ENV = new Set(['USER', 'UID', 'HOME', 'PWD', 'PATH', 'CHRONOLOG_PACKAGES', 'CHRONOLOG_PACKAGE_NEEDS', 'CHRONOLOG_ACCOUNTS', 'CHRONOLOG_PRINCIPAL',
-  'CHRONOLOG_IDENTITY', 'CHRONOLOG_OS_TOPIC', 'CHRONOLOG_NEEDS_VOTE', 'CHRONOLOG_TERMINAL', 'CHRONOLOG_SHOWN', 'SUDO_USER', 'SUDO_UID'])
+  'CHRONOLOG_IDENTITY', 'CHRONOLOG_OS_TOPIC', 'CHRONOLOG_NEEDS_VOTE', 'CHRONOLOG_TERMINAL', 'CHRONOLOG_SHOWN', 'CHRONOLOG_ADMIN', 'CHRONOLOG_PROCESS', 'SUDO_USER', 'SUDO_UID'])
 /** Where a program asks for rows of another domain (shown-rows.ts). No topic: nothing can be written there. */
 const SHOWN_TOPIC = 'chronolog/shown'
 /** The rows of one command, as JSON in its environment, which each process it starts gets. */
@@ -171,6 +176,8 @@ const PERMISSION_RULES: ReadonlySet<unknown> = new Set(['owner', 'writers', 'any
 // record different outcomes. A runner code is one lowercase word; anything else is one fixed code.
 const RUNNER_CODE_RE = /^wasi:[a-z][a-z0-9_]{0,63}$/u
 export const runnerCode = (rejected: unknown) => typeof rejected === 'string' && RUNNER_CODE_RE.test(rejected) ? rejected : 'wasi:quantum_failed'
+/** The shell's job builds. */
+const SHELLS: ReadonlySet<string> = new Set(['sh', 'bash'])
 const JOB_PERMISSIONS: Readonly<ProcPermissions> = Object.freeze({ compute: 'owner', deliver: 'owner', signal: 'owner', fork: 'owner' })
 
 /** How many paths a run's `wrote` keeps. */
@@ -401,6 +408,7 @@ export interface CommandEnvOptions {
   sudo: string | null // the approved request of a root run
   self: string | null // this topic
   needsVote: readonly string[] // the names this command can't install or remove by itself
+  admin: boolean // the signer administers the log
   pure: boolean // nothing of who runs it or when
 }
 /** The rows that came with a command, as its program reads them; null: more than an environment holds. */
@@ -424,7 +432,7 @@ function wantedRows(commands: readonly StagedCommand[]): WantedRow[] | null {
   return rows.size > MAX_WANTED ? null : [...rows.values()]
 }
 
-function commandEnv(state: OsState, { command, cwd, pkgRefs, account, principal, tx, sudo, self, needsVote, pure }: CommandEnvOptions) {
+function commandEnv(state: OsState, { command, cwd, pkgRefs, account, principal, tx, sudo, self, needsVote, admin, pure }: CommandEnvOptions) {
   const hasDynamicPkgs = Object.keys(pkgRefs).length > 0
   // Why packages are there, for `pkg remove`; nothing for those only asked for
   const needs = Object.fromEntries(Object.entries(state.packages ?? {}).filter(([, p]) => p?.requiredBy).map(([name, p]) => [name, p.requiredBy]))
@@ -448,6 +456,7 @@ function commandEnv(state: OsState, { command, cwd, pkgRefs, account, principal,
         CHRONOLOG_NEEDS_VOTE: JSON.stringify(needsVote),
         CHRONOLOG_PRINCIPAL: principal,
         CHRONOLOG_IDENTITY: identityKind(tx),
+        ...(admin ? { CHRONOLOG_ADMIN: '1' } : {}),
         PWD: cwd,
         // What a person installs for themselves (`npm i -g`, `pip install --user`) comes last: it stands in for no command of the OS
         PATH: sudo !== null ? OS_PATH : `${OS_PATH}:/mnt/home/${account.user}/.local/bin`,
@@ -550,7 +559,9 @@ function execCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, 
   // The program's own environment (a launcher's PYTHONHOME, say), under the account's.
   const shown = shownEnv(tx)
   if (shown === null) return { ok: false, code: 'os:shown_too_large' }
-  const env = { ...job.env, ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: null, self: selfTopic(tx), needsVote: [EVERY_NAME], pure: false }), ...shown }
+  const env = { ...job.env, ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: null, self: selfTopic(tx), needsVote: [EVERY_NAME], admin: isAdmin(tx, ctx), pure: false }), ...shown,
+    // Which one it is itself in the OS's list. Its tree lets one that knows send signals to the others
+    ...(SHELLS.has(argv[0] as string) && procs.startsWith('proc-tree/') ? { CHRONOLOG_PROCESS: `${procs} ${input.pid}` } : {}) }
   // (A process writes nothing to this topic, so it installs only by a vote.)
   // A job runs in slices until it waits or exits. Each input gets the whole budget (per-transition):
   // past it the input is refused and the process stays at its last checkpoint. Between slices it
@@ -624,7 +635,7 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
   const shown = shownEnv(tx)
   if (shown === null) return { ok: false, code: 'os:shown_too_large' }
   const needsVote = sudo !== null ? [] : needVote(state, tx, ctx)
-  const env = { ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo, self, needsVote, pure: pureMode }), ...shown }
+  const env = { ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo, self, needsVote, admin: isAdmin(tx, ctx), pure: pureMode }), ...shown }
   if (terminal) env.CHRONOLOG_TERMINAL = '1'
   const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cmd]
   const ceiling = fuelCeiling(state, ctx, tx)
@@ -639,7 +650,7 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
       env,
       cwd,
       ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
-      writes: [...writes, ...(self !== null && !pureMode && !needsVote.includes(EVERY_NAME) ? [self] : []), ...(input.asks === true ? [SHOWN_TOPIC] : [])],
+      writes: [...writes, ...(self !== null && !pureMode && !needsVote.includes(EVERY_NAME) ? [self] : []), ...(pureMode ? [] : [SIGNALS_TOPIC]), ...(input.asks === true ? [SHOWN_TOPIC] : [])],
       ...(hasDynamicPkgs ? { packages: pkgRefs } : {}),
       ...(ctx.config && typeof ctx.config.chronologFs === 'object' && ctx.config.chronologFs !== null ? { chronologFs: ctx.config.chronologFs } : {}),
       // Every mounted file has its own inode: Clang tells headers apart by inode, and the image's
@@ -677,13 +688,15 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
     changes = changed.changes
     delete staged[self]
   }
-  const undeclared = Object.keys(staged).find(t => !writes.includes(t))
+  const undeclared = Object.keys(staged).find(t => t !== SIGNALS_TOPIC && !writes.includes(t))
   if (undeclared !== undefined) return { ok: false, code: 'os:undeclared_write', detail: undeclared }
 
   const driveCommands = Array.isArray(out.commands) ? out.commands : []
   // `applyDrive: false` leaves the drive as it was: a preview build that takes its outputs from the
   // answer (`unsaved`) and never needs them on the drive
   const saves = input.applyDrive !== false
+  const applies = sendSignals(sending(state.drive, saves ? driveCommands : [], staged).applies ?? [])
+  if (applies === null) return { ok: false, code: 'os:invalid_signal' }
   const result = {
     exitCode: out.exitCode,
     stdout: out.stdout ?? '',
@@ -715,7 +728,7 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
       ...(!saves && driveCommands.length > 0 ? { unsaved: driveCommands } : {}),
       result,
     },
-    ...sending(state.drive, saves ? driveCommands : [], staged),
+    ...(applies.length > 0 ? { applies } : {}),
   }
 }
 
@@ -771,6 +784,10 @@ export default {
     if (q?.query === 'image') {
       // The digest of the image this OS runs (`upgradeOs` in os.ts); null before images had one.
       return typeof ctx?.config?.image === 'string' ? ctx.config.image : null
+    }
+    if (q?.query === 'processes') {
+      return processesOf(Array.isArray(q.trees) ? q.trees : [], isObject(q.as) ? q.as : {},
+        { stateOf: topic => ctx.topic(topic), accounts: state.accounts, sha256, principalOf: id => guestPrincipal(id, sha256) })
     }
     if (q?.query === 'accountCount') {
       return { count: Object.keys(state.accounts).length }

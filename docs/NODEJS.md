@@ -4,7 +4,8 @@
 OpenSSL over the QuickJS engine, from [Edge.js](https://github.com/wasmerio/edgejs) (MIT), built with wasi-sdk and the OS's C
 library (`packages/wasi-posix`) into one WebAssembly program. To programs the system is Linux.
 
-The OS image does not include it yet. `chronolog-js` is still the OS's `node`.
+It is the `node`, `npm` and `npx` of an OS with the image. An OS without the image has `chronolog-js` (`starter:js`), a small QuickJS with
+Node's everyday modules, which starts sooner and cannot run most of npm.
 
 ## Parts
 
@@ -109,7 +110,6 @@ loads the finished library.
 
 ## Missing
 
-- A package in the OS image, and replacing `chronolog-js` with it.
 - Anything but HTTP to other hosts: other protocols are refused, and so are upgrades such as WebSocket.
 - A Desktop that serves the requests, and lets a person add a key there.
 - npm choosing a package's `wasm32-wasi` build over its Linux binaries.
