@@ -65,7 +65,14 @@ headers() {
 }
 npm() {
   [ -f npm-$NPM.tgz ] || curl -fsSL "https://registry.npmjs.org/npm/-/npm-$NPM.tgz" -o npm-$NPM.tgz; echo "$NPM_SHA  npm-$NPM.tgz" | sha256sum -c --quiet || return 1
-  rm -rf data/npm; mkdir -p data/npm; tar xzf npm-$NPM.tgz -C data/npm --strip-components 1; rm -rf data/npm/{docs,man}; cp "$HERE/programs/npmrc" data/npm/npmrc
+  rm -rf data/npm; mkdir -p data/npm; tar xzf npm-$NPM.tgz -C data/npm --strip-components 1; rm -rf data/npm/{docs,man}; cp "$HERE/programs/npmrc" data/npm/npmrc; cp "$HERE/programs/twins.cjs" data/npm/lib/
+  python3 - data/npm/node_modules/@npmcli/arborist/lib/arborist/reify.js <<'E'
+import sys
+p = sys.argv[1]; s = open(p).read(); a = "      await pacote.extract(res, node.path, {\n"; b = "{ allowRemote: 'all' } : {}),\n      })\n"
+assert s.count(a) == s.count(b) == 1
+s = s.replace(a, "      const options = {\n").replace(b, "{ allowRemote: 'all' } : {}),\n      }\n      await require('../../../../../lib/twins.cjs')(node.path, () => pacote.extract(res, node.path, options), { extract: pacote.extract, options: this.options, warn: m => log.warn('twins', m) })\n")
+open(p, 'w').write(s)
+E
 }
 library() {
   rm -f data/node-lib.qjsb*; cp "$HERE/library.js" data/library.js

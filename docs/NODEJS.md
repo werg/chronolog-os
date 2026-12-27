@@ -15,6 +15,8 @@ In `packages/nodejs/`:
 - `lib/outside.js`: connections to other hosts.
 - `programs/esbuild`: stands in for esbuild's program, which exists for processors only. The program sets `ESBUILD_BINARY_PATH` to it, and an
   unchanged `esbuild` package then runs the WebAssembly build of its version.
+- `programs/twins.cjs`: part of npm. Rollup and Lightning CSS have native parts for processors only, and WebAssembly under another package's name.
+  npm unpacks that one in their place; `package.json` and the lock file say what they say on any machine.
 - `programs/npmrc`: npm's own defaults here.
 - [`webassembly/`](../packages/nodejs/webassembly/README.md): the `WebAssembly` object.
 - `library.js`, `index.ts`: the compiled form of Node's library, read one module at a time.
@@ -22,6 +24,8 @@ In `packages/nodejs/`:
 - `addons/common.gypi`: node-gyp's settings for addons.
 - `test/`: programs that check themselves.
 - `run.mts`, `suite.mts`: run one program, or Node's own tests, on the kernel. Each says at its top how.
+- `os.mts`: command lines in a whole OS from this checkout's image, with network: `node packages/nodejs/os.mts -- 'npm i rollup'`. The kernel alone
+  (`run.mts`) has nobody who sends a program's requests.
 
 ## Build
 
