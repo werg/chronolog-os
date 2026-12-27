@@ -1,0 +1,3868 @@
+{
+  "version": 1,
+  "abi": "linux-generic",
+  "sourceOfTruth": true,
+  "pageSize": 65536,
+  "fileMapOffsetGranularity": 4096,
+  "syscalls": [
+    {
+      "nr": 17,
+      "name": "getcwd",
+      "impl": "__chronolog_sys_getcwd",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "buf",
+          "cType": "char *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "size",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Returns canonical working directory path"
+    },
+    {
+      "nr": 19,
+      "name": "eventfd2",
+      "impl": "__chronolog_sys_eventfd2",
+      "status": "planned",
+      "category": "event",
+      "args": [
+        {
+          "name": "initval",
+          "cType": "unsigned int",
+          "rustType": "u32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "EFD_NONBLOCK, EFD_CLOEXEC, EFD_SEMAPHORE"
+    },
+    {
+      "nr": 20,
+      "name": "epoll_create1",
+      "impl": "__chronolog_sys_epoll_create1",
+      "status": "planned",
+      "category": "event",
+      "args": [
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "EPOLL_CLOEXEC supported"
+    },
+    {
+      "nr": 21,
+      "name": "epoll_ctl",
+      "impl": "__chronolog_sys_epoll_ctl",
+      "status": "planned",
+      "category": "event",
+      "args": [
+        {
+          "name": "epfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "op",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "event",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "EPOLL_CTL_ADD, EPOLL_CTL_DEL, EPOLL_CTL_MOD"
+    },
+    {
+      "nr": 22,
+      "name": "epoll_pwait",
+      "impl": "__chronolog_sys_epoll_pwait",
+      "status": "planned",
+      "category": "event",
+      "args": [
+        {
+          "name": "epfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "events",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "maxevents",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "timeout",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "sigmask",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "sigsetsize",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Deterministic readiness polling with optional signal mask"
+    },
+    {
+      "nr": 23,
+      "name": "dup",
+      "impl": "__chronolog_sys_dup",
+      "status": "planned",
+      "category": "io",
+      "args": [
+        {
+          "name": "oldfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Duplicate descriptor to lowest available fd"
+    },
+    {
+      "nr": 24,
+      "name": "dup3",
+      "impl": "__chronolog_sys_dup3",
+      "status": "planned",
+      "category": "io",
+      "args": [
+        {
+          "name": "oldfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "newfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Duplicate descriptor with O_CLOEXEC; EINVAL if oldfd == newfd"
+    },
+    {
+      "nr": 25,
+      "name": "fcntl",
+      "impl": "__chronolog_sys_fcntl",
+      "status": "planned",
+      "category": "io",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "cmd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "arg",
+          "cType": "unsigned long",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "F_DUPFD, F_DUPFD_CLOEXEC, F_GETFD/SETFD, F_GETFL/SETFL, F_GETLK/SETLK/SETLKW"
+    },
+    {
+      "nr": 26,
+      "name": "inotify_init1",
+      "impl": "__chronolog_sys_inotify_init1",
+      "status": "planned",
+      "category": "event",
+      "args": [
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "IN_NONBLOCK, IN_CLOEXEC"
+    },
+    {
+      "nr": 27,
+      "name": "inotify_add_watch",
+      "impl": "__chronolog_sys_inotify_add_watch",
+      "status": "planned",
+      "category": "event",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "pathname",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "mask",
+          "cType": "uint32_t",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Watches drive and job filesystem events"
+    },
+    {
+      "nr": 28,
+      "name": "inotify_rm_watch",
+      "impl": "__chronolog_sys_inotify_rm_watch",
+      "status": "planned",
+      "category": "event",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "wd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Removes inotify watch descriptor"
+    },
+    {
+      "nr": 29,
+      "name": "ioctl",
+      "impl": "__chronolog_sys_ioctl",
+      "status": "planned",
+      "category": "io",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "request",
+          "cType": "unsigned long",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "arg",
+          "cType": "unsigned long",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Linux termios/PTY/FIONBIO/FIONREAD ioctl numbers"
+    },
+    {
+      "nr": 32,
+      "name": "flock",
+      "impl": "__chronolog_sys_flock",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "operation",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Advisory whole-file lock within job"
+    },
+    {
+      "nr": 33,
+      "name": "mknodat",
+      "impl": "__chronolog_sys_mknodat",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "dirfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "pathname",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "mode",
+          "cType": "uint32_t",
+          "rustType": "u32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "dev",
+          "cType": "uint64_t",
+          "rustType": "u64",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "S_IFIFO creates FIFO; block/char device nodes return EPERM"
+    },
+    {
+      "nr": 34,
+      "name": "mkdirat",
+      "impl": "__chronolog_sys_mkdirat",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "dirfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "pathname",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "mode",
+          "cType": "uint32_t",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Create directory honoring process umask"
+    },
+    {
+      "nr": 35,
+      "name": "unlinkat",
+      "impl": "__chronolog_sys_unlinkat",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "dirfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "pathname",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Unlink file or AT_REMOVEDIR directory"
+    },
+    {
+      "nr": 36,
+      "name": "symlinkat",
+      "impl": "__chronolog_sys_symlinkat",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "target",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "newdirfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "linkpath",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Create symbolic link"
+    },
+    {
+      "nr": 37,
+      "name": "linkat",
+      "impl": "__chronolog_sys_linkat",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "olddirfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "oldpath",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "newdirfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "newpath",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Create hard link"
+    },
+    {
+      "nr": 38,
+      "name": "renameat",
+      "impl": "__chronolog_sys_renameat",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "olddirfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "oldpath",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "newdirfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "newpath",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Rename path relative to directory descriptors"
+    },
+    {
+      "nr": 39,
+      "name": "umount2",
+      "impl": "__chronolog_sys_umount2",
+      "status": "planned",
+      "category": "container",
+      "args": [
+        {
+          "name": "target",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "For containers (LINUX_TARGET.md, part 3)"
+    },
+    {
+      "nr": 40,
+      "name": "mount",
+      "impl": "__chronolog_sys_mount",
+      "status": "planned",
+      "category": "container",
+      "args": [
+        {
+          "name": "source",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "target",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "fstype",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "flags",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "data",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "For containers (LINUX_TARGET.md, part 3)"
+    },
+    {
+      "nr": 41,
+      "name": "pivot_root",
+      "impl": "__chronolog_sys_pivot_root",
+      "status": "planned",
+      "category": "container",
+      "args": [
+        {
+          "name": "new_root",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "put_old",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "For containers (LINUX_TARGET.md, part 3)"
+    },
+    {
+      "nr": 46,
+      "name": "ftruncate",
+      "impl": "__chronolog_sys_ftruncate",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "length",
+          "cType": "int64_t",
+          "rustType": "i64",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "64-bit file length truncation"
+    },
+    {
+      "nr": 48,
+      "name": "faccessat",
+      "impl": "__chronolog_sys_faccessat",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "dirfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "pathname",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "mode",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Check path permissions"
+    },
+    {
+      "nr": 49,
+      "name": "chdir",
+      "impl": "__chronolog_sys_chdir",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "path",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Change current working directory"
+    },
+    {
+      "nr": 50,
+      "name": "fchdir",
+      "impl": "__chronolog_sys_fchdir",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Change current working directory by fd"
+    },
+    {
+      "nr": 51,
+      "name": "chroot",
+      "impl": "__chronolog_sys_chroot",
+      "status": "planned",
+      "category": "container",
+      "args": [
+        {
+          "name": "path",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "For containers (LINUX_TARGET.md, part 3)"
+    },
+    {
+      "nr": 52,
+      "name": "fchmod",
+      "impl": "__chronolog_sys_fchmod",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "mode",
+          "cType": "uint32_t",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "9 permission bits; suid/sgid/sticky return ENOSYS"
+    },
+    {
+      "nr": 53,
+      "name": "fchmodat",
+      "impl": "__chronolog_sys_fchmodat",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "dirfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "pathname",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "mode",
+          "cType": "uint32_t",
+          "rustType": "u32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Change mode relative to dirfd"
+    },
+    {
+      "nr": 54,
+      "name": "fchownat",
+      "impl": "__chronolog_sys_fchownat",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "dirfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "pathname",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "owner",
+          "cType": "uint32_t",
+          "rustType": "u32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "group",
+          "cType": "uint32_t",
+          "rustType": "u32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Succeeds for active user uid/gid; EPERM for other owners"
+    },
+    {
+      "nr": 55,
+      "name": "fchown",
+      "impl": "__chronolog_sys_fchown",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "owner",
+          "cType": "uint32_t",
+          "rustType": "u32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "group",
+          "cType": "uint32_t",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Succeeds for active user uid/gid; EPERM for other owners"
+    },
+    {
+      "nr": 56,
+      "name": "openat",
+      "impl": "__chronolog_sys_openat",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "dirfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "pathname",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "mode",
+          "cType": "uint32_t",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Generic Linux O_* flags translated at kernel boundary"
+    },
+    {
+      "nr": 57,
+      "name": "close",
+      "impl": "__chronolog_sys_close",
+      "status": "planned",
+      "category": "io",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Close file descriptor"
+    },
+    {
+      "nr": 59,
+      "name": "pipe2",
+      "impl": "__chronolog_sys_pipe2",
+      "status": "planned",
+      "category": "io",
+      "args": [
+        {
+          "name": "pipefd",
+          "cType": "int *",
+          "rustType": "*mut i32",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "64 KiB pipe buffer; O_CLOEXEC and O_NONBLOCK"
+    },
+    {
+      "nr": 61,
+      "name": "getdents64",
+      "impl": "__chronolog_sys_getdents64",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "unsigned int",
+          "rustType": "u32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "dirp",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "count",
+          "cType": "unsigned int",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Emits Linux struct linux_dirent64 with DT_DIR=4, DT_REG=8"
+    },
+    {
+      "nr": 62,
+      "name": "lseek",
+      "impl": "__chronolog_sys_lseek",
+      "status": "planned",
+      "category": "io",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "offset",
+          "cType": "int64_t",
+          "rustType": "i64",
+          "goType": "uintptr"
+        },
+        {
+          "name": "whence",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "64-bit offset reposition"
+    },
+    {
+      "nr": 63,
+      "name": "read",
+      "impl": "__chronolog_sys_read",
+      "status": "planned",
+      "category": "io",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "buf",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "count",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Read from descriptor"
+    },
+    {
+      "nr": 64,
+      "name": "write",
+      "impl": "__chronolog_sys_write",
+      "status": "planned",
+      "category": "io",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "buf",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "count",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Write to descriptor; raises SIGPIPE/EPIPE on broken pipe"
+    },
+    {
+      "nr": 65,
+      "name": "readv",
+      "impl": "__chronolog_sys_readv",
+      "status": "planned",
+      "category": "io",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "iov",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "iovcnt",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Vectored read; wasm64 border marshals struct iovec"
+    },
+    {
+      "nr": 66,
+      "name": "writev",
+      "impl": "__chronolog_sys_writev",
+      "status": "planned",
+      "category": "io",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "iov",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "iovcnt",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Vectored write; wasm64 border marshals struct iovec"
+    },
+    {
+      "nr": 67,
+      "name": "pread64",
+      "impl": "__chronolog_sys_pread64",
+      "status": "planned",
+      "category": "io",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "buf",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "count",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "offset",
+          "cType": "int64_t",
+          "rustType": "i64",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Positional read at 64-bit offset"
+    },
+    {
+      "nr": 68,
+      "name": "pwrite64",
+      "impl": "__chronolog_sys_pwrite64",
+      "status": "planned",
+      "category": "io",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "buf",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "count",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "offset",
+          "cType": "int64_t",
+          "rustType": "i64",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Positional write at 64-bit offset"
+    },
+    {
+      "nr": 71,
+      "name": "sendfile",
+      "impl": "__chronolog_sys_sendfile",
+      "status": "planned",
+      "category": "io",
+      "args": [
+        {
+          "name": "out_fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "in_fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "offset",
+          "cType": "int64_t *",
+          "rustType": "*mut i64",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "count",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Zero-extra-user-copy transfer between fds"
+    },
+    {
+      "nr": 72,
+      "name": "pselect6",
+      "impl": "__chronolog_sys_pselect6",
+      "status": "planned",
+      "category": "event",
+      "args": [
+        {
+          "name": "nfds",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "readfds",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "writefds",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "exceptfds",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "timeout",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "sigmask",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Synchronous I/O multiplexing with signal mask"
+    },
+    {
+      "nr": 73,
+      "name": "ppoll",
+      "impl": "__chronolog_sys_ppoll",
+      "status": "planned",
+      "category": "event",
+      "args": [
+        {
+          "name": "fds",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "nfds",
+          "cType": "unsigned long",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "tmo_p",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "sigmask",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "sigsetsize",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Uses Linux POLLIN=1, POLLOUT=4, POLLERR=8, POLLHUP=16"
+    },
+    {
+      "nr": 74,
+      "name": "signalfd4",
+      "impl": "__chronolog_sys_signalfd4",
+      "status": "planned",
+      "category": "event",
+      "args": [
+        {
+          "name": "ufd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "user_mask",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "sizemask",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Delivers blocked signals via readable fd (SFD_NONBLOCK, SFD_CLOEXEC)"
+    },
+    {
+      "nr": 76,
+      "name": "splice",
+      "impl": "__chronolog_sys_splice",
+      "status": "planned",
+      "category": "io",
+      "args": [
+        {
+          "name": "fd_in",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "off_in",
+          "cType": "int64_t *",
+          "rustType": "*mut i64",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "fd_out",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "off_out",
+          "cType": "int64_t *",
+          "rustType": "*mut i64",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "len",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "flags",
+          "cType": "unsigned int",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Pipe-to-fd or fd-to-pipe byte transfer"
+    },
+    {
+      "nr": 78,
+      "name": "readlinkat",
+      "impl": "__chronolog_sys_readlinkat",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "dirfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "pathname",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "buf",
+          "cType": "char *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "bufsiz",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Supports /proc/self/exe, /proc/self/cwd, /proc/self/fd/<n>, /dev/fd/<n>"
+    },
+    {
+      "nr": 79,
+      "name": "fstatat",
+      "impl": "__chronolog_sys_fstatat",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "dirfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "pathname",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "statbuf",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Populates Linux generic 64-bit-time struct stat"
+    },
+    {
+      "nr": 80,
+      "name": "fstat",
+      "impl": "__chronolog_sys_fstat",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "statbuf",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Populates Linux generic struct stat (pipes as S_IFIFO, devices with st_rdev)"
+    },
+    {
+      "nr": 82,
+      "name": "fsync",
+      "impl": "__chronolog_sys_fsync",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Flush file state"
+    },
+    {
+      "nr": 83,
+      "name": "fdatasync",
+      "impl": "__chronolog_sys_fdatasync",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Flush file data"
+    },
+    {
+      "nr": 85,
+      "name": "timerfd_create",
+      "impl": "__chronolog_sys_timerfd_create",
+      "status": "planned",
+      "category": "event",
+      "args": [
+        {
+          "name": "clockid",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "CLOCK_MONOTONIC, CLOCK_REALTIME, TFD_NONBLOCK, TFD_CLOEXEC"
+    },
+    {
+      "nr": 86,
+      "name": "timerfd_settime",
+      "impl": "__chronolog_sys_timerfd_settime",
+      "status": "planned",
+      "category": "event",
+      "args": [
+        {
+          "name": "ufd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "utmr",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "otmr",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Arm or disarm deterministic timerfd"
+    },
+    {
+      "nr": 87,
+      "name": "timerfd_gettime",
+      "impl": "__chronolog_sys_timerfd_gettime",
+      "status": "planned",
+      "category": "event",
+      "args": [
+        {
+          "name": "ufd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "otmr",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Query remaining time on timerfd"
+    },
+    {
+      "nr": 88,
+      "name": "utimensat",
+      "impl": "__chronolog_sys_utimensat",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "dirfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "pathname",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "times",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "64-bit nanosecond file timestamps"
+    },
+    {
+      "nr": 90,
+      "name": "capget",
+      "impl": "__chronolog_sys_capget",
+      "status": "planned",
+      "category": "container",
+      "args": [
+        {
+          "name": "header",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "data",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "For containers (LINUX_TARGET.md, part 3)"
+    },
+    {
+      "nr": 91,
+      "name": "capset",
+      "impl": "__chronolog_sys_capset",
+      "status": "planned",
+      "category": "container",
+      "args": [
+        {
+          "name": "header",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "data",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "For containers (LINUX_TARGET.md, part 3)"
+    },
+    {
+      "nr": 93,
+      "name": "exit",
+      "impl": "__chronolog_sys_exit",
+      "status": "planned",
+      "category": "process",
+      "args": [
+        {
+          "name": "error_code",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Terminate calling thread"
+    },
+    {
+      "nr": 94,
+      "name": "exit_group",
+      "impl": "__chronolog_sys_exit_group",
+      "status": "planned",
+      "category": "process",
+      "args": [
+        {
+          "name": "error_code",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Terminate all threads in process"
+    },
+    {
+      "nr": 95,
+      "name": "waitid",
+      "impl": "__chronolog_sys_waitid",
+      "status": "planned",
+      "category": "process",
+      "args": [
+        {
+          "name": "which",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "upid",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "infop",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "options",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "ru",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "P_PID, P_PGID, P_ALL, P_PIDFD with WEXITED/WNOHANG/WNOWAIT"
+    },
+    {
+      "nr": 96,
+      "name": "set_tid_address",
+      "impl": "__chronolog_sys_set_tid_address",
+      "status": "planned",
+      "category": "process",
+      "args": [
+        {
+          "name": "tidptr",
+          "cType": "int *",
+          "rustType": "*mut i32",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Sets clear_child_tid pointer and returns caller TID"
+    },
+    {
+      "nr": 97,
+      "name": "unshare",
+      "impl": "__chronolog_sys_unshare",
+      "status": "planned",
+      "category": "container",
+      "args": [
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "For containers (LINUX_TARGET.md, part 3)"
+    },
+    {
+      "nr": 98,
+      "name": "futex",
+      "impl": "__chronolog_sys_futex",
+      "status": "planned",
+      "category": "sync",
+      "args": [
+        {
+          "name": "uaddr",
+          "cType": "uint32_t *",
+          "rustType": "*mut u32",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "futex_op",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "val",
+          "cType": "uint32_t",
+          "rustType": "u32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "timeout",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "uaddr2",
+          "cType": "uint32_t *",
+          "rustType": "*mut u32",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "val3",
+          "cType": "uint32_t",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "FUTEX_WAIT, FUTEX_WAKE, FUTEX_WAIT_BITSET, FUTEX_WAKE_BITSET, FUTEX_PRIVATE_FLAG"
+    },
+    {
+      "nr": 101,
+      "name": "nanosleep",
+      "impl": "__chronolog_sys_nanosleep",
+      "status": "planned",
+      "category": "time",
+      "args": [
+        {
+          "name": "req",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "rem",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Deterministic kernel sleep"
+    },
+    {
+      "nr": 113,
+      "name": "clock_gettime",
+      "impl": "__chronolog_sys_clock_gettime",
+      "status": "planned",
+      "category": "time",
+      "args": [
+        {
+          "name": "clockid",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "tp",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "CLOCK_REALTIME, CLOCK_MONOTONIC, CLOCK_PROCESS_CPUTIME_ID, CLOCK_THREAD_CPUTIME_ID"
+    },
+    {
+      "nr": 114,
+      "name": "clock_getres",
+      "impl": "__chronolog_sys_clock_getres",
+      "status": "planned",
+      "category": "time",
+      "args": [
+        {
+          "name": "clockid",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "res",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Clock resolution query"
+    },
+    {
+      "nr": 115,
+      "name": "clock_nanosleep",
+      "impl": "__chronolog_sys_clock_nanosleep",
+      "status": "planned",
+      "category": "time",
+      "args": [
+        {
+          "name": "clockid",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "req",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "rem",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Supports TIMER_ABSTIME"
+    },
+    {
+      "nr": 117,
+      "name": "ptrace",
+      "impl": null,
+      "status": "refused",
+      "refusalErrno": "EPERM",
+      "refusalReason": "Cross-process memory/register tracing is refused by Chronolog OS sandbox security policy",
+      "category": "security",
+      "args": [
+        {
+          "name": "request",
+          "cType": "long",
+          "rustType": "isize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "pid",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "addr",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "data",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Refused with EPERM (Part 3)"
+    },
+    {
+      "nr": 129,
+      "name": "kill",
+      "impl": "__chronolog_sys_kill",
+      "status": "planned",
+      "category": "signal",
+      "args": [
+        {
+          "name": "pid",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "sig",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Send signal to process or process group within job"
+    },
+    {
+      "nr": 130,
+      "name": "tkill",
+      "impl": "__chronolog_sys_tkill",
+      "status": "planned",
+      "category": "signal",
+      "args": [
+        {
+          "name": "tid",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "sig",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Send signal to thread"
+    },
+    {
+      "nr": 131,
+      "name": "tgkill",
+      "impl": "__chronolog_sys_tgkill",
+      "status": "planned",
+      "category": "signal",
+      "args": [
+        {
+          "name": "tgid",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "tid",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "sig",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Send signal to thread in thread group"
+    },
+    {
+      "nr": 132,
+      "name": "sigaltstack",
+      "impl": "__chronolog_sys_sigaltstack",
+      "status": "planned",
+      "category": "signal",
+      "args": [
+        {
+          "name": "ss",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "old_ss",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Alternate signal stack query/configure"
+    },
+    {
+      "nr": 133,
+      "name": "rt_sigsuspend",
+      "impl": "__chronolog_sys_rt_sigsuspend",
+      "status": "planned",
+      "category": "signal",
+      "args": [
+        {
+          "name": "mask",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "sigsetsize",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Wait for unblocked signal"
+    },
+    {
+      "nr": 134,
+      "name": "rt_sigaction",
+      "impl": "__chronolog_sys_rt_sigaction",
+      "status": "planned",
+      "category": "signal",
+      "args": [
+        {
+          "name": "sig",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "act",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "oact",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "sigsetsize",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Install/query Linux signal handler"
+    },
+    {
+      "nr": 135,
+      "name": "rt_sigprocmask",
+      "impl": "__chronolog_sys_rt_sigprocmask",
+      "status": "planned",
+      "category": "signal",
+      "args": [
+        {
+          "name": "how",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "set",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "oldset",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "sigsetsize",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Per-thread signal mask"
+    },
+    {
+      "nr": 136,
+      "name": "rt_sigpending",
+      "impl": "__chronolog_sys_rt_sigpending",
+      "status": "planned",
+      "category": "signal",
+      "args": [
+        {
+          "name": "set",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "sigsetsize",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Query pending signals"
+    },
+    {
+      "nr": 137,
+      "name": "rt_sigtimedwait",
+      "impl": "__chronolog_sys_rt_sigtimedwait",
+      "status": "planned",
+      "category": "signal",
+      "args": [
+        {
+          "name": "uthese",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "uinfo",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "uts",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "sigsetsize",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Synchronously wait for queued signal with timeout"
+    },
+    {
+      "nr": 154,
+      "name": "setpgid",
+      "impl": "__chronolog_sys_setpgid",
+      "status": "planned",
+      "category": "process",
+      "args": [
+        {
+          "name": "pid",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "pgid",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Set process group ID"
+    },
+    {
+      "nr": 155,
+      "name": "getpgid",
+      "impl": "__chronolog_sys_getpgid",
+      "status": "planned",
+      "category": "process",
+      "args": [
+        {
+          "name": "pid",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Get process group ID"
+    },
+    {
+      "nr": 156,
+      "name": "getsid",
+      "impl": "__chronolog_sys_getsid",
+      "status": "planned",
+      "category": "process",
+      "args": [
+        {
+          "name": "pid",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Get session ID"
+    },
+    {
+      "nr": 157,
+      "name": "setsid",
+      "impl": "__chronolog_sys_setsid",
+      "status": "planned",
+      "category": "process",
+      "args": [],
+      "notes": "Create new session and process group"
+    },
+    {
+      "nr": 160,
+      "name": "uname",
+      "impl": "__chronolog_sys_uname",
+      "status": "planned",
+      "category": "process",
+      "args": [
+        {
+          "name": "buf",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Returns sysname=Linux, machine=wasm32 (or wasm64)"
+    },
+    {
+      "nr": 161,
+      "name": "sethostname",
+      "impl": "__chronolog_sys_sethostname",
+      "status": "planned",
+      "category": "container",
+      "args": [
+        {
+          "name": "name",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "len",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "For containers (LINUX_TARGET.md, part 3)"
+    },
+    {
+      "nr": 165,
+      "name": "getrusage",
+      "impl": "__chronolog_sys_getrusage",
+      "status": "planned",
+      "category": "time",
+      "args": [
+        {
+          "name": "who",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "usage",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Deterministic CPU work times from CLOCK_PROCESS_CPUTIME_ID"
+    },
+    {
+      "nr": 166,
+      "name": "umask",
+      "impl": "__chronolog_sys_umask",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "mask",
+          "cType": "uint32_t",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Default 022, inherited across exec/fork"
+    },
+    {
+      "nr": 167,
+      "name": "prctl",
+      "impl": "__chronolog_sys_prctl",
+      "status": "planned",
+      "category": "process",
+      "args": [
+        {
+          "name": "option",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "arg2",
+          "cType": "unsigned long",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "arg3",
+          "cType": "unsigned long",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "arg4",
+          "cType": "unsigned long",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "arg5",
+          "cType": "unsigned long",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "PR_SET_NAME, PR_GET_NAME (thread names), PR_SET_PDEATHSIG; PR_SET_SECCOMP refused with EPERM"
+    },
+    {
+      "nr": 172,
+      "name": "getpid",
+      "impl": "__chronolog_sys_getpid",
+      "status": "planned",
+      "category": "process",
+      "args": [],
+      "notes": "Returns process ID"
+    },
+    {
+      "nr": 173,
+      "name": "getppid",
+      "impl": "__chronolog_sys_getppid",
+      "status": "planned",
+      "category": "process",
+      "args": [],
+      "notes": "Returns parent process ID"
+    },
+    {
+      "nr": 174,
+      "name": "getuid",
+      "impl": "__chronolog_sys_getuid",
+      "status": "planned",
+      "category": "process",
+      "args": [],
+      "notes": "Returns active user ID"
+    },
+    {
+      "nr": 175,
+      "name": "geteuid",
+      "impl": "__chronolog_sys_geteuid",
+      "status": "planned",
+      "category": "process",
+      "args": [],
+      "notes": "Returns effective user ID"
+    },
+    {
+      "nr": 176,
+      "name": "getgid",
+      "impl": "__chronolog_sys_getgid",
+      "status": "planned",
+      "category": "process",
+      "args": [],
+      "notes": "Returns active group ID"
+    },
+    {
+      "nr": 177,
+      "name": "getegid",
+      "impl": "__chronolog_sys_getegid",
+      "status": "planned",
+      "category": "process",
+      "args": [],
+      "notes": "Returns effective group ID"
+    },
+    {
+      "nr": 178,
+      "name": "gettid",
+      "impl": "__chronolog_sys_gettid",
+      "status": "planned",
+      "category": "process",
+      "args": [],
+      "notes": "Returns thread ID"
+    },
+    {
+      "nr": 198,
+      "name": "socket",
+      "impl": "__chronolog_sys_socket",
+      "status": "planned",
+      "category": "net",
+      "args": [
+        {
+          "name": "domain",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "type",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "protocol",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "AF_UNIX and AF_INET loopback; SOCK_NONBLOCK and SOCK_CLOEXEC"
+    },
+    {
+      "nr": 199,
+      "name": "socketpair",
+      "impl": "__chronolog_sys_socketpair",
+      "status": "planned",
+      "category": "net",
+      "args": [
+        {
+          "name": "domain",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "type",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "protocol",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "sv",
+          "cType": "int *",
+          "rustType": "*mut i32",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Connected AF_UNIX socket pair"
+    },
+    {
+      "nr": 200,
+      "name": "bind",
+      "impl": "__chronolog_sys_bind",
+      "status": "planned",
+      "category": "net",
+      "args": [
+        {
+          "name": "sockfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "addr",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "addrlen",
+          "cType": "uint32_t",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Bind Unix path or 127.0.0.1 loopback address"
+    },
+    {
+      "nr": 201,
+      "name": "listen",
+      "impl": "__chronolog_sys_listen",
+      "status": "planned",
+      "category": "net",
+      "args": [
+        {
+          "name": "sockfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "backlog",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Mark stream socket as passive"
+    },
+    {
+      "nr": 202,
+      "name": "accept",
+      "impl": "__chronolog_sys_accept",
+      "status": "planned",
+      "category": "net",
+      "args": [
+        {
+          "name": "sockfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "addr",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "addrlen",
+          "cType": "uint32_t *",
+          "rustType": "*mut u32",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Accept connection"
+    },
+    {
+      "nr": 203,
+      "name": "connect",
+      "impl": "__chronolog_sys_connect",
+      "status": "planned",
+      "category": "net",
+      "args": [
+        {
+          "name": "sockfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "addr",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "addrlen",
+          "cType": "uint32_t",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Connect socket"
+    },
+    {
+      "nr": 204,
+      "name": "getsockname",
+      "impl": "__chronolog_sys_getsockname",
+      "status": "planned",
+      "category": "net",
+      "args": [
+        {
+          "name": "sockfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "addr",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "addrlen",
+          "cType": "uint32_t *",
+          "rustType": "*mut u32",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Get bound socket address"
+    },
+    {
+      "nr": 205,
+      "name": "getpeername",
+      "impl": "__chronolog_sys_getpeername",
+      "status": "planned",
+      "category": "net",
+      "args": [
+        {
+          "name": "sockfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "addr",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "addrlen",
+          "cType": "uint32_t *",
+          "rustType": "*mut u32",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Get connected peer address"
+    },
+    {
+      "nr": 206,
+      "name": "sendto",
+      "impl": "__chronolog_sys_sendto",
+      "status": "planned",
+      "category": "net",
+      "args": [
+        {
+          "name": "sockfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "buf",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "len",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "dest_addr",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "addrlen",
+          "cType": "uint32_t",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Send socket bytes"
+    },
+    {
+      "nr": 207,
+      "name": "recvfrom",
+      "impl": "__chronolog_sys_recvfrom",
+      "status": "planned",
+      "category": "net",
+      "args": [
+        {
+          "name": "sockfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "buf",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "len",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "src_addr",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "addrlen",
+          "cType": "uint32_t *",
+          "rustType": "*mut u32",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Receive socket bytes"
+    },
+    {
+      "nr": 208,
+      "name": "setsockopt",
+      "impl": "__chronolog_sys_setsockopt",
+      "status": "planned",
+      "category": "net",
+      "args": [
+        {
+          "name": "sockfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "level",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "optname",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "optval",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "optlen",
+          "cType": "uint32_t",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Configure socket option"
+    },
+    {
+      "nr": 209,
+      "name": "getsockopt",
+      "impl": "__chronolog_sys_getsockopt",
+      "status": "planned",
+      "category": "net",
+      "args": [
+        {
+          "name": "sockfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "level",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "optname",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "optval",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "optlen",
+          "cType": "uint32_t *",
+          "rustType": "*mut u32",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Query socket option"
+    },
+    {
+      "nr": 210,
+      "name": "shutdown",
+      "impl": "__chronolog_sys_shutdown",
+      "status": "planned",
+      "category": "net",
+      "args": [
+        {
+          "name": "sockfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "how",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "SHUT_RD, SHUT_WR, SHUT_RDWR"
+    },
+    {
+      "nr": 211,
+      "name": "sendmsg",
+      "impl": "__chronolog_sys_sendmsg",
+      "status": "planned",
+      "category": "net",
+      "args": [
+        {
+          "name": "sockfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "msg",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Supports SCM_RIGHTS; wasm64 border marshals struct msghdr and iovecs"
+    },
+    {
+      "nr": 212,
+      "name": "recvmsg",
+      "impl": "__chronolog_sys_recvmsg",
+      "status": "planned",
+      "category": "net",
+      "args": [
+        {
+          "name": "sockfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "msg",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Supports SCM_RIGHTS; wasm64 border marshals struct msghdr and iovecs"
+    },
+    {
+      "nr": 214,
+      "name": "brk",
+      "impl": "__chronolog_sys_brk",
+      "status": "planned",
+      "category": "memory",
+      "args": [
+        {
+          "name": "addr",
+          "cType": "unsigned long",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Linear memory heap break"
+    },
+    {
+      "nr": 215,
+      "name": "munmap",
+      "impl": "__chronolog_sys_munmap",
+      "status": "planned",
+      "category": "memory",
+      "args": [
+        {
+          "name": "addr",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "length",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Unmap memory region"
+    },
+    {
+      "nr": 216,
+      "name": "mremap",
+      "impl": "__chronolog_sys_mremap",
+      "status": "planned",
+      "category": "memory",
+      "args": [
+        {
+          "name": "old_address",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "old_size",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "new_size",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "new_address",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Resize or relocate mapping (MREMAP_MAYMOVE, MREMAP_FIXED)"
+    },
+    {
+      "nr": 220,
+      "name": "clone",
+      "impl": "__chronolog_sys_clone",
+      "status": "planned",
+      "category": "process",
+      "args": [
+        {
+          "name": "flags",
+          "cType": "unsigned long",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "stack",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "parent_tid",
+          "cType": "int *",
+          "rustType": "*mut i32",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "tls",
+          "cType": "unsigned long",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "child_tid",
+          "cType": "int *",
+          "rustType": "*mut i32",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Process fork / thread creation"
+    },
+    {
+      "nr": 221,
+      "name": "execve",
+      "impl": "__chronolog_sys_execve",
+      "status": "planned",
+      "category": "process",
+      "args": [
+        {
+          "name": "pathname",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "argv",
+          "cType": "char *const *",
+          "rustType": "*const *const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "envp",
+          "cType": "char *const *",
+          "rustType": "*const *const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Replace process image; refuses non-Wasm foreign ELF binaries with ENOEXEC"
+    },
+    {
+      "nr": 222,
+      "name": "mmap",
+      "impl": "__chronolog_sys_mmap",
+      "status": "planned",
+      "category": "memory",
+      "args": [
+        {
+          "name": "addr",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "length",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "prot",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "offset",
+          "cType": "int64_t",
+          "rustType": "i64",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "64 KiB pages, 4 KiB file offsets, MAP_FIXED supported; W+X (PROT_WRITE|PROT_EXEC) refused with EACCES/ENOTSUP"
+    },
+    {
+      "nr": 226,
+      "name": "mprotect",
+      "impl": "__chronolog_sys_mprotect",
+      "status": "planned",
+      "category": "memory",
+      "args": [
+        {
+          "name": "addr",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "len",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "prot",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Refuses PROT_WRITE|PROT_EXEC (W^X enforcement)"
+    },
+    {
+      "nr": 227,
+      "name": "msync",
+      "impl": "__chronolog_sys_msync",
+      "status": "planned",
+      "category": "memory",
+      "args": [
+        {
+          "name": "addr",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "length",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Synchronize shared file mapping"
+    },
+    {
+      "nr": 233,
+      "name": "madvise",
+      "impl": "__chronolog_sys_madvise",
+      "status": "planned",
+      "category": "memory",
+      "args": [
+        {
+          "name": "addr",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "length",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "advice",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "MADV_DONTNEED zeroes anonymous pages immediately so Linux allocators behave identically"
+    },
+    {
+      "nr": 241,
+      "name": "perf_event_open",
+      "impl": null,
+      "status": "enosys",
+      "refusalErrno": "ENOSYS",
+      "refusalReason": "Hardware performance counters are unavailable in deterministic WebAssembly execution",
+      "category": "security",
+      "args": [
+        {
+          "name": "attr",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "pid",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "cpu",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "group_fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "flags",
+          "cType": "unsigned long",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "ENOSYS on purpose (Part 3)"
+    },
+    {
+      "nr": 242,
+      "name": "accept4",
+      "impl": "__chronolog_sys_accept4",
+      "status": "planned",
+      "category": "net",
+      "args": [
+        {
+          "name": "sockfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "addr",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "addrlen",
+          "cType": "uint32_t *",
+          "rustType": "*mut u32",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Accept with SOCK_NONBLOCK and SOCK_CLOEXEC"
+    },
+    {
+      "nr": 260,
+      "name": "wait4",
+      "impl": "__chronolog_sys_wait4",
+      "status": "planned",
+      "category": "process",
+      "args": [
+        {
+          "name": "pid",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "wstatus",
+          "cType": "int *",
+          "rustType": "*mut i32",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "options",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "rusage",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Wait for child process and optionally collect rusage"
+    },
+    {
+      "nr": 261,
+      "name": "prlimit64",
+      "impl": "__chronolog_sys_prlimit64",
+      "status": "planned",
+      "category": "process",
+      "args": [
+        {
+          "name": "pid",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "resource",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "new_limit",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "old_limit",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Get/set 64-bit resource limits"
+    },
+    {
+      "nr": 268,
+      "name": "setns",
+      "impl": "__chronolog_sys_setns",
+      "status": "planned",
+      "category": "container",
+      "args": [
+        {
+          "name": "fd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "nstype",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "For containers (LINUX_TARGET.md, part 3)"
+    },
+    {
+      "nr": 276,
+      "name": "renameat2",
+      "impl": "__chronolog_sys_renameat2",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "olddirfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "oldpath",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "newdirfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "newpath",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "flags",
+          "cType": "unsigned int",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Supports RENAME_NOREPLACE and RENAME_EXCHANGE"
+    },
+    {
+      "nr": 277,
+      "name": "seccomp",
+      "impl": null,
+      "status": "refused",
+      "refusalErrno": "EPERM",
+      "refusalReason": "BPF seccomp filters are refused; Chronolog OS enforces WebAssembly capability isolation at admission",
+      "category": "security",
+      "args": [
+        {
+          "name": "operation",
+          "cType": "unsigned int",
+          "rustType": "u32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "flags",
+          "cType": "unsigned int",
+          "rustType": "u32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "args",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Refused with EPERM (Part 3)"
+    },
+    {
+      "nr": 278,
+      "name": "getrandom",
+      "impl": "__chronolog_sys_getrandom",
+      "status": "planned",
+      "category": "io",
+      "args": [
+        {
+          "name": "buf",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "buflen",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "flags",
+          "cType": "unsigned int",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Deterministic kernel-seeded randomness across replicas"
+    },
+    {
+      "nr": 279,
+      "name": "memfd_create",
+      "impl": "__chronolog_sys_memfd_create",
+      "status": "planned",
+      "category": "memory",
+      "args": [
+        {
+          "name": "name",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "flags",
+          "cType": "unsigned int",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Anonymous memory-backed file descriptor (MFD_CLOEXEC)"
+    },
+    {
+      "nr": 280,
+      "name": "bpf",
+      "impl": null,
+      "status": "enosys",
+      "refusalErrno": "ENOSYS",
+      "refusalReason": "Kernel eBPF bytecode loading is not implemented in Chronolog OS",
+      "category": "security",
+      "args": [
+        {
+          "name": "cmd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "attr",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "size",
+          "cType": "unsigned int",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "ENOSYS on purpose (Part 3)"
+    },
+    {
+      "nr": 282,
+      "name": "userfaultfd",
+      "impl": null,
+      "status": "enosys",
+      "refusalErrno": "ENOSYS",
+      "refusalReason": "User-space page-fault handling is unavailable in WebAssembly linear memory",
+      "category": "memory",
+      "args": [
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "ENOSYS on purpose (Part 3)"
+    },
+    {
+      "nr": 285,
+      "name": "copy_file_range",
+      "impl": "__chronolog_sys_copy_file_range",
+      "status": "planned",
+      "category": "io",
+      "args": [
+        {
+          "name": "fd_in",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "off_in",
+          "cType": "int64_t *",
+          "rustType": "*mut i64",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "fd_out",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "off_out",
+          "cType": "int64_t *",
+          "rustType": "*mut i64",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "len",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        },
+        {
+          "name": "flags",
+          "cType": "unsigned int",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "In-kernel range copy between two regular files"
+    },
+    {
+      "nr": 291,
+      "name": "statx",
+      "impl": "__chronolog_sys_statx",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "dirfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "pathname",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "flags",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "mask",
+          "cType": "unsigned int",
+          "rustType": "u32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "statxbuf",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "Extended file metadata query with 64-bit timestamps"
+    },
+    {
+      "nr": 424,
+      "name": "pidfd_send_signal",
+      "impl": "__chronolog_sys_pidfd_send_signal",
+      "status": "planned",
+      "category": "process",
+      "args": [
+        {
+          "name": "pidfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "sig",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "info",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "flags",
+          "cType": "unsigned int",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Race-free signal delivery via pidfd"
+    },
+    {
+      "nr": 425,
+      "name": "io_uring_setup",
+      "impl": null,
+      "status": "enosys",
+      "refusalErrno": "ENOSYS",
+      "refusalReason": "io_uring is intentionally unimplemented; programs fall back to epoll/poll",
+      "category": "event",
+      "args": [
+        {
+          "name": "entries",
+          "cType": "uint32_t",
+          "rustType": "u32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "params",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        }
+      ],
+      "notes": "ENOSYS on purpose (Part 3)"
+    },
+    {
+      "nr": 434,
+      "name": "pidfd_open",
+      "impl": "__chronolog_sys_pidfd_open",
+      "status": "planned",
+      "category": "process",
+      "args": [
+        {
+          "name": "pid",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "flags",
+          "cType": "unsigned int",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Pollable process descriptor (PIDFD_NONBLOCK)"
+    },
+    {
+      "nr": 435,
+      "name": "clone3",
+      "impl": null,
+      "status": "enosys",
+      "refusalErrno": "ENOSYS",
+      "refusalReason": "clone3 is intentionally unimplemented; programs fall back to clone/fork/posix_spawn",
+      "category": "process",
+      "args": [
+        {
+          "name": "cl_args",
+          "cType": "void *",
+          "rustType": "*mut u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "size",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "ENOSYS on purpose (Part 3)"
+    },
+    {
+      "nr": 436,
+      "name": "close_range",
+      "impl": "__chronolog_sys_close_range",
+      "status": "planned",
+      "category": "io",
+      "args": [
+        {
+          "name": "first",
+          "cType": "unsigned int",
+          "rustType": "u32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "last",
+          "cType": "unsigned int",
+          "rustType": "u32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "flags",
+          "cType": "unsigned int",
+          "rustType": "u32",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Bulk close or CLOSE_RANGE_CLOEXEC over [first, last]"
+    },
+    {
+      "nr": 437,
+      "name": "openat2",
+      "impl": "__chronolog_sys_openat2",
+      "status": "planned",
+      "category": "fs",
+      "args": [
+        {
+          "name": "dirfd",
+          "cType": "int",
+          "rustType": "i32",
+          "goType": "uintptr"
+        },
+        {
+          "name": "pathname",
+          "cType": "const char *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "how",
+          "cType": "const void *",
+          "rustType": "*const u8",
+          "goType": "uintptr",
+          "isPointer": true
+        },
+        {
+          "name": "size",
+          "cType": "size_t",
+          "rustType": "usize",
+          "goType": "uintptr"
+        }
+      ],
+      "notes": "Extended openat with RESOLVE_BENEATH / RESOLVE_IN_ROOT / RESOLVE_NO_SYMLINKS"
+    }
+  ]
+}

@@ -228,7 +228,19 @@ output as elsewhere, but can't start processes, and their network is a pretence.
 
 Podman's own build says that it "does not work" without cgo "except in some very specific cases", and only its remote client is built that way. It uses C
 for SQLite, among others. List every package in it that needs C, and which of them its build can leave out. That is reading only, and it gives the order
-for 4.5. *The result goes into this section.*
+for 4.5. Read in Podman 6.2.1 with `go.podman.io/storage` 1.65.1 and `go.podman.io/image` 5.42.1:
+
+| C part | For | Without it |
+|---|---|---|
+| SQLite (`mattn/go-sqlite3` 1.14.52) | the containers' state | not possible for the local engine |
+| `pkg/rootless` (`rootless_linux.c`) | runs before Go does, to enter the user's namespace | the variant without C only returns errors. A user who is root needs none of it, so start as root |
+| `storage/pkg/unshare` (`unshare.c`) | the same for the storage library and for helpers | the Go part builds without it, but starting itself again in a namespace can't work then |
+| gpgme | signatures of images | tag `containers_image_openpgp`: OpenPGP in Go, which verifies and can't sign |
+| btrfs, XFS quotas | storage drivers | tags `exclude_graphdriver_btrfs`, `exclude_disk_quota` |
+| libsubid, seccomp, systemd, AppArmor | rootless ids, filters, logs | leave the tags out, as they are only added |
+
+So C is needed for SQLite first, then for the two parts that run before `main`. These two decide whether cgo needs C constructors that change the process, and not only calls. The storage library wasn't
+searched as a whole. `conmon` and `crun` are programs of their own (4.6).
 
 ### 4.2 Kernel calls
 
