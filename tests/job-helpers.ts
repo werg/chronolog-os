@@ -10,11 +10,12 @@ import { MemoryBytesStore } from '@chronolog/records'
 import { ContentAddressedStore, parseCasRef, readWasiProcV3Descriptor } from '@chronolog/peer-session/kernel'
 import { osBuiltins } from '../packages/wasm-os/src/sql.ts'
 import { bindOsTopic } from '../packages/wasm-os/src/os-browser.ts'
-import { createOs, jobDescriptors, PREINSTALLED_DIR, preinstalledPython, requireImageFiles } from '../packages/wasm-os/src/os.ts'
+import { createOs, jobDescriptors, PREINSTALLED_DIR, preinstalledPython } from '../packages/wasm-os/src/os.ts'
 import { execOnOs } from '../packages/wasm-os/src/jobs.ts'
 import { bindProcTree } from '../packages/wasm-os/src/proc-tree.ts'
 import { readContinuationFile } from '../packages/wasm-os/src/continuation-file.ts'
-import { buildJobProgram, PYTHON_JOB_LIMITS } from '../scripts/build-job-programs.ts'
+import { jobProgram } from '../packages/image/program.ts'
+import { PYTHON_LIMITS } from '../packages/wasm-os/src/program-forms.ts'
 import { quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
 
@@ -25,10 +26,9 @@ export const TTY = Object.freeze({ cols: 80, rows: 24 })
 /** Terminal output as plain words: escape sequences and carriage returns become spaces. */
 export const plain = (text: unknown) => String(text ?? '').replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Z0-9]|\x1b[=>M]/gu, ' ').replace(/[ \r]+/gu, ' ')
 
-requireImageFiles()
 /** The image's CPython (packages/nix-autoport/python.json): the one Python of the OS. */
 export const PYTHON_IMAGE_INDEX = join(PREINSTALLED_DIR, 'python.json')
-/** The image's CPython job program (scripts/build-job-programs.ts). */
+/** The image's CPython job program. */
 export const PYTHON_JOB_PROGRAM = join(PREINSTALLED_DIR, 'jobs/cpython-python3.continuation')
 
 /** The config of the `os/dev` binding (JSON: its `jobs`, its `derive` descriptors), as a log session reads it. */
@@ -49,7 +49,7 @@ export const continuationProgram = (path: string) =>
 /** The job program of the interpreter `wasm`: the image's when it was built from these bytes, or built here in minutes. */
 export async function interpreterJobProgram(wasm: Uint8Array) {
   const { source } = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'jobs.json'), 'utf8')).programs.python3
-  return createHash('sha256').update(wasm).digest('hex') === source ? pythonJobProgram() : buildJobProgram(wasm, PYTHON_JOB_LIMITS)
+  return createHash('sha256').update(wasm).digest('hex') === source ? pythonJobProgram() : jobProgram(wasm, { maxMemoryBytes: PYTHON_LIMITS.maxMemoryBytes })
 }
 
 /**

@@ -90,3 +90,12 @@ export function exportNamedFunction(wasm: Buffer, name: string, exportName = nam
   if (!WebAssembly.validate(result)) throw new Error('CPYTHON_WASM_INVALID')
   return result
 }
+
+/** The interpreter as it ships: a job delivers Ctrl-C through libc's `raise`, so that is exported; names and debug sections stay behind. */
+export function shippedInterpreter(wasm: Buffer) {
+  const out = stripCustomSections(exportNamedFunction(wasm, 'raise'))
+  if (!WebAssembly.Module.exports(new WebAssembly.Module(new Uint8Array(out))).some(e => e.name === 'raise' && e.kind === 'function')) {
+    throw new Error('PYTHON_IMAGE_NO_RAISE: export libc raise (link with -Wl,--export=raise, or keep the name section)')
+  }
+  return out
+}

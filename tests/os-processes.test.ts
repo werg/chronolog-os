@@ -16,7 +16,7 @@ import { bindProcTree, deliverToProc, stepProc } from '../packages/wasm-os/src/p
 import { processesOf, sendSignals, type OsProcess } from '../packages/wasm-os/src/processes.ts'
 import { osBuiltins } from '../packages/wasm-os/src/sql.ts'
 import type { JobMap, OsConfig, PermissionRule, ProcRecord } from '../packages/wasm-os/src/shapes.ts'
-import { buildJobProgram } from '../scripts/build-job-programs.ts'
+import { jobProgram } from '../packages/image/program.ts'
 import { quickSettlement, type DerivePolicy } from './helpers.ts'
 import { continuationProgram } from './job-helpers.ts'
 import { liveFixtureProgram } from './live-fixture.ts'
@@ -151,7 +151,7 @@ test('a shell in a terminal is one of the processes too: it lists and signals th
   const { ada, bob, sync, game, proc, sh } = await (async () => {
     // The image's build where it is of this shell, else one made here
     const wasm = new Uint8Array(readFileSync(SHELL_WASM_PATH)), { source } = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'jobs.json'), 'utf8')).programs.sh
-    const program = createHash('sha256').update(wasm).digest('hex') === source ? continuationProgram(join(PREINSTALLED_DIR, 'jobs/sh.continuation')) : await buildJobProgram(wasm, SHELL_LIMITS)
+    const program = createHash('sha256').update(wasm).digest('hex') === source ? continuationProgram(join(PREINSTALLED_DIR, 'jobs/sh.continuation')) : await jobProgram(wasm, SHELL_LIMITS)
     const all = await machine(t, async cas => ({ sh: { descriptor: await putJobProgram(cas, program), argv: ['sh'] } }))
     return { ...all, ada: await all.join(), bob: await all.join() }
   })()

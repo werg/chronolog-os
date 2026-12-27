@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Node.js for the OS (docs/NODEJS.md): build.sh's steps, each group a derivation, on the sources of sources.json.
 #
-#   nix build .#nodejs           build/edge and data, as build.sh leaves them for scripts/build-node-image.ts
+#   nix build .#nodejs           build/edge and data, as build.sh leaves them for packages/image
 #   nodejs.openssl .program      what is made on the way; the second has the engine's sources too, which test/check.sh tests by themselves
 # `compiler`: Chronolog's packages (packages/image/compiler.nix), whose kernel runs the program to compile its library.
 { pkgs, compiler }:

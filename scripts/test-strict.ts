@@ -4,9 +4,8 @@
 import { run } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { resolve, relative } from 'node:path'
-import { existsSync, globSync } from 'node:fs'
-import { fetchClangImage } from './fetch-clang-image.ts'
-import { fetchOsImage } from './fetch-os-image.ts'
+import { globSync } from 'node:fs'
+import { haveImage } from './image.ts'
 
 const tests = (...names: string[]) => names.map(name => 'tests/' + name + '.test.ts')
 // What needs more than a checkout with Node: each group names the files its environment runs.
@@ -14,13 +13,12 @@ const tests = (...names: string[]) => names.map(name => 'tests/' + name + '.test
 const special = {
   chaos: tests('vfs-crdt-chaos'),
   'chess-engine': tests('desktop-chess-engine'),
-  // The image's C/C++ toolchain: needs clang.json (scripts/build-clang-image.ts).
+  // The image's C/C++ toolchain
   clang: tests('clang', 'libffi-wasi', 'pkg-build-repeat'),
   // C extensions, the wheelhouse and %pip in CPython jobs: needs PYTHON_DYNAMIC_IMAGE and
   // PYTHON_WHEELHOUSE (nix build .#autoport.python.image.dynamic and .#autoport.python.wheelhouse).
   'python-dynamic': tests('python-extension-jobs', 'python-wheels-runtime', 'python-pip-drive'),
-  // pip builds a C extension from its sdist in the OS: needs python.json, its wheelhouse and clang.json
-  // (.github/workflows/python-image.yml).
+  // pip builds a C extension from its sdist in the OS
   'python-build': tests('python-sdist-build'),
   python: tests('cpython', 'notebook-kernel-cpython', 'python-jobs', 'python-device', 'python-pip', 'python-ipython-system', 'python-start-hydration', 'python-pinned-builds'),
   'core-python': tests('core-oci', 'core-python'),
@@ -82,12 +80,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     files = groups[group].filter((_, i) => i % Number(of) === Number(at) - 1)
   }
-  // The image's files as this checkout's indexes name them; what somebody built here is tested as it is
-  try { await fetchOsImage() } catch (error) {
-    if (!(error instanceof Error && error.message.startsWith('OS_IMAGE_LOCAL_CHANGES'))) throw error
-    console.error(error.message)
-  }
-  // Without its folder the image has no Clang; an older one is not what clang.json names
-  if (existsSync(resolve(root, 'packages/nix-autoport/artifacts/clang'))) await fetchClangImage()
+  await haveImage()
   if (!(await checkTests(files)).ok) process.exitCode = 1
 }

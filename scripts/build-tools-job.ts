@@ -13,7 +13,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
 import { continuationFile } from '../packages/wasm-os/src/continuation-file.ts'
-import { assertCompileBudget, JOB_MEMORY_BYTES } from './build-job-programs.ts'
+import { withinBudget } from '../packages/image/program.ts'
+import { JOB_MEMORY_BYTES } from '../packages/wasm-os/src/program-forms.ts'
 
 const root = resolve(import.meta.dirname, '..')
 const ARTIFACTS = resolve(root, 'packages/wasm-os-tools/artifacts')
@@ -29,12 +30,12 @@ export async function buildToolJob(name: keyof typeof TOOL_JOBS, { check = false
   const wasm = resolve(ARTIFACTS, `${name}.continuation.wasm`), json = resolve(ARTIFACTS, `${name}.continuation.json`)
   if (!existsSync(source)) throw new Error(`TOOLS_WASM_MISSING:${source}`)
   const input = new Uint8Array(readFileSync(source))
-  assertCompileBudget(input, 'TOOLS_PROGRAM_TOO_COMPLEX', name)
+  withinBudget(input, name)
   const started = Date.now()
   const program = await compileWasmContinuation(input, {
     maxMemoryBytes: memoryBytes, allowWasi: true, polls: 'io+fuel',
   })
-  assertCompileBudget(program.bytes, 'TOOLS_PROGRAM_TOO_COMPLEX', `${name}.continuation.wasm`)
+  withinBudget(program.bytes, `${name} as a job`)
   const { wasm: bytes, manifest } = continuationFile(program)
   const text = JSON.stringify(manifest, null, 2) + '\n'
   if (check) {

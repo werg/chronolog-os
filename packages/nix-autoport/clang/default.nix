@@ -11,7 +11,7 @@
 #                     program/   what a program that calls dlopen links besides (program-names.ts)
 #                     resource/  Clang's own headers and compiler-rt builtins
 #                     posix/     libchronolog-posix's headers, searched before wasi-libc's
-#   clang.tree      bin/llvm.wasm, bin/cc.wasm and lib/: what scripts/build-clang-image.ts packs
+#   clang.tree      bin/llvm.wasm, bin/cc.wasm and lib/: what packages/image packs
 #
 # Every part comes from wasi-sdk 34 or is built by it, the SDK of the image's CPython, so a program
 # or extension module built in the OS matches what the image's own builds produce.

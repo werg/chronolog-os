@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # The OS image, each step a derivation of its own, so a change makes anew what depends on it and nothing else:
 #
-#   nix build .#image                   image.archive: the archive and the indexes that go into Git
+#   nix build .#image                   image.archive: the archive, and image.json, which Git has of it
 #   image.packages.<attr>               a converted package of preinstall.json: its index entry, and its terminal programs as jobs
 #   image.tested.<attr>                 that package's real uses, run in an OS; `nix build .#image.tested` runs them all
 #   image.jobs.<name>                   the shell, Python and Node.js as jobs
@@ -19,7 +19,7 @@ let
     ln -s ${modules}/node_modules "$out/node_modules"
   '';
   # What prepare.ts is made of. Another file of packages/wasm-os prepares nothing anew
-  steps = checkout "chronolog-image-steps" (lib.fileset.unions ([ ./prepare.ts ]
+  steps = checkout "chronolog-image-steps" (lib.fileset.unions ([ ./prepare.ts ./program.ts ]
     ++ map (name: ../wasm-os/src + "/${name}.ts") [ "program-forms" "continuation-file" "python-wasm" ])) compiler;
   node = "node --preserve-symlinks --preserve-symlinks-main --disable-warning=ExperimentalWarning";
   prepare = name: args: pkgs.runCommand name { nativeBuildInputs = [ pkgs.nodejs_24 ]; } ''
@@ -34,13 +34,13 @@ let
 
   outputOf = attr: (lib.findFirst (entry: entry.attr == attr) (throw "preinstall.json lacks ${attr}") converted).output;
 
-  # The programs that put the image together, and those that run an OS
-  whole = checkout "chronolog-image-programs" (lib.fileset.unions [
-    (lib.fileset.fileFilter (file: file.hasExt "ts" || file.hasExt "json" || file.hasExt "py" || file.hasExt "wasm") ../wasm-os)
-    (lib.fileset.fileFilter (file: file.hasExt "ts") ../../scripts)
-    (lib.fileset.fileFilter (file: file.hasExt "ts") ../../tests)
-    ../nix-autoport/real-uses.ts ../nix-autoport/run-real-uses.ts ./join.ts ./test.ts ./archive.ts ../../package.json
-  ]) (import ./compiler.nix { inherit pkgs; name = "chronolog-packages"; roots = lib.attrNames (builtins.fromJSON (builtins.readFile ../../package.json)).dependencies; });
+  # The programs that join the parts, and those that run an OS
+  library = import ./compiler.nix { inherit pkgs; name = "chronolog-packages"; roots = lib.attrNames (builtins.fromJSON (builtins.readFile ../../package.json)).dependencies; };
+  typescript = lib.fileset.fileFilter (file: file.hasExt "ts");
+  os = lib.fileset.unions [ (lib.fileset.fileFilter (file: lib.any file.hasExt [ "ts" "json" "py" "wasm" ]) ../wasm-os) ../nix-autoport/real-uses.ts ../../package.json ];
+  joining = checkout "chronolog-image-join" (lib.fileset.unions [ os (typescript ./.) ../../scripts/image.ts ../../scripts/tar.ts ]) library;
+  testing = checkout "chronolog-image-test" (lib.fileset.unions ([ os ./test.ts ./program.ts ../nix-autoport/run-real-uses.ts ../../scripts/owned-temp-dir.ts ]
+    ++ map (name: ../../tests + "/${name}.ts") [ "job-helpers" "helpers" "present" ])) library;
   libraries = pkgs.linkFarm "chronolog-python-libraries" (map (pin: { name = baseNameOf pin.url; path = pkgs.fetchurl { inherit (pin) url sha256; }; })
     (builtins.fromJSON (builtins.readFile ../wasm-os/src/python-libs.json)));
 in rec {
@@ -92,15 +92,15 @@ in rec {
     CHRONOLOG_WHEEL_CACHE = libraries;
   } ''
     ${lib.concatMapStrings ({ output, ... }: "nix-hash --type sha256 --sri ${output} >> hashes\n") converted}
-    ${node} ${whole}/packages/image/join.ts "$partsPath" hashes "$out"
+    HOME=$TMPDIR ${node} ${joining}/packages/image/join.ts "$partsPath" hashes "$out"
   '';
   archive = pkgs.runCommand "chronolog-os-image" {
     nativeBuildInputs = [ pkgs.nodejs_24 pkgs.gnutar pkgs.zstd ];
     passthru.tested = pkgs.linkFarm "chronolog-os-image-tested" tested;
   } ''
-    ${node} ${whole}/packages/image/archive.ts ${files} "$out"
+    ${node} ${joining}/packages/image/archive.ts ${files} "$out"
   '';
   tested = lib.listToAttrs (map ({ attr, ... }: lib.nameValuePair attr (pkgs.runCommand "tested-${attr}" { nativeBuildInputs = [ pkgs.nodejs_24 ]; } ''
-    HOME=$TMPDIR ${node} ${whole}/packages/image/test.ts ${attr} ${lib.concatMapStringsSep " " (entry: "${entry.output}") converted} > "$out"
+    HOME=$TMPDIR ${node} ${testing}/packages/image/test.ts ${attr} ${lib.concatMapStringsSep " " (entry: "${entry.output}") converted} > "$out"
   '')) converted);
 }

@@ -7,8 +7,8 @@ import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session
 import { ENV_PRESETS, lockEnv } from '../packages/wasm-os/src/env.ts'
 import { NODE_IMAGE_REQUIRED, nodeImageIndex, nodeImagePackages } from '../packages/wasm-os/src/node-image.ts'
 import { preinstalledNode } from '../packages/wasm-os/src/os.ts'
-import { buildNodeImage, firstNodeDifference } from '../scripts/build-node-image.ts'
-import { nodeJobs, shellJobs } from '../scripts/build-job-programs.ts'
+import { nodeJobs, shellJobs } from '../packages/image/commands.ts'
+import { nodeImage } from '../packages/image/toolchains.ts'
 import { ownedTempDir } from '../scripts/owned-temp-dir.ts'
 
 /** A build folder as packages/nodejs/build.sh leaves it, with small files. */
@@ -25,7 +25,7 @@ function built() {
 }
 
 test('the package is what the build made, as node, npm and npx', async () => {
-  const { from } = built(), { index, files } = buildNodeImage(from)
+  const { from } = built(), { index, files } = nodeImage(from)
   assert.equal(index.node, '24.13.2')
   assert.equal(index.npm, '11.21.3')
   assert.equal(Object.hasOwn(index.files, 'lib/library.js'), false)
@@ -39,13 +39,12 @@ test('the package is what the build made, as node, npm and npx', async () => {
 })
 
 test('a build that lacks a part, or names the machine that made it, is not packed', () => {
-  const { from, put } = built(), { index } = buildNodeImage(from)
+  const { from, put } = built(), { index } = nodeImage(from)
   const { 'lib/npm/npmrc': _, ...files } = index.files
   assert.throws(() => nodeImageIndex({ ...index, files }), /NODE_IMAGE_FILE_MISSING:lib\/npm\/npmrc/u)
   assert.throws(() => nodeImageIndex({ ...index, format: 'other' }), /NODE_IMAGE_INDEX_INVALID/u)
-  assert.equal(firstNodeDifference({ ...index, files }, index), `lib/npm/npmrc committed=absent rebuilt=${index.files['lib/npm/npmrc']}`)
   put('build/edge', `assertion failed at ${from}/edgejs/src/edge_main.cc`)
-  assert.throws(() => buildNodeImage(from), /NODE_IMAGE_BUILD_PATH/u)
+  assert.throws(() => nodeImage(from), /NODE_IMAGE_BUILD_PATH/u)
 })
 
 test('npm and npx are jobs of Node.js under their own names, as bash is of the shell', () => {

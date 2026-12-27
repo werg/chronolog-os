@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Browser-safe: the OS image's preinstalled commands. `scripts/nix-autoport.ts preinstall` converts
+// Browser-safe: the OS image's preinstalled commands. packages/image converts
 // a curated list of nixpkgs packages, keeps those that build, validate and pass a smoke run, and
 // writes them to packages/nix-autoport/artifacts/<attr>/ with an index (preinstalled.json). Every
 // new OS pins them as `/pkg/<command>` unless its creator passes its own `packages` map. Node reads
@@ -119,7 +119,7 @@ export async function imagePackages(cas: ContentAddressedStore, { index, readFil
 }
 
 // The image's Python: one interpreter at /pkg/python3 (also run as `python` and `py`) and the pinned
-// pure libraries at /pkg/<name>/lib. `scripts/build-python-image.ts` writes it to
+// pure libraries at /pkg/<name>/lib. packages/image writes it to
 // packages/nix-autoport/artifacts/python3/ (the slot: bin/python3.wasm, lib/python3.13/, LICENSE)
 // and artifacts/python-libs/<name>/lib/, and the wheelhouse to artifacts/python-wheels/ (mounted
 // at /pkg/wheels, pip's offline source), with this index (python.json) naming every file and its

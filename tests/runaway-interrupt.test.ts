@@ -14,7 +14,7 @@ import binaryen from 'binaryen'
 import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
 import { putJobProgram } from '../packages/wasm-os/src/jobs.ts'
 import { signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.ts'
-import { buildJobProgram } from '../scripts/build-job-programs.ts'
+import { jobProgram } from '../packages/image/program.ts'
 import { openJobOs, osDevConfig } from './job-helpers.ts'
 import { present } from './present.ts'
 
@@ -41,7 +41,7 @@ test('a runaway program compiled to stop at fuel checks runs in quanta, and SIGK
 })
 
 test('a runaway job is sliced by fuel, and Ctrl-C at its terminal ends it at the next boundary', { timeout: 120_000 }, async t => {
-  const program = await buildJobProgram(LOOP)
+  const program = await jobProgram(LOOP)
   assert.ok(program.profile)
   assert.equal(program.profile.polls, 'io+fuel', 'a job program also stops after its quantum of fuel')
   const g = await openJobOs(t, async cas => ({ loop: await putJobProgram(cas, program) }))

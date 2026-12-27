@@ -55,7 +55,7 @@ export async function prebuildWasiToolBuilds(cas: ContentAddressedStore, wasmByt
   return { [entry.key]: casRef(hash) }
 }
 
-/** The index of the tool builds made at pack time (tool-builds.json, scripts/build-tool-builds.ts). */
+/** The index of the tool builds made with the image (tool-builds.json, packages/image). */
 export const TOOL_BUILDS_FORMAT = 'chronolog-os-tool-builds/v1'
 const HEX64 = /^[0-9a-f]{64}$/u
 

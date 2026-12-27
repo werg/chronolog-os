@@ -1,0 +1,7 @@
+{
+ "format": "chronolog-os-image/v2",
+ "name": "os-image-1a8fef31a399.tar.zst",
+ "url": "https://github.com/werg/chronolog-os/releases/download/os-image-1a8fef31a399/os-image-1a8fef31a399.tar.zst",
+ "sha256": "1a8fef31a399a6f4f25382f1a8f2381f97431f6f9103cb6bad64dea9b4a0a2ef",
+ "bytes": 270600000
+}

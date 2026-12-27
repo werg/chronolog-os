@@ -5,14 +5,16 @@
 // 2. Every STARTER_PACKAGES artifact (wasm, libZip, continuation job) exists and is valid Wasm.
 // 3. Barrel modules (procs.ts, notebook.ts, verify.ts) re-export valid modules, browser-safe
 //    barrels import zero `node:*` modules, and package.json subpath exports match README.md.
-// 4. The Python modules of this source are those of the image: one that changed needs a new image.
+// 4. The Python modules of this source are those of the image, and it has the build of each program: what changed needs a new image.
 // 5. The Nix catalogue has the image's builds: a rebuilt package needs a new catalogue.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { PREBUILT_NIX_TOOLS, PREINSTALLED_DIR, SHELL_WASM_PATH } from '../packages/wasm-os/src/os.ts'
+import { haveImage } from './image.ts'
+import { imageToolBuildSources, PREBUILT_NIX_TOOLS, PREINSTALLED_DIR, SHELL_WASM_PATH } from '../packages/wasm-os/src/os.ts'
+import { toolBuildKey } from '../packages/wasm-os/src/program-forms.ts'
 import { PYTHON_DRIVERS } from '../packages/wasm-os/src/cpython.ts'
 import { STARTER_PACKAGES } from '../packages/wasm-os/src/starter-packages.ts'
 import { toolJobFiles } from '../packages/wasm-os/src/optional-artifacts.ts'
@@ -21,6 +23,7 @@ const ROOT = resolve(import.meta.dirname, '..')
 const WASM_OS = join(ROOT, 'packages', 'wasm-os')
 const SRC = join(WASM_OS, 'src')
 
+const NEW_IMAGE = 'the workflow "OS image" makes one from the pushed commit, `node scripts/image.ts build` one here, with Nix'
 const sha256Hex = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
 /** Recursively check whether a module graph under `SRC` imports any `node:*` builtin. */
@@ -139,8 +142,16 @@ export async function checkBarrelsAndDocs() {
 export function checkPythonDrivers(drivers: Readonly<Record<string, Uint8Array>> = PYTHON_DRIVERS) {
   const { files } = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8')).python
   const stale = Object.entries(drivers).filter(([path, bytes]) => files['lib/' + path] !== sha256Hex(bytes)).map(([path]) => path)
-  assert.deepEqual(stale, [], `the image has another ${stale.join(', ')}: run scripts/build-python-image.ts --drivers, then scripts/pack-os-image.ts`)
+  assert.deepEqual(stale, [], `the image has another ${stale.join(', ')}: ${NEW_IMAGE}`)
   return { pythonModules: Object.keys(drivers).length }
+}
+
+/** The image has the build that a run asks for of each program: of these bytes, by the Chronolog that is here. */
+export function checkToolBuilds(sources = imageToolBuildSources()) {
+  const { programs } = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'tool-builds.json'), 'utf8')) as { programs: Record<string, unknown> }
+  const stale = sources.filter(({ bytes, maxMemoryBytes }) => !Object.hasOwn(programs, toolBuildKey(bytes, maxMemoryBytes ?? 0))).map(({ name }) => name)
+  assert.deepEqual(stale, [], `the image has no build of ${stale.join(', ')} as they are here: ${NEW_IMAGE}`)
+  return { toolBuilds: sources.length }
 }
 
 type NixPackages = readonly { attr: string, narHash: string }[]
@@ -159,10 +170,11 @@ export async function checkImageConsistency() {
   const prebuilt = checkPrebuiltNixTools()
   const starters = checkStarterMetadata()
   const barrels = await checkBarrelsAndDocs()
-  return { prebuilt, starters, barrels, python: checkPythonDrivers(), catalogue: checkNixCatalogue() }
+  return { prebuilt, starters, barrels, python: checkPythonDrivers(), programs: checkToolBuilds(), catalogue: checkNixCatalogue() }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await haveImage()
   const summary = await checkImageConsistency()
   console.log('Image consistency OK:', JSON.stringify(summary))
 }

@@ -1,5 +1,5 @@
 name: Set up a checkout
-description: Node, the packages, and the files the OS image, its C toolchain and the live processes are made of
+description: Node, the packages, the OS image, and the files the live processes are made of
 runs:
   using: composite
   steps:

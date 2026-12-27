@@ -1,6 +1,6 @@
 {
  "format": "chronolog-autoport-preinstall/v1",
- "note": "Curated nixpkgs attrs for the OS image, per conversion target. `node scripts/nix-autoport.ts preinstall` keeps the ones that build, validate and pass a smoke run and their real uses (real-uses.ts, which must have one for each attr) in order; earlier entries keep a command name another entry also provides. wasi-posix lists programs that need processes, pipes or terminals (libchronolog-posix). file is left out: its magic database is 10 MiB.",
+ "note": "The packages of the OS image, per conversion target, in the image's order: the first with a command's name provides it. packages/image/default.nix prepares each and runs its real uses, which real-uses.ts must have. wasi-posix lists programs that need processes, pipes or terminals (libchronolog-posix). file is left out: its magic database is 10 MiB.",
  "wasi": [
   "hello", "tree", "cmark", "md4c", "scdoc", "bzip2", "lz4",
   "brotli", "zstd", "gzip", "lzop", "ncompress",

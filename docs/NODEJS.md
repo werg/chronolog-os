@@ -59,9 +59,9 @@ It is started as `node`, `npm` and `npx`: the program looks at the name (`patche
 `process.execPath` is `/usr/bin/node`. `npm i -g` puts programs into `~/.local/bin`, because `/usr` cannot be written, and npm's cache is
 in `/tmp` (`programs/npmrc`). node-gyp finds the headers through `process.config`.
 
-`run.mts -p node=$NODE_BUILD/data` makes such a package for one run. For the image, `node scripts/build-node-image.ts --from $NODE_BUILD`
-packs the build, and `packages/wasm-os/src/node-image.ts` makes the package of it. `.github/workflows/node-image.yml` builds it from
-its sources and compares.
+`run.mts -p node=$NODE_BUILD/data` makes such a package for one run. For the image, `nix build .#nodejs` runs the same steps
+(`packages/nodejs/default.nix`), `packages/image` packs the result, and `packages/wasm-os/src/node-image.ts` makes the package of it.
+The workflow "OS image" runs `test/check.sh` on each build.
 
 ## What works
 

@@ -4,7 +4,7 @@ For the same admitted inputs and clock, compare the result, state and RAM roots,
 
 ## Start in a clean checkout
 
-Use Node 24, npm and Git. The tests need no Python, Nix or C compiler on the host: they run the image's CPython, and the `clang` group compiles with the image's Clang. `npm run check` type-checks and validates the pins and indexes in under a minute. `npm test` starts with it, fetches the files the image, its C toolchain and the live processes are made of (`npm run fetch`), validates the npm-pinned `@chronolog/*` packages, checks the Wasm app and distributable package, explores the models, and runs the portable tests and the VFS chaos suite.
+Use Node 24, npm and Git. The tests need no Python, Nix or C compiler on the host: they run the image's CPython, and the `clang` group compiles with the image's Clang. `npm run check` type-checks and checks the pins, and the image against this source, in under a minute (the first time it fetches the image, 250 MB). `npm test` starts with it, fetches the OS image and the files the live processes are made of (`npm run fetch`), validates the npm-pinned `@chronolog/*` packages, checks the Wasm app and distributable package, explores the models, and runs the portable tests and the VFS chaos suite.
 
 ```sh
 npm ci --ignore-scripts
@@ -12,11 +12,7 @@ npm run check
 npm test
 ```
 
-The OS image's files are not in Git. `packages/nix-autoport/image-files.json` lists each one with its SHA-256 and names the archive that `fetch-os-image.ts` downloads, checks and keeps in `~/.cache/chronolog-os/os-image`, so another worktree on the same machine fetches nothing. `scripts/test-strict.ts` fetches them too when the checkout lacks them or has an older image's. Files somebody built there are never replaced: the tests run on them.
-
-To change the image, build it (`scripts/nix-autoport.ts preinstall`, `scripts/build-python-image.ts`, `scripts/build-job-programs.ts --changed`), then run `node scripts/pack-os-image.ts`. It first makes the builds that the image lacks: the coding tools', and those a Python job takes of the image's extension modules (numpy's, scipy's), which compile when a module, the Python job's limits or Chronolog's compiler changed (`--jobs` at a time). It writes the archive and `image-files.json`, and prints the command that publishes the archive. The publisher uploads it before the index is pushed. A file that `preinstalled.json`, `jobs.json`, `python.json` or `tool-builds.json` names and `image-files.json` lacks is an error in the fetch, in `npm test` and in `tests/os-image-fetch.test.ts`. A fetch never replaces files you built yourself unless you pass `--force`.
-
-When the release includes a compiler index, the package check requires every file it names. The fetch checks the archive digest and each indexed file. To verify a local build independently, use `node scripts/build-clang-image.ts --from "$CLANG_TREE" --check` with the result of `nix build --no-link --print-out-paths .#autoport.clang.tree`.
+The OS image is not in Git, only its name and digest are: [Build and release](BUILD_AND_RELEASE.md). `npm test` and `scripts/test-strict.ts` fetch it when the checkout lacks it or has another. What somebody changed there stays, and the tests run on it.
 
 `npm run verify` is the same command. For a focused rerun use `node scripts/test-strict.ts tests/process-writes.test.ts` or pass `--group` and a group name. `portable` is every test file that [the runner](../scripts/test-strict.ts) does not list under a group needing its own environment, so a new test file needs no registration. The runner rejects failures, skips, todos and files without a passing test, so a group whose artifacts this machine lacks fails rather than passing on skips.
 
@@ -40,7 +36,7 @@ Every run compares the two command sets, exercises the Python image and checks t
 | Replication | Run the `chaos` group. Verify the full tree on a late peer and compare settled operation IDs after restart. Include an ambiguous reply after commit and a competing rejected batch. |
 | Rust guest commands and interpreters | Run `npm run test:rust` with the pinned toolchain. It runs the host tests of the CLI, shell, WAT and tools. |
 | Python | Use the `python` and `core-python` groups below. Check precompiled stdlib, signed file writes and pinned library imports. |
-| Build recipes, toolchains and packaged commands | Require the [independent WASI workflow](../.github/workflows/reproducible-wasi.yml). Both Ubuntu builds must supply the complete command set. The verifier checks every digest and runs the `specialty`, `portable` and `core-python` groups against the rebuilt artifacts. The [Python image workflow](../.github/workflows/python-image.yml) runs C extensions, the wheelhouse and pip builds. |
+| Build recipes, toolchains and packaged commands | Require the [independent WASI workflow](../.github/workflows/reproducible-wasi.yml). Both Ubuntu builds must supply the complete command set. The verifier checks every digest and runs the `specialty`, `portable` and `core-python` groups against the rebuilt artifacts. The workflow [OS image](../.github/workflows/image.yml) builds the image and runs C extensions, the wheelhouse, pip builds, Node's checks and Rust in it. |
 | Chronolog dependency or contract | Run `npm run chronolog:check` and [the compatibility check](#cross-repository-compatibility). Changes to the pin also trigger the WASI workflow. |
 
 The `GuardedInteraction` model represents one atomic fact with multiple guest

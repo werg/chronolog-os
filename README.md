@@ -106,8 +106,8 @@ You need Node 24, npm and Git. WASI builds need Nix with flakes; Rust packages n
 
 ```sh
 npm ci --ignore-scripts
-npm run check       # types, the Chronolog pin and the indexes, under a minute
-npm test            # everything a change has to pass; fetches the OS image first
+npm run check       # types, the Chronolog pin and the OS image against this source, under a minute
+npm test            # everything a change has to pass
 npm run test:rust   # for Rust changes
 ```
 
@@ -130,7 +130,7 @@ node scripts/nix-autoport.ts check gawk          # verdict and reasons, eval onl
 node scripts/nix-autoport.ts convert figlet      # build, validate, smoke-run, package
 ```
 
-The [curated base image](docs/NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpkgs) lists its packages and measured coverage. The full `@chronolog/wasm-os-nixpkgs` package also carries the image's CPython, its C toolchain and the job builds of terminal programs such as `nano`, `sqlite3` and `bc` (`scripts/build-job-programs.ts`). See [Python wheels](docs/PYTHON_WHEELS.md) for numpy, pandas, scipy and matplotlib.
+The [curated base image](docs/NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpkgs) lists its packages and measured coverage. The full `@chronolog/wasm-os-nixpkgs` package also carries the image's CPython, its C toolchain and the job builds of terminal programs such as `nano`, `sqlite3` and `bc` ([Build and release](docs/BUILD_AND_RELEASE.md)). See [Python wheels](docs/PYTHON_WHEELS.md) for numpy, pandas, scipy and matplotlib.
 
 ## Repository layout
 
@@ -158,7 +158,7 @@ The [curated base image](docs/NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpk
 
 **Building and packaging**
 - [Content-addressed builds](docs/NIX_DERIVATION_ARCHITECTURE.md), [POSIX programs](docs/POSIX_ON_WASM.md), [Python wheels](docs/PYTHON_WHEELS.md) and [Node.js](docs/NODEJS.md).
-- [Wasm sandbox guide](docs/AGENTIC_SANDBOX_GUIDE.md), [verification guide](docs/VERIFICATION.md) and [performance harness](docs/PERFORMANCE.md).
+- [Wasm sandbox guide](docs/AGENTIC_SANDBOX_GUIDE.md), [verification guide](docs/VERIFICATION.md), [build and release](docs/BUILD_AND_RELEASE.md) and [performance harness](docs/PERFORMANCE.md).
 
 Project icon: [`docs/images/chronolog-icon.png`](docs/images/chronolog-icon.png).
 

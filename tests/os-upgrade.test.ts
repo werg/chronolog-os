@@ -10,7 +10,7 @@ import { createLogIdentity, LogApplicationSession } from '@chronolog/peer-sessio
 import { MemoryBytesStore } from '@chronolog/records'
 import { execOnOs, putJobProgram } from '../packages/wasm-os/src/jobs.ts'
 import { bindJobTree, jobDescriptors, osImageDigest, upgradeOs } from '../packages/wasm-os/src/os.ts'
-import { buildJobProgram } from '../scripts/build-job-programs.ts'
+import { jobProgram } from '../packages/image/program.ts'
 import type { Cas, OsConfig } from '../packages/wasm-os/src/shapes.ts'
 import { openJobOs, plain } from './job-helpers.ts'
 import { openGuestWrites, type DeriveOptions } from './helpers.ts'
@@ -38,7 +38,7 @@ const echo = (tag: string, prompt = false) => {
         (br $next))))`)
   const bytes = module.emitBinary()
   module.dispose()
-  return buildJobProgram(bytes)
+  return jobProgram(bytes)
 }
 
 test('an OS bound with an old image is upgraded in place: old processes keep running, new spawns get the new jobs', { timeout: 180_000 }, async t => {

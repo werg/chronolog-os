@@ -1,0 +1,146 @@
+name: OS image
+
+# Builds the image of the OS (`nix build .#image`), tests what it is made of, and publishes the archive that
+# packages/image/image.json names. A change that makes another image publishes that one too, and its summary says how to take it.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &made-of
+      - 'flake.*'
+      - 'rust-toolchain.toml'
+      - 'package-lock.json'
+      - 'packages/image/**'
+      - 'packages/nix-autoport/**'
+      - 'packages/nodejs/**'
+      - 'packages/wasi-posix/**'
+      - 'packages/wasm-os/crates/**'
+      - 'packages/wasm-os/src/*.py'
+      - 'packages/wasm-os/src/{program-forms,continuation-file,python-wasm,python-libs}.ts'
+      - 'packages/wasm-os/*.nix'
+      - 'scripts/image.ts'
+      - '.github/actions/nix/**'
+      - '.github/workflows/image.yml'
+  push:
+    branches: [main]
+    paths: *made-of
+
+concurrency:
+  group: os-image-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # What takes long, each on a machine of its own. Each puts what it made into the cache, where the image finds it
+  part:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Clang
+            build: autoport.clang.tree
+          - name: Rust
+            build: autoport.rust.tree
+          - name: Python
+            build: autoport.python.image.dynamic autoport.python.wheelhouse
+            test: node packages/nix-autoport/python/smoke.mjs "$(nix build --no-link --print-out-paths .#autoport.python.image.dynamic)" --case base --case processes
+          - name: Node.js
+            build: nodejs
+            test: packages/nodejs/test/check.sh "$(nix build --no-link --print-out-paths .#nodejs)" "$(nix build --no-link --print-out-paths .#nodejs.program)/engine"
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/nix
+        with:
+          cachix-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - name: Build
+        env:
+          PARTS: ${{ matrix.build }}
+        run: for part in $PARTS; do nix build -L --no-link ".#$part"; done
+      - uses: actions/setup-node@v7
+        if: matrix.test
+        with:
+          node-version: 24
+          cache: npm
+      - if: matrix.test
+        run: npm ci --ignore-scripts
+      - name: Test
+        if: matrix.test
+        run: ${{ matrix.test }}
+
+  image:
+    needs: part
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      name: ${{ steps.build.outputs.name }}
+      same: ${{ steps.build.outputs.same }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/nix
+        with:
+          cachix-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - id: build
+        name: Build
+        run: |
+          nix build -L .#image --out-link image
+          archive=$(jq -er .name image/image.json)
+          echo "name=${archive%.tar.zst}" >> "$GITHUB_OUTPUT"
+          cmp -s image/image.json packages/image/image.json && same=true || same=false
+          echo "same=$same" >> "$GITHUB_OUTPUT"
+      - name: Every package does in an OS what it is there for
+        run: nix build -L --no-link .#image.tested
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # Of the image just made, whichever this commit names
+      - run: node scripts/image.ts use image
+      - run: npm run check:consistency
+      - name: C extensions, the wheelhouse and pip
+        run: |
+          export PYTHON_DYNAMIC_IMAGE=$(nix build --no-link --print-out-paths .#autoport.python.image.dynamic)
+          export PYTHON_WHEELHOUSE=$(nix build --no-link --print-out-paths .#autoport.python.wheelhouse)
+          PYEXT=$(nix build --no-link --print-out-paths .#autoport.python.sideToolchain) \
+            CPYTHON=$(nix build --no-link --print-out-paths .#autoport.python.cpython) tests/fixtures/python-extension/build.sh
+          node scripts/test-strict.ts --group python-dynamic
+          node scripts/test-strict.ts --group python-build
+      - name: rustc and cargo in the OS
+        run: |
+          cargo metadata --locked --manifest-path packages/wasm-os/Cargo.toml --format-version 1 >/dev/null
+          node scripts/test-strict.ts tests/rust-sandbox.test.ts
+      - uses: actions/upload-artifact@v7
+        with:
+          name: os-image
+          path: image/*
+          compression-level: 0
+          retention-days: 14
+
+  publish:
+    needs: image
+    if: github.repository == 'werg/chronolog-os' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      IMAGE: ${{ needs.image.outputs.name }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: os-image
+          path: image
+      - run: gh release view "$IMAGE" --json assets --jq .assets[].digest || gh release create "$IMAGE" image/* --target "$GITHUB_SHA" --latest=false --title "OS image ${IMAGE#os-image-}" --notes "What packages/image/image.json names, made by \`nix build .#image\` from this commit."
+      - if: needs.image.outputs.same != 'true'
+        run: |
+          echo "This commit makes another image than packages/image/image.json names. To take it: \`node scripts/image.ts use $IMAGE\`, then commit packages/image/image.json." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice::another image than packages/image/image.json names: node scripts/image.ts use $IMAGE"

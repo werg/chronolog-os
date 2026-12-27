@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Browser-safe: the image's Node.js (packages/nodejs) as /usr/bin/node, npm and npx: one package under three names.
-// scripts/build-node-image.ts packs it into packages/nix-autoport/artifacts/node/ with an index (node.json):
+// packages/image packs it into packages/nix-autoport/artifacts/node/ with an index (node.json):
 //   bin/node.wasm    the program
 //   lib/node-lib…    Node's own library, and the compiled form of it that the program reads
 //   lib/icu/         ICU's data, a file for each item: a run reads those of the languages it uses

@@ -24,11 +24,11 @@ import { quickSettlement } from './helpers.ts'
 
 assert.ok(
   existsSync(join(PREINSTALLED_DIR, 'clang.json')) && existsSync(join(PREINSTALLED_DIR, 'artifacts', 'clang', 'bin', 'llvm.wasm')),
-  'the image has no Clang: run scripts/fetch-os-image.ts before running rust-sandbox tests',
+  'the image has no Clang: run node scripts/image.ts',
 )
 assert.ok(
   existsSync(join(PREINSTALLED_DIR, 'rust.json')) && existsSync(join(PREINSTALLED_DIR, 'artifacts', 'rust', 'bin', 'mrustc.wasm')),
-  'the image has no Rust 1.90.0 toolchain: run scripts/build-rust-image.ts before running rust-sandbox tests',
+  'the image has no Rust 1.90.0 toolchain: run node scripts/image.ts',
 )
 
 let image: string, sharedContent: ReturnType<typeof contentInStore>, sharedOs: { app: LogApplicationSession, sh: (cmd: string, options?: { files?: Record<string, string | Uint8Array> }) => Promise<import('../packages/wasm-os/src/shapes.ts').RunResult> }
@@ -77,14 +77,14 @@ async function openOs(_t: test.TestContext) {
 }
 
 /** A crate as crates.io serves it (tests/fixtures/<name>-<version>.crate), checked against the checksum our own Cargo.lock has for it. */
-function cratesIoCrate(name: string, version: string) {
+async function cratesIoCrate(name: string, version: string) {
   const id = `${name}-${version}`
   const archive = readFileSync(join(import.meta.dirname, 'fixtures', `${id}.crate`))
   const lock = readFileSync(join(import.meta.dirname, '../packages/wasm-os/Cargo.lock'), 'utf8')
   const entry = lock.split('[[package]]').find(text => text.includes(`name = "${name}"\nversion = "${version}"\n`))
   assert.equal(createHash('sha256').update(archive).digest('hex'), entry?.match(/checksum = "([0-9a-f]{64})"/u)?.[1], `${id}: not the crate Cargo.lock names`)
   const files: Record<string, Uint8Array> = {}
-  for (const { path, type, data } of readTar(gunzipSync(archive), 'CRATE')) {
+  for await (const { path, type, data } of readTar([gunzipSync(archive)], 'CRATE')) {
     if (type === 'file' && (path === `${id}/Cargo.toml` || path.startsWith(`${id}/src/`))) files[`/mnt/.cargo/registry/src/${path}`] = data
   }
   return files
@@ -602,7 +602,7 @@ fn test_bad() {
 
   // 4. Real crates.io crate (`itoa` — verbatim crates.io source with #[no_std], unsafe, u128, MaybeUninit)
   //    + workspace + build.rs (cargo:rustc-cfg) + [features] + Cargo.lock!
-  const itoa = cratesIoCrate('itoa', '1.0.19')
+  const itoa = await cratesIoCrate('itoa', '1.0.19')
   const ws = await sh('cd /mnt/ws && cargo test --features bonus && cd /mnt/ws/app && cargo run --features bonus && cat /mnt/ws/app/Cargo.lock', {
     files: {
       ...itoa,

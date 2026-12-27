@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { cpSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { fetchOsImage, IMAGE_DIR, readImageIndex } from './fetch-os-image.ts'
+import { fetchImage, IMAGE_DIR, IMAGE_STAMP, imageFiles } from './image.ts'
 import { ownedTempDir } from './owned-temp-dir.ts'
 
 const root = resolve(import.meta.dirname, '..')
@@ -24,9 +24,8 @@ const node = (...args: string[]) => execFileSync(process.execPath, args, {
 try {
   const paths = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' })
   for (const path of paths.split('\0').filter(Boolean)) cpSync(join(root, path), join(work, path))
-  // The image's files are fetched, not tracked (scripts/fetch-os-image.ts): copy them as indexed.
-  await fetchOsImage()
-  for (const path of Object.keys(readImageIndex().files)) {
+  await fetchImage()
+  for (const path of [IMAGE_STAMP, ...imageFiles()]) {
     cpSync(join(IMAGE_DIR, path), join(work, 'packages/nix-autoport', path))
   }
   // Some tests list the checkout through Git. Index just the copied inputs,

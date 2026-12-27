@@ -14,7 +14,7 @@ import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.ts'
 import { forkProc } from '../packages/wasm-os/src/proc-tree.ts'
 import { createKernelSession, procTreeKernelTransport, type KernelReply } from '../packages/wasm-os/src/notebook-kernel.ts'
 import type { ProcRecord } from '../packages/wasm-os/src/shapes.ts'
-import { pythonJobs } from '../scripts/build-job-programs.ts'
+import { pythonJobs } from '../packages/image/commands.ts'
 import { imagePythonPackages, openJobOs, osDevConfig, plain, pythonJobProgram } from './job-helpers.ts'
 import { present } from './present.ts'
 

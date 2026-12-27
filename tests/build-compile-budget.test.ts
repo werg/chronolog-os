@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
-// The builds refuse what Chronolog would refuse to compile (`wasi:module_too_complex`): a job
-// program's command (scripts/build-job-programs.ts) and the Python image's interpreter and
-// extension modules, in its slot and inside its wheels (scripts/build-python-image.ts), each
-// with a function whose locals times blocks pass WASM_COMPILE_BUDGET. One just under passes. The
-// image is checked in what a run compiles (the one-shot build, lowered and metered), which may
-// pass the budget where the module does not.
+// The image has no program that Chronolog would refuse to compile (`wasi:module_too_complex`): one with a function whose locals
+// times blocks pass WASM_COMPILE_BUDGET. What a run compiles is checked, which may pass the budget where the program does not.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { WASM_CONTINUATION_COMPILER } from '@chronolog/materializer'
 import { WASM_COMPILE_BUDGET, wasmCompileCost } from '@chronolog/peer-session/kernel'
-import { assertCompileBudget } from '../scripts/build-job-programs.ts'
-import { auditCompileBudget, pythonModuleBuilds } from '../scripts/build-python-image.ts'
+import { forms } from '../packages/image/prepare.ts'
+import { jobProgram, withinBudget } from '../packages/image/program.ts'
+import { tempDir } from './temp-dir.ts'
 
 const LOCALS = 5000
 
@@ -32,51 +32,20 @@ const half = (blocks: number) => Math.floor(WASM_COMPILE_BUDGET / LOCALS / block
 const builtOver = module(half(2), { loops: true }), builtOverSide = module(half(2), { side: true, loops: true })
 const builtUnder = module(half(4)), builtUnderSide = module(half(4), { side: true })
 
-/** A stored zip of `files`. */
-function zip(files: [string, Uint8Array][]) {
-  const local: Uint8Array[] = [], central: Buffer[] = [], end = Buffer.alloc(22)
-  let offset = 0
-  for (const [member, data] of files) {
-    const name = Buffer.from(member), header = Buffer.alloc(30), cd = Buffer.alloc(46)
-    header.writeUInt32LE(0x04034b50)
-    header.writeUInt32LE(data.length, 18)
-    header.writeUInt32LE(data.length, 22)
-    header.writeUInt16LE(name.length, 26)
-    cd.writeUInt32LE(0x02014b50)
-    cd.writeUInt32LE(data.length, 20)
-    cd.writeUInt32LE(data.length, 24)
-    cd.writeUInt16LE(name.length, 28)
-    cd.writeUInt32LE(offset, 42)
-    local.push(header, name, data)
-    central.push(cd, name)
-    offset += header.length + name.length + data.length
-  }
-  end.writeUInt32LE(0x06054b50)
-  end.writeUInt16LE(files.length, 8)
-  end.writeUInt16LE(files.length, 10)
-  end.writeUInt32LE(Buffer.concat(central).length, 12)
-  end.writeUInt32LE(offset, 16)
-  return Buffer.concat([...local, ...central, end])
-}
-
-test('a job program build refuses a command over the compile budget and names it', () => {
-  assert.throws(() => assertCompileBudget(over, 'JOBS_PROGRAM_TOO_COMPLEX', 'artifacts/x/bin/x'),
-    /JOBS_PROGRAM_TOO_COMPLEX:artifacts\/x\/bin\/x:/u, 'the build refuses a function over the compile budget')
-  assert.doesNotThrow(() => assertCompileBudget(under, 'JOBS_PROGRAM_TOO_COMPLEX', 'artifacts/x/bin/x'))
+test('a program over the budget is not made a job, and one under it is', async () => {
+  await assert.rejects(jobProgram(over, { what: 'bin/x' }), /^Error: PROGRAM_TOO_COMPLEX: bin\/x: function 0 has 5000 locals in /u)
+  assert.doesNotThrow(() => { withinBudget(under, 'bin/x') })
 })
 
-test('the Python image refuses an interpreter, a slot module or a wheel module whose build is over the budget', () => {
-  const house = (files: Record<string, Uint8Array>) => ({ files: { 'demo-1-cp313-cp313-wasi_0_0_0_wasm32.whl': zip(Object.entries(files)), 'wheelhouse.json': Buffer.from('{}') } })
-  const audit = (slot: { linking?: string, files: Record<string, Uint8Array> }, wheels: ReturnType<typeof house> | null) => auditCompileBudget(pythonModuleBuilds({ linking: slot.linking ?? '', files: slot.files }, wheels, { maxMemoryBytes: 1 << 20 }))
+test('nor does the image take a program, or an extension module, whose build is over it', async t => {
   assert.equal(wasmCompileCost(builtOver), null, 'the module itself is under the budget')
-  const dynamic = { linking: 'dynamic', files: { 'bin/python3.wasm': builtUnder, 'lib/python3.13/os.py': Buffer.from('') } }
-  audit(dynamic, house({ 'demo/_x.cpython-313-wasm32-wasi-threads.so': builtUnderSide, 'demo/__init__.py': Buffer.from('') }))
-  audit(dynamic, null)
-  assert.throws(() => audit({ files: { 'bin/python3.wasm': builtOver } }, null),
-    /^Error: PYTHON_IMAGE_TOO_COMPLEX:python3\/bin\/python3\.wasm:function_0:/u, 'the interpreter as a run compiles it')
-  assert.throws(() => audit({ ...dynamic, files: { ...dynamic.files, 'lib/python3.13/site-packages/m.cpython-313-wasm32-wasi-threads.so': builtOverSide } }, null),
-    /PYTHON_IMAGE_MODULE_REJECTED:python3\/lib\/python3\.13\/site-packages\/m\.cpython-313-wasm32-wasi-threads\.so:WASM_MODULE_REJECTED:compile_cost:/u, "the slot's side modules too: the build itself refuses them")
-  assert.throws(() => audit(dynamic, house({ 'demo/_x.cpython-313-wasm32-wasi-threads.so': builtOverSide })),
-    /PYTHON_IMAGE_MODULE_REJECTED:python-wheels\/demo-1-cp313-cp313-wasi_0_0_0_wasm32\.whl!demo\/_x\.cpython-313-wasm32-wasi-threads\.so:WASM_MODULE_REJECTED:compile_cost:/u,
-    'every side module inside a wheel')
+  const dir = tempDir(t, 'compile-budget-'), put = (path: string, bytes: Uint8Array | string) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), bytes) }
+  put('under.wasm', builtUnder); put('over.wasm', builtOver)
+  await forms.tool(join(dir, 'under.wasm'), 'command', join(dir, 'tool'))
+  await assert.rejects(forms.tool(join(dir, 'over.wasm'), 'command', join(dir, 'none')), /^Error: PROGRAM_TOO_COMPLEX: .*over\.wasm as a run makes it: function 0/u)
+  put('job.json', JSON.stringify({ maxMemoryBytes: 64 << 20, stackMemoryBytes: 1 << 20, maxCounterBytes: 32, profile: { compiler: WASM_CONTINUATION_COMPILER, polls: 'io+fuel' } }))
+  put('good/demo/_x.so', builtUnderSide); put('bad/demo/_x.so', builtOverSide)
+  await forms.modules(join(dir, 'good'), join(dir, 'job.json'), join(dir, 'modules'))
+  assert.equal(readdirSync(join(dir, 'modules/builds')).length, 1)
+  await assert.rejects(forms.modules(join(dir, 'bad'), join(dir, 'job.json'), join(dir, 'none')), /compile_cost/u)
 })

@@ -458,10 +458,10 @@ in lib.genAttrs targets lazy // {
   # CPython with statically linked extension modules (python/default.nix): autoport.python.ext.<attr>,
   # autoport.python.image.<name>. Its python.json names what it was built from by store path.
   python = import ./python { inherit native; };
-  # The OS's C/C++ toolchain (clang/default.nix): autoport.clang.tree for build-clang-image.ts,
+  # The OS's C/C++ toolchain (clang/default.nix): autoport.clang.tree for packages/image,
   # autoport.clang.llvm (Clang + LLD from source, the heavy part), autoport.clang.sysroot.
   clang = import ./clang { inherit native; };
   # The OS's Rust 1.90.0 toolchain (rust-toolchain/default.nix): autoport.rust.tree for
-  # build-rust-image.ts (mrustc.wasm + precompiled Rust 1.90.0 wasm32-wasip1 stdlib sysroot).
+  # packages/image (mrustc.wasm + precompiled Rust 1.90.0 wasm32-wasip1 stdlib sysroot).
   rust = import ./rust-toolchain { inherit native; };
 }

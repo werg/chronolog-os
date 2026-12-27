@@ -8,7 +8,7 @@ import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session
 import { casRef, putBlobDag } from '@chronolog/records'
 import { preinstalledPython } from '../packages/wasm-os/src/os.ts'
 import { putJobProgram, PYTHON_FUEL } from '../packages/wasm-os/src/jobs.ts'
-import { pythonJobs } from '../scripts/build-job-programs.ts'
+import { pythonJobs } from '../packages/image/commands.ts'
 import { imagePython } from './image-python.ts'
 import { imagePythonPackages, openJobOs, plain, pythonJobProgram } from './job-helpers.ts'
 import { present } from './present.ts'

@@ -1,15 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Reading the tar archives the image fetchers check (scripts/fetch-clang-image.ts,
-// scripts/fetch-os-image.ts). No dependencies, so a fetch runs before `npm ci`.
-import { gunzipSync, zstdDecompressSync } from 'node:zlib'
-
-/** The bytes of a tar, from a zstd, gzip or plain archive. */
-export function decompress(bytes: Uint8Array): Uint8Array {
-  if (bytes[0] === 0x28 && bytes[1] === 0xb5 && bytes[2] === 0x2f && bytes[3] === 0xfd) return new Uint8Array(zstdDecompressSync(bytes))
-  if (bytes[0] === 0x1f && bytes[1] === 0x8b) return new Uint8Array(gunzipSync(bytes))
-  return bytes
-}
-
+// Reading a tar as it arrives, a file at a time. No dependencies, so scripts/image.ts runs before `npm ci`.
 const fail = (code: string): never => { throw new Error(code) }
 
 const text = (block: Uint8Array, at: number, length: number): string => {
@@ -45,23 +35,42 @@ function paxRecords(bytes: Uint8Array, prefix: string) {
   return out
 }
 
+/** Hands out the bytes of `chunks` in the lengths asked for. */
+function reader(chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array>, prefix: string) {
+  const from = Symbol.asyncIterator in chunks ? chunks[Symbol.asyncIterator]() : chunks[Symbol.iterator]()
+  let rest: Uint8Array = new Uint8Array(0)
+  return async (length: number) => {
+    const out = new Uint8Array(length)
+    for (let at = 0; at < length;) {
+      if (rest.length === 0) {
+        const { done, value } = await from.next()
+        if (done) return fail(`${prefix}_ARCHIVE_CORRUPT`)
+        rest = value
+      }
+      const part = rest.subarray(0, length - at)
+      out.set(part, at)
+      at += part.length
+      rest = rest.subarray(part.length)
+    }
+    return out
+  }
+}
+
 /**
- * The entries of a tar (ustar, pax or GNU long names): `[{ path, type: 'file' | 'dir', mode, data }]`.
+ * The entries of a tar (ustar, pax or GNU long names), one after the other: `{ path, type: 'file' | 'dir', mode, data }`.
  * Any other entry (a link, a device) or a path that leaves the archive is refused, with an error
  * code starting with `prefix`.
  */
-export function readTar(tar: Uint8Array, prefix: string = 'TAR') {
-  const entries: { path: string, type: 'file' | 'dir', mode: number, data: Uint8Array }[] = []
+export async function* readTar(tar: AsyncIterable<Uint8Array> | Iterable<Uint8Array>, prefix: string = 'TAR') {
+  const take = reader(tar, prefix)
   let longName: string | null = null
-  for (let at = 0; ;) {
-    if (at + 512 > tar.length) fail(`${prefix}_ARCHIVE_CORRUPT`)
-    const block = tar.subarray(at, at + 512)
-    if (block.every(b => b === 0)) break
+  for (;;) {
+    const block = await take(512)
+    if (block.every(b => b === 0)) return
     const size = octal(block, 124, 12, prefix)
     const type = String.fromCharCode(block[156] || 0x30)
-    const data = tar.subarray(at + 512, at + 512 + size)
-    if (data.length !== size) fail(`${prefix}_ARCHIVE_CORRUPT`)
-    at += 512 + Math.ceil(size / 512) * 512
+    const data = await take(size)
+    await take((512 - size % 512) % 512)
     if (type === 'x') { longName = paxRecords(data, prefix).path ?? longName; continue }
     if (type === 'L') { longName = text(data, 0, data.length); continue }
     if (type === 'g') continue
@@ -71,7 +80,6 @@ export function readTar(tar: Uint8Array, prefix: string = 'TAR') {
     if (type !== '0' && type !== '5') fail(`${prefix}_ARCHIVE_ENTRY:${name}`)
     const parts = name.split('/').filter(part => part !== '' && part !== '.')
     if (name.startsWith('/') || parts.includes('..') || !parts.length) fail(`${prefix}_ARCHIVE_ENTRY:${name}`)
-    entries.push({ path: parts.join('/'), type: type === '5' ? 'dir' : 'file', mode: octal(block, 100, 8, prefix), data })
+    yield { path: parts.join('/'), type: type === '5' ? 'dir' as const : 'file' as const, mode: octal(block, 100, 8, prefix), data }
   }
-  return entries
 }

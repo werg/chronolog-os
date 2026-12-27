@@ -21,10 +21,9 @@ on:
       - 'packages/wasm-os/Cargo.*'
       - 'packages/wasm-os/*.nix'
       - 'scripts/build-*.ts'
-      - 'scripts/fetch-clang-image.ts'
-      - 'scripts/fetch-os-image.ts'
+      - 'scripts/image.ts'
       - 'scripts/tar.ts'
-      - 'packages/nix-autoport/image-files.json'
+      - 'packages/image/image.json'
       - '.github/actions/os-image/**'
       - 'scripts/package_notices.py'
       - 'tests/specialty*.test.ts'
@@ -32,7 +31,6 @@ on:
       - 'packages/nix-autoport/clang/**'
       - 'packages/nix-autoport/python/**'
       - 'packages/nix-autoport/rust-toolchain/**'
-      - 'packages/nix-autoport/rust.json'
       - 'scripts/verify-wasi-builds.ts'
       - 'scripts/test-strict.ts'
       - '.github/workflows/reproducible-wasi.yml'
@@ -46,8 +44,7 @@ permissions:
 
 jobs:
   # Dual-distro bit-for-bit reproducible WASI & Core Python build. Heavy Python runtime
-  # smoke tests run in parallel in `python-dynamic` and `python-build` on ubuntu-24.04
-  # (never duplicated serially across both distros).
+  # smoke tests run in the workflow "OS image".
   build:
     strategy:
       fail-fast: false
@@ -155,7 +152,6 @@ jobs:
           mkdir -p packages/specialty/artifacts
           cp verified/{resvg,ruff,dot,biome,typst}.wasm packages/specialty/artifacts/
           node scripts/use-verified-programs.ts verified
-          node scripts/fetch-clang-image.ts
           node scripts/check-wasm-os-package.ts --artifacts-only
           cp verified/{dot.lib.zip,wcc.wasm} packages/specialty/artifacts/
           unzip -q verified/wcc.lib.zip -d packages/specialty/artifacts/wcc-lib
