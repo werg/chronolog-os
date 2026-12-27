@@ -29,7 +29,7 @@ import { admitWasmProgram } from './wasm-admit.ts'
 import { canonicalJson, resolveTopicDomain } from './internal/util.ts'
 import READ_ONLY_COMMANDS from './read-only-commands.ts'
 
-import type { BindTopicParams, BoundOs, Cas, CasRef, JobMap, JobSpec, KeptRun, LogBranchSubmitResult, OsAccounts, OsApp, OsConfig, OsOwner, OsPackage, OsRun, OsState, OsSubmission, OsSummary, PackageRefs, RunRecord, RunResult, Session } from './shapes.ts'
+import type { BindTopicParams, BoundOs, Cas, CasRef, JobMap, JobSpec, KeptRun, LogBranchSubmitResult, OsAccounts, OsApp, OsConfig, OsInstalls, OsOwner, OsPackage, OsRun, OsState, OsSubmission, OsSummary, PackageRefs, RunRecord, RunResult, Session } from './shapes.ts'
 /** a session that may bind topics */
 export type OsBindApp = Pick<Session, 'cas' | 'sync' | 'caughtUp' | 'query'> & { session: Pick<import('./shapes.ts').LogSession, 'bindTopic' | 'bindTopics' | 'domainOfTopic' | 'fetchContent'> & Partial<Pick<import('./shapes.ts').LogSession, 'authority'>> }
 
@@ -169,11 +169,13 @@ export function osTopicConfig(descriptor: CasRef, {
   anonymousNames = 'generated',
   maxFuel,
   sudoTopic = null,
+  installs = 'writers',
   jobs = {},
   procs = 'procs',
-}: { owners?: readonly OsOwner[] | null, claimedAccounts?: boolean, anonymousNames?: string, maxFuel?: number, sudoTopic?: string | null, jobs?: JobMap, procs?: string } = {}): OsConfig {
+}: { owners?: readonly OsOwner[] | null, claimedAccounts?: boolean, anonymousNames?: string, maxFuel?: number, sudoTopic?: string | null, installs?: OsInstalls, jobs?: JobMap, procs?: string } = {}): OsConfig {
   if (sudoTopic !== null && (typeof sudoTopic !== 'string' || sudoTopic === '')) throw new Error('OS_SUDO_TOPIC_INVALID')
   if (!jobs || typeof jobs !== 'object' || Array.isArray(jobs) || typeof procs !== 'string' || !procs) throw new Error('OS_JOBS_INVALID')
+  if (installs !== 'administrators' && installs !== 'writers') throw new Error('OS_INSTALLS_INVALID')
   const normalizedOwners = normalizeOwnersConfig(owners, 'OS_OWNERS_INVALID')
   const anonMode = normalizeAnonymousNamesConfig(anonymousNames, 'OS_ANONYMOUS_NAMES_INVALID')
   return {
@@ -185,6 +187,7 @@ export function osTopicConfig(descriptor: CasRef, {
     ...(claimedAccounts ? { accounts: 'claimed' } : {}),
     ...(anonMode !== 'generated' ? { anonymousNames: anonMode } : {}),
     ...(sudoTopic !== null ? { sudo: sudoTopic } : {}),
+    ...(installs === 'administrators' ? { installs } : {}),
     ...RUN_CLOCK,
     ...(Object.keys(jobs).length > 0 ? { jobs } : {}),
     ...(procs !== 'procs' ? { procs } : {}),
@@ -584,6 +587,11 @@ export interface CreateOsSettings {
   maxFuel?: number
   maxMemoryBytes?: number
   sudoTopic?: string | null
+  /**
+   * Who gives a command a name that all of the OS share (`/pkg/<name>`). `writers`, unless it says otherwise: every member who may write installs under names
+   * nobody has taken, and whoever installed one replaces and removes it. With `administrators` it takes one of them or a vote. A process tree brings its own programs either way.
+   */
+  installs?: OsInstalls
 }
 export type CreateOsFromBytesOptions = CreateOsSettings & { shellWasmBytes: Uint8Array, packages?: PackageRefs | null }
 /** Browser-safe `createOs` using pre-fetched `chronolog-shell.wasm` bytes. */
@@ -598,7 +606,7 @@ export async function createOsFromBytes(app: OsBindApp, {
   drivePolicy,
   packages = null,
   maxFuel, maxMemoryBytes,
-  sudoTopic = null,
+  sudoTopic = null, installs,
 }: CreateOsFromBytesOptions = ({} as CreateOsFromBytesOptions)) {
   const topic = osTopic(name)
   const resolvedDomain = resolveTopicDomain(app, topic, domain)
@@ -606,7 +614,7 @@ export async function createOsFromBytes(app: OsBindApp, {
     shellWasmBytes, packages, maxFuel, maxMemoryBytes,
   })
   return bindInstalledOs(app, { ...host, topic, drive, domain: resolvedDomain, drivePolicy,
-    config: osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic }) })
+    config: osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, installs }) })
 }
 
 /** a null in `jobs` drops the image's job */
@@ -631,7 +639,7 @@ export async function createOsFromImage(app: OsBindApp, {
   anonymousNames = 'generated',
   drivePolicy,
   maxFuel, maxMemoryBytes,
-  sudoTopic = null,
+  sudoTopic = null, installs,
   jobs = {},
   procs = 'procs',
   imageDigest = null,
@@ -641,7 +649,7 @@ export async function createOsFromImage(app: OsBindApp, {
   const resolvedDomain = resolveTopicDomain(app, topic, domain)
   const host = await installOsHostFromImage(app.cas, { image, fetchNode: fetchNodeAlone(app), maxFuel, maxMemoryBytes })
   const allJobs = (Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null)) as JobMap)
-  const config = osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, jobs: allJobs, procs })
+  const config = osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, installs, jobs: allJobs, procs })
   return bindInstalledOs(app, { ...host, topic, drive, domain: resolvedDomain, drivePolicy, alsoBind,
     config: { ...config, osImage: image, ...(imageDigest !== null ? { image: imageDigest } : {}) } })
 }

@@ -128,7 +128,15 @@ In a shared window, each device that has it open sees the others' pointers with 
 
 An app in a window can share its own place, so others see the exact board cell or notebook cell rather than a pointer over letterboxing. It posts `{ type: 'presence', cell, at }` on its Desktop port (an app in the page dispatches an `app-presence` event with `{ cell, at }` on its window instead). `cell` is the app's own name for the place, such as `"12,7"` for a board cell or a notebook cell id: at most 64 of `A-Za-z0-9_.:,-`, or `null` to clear it. `at` is `[x, y]` from 0 to 1 over the app's own surface, or `null`. Every device checks these like any other viewer's fields and drops a bad value. The app receives the other viewers as `{ type: 'presence', viewers: [{ key, label, color, cell, at, on, typing }] }`, with `on: 'app'` for places posted by the app; the Desktop draws no pointer for those over the app, which draws them where only it can.
 
-The tour walks through real actions: bring a second screen, play Freedoom together (when you may write), run a command in the shared terminal ("Run it for me" really runs it), draw in the Game of Life, run a notebook cell, rewind. A step that waits for something finishes when it happens, such as a person joining or the command finishing. Escape or **End tour** stops it.
+The tour walks through real actions: bring a second screen, play multiplayer Freedoom peer to peer (when you may write), run a command in the shared terminal ("Run it for me" really runs it), draw in the Game of Life, run a notebook cell, rewind. A step that waits for something finishes when it happens, such as a person joining or the command finishing. Escape or **End tour** stops it.
+
+### Time travel and private forks
+
+**Time travel** (in the command palette, or **Alt+Shift+[**) opens the history bar above the taskbar. Drag to an earlier moment to see the files and windows of that time, and restore a file or folder from it. **Close** puts the bar away and returns to now. **Escape** goes back to now, then closes the bar.
+
+**Fork from here** opens a private copy of the whole computer as it was at that moment, and **Fork** in the bar copies it as it is now. Anyone who can open the page can do this, including a visitor who may only read. A purple bar marks the fork. Its terminals, files, programs and notebooks run in this browser only: other people see nothing of it, and nothing done in it is written to the shared computer. **Back to shared** shows the shared windows again, and the **Private fork** button in the status bar returns to the fork. **Compare** lists what differs from the shared computer, and **Discard** deletes the fork.
+
+A tab holds one fork at a time, in memory: reloading the tab deletes it. App windows such as the Notebook or Chess open from their last saved point before the moment. Live games and package windows stay in shared, and the purple bar says how many.
 
 ### The network indicator and working offline
 
@@ -352,6 +360,30 @@ Local inference stays in your browser. In a shared window, the conversation and 
 ### Installed Wasm packages
 
 An administrator installs a package under **Workspace apps** in the Apps drawer. The acting browser runs each metered step and submits it through Chronolog. See [Install portable Wasm apps](PORTABLE_APPS.md) and [collaboration without an app-specific adapter](GENERIC_INTERACTIONS.md).
+
+### Freedoom as a process program
+
+The engine also builds as an ordinary WASI program that runs as a Chronolog OS process. The page does not use it yet; the Emscripten build above is still what it runs.
+
+```sh
+node scripts/desktop-apps/doom-data.ts                       # the Freedoom data
+node scripts/desktop-apps/doom-proc-build.ts                 # artifacts/desktop/freedoom-proc/freedoom.wasm (wasi-sdk 34.0)
+node --test scripts/desktop-apps/doom-proc-verify.ts
+```
+
+Run it as `freedoom [--seats 2..4] [--map 1..32] [--skill 1..5]`, with `DOOM_WAD` naming the Freedoom Phase 2 WAD. It needs a terminal to wait for input in the OS, which it sets to no line editing and no echo. It speaks the live protocol, which any program that goes on by ticks can speak (`packages/wasm-os/src/live-lines.ts`). Each line of standard input runs some ticks and says what to tell of them:
+
+```text
+<tick> <count> <ask> <seat 0> <seat 1> [<seat 2> [<seat 3>]]
+```
+
+`tick` is how many ticks the game has run, so no line runs twice. `count` ticks follow, or none with 0, all with the same inputs. `ask` is `-`, or letters: a seat's number draws its view, `e` tells what happened in these ticks (sounds) and `d` gives the game's digest. Each seat is `forward,side,turn,weapon,fire,use`. Anything else there counts as no input, because it comes from a player and must not end the others' game. A line that is wrong in any other way ends the process with status 2 and a message, before it changes the game. One read takes all the input there is.
+
+Standard output has one JSON line for each line that asks for something: `tick`, `digest` and `events` when asked for, and `players`. A drawn line presents a `chronolog-canvas/v1` frame: one 320×200 `rle1` bitmap with all 256 palette colors, and `step` (the tick). Frames of moving play measured 17 to 103 KB (median 64 KB). A process keeps its last frame through ticks that draw none.
+
+In a process tree, three commands make such a process a shared game (`packages/wasm-os/src/live-tree.ts`): `openLive { pid, seats }` checks that it speaks the protocol, `seat { slot?, leave? }` takes or leaves a seat, and `live { from, runs, digest }` puts in the log what was played, which the log runs again and refuses if it comes to another game or others sit there by now. After that nothing else may write to the process's input. A seat whose holder did nothing for ten minutes is free to take.
+
+The WAD is read once, into memory that nothing writes afterwards, and every wall texture is put together at start. In the verify script's two-seat play, an undrawn tic changes at most 46 pages of 4 KiB (13 of 64 KiB) and a drawn one at most 99 (17 of 64 KiB), out of 37.6 MB.
 
 ## Refresh packaged assets
 

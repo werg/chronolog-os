@@ -15,7 +15,7 @@ import type { OsApp, PermissionRule, ProcInboxItem } from '../packages/wasm-os/s
 import { canvasFixtureProgram } from './canvas-fixture.ts'
 import { openGuestWrites, promptly, quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
-import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
+import { COMMAND_SENDERS, processTreeTopic } from '../packages/wasm-os/src/jobs.ts'
 
 async function openSession(t: test.TestContext, { topics = ['os/dev', 'vfs', 'db', 'source', 'procs'] } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -392,6 +392,16 @@ test('only an administrator boots a shared tpl-* template, from its own start, a
   assert.equal((await spawn(member, 'tpl-python-repl-squat')).rejectionCode, 'proc:template_admin_required',
     'a writer must not occupy a shared template PID')
   assert.equal((await spawn(member, 'own-shell')).outcome, 'accepted', 'a writer still spawns ordinary processes')
+  // Whoever started a process has it watch something; anybody else needs to be an administrator
+  const watch = async (peer: LogApplicationSession, pid: string) => submitUpdates(peer, [update('procs', 'watch', { pid, incarnation: present(await peer.query<{ incarnation: number } | null>('procs', { query: 'get', arguments: { pid } })).incarnation, subject: 'vfs', prefix: '/shared',
+    digest: 'a'.repeat(64), sequence: -1 })])
+  await app.sync()
+  assert.equal((await spawn(app, 'ann-shell')).outcome, 'accepted')
+  await app.sync()
+  await member.sync()
+  const watched = await watch(member, 'own-shell')
+  assert.equal(watched.outcome, 'accepted', watched.rejectionCode ?? undefined)
+  assert.equal((await watch(member, 'ann-shell')).rejectionCode, 'proc:watch_denied')
   assert.equal((await spawn(app, 'tpl-seeded', { initialStdout: '>>> ' })).rejectionCode, 'proc:template_seeded',
     'a template must boot from its program, not from supplied output or state')
   assert.equal((await spawn(app, 'tpl-canvas')).outcome, 'accepted')
@@ -631,4 +641,35 @@ test('one process tree per topic isolates roots, forks and later readers', { tim
     assert.equal(await get(reader, a, 'beta'), null)
     assert.equal(present(present(await get(reader, b, 'beta')).frame).step, 0)
   }
+})
+
+test('a member starts a process in a tree of its own, with a program nobody else allowed, and nobody takes that tree over', { timeout: 120_000 }, async t => {
+  const fixture = await openSession(t, { topics: ['os/dev', 'vfs'] }), { app, host, genesis, creator } = fixture
+  await createOs(app, { packages: {}, name: 'dev' })
+  const join = async (role: 'writer' | 'reader') => {
+    const identity = createLogIdentity()
+    await admitPrincipal(host, genesis.logId, { admitter: creator, principalHex: identity.publicKeyHex, role })
+    return openPeer(t, fixture, identity)
+  }
+  const [member, other, reader] = [await join('writer'), await join('writer'), await join('reader')]
+  const programs = [{ name: 'canvas', compiledProgram: await canvasFixtureProgram(), maxFuel: 2_000_000 }], topic = processTreeTopic('mine')
+  await assert.rejects(bindProcTree(reader, { rootPid: 'mine', programs }), /REFUSED|UNAUTHORIZED/u, 'who may not write starts nothing')
+  const { descriptorRef } = present((await bindProcTree(member, { rootPid: 'mine', programs })).programs.canvas)
+  const halt = { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 2_000_000 } as const
+  const spawned = await submitUpdates(member, [update(topic, 'spawn', { pid: 'mine', descriptorRef, halt, runFirstQuantum: true })])
+  assert.equal(spawned.outcome, 'accepted', spawned.rejectionCode ?? undefined)
+  assert.equal(present(app.session.authority).latest().registers.bindings.has(topic), false, "it is not in the log's authority")
+
+  await member.sync()
+  for (const peer of [app, other]) {
+    await peer.sync()
+    const view = present(await peer.query<import('../packages/wasm-os/src/shapes.ts').ProcRecord | null>(topic, { query: 'get', arguments: { pid: 'mine' } }))
+    assert.deepEqual([view.owner, view.descriptorRef], [member.id, descriptorRef])
+    assert.deepEqual(view, await member.query(topic, { query: 'get', arguments: { pid: 'mine' } }))
+  }
+  await assert.rejects(bindProcTree(other, { rootPid: 'mine', programs }), /TOPIC_EXISTS|REDUCER_/u)
+  // The program is this tree's alone
+  const elsewhere = processTreeTopic('theirs')
+  await bindProcTree(other, { rootPid: 'theirs', programs: [{ name: 'canvas', compiledProgram: await canvasFixtureProgram(), maxFuel: 1_000_000 }] })
+  assert.equal((await submitUpdates(other, [update(elsewhere, 'spawn', { pid: 'theirs', descriptorRef, halt, runFirstQuantum: false })])).outcome, 'rejected')
 })

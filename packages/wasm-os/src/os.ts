@@ -681,7 +681,7 @@ export async function createOs(app: OsBindApp, {
   shellWasmBytes = null,
   image = null,
   maxFuel, maxMemoryBytes,
-  sudoTopic = null,
+  sudoTopic = null, installs,
   jobs = {},
   procs = 'procs',
   alsoBind = null,
@@ -691,12 +691,12 @@ export async function createOs(app: OsBindApp, {
   if (image !== null) {
     if (packages !== undefined || shellWasmBytes !== null) throw new Error('OS_IMAGE_OPTIONS_CONFLICT')
     return createOsFromImage(app, { name, image, domain: resolvedDomain, drive, owners, claimedAccounts, anonymousNames, drivePolicy,
-      maxFuel, maxMemoryBytes, sudoTopic, jobs, procs, alsoBind,
+      maxFuel, maxMemoryBytes, sudoTopic, installs, jobs, procs, alsoBind,
       imageDigest: osImageDigest({ image, maxFuel, maxMemoryBytes, jobs }) })
   }
   const host = await installOsHost(app.cas, { packages, shellWasmBytes, maxFuel, maxMemoryBytes })
   const allJobs = (Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null)) as JobMap)
-  const config = osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, jobs: allJobs, procs })
+  const config = osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, installs, jobs: allJobs, procs })
   const digest = osImageDigest({ packages, shellWasmBytes, maxFuel, maxMemoryBytes, jobs })
   return bindInstalledOs(app, { ...host, topic, drive, domain: resolvedDomain, drivePolicy, alsoBind,
     config: { ...config, ...namedImages(host), image: digest } })
@@ -705,7 +705,7 @@ export async function createOs(app: OsBindApp, {
 // The parts of an OS binding that come from its image (the reducer, its descriptors, the job
 // builds and the image root, `osImage`; `programs`, the per-command descriptors of older images, which packages' own limits
 // replaced, so an upgrade drops it); every other config key is a setting of the log (owners,
-// accounts, anonymous names, sudo, process tree, fuel ceiling) that an upgrade keeps.
+// accounts, anonymous names, sudo, who installs, process tree, fuel ceiling) that an upgrade keeps.
 const IMAGE_KEYS = Object.freeze(['derive', 'programs', 'jobs', 'image', 'osImage', 'packagesImage', 'results'])
 
 const sha256 = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
@@ -872,20 +872,19 @@ async function isProcTreeBinding(app: OsBindApp, binding: Pick<TopicBinding, 'mo
 }
 
 /**
- * Provision a new job root from the OS's current descriptor set. A running
- * tree retains its own binding across OS upgrades. Never rebind an occupied
- * address on a retry or grant new descriptors to an unrelated program.
+ * Make a tree of its own for a new root process, from the OS's current descriptor set. Whoever may write may do so. A running
+ * tree keeps its reducer when the OS is upgraded. An occupied address is never taken over on a retry, and an unrelated
+ * program gets no new descriptors.
  */
-export async function bindJobTree(app: OsBindApp, { name, rootPid, domain }: { name: string, rootPid: string, domain?: string }) {
+export async function bindJobTree(app: OsBindApp & { session: Pick<import('./shapes.ts').LogSession, 'setReducer' | 'getEngine'> }, { name, rootPid, domain }: { name: string, rootPid: string, domain?: string }) {
   const { bindProcTree } = await import('./proc-tree.ts')
   const topic = processTreeTopic(rootPid)
   const osName = osTopic(name)
   const resolvedDomain = resolveTopicDomain(app, osName, domain)
-  const bindings = app.session.authority?.latest().registers.bindings
-  const os = bindings?.get(osName)
+  const bindings = app.session.authority?.latest().registers.bindings, os = bindings?.get(osName)
   const config = (os?.config as OsConfig | null | undefined)
   if (!bindings || os?.domain !== resolvedDomain || config?.procs !== PROCESS_TREE_PREFIX) throw new Error('OS_TREE_ROUTE_REQUIRED')
-  if (bindings.has(topic)) throw new Error('OS_TREE_ALREADY_BOUND')
+  if (bindings.has(topic) || app.session.getEngine(resolvedDomain).ownTopic(topic) !== undefined) throw new Error('OS_TREE_ALREADY_BOUND')
   return bindProcTree(app, { domain: resolvedDomain, rootPid, descriptors: jobDescriptors(config) })
 }
 

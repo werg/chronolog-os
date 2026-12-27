@@ -2,6 +2,7 @@ import { procTreeComponent as component } from 'chronolog/proc-tree'
 import { componentProgram } from 'chronolog/reducer'
 import { applySent, fieldsMatch } from './staged-topic.ts'
 import { noteKernelRuns } from './kernel-runs.ts'
+import { LIVE_ACTIONS, liveAction, type LiveTree } from './live-tree.ts'
 import { get as prollyGet } from 'chronolog:prolly'
 import { canonicalJson, sha256 } from 'chronolog:crypto'
 
@@ -19,7 +20,7 @@ export type VirtualEffect = { id: string, digest: string, requestId: string, inc
 export type VirtualHttpClaim = VirtualEffect & { status: 'claimed' | 'completed' | 'inherited', author?: string, claimToken?: string, receiptDigest?: string }
 /** The tree's state with what this program adds. It is null before the first command. */
 export type TreeState = import('./shapes.ts').ProcTreeState & { watchCursors?: Record<string, WatchCursor>, jobTemplates?: JobTemplate[],
-   virtualHttp?: Record<string, VirtualHttpClaim>, launches?: Record<string, Launch> }
+   virtualHttp?: Record<string, VirtualHttpClaim>, launches?: Record<string, Launch>, live?: LiveTree }
 /** what an OS's `exec` sent, until the `start` of the same write runs it */
 export type Launch = { source: string, spawn: JobSpawn }
 /** a signed command's fields, each checked before use */
@@ -55,11 +56,11 @@ function watchKey({ pid, subject, prefix }: Record<string, unknown>) {
 }
 
 function watch(state: TreeState, tx: ProcTx, ctx: ProcContext): ProcOutcome {
-  if (!ctx.can('administrator', tx.author)) return refuse('watch_denied')
   const { pid, digest, subject, prefix } = tx.payload
   const { incarnation, sequence } = (tx.payload as { incarnation: number, sequence: number }) // checked below
   const key = watchKey(tx.payload)
   const proc = procOf(state, pid)
+  if (proc === null ? !ctx.can('administrator', tx.author) : !permits('owner', proc, tx, ctx)) return refuse('watch_denied')
   if (!key || typeof digest !== 'string' || !hex.test(digest) || !Number.isSafeInteger(sequence) || sequence < -1) return refuse('invalid_watch')
   if (!liveProc(proc) || incarnation !== proc.incarnation) return refuse('watch_incarnation_changed')
   const cursors = state.watchCursors ?? {}
@@ -142,8 +143,10 @@ const TEMPLATE_SEEDS = ['initialCheckpointRoot', 'initialRamRoot', 'initialStdou
 
 // The pinned component's general data-write gate includes admitted guests.
 // A process's explicit 'writers' permission is narrower than data admission.
-function reduceProc(state: TreeState, tx: ProcTx, ctx: ProcContext, virtualReceipt: boolean = false): ProcDone | Refusal {
+function reduceProc(state: TreeState, tx: ProcTx, ctx: ProcContext, virtualReceipt: boolean = false, tick: boolean = false): ProcDone | Refusal {
   const { action, pid, parentPid, step, signal, immediate } = tx.payload
+  // What a live process reads is its ticks (live-tree.ts). Anything else would end the game, or make it another one than the players have
+  if (action === 'deliver' && !tick && state?.live !== undefined && state.live.pid === pid) return refuse('live_input')
   const rootSpawn = action === 'spawn' && !(typeof parentPid === 'string' && parentPid.length > 0)
   // Use the signed target on both direct and staged spawns. Descendants
   // are admitted by the component only when their parent is in this tree.
@@ -210,6 +213,7 @@ function reduceProc(state: TreeState, tx: ProcTx, ctx: ProcContext, virtualRecei
     ...(state?.jobTemplates ? { jobTemplates: state.jobTemplates } : {}),
     ...(state?.launches ? { launches: state.launches } : {}),
     ...(claims ? { virtualHttp: claims } : {}),
+    ...(state?.live ? { live: state.live } : {}),
   } }
 }
 
@@ -450,6 +454,10 @@ function applyFrom(state: TreeState, tx: ProcTx, ctx: ProcContext): ProcOutcome 
 function act(state: TreeState, tx: ProcTx, ctx: ProcContext): ProcOutcome {
   if (tx.payload.action === 'interact') return interact(state, tx, ctx)
   if (tx.payload.action === 'watch') return watch(state, tx, ctx)
+  if (LIVE_ACTIONS.has(tx.payload.action)) return liveAction(state, tx, ctx, {
+    run: (tree, pid, data) => reduceProc(tree, { ...tx, payload: { action: 'deliver', pid, kind: 'stdin', data, step: true, quantumFuel: Number.MAX_SAFE_INTEGER } }, ctx, false, true),
+    may: (tree, pid, what) => { const proc = procOf(tree, pid); return proc !== null && permits(what === 'owner' ? 'owner' : proc.permissions?.deliver, proc, tx, ctx) },
+  })
   if (tx.payload.action === 'claimVirtualHttp' || tx.payload.action === 'completeVirtualHttp') return virtualHttpAction(state, tx, ctx)
   if (tx.payload.action === 'start') return start(state, tx, ctx)
   return tx.payload.action === 'applyFrom' ? applyFrom(state, tx, ctx) : reduceProc(state, tx, ctx)
@@ -478,6 +486,7 @@ export default componentProgram({
   query(state: TreeState | null, query: TreeQuery | null, ctx: ProcContext) {
     if (query?.query === 'watchCursor') return own(state?.watchCursors, watchKey(query))
     if (query?.query === 'virtualHttp') return own(state?.virtualHttp, query.pid)
+    if (query?.query === 'live') return state?.live ?? null
     const result = procTreeComponent.query(state, query, ctx)
     if (query?.query === 'describe') return { ...(result as object), templatePrograms, supportsInteraction: true, supportsSlimHistory: true }
     const historyMode = query?.history ?? query?.arguments?.history
@@ -500,11 +509,18 @@ export default componentProgram({
       { name: 'watch', description: 'Commit a service watch cursor and enqueue its wake atomically', input: anyObj },
       { name: 'claimVirtualHttp', description: 'Claim one active virtual HTTP request before an external call', input: anyObj },
       { name: 'completeVirtualHttp', description: 'Resume one active virtual HTTP request with its claimed response', input: anyObj },
+      { name: 'openLive', description: 'Let a process that speaks the live protocol run by ticks, with so many seats',
+        input: { type: 'object', properties: { pid: { type: 'string' }, seats: { type: 'integer', minimum: 1, maximum: 16 } }, required: ['pid', 'seats'], additionalProperties: false } },
+      { name: 'seat', description: 'Take a seat of the live process, the first free one unless it is named, or leave it',
+        input: { type: 'object', properties: { slot: { type: 'integer', minimum: 0 }, leave: { type: 'boolean' } }, additionalProperties: false } },
+      { name: 'live', description: 'Run a stretch of ticks that was played live: refused if the program comes to another digest',
+        input: { type: 'object', properties: { from: { type: 'integer', minimum: 0 }, runs: { type: 'array', items: { type: 'array', items: { anyOf: [{ type: 'integer' }, { type: 'array', items: { type: 'string' } }] } } }, digest: { type: 'string' } }, required: ['from', 'runs', 'digest'], additionalProperties: false } },
       { name: 'start', description: 'Run the program that an OS exec earlier in this write chose',
         input: { type: 'object', properties: { pid: { type: 'string' }, useTemplate: { type: 'boolean' }, protectFile: { type: 'string' } }, required: ['pid'], additionalProperties: false } },
       { name: 'applyFrom', description: 'What other topics sent with this write: deliveries, signals and an OS exec\'s program (only the fold)', input: anyObj }],
     queries: [...desc.queries,
       { name: 'watchCursor', description: 'Read one retained service watch cursor', input: anyObj },
+      { name: 'live', description: 'Read the live process: its tick, digest and seats', input: anyObj },
       { name: 'virtualHttp', description: 'Read a process virtual HTTP claim or receipt digest', input: anyObj }] }
   },
 })

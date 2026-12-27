@@ -89,3 +89,14 @@ test('a run\'s fuel goes by who signed it, unless the page or its policy names a
   assert.equal(fuelOf(member, { config: 4e11 }), 4e11)
   assert.equal(fuelOf(member, { config: 4e11, policy: 2e11 }), 2e11)
 })
+
+test("members install, but the image's programs and guests stay out of it, and where administrators do so do members", () => {
+  const ref = 'cas:sha256-' + '4'.repeat(64), jobs = { python3: { descriptor: ref } }
+  const install = (name: string, config: object, who: object = {}) => os.reduce(osTopicState(), { author: 'a'.repeat(64), opId: 'op-1', operationId: 'o-1', authorTimestampMs: 0, clockMs: 0,
+    intent: 'installPackage', payload: { name, ref }, updates: [], updateIndex: 0, ...who }, { config, topic: () => ({}), can: (role: string) => role === 'writer' })
+  const open = osTopicConfig(ref, { jobs }), refused = { ok: false, code: 'os:admin_only' }
+  assert.equal(install('hello', open).state.packages.hello.ref, ref)
+  assert.deepEqual(install('python3', open), refused)
+  assert.deepEqual(install('hello', open, { guest: { account: 'visitor' } }), refused)
+  assert.deepEqual(install('hello', osTopicConfig(ref, { jobs, installs: 'administrators' })), refused)
+})

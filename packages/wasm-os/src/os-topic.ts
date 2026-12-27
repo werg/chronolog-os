@@ -250,6 +250,19 @@ function validPolicy(policy: unknown, limit = MEMBER_MAX_FUEL): policy is OsPoli
   return true
 }
 
+/**
+ * Whether the signer may say what `/pkg/<name>` is. A member may for a name that nothing has yet, neither a package nor one of
+ * the image's programs, and for what they installed themselves, unless the OS leaves it to its `administrators`.
+ */
+function mayInstall(state: OsState, name: string, tx: RunTx, ctx: RunContext): boolean {
+  if (isAdmin(tx, ctx)) return true
+  if (ctx.config?.installs === 'administrators' || tx.guest !== undefined || !ctx.can?.('writer', tx.author)) return false
+  const held = state.packages && Object.hasOwn(state.packages, name) ? state.packages[name] : undefined
+  if (held !== undefined) return held.addedBy === signerPrincipal(tx)
+  const jobs = ctx.config?.jobs
+  return !(isObject(jobs) && Object.hasOwn(jobs, name))
+}
+
 /** A package somebody installs by itself. What needs the one it replaces needs it too. */
 function packageEntry(input: { ref: CasRef, description?: unknown, schema?: unknown, job?: unknown }, prior: OsPackage | undefined, tx: RunTx, extra: { sudo?: string } = {}): OsPackage {
   return {
@@ -661,8 +674,8 @@ export default {
     }
 
     if (tx.intent === 'installPackage') {
-      if (!isAdmin(tx, ctx)) return { ok: false, code: 'os:admin_only' }
       if (!isMount(input.name)) return { ok: false, code: 'os:invalid_package_name' }
+      if (!mayInstall(state, input.name, tx, ctx)) return { ok: false, code: 'os:admin_only' }
       if (typeof input.ref !== 'string' || !CAS_REF_RE.test(input.ref)) return { ok: false, code: 'os:invalid_package_ref' }
       // A job build runs only if the process tree also lists its descriptor (an admin binding).
       if (input.job !== undefined && (typeof input.job !== 'string' || !CAS_REF_RE.test(input.job))) return { ok: false, code: 'os:invalid_job' }
@@ -671,10 +684,8 @@ export default {
     }
 
     if (tx.intent === 'removePackage') {
-      if (!isAdmin(tx, ctx)) return { ok: false, code: 'os:admin_only' }
-      if (typeof input.name !== 'string' || !state.packages || state.packages[input.name] === undefined) {
-        return { ok: false, code: 'os:unknown_package' }
-      }
+      if (typeof input.name !== 'string' || !mayInstall(state, input.name, tx, ctx)) return { ok: false, code: 'os:admin_only' }
+      if (!state.packages || state.packages[input.name] === undefined) return { ok: false, code: 'os:unknown_package' }
       const packages = { ...state.packages }
       delete packages[input.name]
       return { ok: true, state: { ...state, packages } }

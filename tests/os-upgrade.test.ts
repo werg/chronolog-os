@@ -200,10 +200,9 @@ test('foreground exec routes to the root binding and rejects a different signed 
   assert.match((await get('one')).stdout, /a:hi/)
   assert.deepEqual(await get('two'), other)
   const jobs = { echo: await putJobProgram(g.app.cas, await echo('b:')) }
-  const bindings = () => present(g.app.session.authority).latest().registers.bindings
-  const before = present(bindings().get(processTreeTopic('one'))).programHash
+  const runs = () => present(g.app.session.getEngine('os').ownTopic(processTreeTopic('one'))).programHash, before = runs()
   await upgradeOs(g.app, { name: 'dev', packages: {}, jobs })
-  assert.equal(present(bindings().get(processTreeTopic('one'))).programHash, before)
+  assert.equal(runs(), before)
   await bindJobTree(g.app, { name: 'dev', rootPid: 'three' })
   await launch('three')
   await deliverToProc(g.app, { topic: processTreeTopic('three'), pid: 'three', kind: 'stdin', data: 'hi\n', step: true })

@@ -56,6 +56,7 @@ const source = stripTypeScriptTypes(readFileSync(resolve(src, 'proc-tree-topic.t
   .replace("import { canonicalJson, sha256 } from 'chronolog:crypto'", 'const { sha256 } = globalThis.__procTreeStubs; const canonicalJson = JSON.stringify')
   .replace("from './staged-topic.ts'", `from '${href('staged-topic.ts')}'`)
   .replace("from './kernel-runs.ts'", `from '${href('kernel-runs.ts')}'`)
+  .replace("from './live-tree.ts'", `from '${href('live-tree.ts')}'`)
 assert.ok(!source.includes("from 'chronolog/proc-tree'") && source.includes(href('kernel-runs.ts')), 'the reducer loads with its builtins stubbed')
 const { default: procTree } = await import(`data:text/javascript,${encodeURIComponent(source)}`)
 

@@ -66,5 +66,6 @@ test('Node and the browser build store one OS program, whose files are the comme
   }
   assert.deepEqual(await filesOf(browser, module), { 'index.mjs': REDUCERS['os-topic.mjs'], 'accounts.mjs': REDUCERS['accounts.mjs'] })
   assert.deepEqual(await filesOf(node, await putProcTreeProgram(node as unknown as Parameters<typeof putProcTreeProgram>[0])),
-    { 'index.mjs': REDUCERS['proc-tree-topic.mjs'], 'staged-topic.mjs': REDUCERS['staged-topic.mjs'], 'kernel-runs.mjs': REDUCERS['kernel-runs.mjs'] })
+    { 'index.mjs': REDUCERS['proc-tree-topic.mjs'], 'staged-topic.mjs': REDUCERS['staged-topic.mjs'], 'kernel-runs.mjs': REDUCERS['kernel-runs.mjs'],
+      'live-lines.mjs': REDUCERS['live-lines.mjs'], 'live-tree.mjs': REDUCERS['live-tree.mjs'] })
 })

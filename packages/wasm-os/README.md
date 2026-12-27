@@ -391,7 +391,20 @@ Set either service topic to `null` to omit it. The CLI accepts
   administrator-only. The quorum comes from the requester's page; a reducer
   cannot count who is present. A requester alone, or one who reports a single
   person present, approves their own request unless `minQuorum` is higher.
-- **Processes:** `bindProcTree` binds the standard proc-tree component with an
+- **Installs:** `/pkg/<name>` is one name for everybody in an OS. A member who may
+  write installs under a name that neither a package nor one of the image's
+  programs has, and only they or an administrator can change or remove it then.
+  Guests never install. Bind the OS with `installs: 'administrators'` to leave
+  all of it to administrators and approved votes. `chronolog pkg install` inside
+  a run still needs a root run. Running a program of your own needs no installed
+  name: start it in a process tree of its own.
+- **A process tree of your own:** `bindProcTree(app, { rootPid, ... })` gives
+  `proc-tree/<rootPid>` its reducer, in that topic's own branch (`setReducer`).
+  Whoever may write can do it, with programs nobody else has allowed, and the
+  tree is theirs: a second introduction is refused as `PROC_TREE_REFUSED:<topic>:<reason>`.
+  A tree for all processes (`procs`, `proc-tree/*`) is still bound by the log's
+  administrators.
+- **Processes:** `bindProcTree` sets up the standard proc-tree component with an
   adapter for what a shell stages. Declare `writes: ['procs']` for shell `proc send`
   and `proc signal`. The component applies deliveries/signals as the original
   signer and enforces the process's permissions. `writers` requires a member

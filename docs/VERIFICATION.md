@@ -61,6 +61,11 @@ The `ProcessTrees` model covers two root addresses, attempted redirection
 and a child fork. `tests/os-hardening.test.ts` and `tests/os-upgrade.test.ts` check the root and
 destination guards, cold reads, sibling isolation and descriptor selection after upgrade.
 The model does not cover dynamic guest binding or encrypted signal delivery.
+A process's own tree may be introduced by any writer (`setReducer`). That
+happens before the tree has a process, and the model starts from trees that
+exist, so its state space is unchanged. Who may introduce, and that nobody takes
+a tree over, is Chronolog's rule (`introduce.test.ts` there);
+`tests/os-hardening.test.ts` checks it through the OS.
 
 The interactive Python template path composes existing spawn, fork and
 permission transitions within one fact. It adds no scheduler action,

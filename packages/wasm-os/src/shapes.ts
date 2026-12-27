@@ -282,6 +282,7 @@ export interface OsConfig {
   accounts?: 'claimed'
   anonymousNames?: 'generated' | 'allow'
   sudo?: string
+  installs?: OsInstalls // absent: writers
   jobs?: JobMap
   procs?: string
   image?: string
@@ -289,6 +290,7 @@ export interface OsConfig {
   packagesImage?: CasRef // an image of the creator's own packages, when they are more than a descriptor pins
   chronologFs?: JsonObject | null
 }
+export type OsInstalls = 'administrators' | 'writers'
 export type OsOwner = { account: string, key?: undefined } | { key: string, account?: undefined }
 /** What a run executes: a shell line (`cmd`) or a program and its arguments (`argv`). */
 export interface RunCommand {

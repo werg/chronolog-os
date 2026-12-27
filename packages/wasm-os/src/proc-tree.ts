@@ -7,7 +7,7 @@
 
 import { observeOperation, submitOperation, refusalReason } from './operation.ts'
 import { resolveTopicDomain } from './internal/util.ts'
-import { COMMAND_SENDERS, processTreeTopic, RUN_CLOCK } from './jobs.ts'
+import { COMMAND_SENDERS, isProcessTreeTopic, PROCESS_TREE_PREFIX, processTreeTopic, RUN_CLOCK } from './jobs.ts'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { readContinuationFile } from './continuation-file.ts'
@@ -28,7 +28,7 @@ import {
 
 import type { CasRef, LogSession, OsApp, ProcCapabilities, ProcHalt, ProcPermissions, ProcRecord, ProcTreeState, Session, Tty } from './shapes.ts'
 import type { WasmContinuationProgram } from '@chronolog/peer-session/kernel'
-export type BindApp = Pick<Session, 'cas' | 'sync'> & { session: Pick<LogSession, 'bindTopic'> & Partial<Pick<LogSession, 'domainOfTopic' | 'domains'>> }
+export type BindApp = Pick<Session, 'cas' | 'sync'> & { session: Pick<LogSession, 'bindTopic' | 'setReducer'> & Partial<Pick<LogSession, 'domainOfTopic' | 'domains'>> }
 /** What every process call takes besides its own arguments. */
 export interface ProcCallOptions {
   topic?: string
@@ -66,6 +66,8 @@ export async function putProcTreeProgram(cas: Session['cas']) {
       'index.mjs': REDUCERS['proc-tree-topic.mjs'],
       'staged-topic.mjs': REDUCERS['staged-topic.mjs'],
       'kernel-runs.mjs': REDUCERS['kernel-runs.mjs'],
+      'live-lines.mjs': REDUCERS['live-lines.mjs'],
+      'live-tree.mjs': REDUCERS['live-tree.mjs'],
     },
     exports: { '.': 'index.mjs' }, builtins: ['chronolog:derive', 'chronolog:crypto', 'chronolog:prolly'],
   }, 'public')
@@ -102,7 +104,10 @@ export interface BoundProcTree {
   descriptors: CasRef[]
   programs: Record<string, StoredProgram> // by name
 }
-/** Compile the programs that need it and bind a `chronolog/proc-tree` topic on `app`. */
+/**
+ * Compile the programs that need it and make a `chronolog/proc-tree` topic on `app`. A tree for all processes (`procs`, or `proc-tree/*`) is the log's, so its
+ * administrators bind it. A process's own tree (`rootPid`) is introduced by whoever may write.
+ */
 export async function bindProcTree(app: BindApp, {
   rootPid,
   topic = rootPid === undefined ? 'procs' : processTreeTopic(rootPid),
@@ -159,20 +164,24 @@ export async function bindProcTree(app: BindApp, {
     if (firstProgramRef === null) { firstProgramRef = programRef; firstDescriptorRef = descriptorRef }
   }
   for (const ref of extraDescriptors) if (!descriptors.includes(ref)) descriptors.push(ref)
-  const bound = await app.session.bindTopic({
-    domain,
-    topic,
-    module,
-    imports: std,
-    config: {
-      derive: { descriptors },
-      takesFrom: COMMAND_SENDERS,
-      ...RUN_CLOCK,
-      ...(capabilities ? { capabilities } : {}),
-      ...(allowPublicWrite ? { allowPublicWrite: true } : {}),
-    },
-  })
-  if (bound.ok === false) throw new Error(`PROC_TREE_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
+  const reducer = { domain, module, imports: std, config: {
+    derive: { descriptors },
+    takesFrom: COMMAND_SENDERS,
+    ...RUN_CLOCK,
+    ...(capabilities ? { capabilities } : {}),
+    ...(allowPublicWrite ? { allowPublicWrite: true } : {}),
+  } }
+  if (isProcessTreeTopic(topic)) {
+    // A process's own tree is whoever's starts it, with the programs they bring: nobody has to allow either
+    // It takes from families, never from a single name like `procs`: that could be somebody's own topic, made after this one
+    const takesFrom = COMMAND_SENDERS.filter(name => name.includes('*'))
+    const { provisionalOutcome } = await app.session.setReducer({ topic, ...reducer, config: { ...reducer.config, takesFrom } })
+    if (provisionalOutcome?.status === 'rejected') throw new Error(`PROC_TREE_REFUSED:${topic}:${provisionalOutcome.reason ?? 'refused'}`)
+  } else {
+    // For all: the trees below `proc-tree/` stay free for those who start one
+    const bound = await app.session.bindTopic({ topic, ...reducer, config: { ...reducer.config, ...(topic === PROCESS_TREE_PREFIX + '*' ? { introduce: true } : {}) } })
+    if (bound.ok === false) throw new Error(`PROC_TREE_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
+  }
   await app.sync()
   return { topic, domain, programRef: firstProgramRef, descriptorRef: firstDescriptorRef, descriptors, programs: byName }
 }

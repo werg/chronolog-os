@@ -94,14 +94,14 @@ test('a converted nixpkgs package publishes with its recipe and installs by an a
 
   const room = await openLog(t, [{ domain: 'os', topic: 'os/dev' }, { domain: 'os', topic: 'vfs' }, { domain: 'os', topic: 'sudo' }], ['admin', 'bob', 'cat'])
   const admin = present(room.admin), bob = present(room.bob), cat = present(room.cat)
-  await createOs(admin, { name: 'dev', sudoTopic: 'sudo', packages: {} })
+  await createOs(admin, { name: 'dev', sudoTopic: 'sudo', packages: {}, installs: 'administrators' })
   await bindOsServices(admin, { name: 'dev', mail: null })
   await claimOsAccount(admin, { name: 'dev', accountName: 'ann' })
   for (const [name, app] of Object.entries({ bob, cat })) await claimOsAccount(app, { name: 'dev', accountName: name })
   await Promise.all([admin.sync(), bob.sync(), cat.sync()])
 
   await assert.rejects(installFromRegistry(bob, { registryApp: publisher, osName: 'dev', pkgName: 'cmark' }), /OS_INSTALL_PACKAGE_REFUSED:os:admin_only/u,
-    'a member cannot install without a root vote')
+    'where administrators install, a member cannot without a root vote')
   const request = await rootInstallRequest(bob, { registryApp: publisher, pkgName: 'cmark' })
   assert.deepEqual(request.argv, ['chronolog', 'pkg', 'install', 'cmark', release.pkgRef])
   const asked = await runOnOs(bob, { name: 'dev', cwd: '/mnt', writes: ['sudo'], env: { CHRONOLOG_PRESENT: '2' },

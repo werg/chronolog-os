@@ -141,7 +141,7 @@ test('an approval executes only at the end of its own root run, and only for a b
 
 const update = (topic: string, command: string, args: Record<string, unknown>) => ({ topic, command, input: { command, arguments: args } })
 
-async function openRoom(t: test.TestContext, now = Date.now): Promise<{ admin: LogApplicationSession, bob: LogApplicationSession, cat: LogApplicationSession, open: () => Promise<LogApplicationSession>, stranger: () => Promise<LogApplicationSession>, trusting: () => Promise<LogApplicationSession> }> {
+async function openRoom(t: test.TestContext, now = Date.now, os: Partial<import('../packages/wasm-os/src/os.ts').CreateOsOptions> = {}): Promise<{ admin: LogApplicationSession, bob: LogApplicationSession, cat: LogApplicationSession, open: () => Promise<LogApplicationSession>, stranger: () => Promise<LogApplicationSession>, trusting: () => Promise<LogApplicationSession> }> {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), now })
   const creator = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator,
@@ -154,7 +154,7 @@ async function openRoom(t: test.TestContext, now = Date.now): Promise<{ admin: L
     return app
   }
   const admin = await open(creator)
-  await createOs(admin, { name: 'dev', sudoTopic: 'sudo', packages: {} })
+  await createOs(admin, { name: 'dev', sudoTopic: 'sudo', packages: {}, ...os })
   await bindOsServices(admin, { name: 'dev', mail: null })
   await claimOsAccount(admin, { name: 'dev', accountName: 'ann' })
   const peers: Record<string, LogApplicationSession> = {} // bob and cat
@@ -225,8 +225,31 @@ const rootRunOf = (request: SudoRequest & { id: string }, { argv = request.argv,
 ]
 const rootRun = (app: LogApplicationSession, request: SudoRequest & { id: string }, change = {}, operationId?: string) => settle(app, rootRunOf(request, change), operationId)
 
+test('a member takes a free name and keeps it, and nobody else changes it but an administrator', async t => {
+  const { admin, bob, cat } = await openRoom(t)
+  const put = async (app: LogApplicationSession, text: string) => casRef((await putBlobDag(app.cas, new TextEncoder().encode(text), 'public')).hash)
+  const install = async (app: LogApplicationSession, name: string, text: string) => settle(app, [{ topic: 'os/dev', command: 'installPackage', input: { name, ref: await put(app, text) } }])
+  const remove = (app: LogApplicationSession, name: string) => settle(app, [{ topic: 'os/dev', command: 'removePackage', input: { name } }])
+  const packages = async () => Object.keys((await bob.query<{ packages: Record<string, unknown> }>('os/dev', null)).packages).sort()
+  const before = await packages()
+
+  assert.equal(await install(bob, 'hello', 'one'), 'accepted')
+  await cat.sync()
+  assert.equal(await install(cat, 'hello', 'mine now'), 'os:admin_only', 'a name somebody has stays theirs')
+  assert.equal(await remove(cat, 'hello'), 'os:admin_only')
+  assert.equal(await install(bob, 'hello', 'two'), 'accepted')
+  await admin.sync()
+  assert.equal(await install(admin, 'hello', 'three'), 'accepted')
+  await bob.sync()
+  assert.equal(await remove(bob, 'hello'), 'os:admin_only', "what an administrator put there is the administrator's")
+  assert.equal(await install(bob, 'bye', 'one'), 'accepted')
+  assert.deepEqual(await packages(), [...before, 'bye', 'hello'].sort())
+  assert.equal(await remove(bob, 'bye'), 'accepted')
+  assert.deepEqual(await packages(), [...before, 'hello'].sort())
+})
+
 test('a passed vote lets its requester run the voted command as root once, which installs a package', async t => {
-  const room = await openRoom(t)
+  const room = await openRoom(t, Date.now, { installs: 'administrators' })
   const { admin, bob, cat } = room
   const { hash } = await putBlobDag(bob.cas, new TextEncoder().encode('hello package\n'), 'public')
   const ref = casRef(hash)
