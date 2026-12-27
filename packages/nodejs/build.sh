@@ -14,7 +14,9 @@ set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); X=${NODE_BUILD:?a folder for sources and objects}; J=${J:-4}; SDK=$X/sdk
 EDGE=5957e7b37fc8a84e3df4eca8d7f6f91a0c53fe5d; NODE=refs/tags/v24.13.0 WASI_SDK=34 NPM=11.21.3 NPM_SHA=ee5fc68e724c4bdba38db9d96d9c661d4e736e4be7001ae44d2fbbaa52159514
 mkdir -p "$X"; cd "$X"; export PATH=$SDK/bin:$PATH NODE_PORT=$HERE
-F="--target=wasm32-wasip1-threads --sysroot=$SDK/share/wasi-sysroot -pthread -O2 -D_GNU_SOURCE -D_BSD_SOURCE -isystem $X/posix/include -Wno-everything"
+# Nothing in the program says where or when it was built
+export SOURCE_DATE_EPOCH=0; MAP="-ffile-prefix-map=$X=/node"
+F="$MAP --target=wasm32-wasip1-threads --sysroot=$SDK/share/wasi-sysroot -pthread -O2 -D_GNU_SOURCE -D_BSD_SOURCE -isystem $X/posix/include -Wno-everything"
 src() {
   local arch; arch=$(uname -m); [ "$arch" = aarch64 ] && arch=arm64
   [ -d sdk ] || { mkdir sdk; curl -fsSL "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$WASI_SDK/wasi-sdk-$WASI_SDK.0-$arch-linux.tar.gz" | tar xz -C sdk --strip-components 1; }
@@ -32,7 +34,7 @@ ssl() {
   rm -rf ssl; cp -r edgejs/deps/openssl/openssl ssl; cd ssl
   CC="$SDK/bin/clang $F -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_PROCESS_CLOCKS" AR=llvm-ar RANLIB=llvm-ranlib \
     ./Configure linux-generic32 -static no-shared no-pic no-asm no-dso no-tests no-apps no-afalgeng no-async no-secure-memory no-docs threads -DUSE_TIMEGM > conf.log 2>&1 || tail -5 conf.log
-  make -j$J build_generated > gen.log 2>&1; make -j$J libcrypto.a libssl.a > make.log 2>&1; grep -m12 "error:" make.log; ls -la libcrypto.a libssl.a; cd ..
+  make -j$J build_generated > gen.log 2>&1; perl util/mkbuildinf.pl clang wasm32-wasi > crypto/buildinf.h; make -j$J libcrypto.a libssl.a > make.log 2>&1; grep -m12 "error:" make.log; ls -la libcrypto.a libssl.a; cd ..
 }
 patch() { python3 "$HERE/patch.py" edgejs; }
 cfg() {

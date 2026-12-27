@@ -13,8 +13,9 @@ In `packages/nodejs/`:
 - `build.sh`, `toolchain.cmake`, `compat.h`: fetch the sources and build.
 - `patches/`: changes to Edge.js, applied by `patch.py` to the files as fetched. Each names its reason. `src/` holds C++ that they include.
 - `lib/outside.js`: connections to other hosts.
-- `programs/esbuild`: stands in for esbuild's program, which exists for processors only. With `ESBUILD_BINARY_PATH=/pkg/node/lib/programs/esbuild` an
-  unchanged `esbuild` package runs the WebAssembly build of its version.
+- `programs/esbuild`: stands in for esbuild's program, which exists for processors only. The program sets `ESBUILD_BINARY_PATH` to it, and an
+  unchanged `esbuild` package then runs the WebAssembly build of its version.
+- `programs/npmrc`: npm's own defaults here.
 - [`webassembly/`](../packages/nodejs/webassembly/README.md): the `WebAssembly` object.
 - `library.js`, `index.ts`: the compiled form of Node's library, read one module at a time.
 - `names.ts`: the symbols the program gives to native addons.
@@ -29,7 +30,7 @@ On Linux, x64 or arm64, with Node 24, git, curl, CMake, Python 3, make and rsync
 ```sh
 export NODE_BUILD=/path/to/build J=4
 RUN="node $PWD/packages/nodejs/run.mts $NODE_BUILD/build/edge -p node=$NODE_BUILD/data --" \
-  packages/nodejs/build.sh src posix ssl patch cfg mk data headers library
+  packages/nodejs/build.sh src posix ssl patch cfg mk data npm headers library
 ```
 
 `build.sh` says at its top what each step does. Run `patch mk` after changing a patch. The `library` step runs the new program on the
@@ -41,9 +42,15 @@ A package `node` is two things:
 
 - the program, `$NODE_BUILD/build/edge`, as `bin/node.wasm`;
 - the folder `$NODE_BUILD/data` as its library, which processes see at `/pkg/node/lib`: `node-lib/` (Node's JavaScript), `icu/`,
-  `node-lib.qjsb` with its `.index` (the compiled form), `include/node/` (headers for addons) and `programs/`.
+  `node-lib.qjsb` with its `.index` (the compiled form), `include/node/` (headers for addons), `npm/` and `programs/`.
 
-`run.mts -p node=$NODE_BUILD/data` makes such a package for one run.
+It is started as `node`, `npm` and `npx`: the program looks at the name (`patches/node-package.py`). Nothing has to be set.
+`process.execPath` is `/usr/bin/node`. `npm i -g` puts programs into `~/.local/bin`, because `/usr` cannot be written, and npm's cache is
+in `/tmp` (`programs/npmrc`). node-gyp finds the headers through `process.config`.
+
+`run.mts -p node=$NODE_BUILD/data` makes such a package for one run. For the image, `node scripts/build-node-image.ts --from $NODE_BUILD`
+packs the build, and `packages/wasm-os/src/node-image.ts` makes the package of it. `.github/workflows/node-image.yml` builds it from
+its sources and compares.
 
 ## What works
 

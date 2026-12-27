@@ -29,6 +29,7 @@ import { isContinuationBuildOf } from '@chronolog/materializer'
 import { compileWasmContinuation, WASM_COMPILE_BUDGET, wasmCompileCost } from '@chronolog/peer-session/kernel'
 import { JOBS_FORMAT, PYTHON_EXECUTABLE, PYTHON_FUEL, PYTHON_LIMITS, pythonEnv } from '../packages/wasm-os/src/jobs.ts'
 import { continuationFile, readContinuationFile } from '../packages/wasm-os/src/continuation-file.ts'
+import { NODE_PROGRAM, nodeImageIndex, type NodeImageIndex } from '../packages/wasm-os/src/node-image.ts'
 import { ownedTempDir } from './owned-temp-dir.ts'
 
 const root = resolve(import.meta.dirname, '../packages/nix-autoport')
@@ -113,6 +114,12 @@ export function pythonJobs(file: string, source: string) {
   }
 }
 
+/** Node.js on the terminal, and npm and npx: the same program, which goes by the name it is started under. */
+export function nodeJobs(file: string, source: string) {
+  const alias = (name: string) => ({ aliasOf: 'node', argv: [name], maxFuel: PYTHON_FUEL })
+  return { node: { file, source, argv: ['node'], maxFuel: PYTHON_FUEL }, npm: alias('npm'), npx: alias('npx') }
+}
+
 /** The path of the interpreter the image ships at /pkg/python3 (scripts/build-python-image.ts puts it there). */
 function pythonInterpreter() {
   const shipped = join(root, 'artifacts', 'python3', 'bin', 'python3.wasm')
@@ -175,6 +182,10 @@ async function main() {
   {
     const file = 'jobs/cpython-python3.continuation.wasm'
     Object.assign(programs, pythonJobs(file, jobProgram('python3', file, pythonInterpreter(), PYTHON_JOB_LIMITS)))
+  }
+  if (existsSync(join(root, 'node.json'))) {
+    const node = nodeImageIndex(JSON.parse(readFileSync(join(root, 'node.json'), 'utf8')) as NodeImageIndex), file = 'jobs/node.continuation.wasm'
+    Object.assign(programs, nodeJobs(file, jobProgram('node', file, join(root, 'artifacts', node.dir, NODE_PROGRAM), { maxMemoryBytes: node.limits.maxMemoryBytes ?? JOB_MEMORY_BYTES })))
   }
   const index = { format: JOBS_FORMAT, programs: Object.fromEntries(Object.entries(programs).sort(([a], [b]) => a.localeCompare(b))) }
   const total = [...files.values()].reduce((n, f) => n + f.wasm.length, 0)

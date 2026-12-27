@@ -40,6 +40,9 @@ export const TOOL_JOBS = Object.freeze([
   Object.freeze({ program: 'js', commands: NODE_JOBS, maxFuel: MEMBER_MAX_FUEL }),
 ])
 
+/** Jobs of the image's Node.js (node-image.ts): an image that has `npx` has it, and its `node` is Node itself. */
+const NODE_IMAGE_JOBS = new Set(['node', 'npm', 'npx'])
+
 const HELP_FLAGS = new Set(['-h', '--help', '-V', '--version', 'help'])
 const NPM_NETWORK_SUBCMDS = new Set(['install', 'i', 'add'])
 const GIT_NETWORK_SUBCMDS = new Set(['clone', 'fetch', 'push'])
@@ -101,6 +104,12 @@ export function classifyEffectCommand(line: string, availableJobs: Set<string> |
       }
     }
     return { mode: 'oneshot', effects: [], program: prog, argv, reason: null }
+  }
+
+  // Node.js in a terminal: its output comes as it is written, it hears the person, and it may ask for the network.
+  if (NODE_IMAGE_JOBS.has(prog) && jobs.has('npx') && jobs.has(prog)) {
+    if (isHelpOnly) return { mode: 'oneshot', effects: [], program: prog, argv, reason: null }
+    return { mode: 'job', effects: ['tty', 'http', 'compute'], program: prog, argv, reason: `${prog} runs on the terminal and can ask for the network.` }
   }
 
   // `npm install|i|add ...` -> external HTTP job; `npm --help`, `npm init`, `npm run`, `npm test`, `npm ls` stay oneshot.

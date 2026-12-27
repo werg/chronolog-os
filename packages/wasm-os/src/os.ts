@@ -20,6 +20,7 @@ import { casRef, decodePackageNode, putBlobDag, putTreeDag, putWasiImage, putWas
 import { commandLimits, imagePackages, PYTHON_IMAGE_FORMAT, pythonImagePackages, pythonInterpreterPackage } from './preinstalled.ts'
 import { clangImagePackages } from './clang-image.ts'
 import { rustImagePackages } from './rust-image.ts'
+import { NODE_LIMITS, NODE_PROGRAM, nodeImageIndex, nodeImagePackages } from './node-image.ts'
 import { PROCESS_TREE_PREFIX, processTreeTopic, imageJobs, putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL, PYTHON_LIMITS, pythonEnv } from './jobs.ts'
 import { STARTER_PACKAGES } from './starter-packages.ts'
 import { pinnedWasiToolBuilds, putWasiToolPackage, toolBuildsIndex, toolLimits } from './wasi-package.ts'
@@ -137,6 +138,7 @@ import type { Cas, CasRef, JobMap, JobSpec, JsonObject, KeptRun, OsApp, OsConfig
 import type { OsBindApp } from './os-browser.ts'
 import type { ClangImageIndex } from './clang-image.ts'
 import type { RustImageIndex } from './rust-image.ts'
+import type { NodeImageIndex } from './node-image.ts'
 import type { PythonImageIndex } from './preinstalled.ts'
 import type { ToolBuildsIndex } from './wasi-package.ts'
 export type TopicBinding = NonNullable<ReturnType<NonNullable<OsBindApp['session']['authority']>['latest']>['registers']['bindings'] extends ReadonlyMap<string, infer B> ? B : never>
@@ -207,6 +209,14 @@ function installedRustIndex(dir: string): RustImageIndex | null {
   if (!existsSync(path)) return null
   const index = JSON.parse(readFileSync(path, 'utf8'))
   return typeof index?.dir === 'string' && existsSync(resolve(dir, 'artifacts', index.dir)) ? index : null
+}
+
+/** The image's Node.js index (node.json) when installed beside it, else null: `node` is chronolog-js then. */
+function installedNodeIndex(dir: string): NodeImageIndex | null {
+  const path = resolve(dir, 'node.json')
+  if (!existsSync(path)) return null
+  const index = nodeImageIndex(JSON.parse(readFileSync(path, 'utf8')))
+  return existsSync(resolve(dir, 'artifacts', index.dir)) ? index : null
 }
 
 /**
@@ -295,6 +305,8 @@ export function imageToolBuildSources({ dir = PREINSTALLED_DIR }: ImageDir = {})
     if (bytes.byteLength < TOOL_BUILD_MIN_BYTES) continue
     out.push({ name, bytes, maxMemoryBytes: { ...commandLimits(bytes), ...spec.limits }.maxMemoryBytes })
   }
+  const node = installedNodeIndex(dir)
+  if (node) out.push({ name: 'node', bytes: new Uint8Array(readFileSync(resolve(dir, 'artifacts', node.dir, NODE_PROGRAM))), maxMemoryBytes: node.limits.maxMemoryBytes })
   const indexPath = resolve(dir, 'preinstalled.json')
   if (existsSync(indexPath)) {
     const index = JSON.parse(readFileSync(indexPath, 'utf8'))
@@ -387,15 +399,17 @@ export function preinstalledPackages(cas: Cas, { dir = PREINSTALLED_DIR, include
     const readFile = async (path: string) => new Uint8Array(readFileSync(resolve(dir, 'artifacts', path)))
     const clang = installedClangIndex(dir)
     const rust = installedRustIndex(dir)
+    const node = installedNodeIndex(dir)
     const toolBuilds = installedToolBuilds(dir)
-    const [codingPkgs, clangPkgs, rustPkgs, pythonPkgs, commands] = await Promise.all([
+    const [codingPkgs, clangPkgs, rustPkgs, nodePkgs, pythonPkgs, commands] = await Promise.all([
       includeCodingTools ? defaultCodingPackages(cas, { toolBuilds }) : Promise.resolve({}),
       clang ? clangImagePackages(cas, { index: clang, readFile }) : Promise.resolve({}),
       rust ? rustImagePackages(cas, { index: rust, readFile }) : Promise.resolve({}),
+      node ? nodeContinuation(cas, dir, node).then(continuation => nodeImagePackages(cas, { index: node, readFile, toolBuilds, continuation })) : Promise.resolve({}),
       existsSync(resolve(dir, 'python.json')) ? preinstalledPython(cas, { dir }).then(python => python.packages) : Promise.resolve({}),
       imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), readFile, toolBuilds }),
     ])
-    const image = { ...codingPkgs, ...clangPkgs, ...rustPkgs, ...pythonPkgs, ...commands }
+    const image = { ...codingPkgs, ...clangPkgs, ...rustPkgs, ...nodePkgs, ...pythonPkgs, ...commands }
     if (!includeCodingTools) return image
     const shellBytes = new Uint8Array(readFileSync(SHELL_WASM_PATH))
     const [shellBlob, shellBuilds] = await Promise.all([
@@ -444,11 +458,16 @@ export function preinstalledPython(cas: Cas, { dir = PREINSTALLED_DIR } = {}) {
  * The image's Python job program (jobs.json), stored, or null where it is not of this interpreter and its memory: while
  * an image is built, before scripts/build-job-programs.ts.
  */
-async function pythonContinuation(cas: Cas, dir: string, { python }: PythonImageIndex): Promise<string | null> {
-  const path = resolve(dir, 'jobs.json'), job = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')).programs?.python3 : undefined
-  if (typeof job?.file !== 'string' || job.source !== python.files['bin/python3.wasm']) return null
+const pythonContinuation = (cas: Cas, dir: string, { python }: PythonImageIndex) =>
+  imageContinuation(cas, dir, 'python3', python.files['bin/python3.wasm'], (python.limits ?? PYTHON_LIMITS).maxMemoryBytes)
+/** The same of the image's Node.js. */
+const nodeContinuation = (cas: Cas, dir: string, { files, limits }: NodeImageIndex) =>
+  imageContinuation(cas, dir, 'node', files[NODE_PROGRAM], (limits ?? NODE_LIMITS).maxMemoryBytes)
+async function imageContinuation(cas: Cas, dir: string, command: string, source: string | undefined, maxMemoryBytes: number | undefined): Promise<string | null> {
+  const path = resolve(dir, 'jobs.json'), job = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')).programs?.[command] : undefined
+  if (typeof job?.file !== 'string' || job.source !== source) return null
   const manifest = JSON.parse(readFileSync(resolve(dir, job.file.replace(/\.wasm$/u, '.json')), 'utf8'))
-  if (manifest.maxMemoryBytes !== (python.limits ?? PYTHON_LIMITS).maxMemoryBytes) return null
+  if (manifest.maxMemoryBytes !== maxMemoryBytes) return null
   return putWasmContinuationProgram(cas, readContinuationFile(manifest, new Uint8Array(readFileSync(resolve(dir, job.file))), job.file), 'public')
 }
 
@@ -713,7 +732,7 @@ const sha256 = (bytes: string | Uint8Array) => createHash('sha256').update(bytes
 // so a comment in it changes no digest).
 const IMAGE_SOURCES = Object.freeze([
   'os.mjs', 'os-browser.mjs', 'os-topic.mjs', 'accounts.mjs', 'preinstalled.mjs',
-  'clang-image.mjs', 'rust-image.mjs', 'jobs.mjs', 'nix-catalogue.mjs', 'wasi-package.mjs',
+  'clang-image.mjs', 'rust-image.mjs', 'node-image.mjs', 'jobs.mjs', 'nix-catalogue.mjs', 'wasi-package.mjs',
   'cpython.mjs', 'starter-packages.mjs', 'effect-jobs.mjs',
   'chronolog.py', 'chronolog_ipython.py', 'chronolog_kernel.py', 'chronolog_pip.py',
   'sitecustomize.py', 'chronolog_pytest.py', 'chronolog_hot.py', 'chronolog_jit.py', 'chronolog_kernels.py', 'chronolog_adapt.py',
@@ -741,7 +760,7 @@ function imageIndexes() {
     buildManifests[`${program}.continuation.wasm`] = { moduleHash: manifest.moduleHash ?? null, sourceHash: manifest.sourceHash ?? null }
   }
   return {
-    preinstalled: read('preinstalled.json'), python: read('python.json'), clang: installedClangIndex(PREINSTALLED_DIR), rust: installedRustIndex(PREINSTALLED_DIR), jobs,
+    preinstalled: read('preinstalled.json'), python: read('python.json'), clang: installedClangIndex(PREINSTALLED_DIR), rust: installedRustIndex(PREINSTALLED_DIR), node: installedNodeIndex(PREINSTALLED_DIR), jobs,
     toolBuilds: read('tool-builds.json'),
     builds: buildManifests,
     nixCatalogue: shippedNixCatalogue().root,

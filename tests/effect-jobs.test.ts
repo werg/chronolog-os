@@ -57,6 +57,18 @@ test('classifyEffectCommand routes pure invocations to oneshot and external-effe
   assert.equal(classifyEffectCommand('npm install marked', ['nano']).mode, 'oneshot')
 })
 
+test('on an image with Node.js itself, node, npm and npx run live', () => {
+  const jobs = ['node', 'npm', 'npx']
+  for (const command of ['node', 'node server.js', 'npm run dev', 'npm install marked', 'npx create-vite app']) {
+    const { mode, effects } = classifyEffectCommand(command, jobs)
+    assert.deepEqual([command, mode, effects], [command, 'job', ['tty', 'http', 'compute']])
+  }
+  assert.equal(classifyEffectCommand('node --version', jobs).mode, 'oneshot')
+  // Without npx it is the small imitation: a script runs in one go
+  assert.equal(classifyEffectCommand('node server.js', ['node', 'npm']).mode, 'oneshot')
+  assert.equal(classifyEffectCommand('npm run dev', ['node', 'npm']).mode, 'oneshot')
+})
+
 test('chronolog-tools continuation job pauses for owner-approved HTTP receipt and handles denial cleanly', {
   timeout: 120_000,
 }, async t => {

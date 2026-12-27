@@ -145,6 +145,7 @@ export interface PutWasiToolPackageOptions {
   wasmBytes?: Uint8Array | null
   wasmRef?: string | null
   binName?: string | null
+  commands?: readonly string[] | null // the names it is started by, if they are others than `binName`: it is told which
   libFiles?: Record<string, string | Uint8Array> | null
   libRoot?: string | null
   env?: Readonly<Record<string, string>> | null
@@ -166,6 +167,7 @@ export async function putWasiToolPackage(cas: ContentAddressedStore, {
   wasmBytes = null,
   wasmRef = null,
   binName = null,
+  commands = null,
   libFiles = null,
   libRoot = null,
   env = null,
@@ -176,7 +178,7 @@ export async function putWasiToolPackage(cas: ContentAddressedStore, {
   continuation = null,
   prebuild = false,
 }: PutWasiToolPackageOptions = ({} as PutWasiToolPackageOptions)) {
-  const entryPath = `bin/${binName ?? name}.wasm`
+  const entryPath = `bin/${binName ?? name}.wasm`, names = commands ?? [binName ?? name]
   let binRef = wasmRef
   if (binRef === null) {
     if (!(wasmBytes instanceof Uint8Array)) throw new Error('WASI_TOOL_WASM_REQUIRED')
@@ -202,14 +204,14 @@ export async function putWasiToolPackage(cas: ContentAddressedStore, {
     fileRefs: { [entryPath]: binRef },
     wasm: { entry: entryPath, abi: 'wasi-proc-v3' },
     tool: {
-      bin: { [binName ?? name]: entryPath },
+      bin: Object.fromEntries(names.map(command => [command, entryPath])),
       ...(resolvedLibRoot !== null ? { libRoot: resolvedLibRoot } : {}),
       ...(env !== null && Object.keys(env).length > 0 ? { env } : {}),
       ...(schema !== null ? { schema } : {}),
       ...(description !== null ? { description } : {}),
       ...(cleanLimits !== null ? { limits: cleanLimits } : {}),
       ...(resolvedBuilds !== null && Object.keys(resolvedBuilds).length > 0 ? { builds: resolvedBuilds } : {}),
-      ...(continuation !== null ? { continuation: { [binName ?? name]: continuation } } : {}),
+      ...(continuation !== null ? { continuation: Object.fromEntries(names.map(command => [command, continuation])) } : {}),
     },
   }, 'public')
 }
