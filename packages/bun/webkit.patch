@@ -1,0 +1,438 @@
+JavaScriptCore for Chronolog OS: oven-sh/WebKit 98ba5155977261a0fdb17431816ab17b7fff031b (what Bun 1.5.0 builds).
+JSVALUE64 with 32-bit addresses, the C loop interpreter, no machine code. Each file and why:
+
+Source/cmake/WebKitCommon.cmake               wasm32 is a processor and WASI a Unix-like system
+Source/cmake/OptionsJSCOnly.cmake             no API tests for wasm32 (they need gtest)
+Source/WTF/wtf/PlatformCPU.h                  CPU(WASM32), with 64-bit registers like arm64_32
+Source/WTF/wtf/PlatformOS.h                   OS(WASI), which counts as OS(UNIX)
+Source/WTF/wtf/PageBlock.h                    a wasm page is 64 KiB
+Source/WTF/wtf/PlatformRegisters.h            there are no signal contexts
+Source/WTF/wtf/dtoa/utils.h                   wasm's double arithmetic is exact
+Source/WTF/wtf/RawHex.h                       unsigned int is neither uintptr_t nor uint64_t here
+Source/WTF/wtf/StackBounds.cpp                the first thread's stack is the linker's, held to 2.5 MiB so recursion throws before the engine's stack ends
+Source/WTF/wtf/posix/ThreadingPOSIX.cpp       no signal can stop a thread: a collector scans a waiting thread's whole stack
+Source/WTF/wtf/posix/OSAllocatorPOSIX.cpp     no MAP_FIXED: memory is zeroed with memset
+Source/bmalloc/bmalloc/VMAllocate.h           the same (resizable ArrayBuffers trapped without it)
+Source/JavaScriptCore/llint/LowLevelInterpreter.cpp  the C loop pushed pointer-sized words where the frame layout has machine registers
+Source/JavaScriptCore/runtime/Options.cpp     no concurrent collector, one marker, polled traps; size_t options parse
+Source/JavaScriptCore/runtime/JSCBytecodeCacheVersion.cpp  no <link.h>
+Source/JavaScriptCore/runtime/StackFrame.h    the size assertion is the 64-bit layout's
+Source/JavaScriptCore/heap/HeapSnapshotBuilder.h     the same
+Source/JavaScriptCore/heap/ReservedRangeHeap.cpp     MarkedBlockCage links against it; with 32-bit addresses there is no cage
+Source/JavaScriptCore/tools/JSDollarVM.cpp    a 64-bit xor on a 32-bit pointer did not compile
+
+ Source/JavaScriptCore/heap/HeapSnapshotBuilder.h   |  2 ++
+ Source/JavaScriptCore/heap/ReservedRangeHeap.cpp   | 10 ++++++++++
+ .../JavaScriptCore/llint/LowLevelInterpreter.cpp   |  9 +++++----
+ .../runtime/JSCBytecodeCacheVersion.cpp            |  4 ++--
+ Source/JavaScriptCore/runtime/Options.cpp          |  9 ++++++++-
+ Source/JavaScriptCore/runtime/StackFrame.h         |  2 ++
+ Source/JavaScriptCore/tools/JSDollarVM.cpp         |  2 +-
+ Source/WTF/wtf/PageBlock.h                         |  2 +-
+ Source/WTF/wtf/PlatformCPU.h                       |  8 +++++++-
+ Source/WTF/wtf/PlatformOS.h                        |  6 ++++++
+ Source/WTF/wtf/PlatformRegisters.h                 |  2 ++
+ Source/WTF/wtf/RawHex.h                            |  2 +-
+ Source/WTF/wtf/StackBounds.cpp                     | 22 ++++++++++++++++++++++
+ Source/WTF/wtf/dtoa/utils.h                        |  1 +
+ Source/WTF/wtf/posix/OSAllocatorPOSIX.cpp          |  3 +++
+ Source/WTF/wtf/posix/ThreadingPOSIX.cpp            | 11 +++++++++++
+ Source/bmalloc/bmalloc/VMAllocate.h                |  6 ++++++
+ Source/cmake/OptionsJSCOnly.cmake                  |  2 +-
+ Source/cmake/WebKitCommon.cmake                    |  7 ++++++-
+ 19 files changed, 97 insertions(+), 13 deletions(-)
+Source/JavaScriptCore/llint/LowLevelInterpreter64.asm  for-of over a string scaled the single-character table by 8: "abc" iterated as "Â" "Ä" "Æ"
+
+diff --git a/Source/JavaScriptCore/heap/HeapSnapshotBuilder.h b/Source/JavaScriptCore/heap/HeapSnapshotBuilder.h
+index 6d6a1ea9..67401c12 100644
+--- a/Source/JavaScriptCore/heap/HeapSnapshotBuilder.h
++++ b/Source/JavaScriptCore/heap/HeapSnapshotBuilder.h
+@@ -104,7 +104,9 @@ struct HeapSnapshotEdge {
+     uint32_t index { 0 };
+     EdgeType type;
+ };
++#if CPU(ADDRESS64)
+ static_assert(sizeof(HeapSnapshotEdge) == 32);
++#endif
+ 
+ class JS_EXPORT_PRIVATE HeapSnapshotBuilder final : public HeapAnalyzer {
+     WTF_MAKE_TZONE_ALLOCATED(HeapSnapshotBuilder);
+diff --git a/Source/JavaScriptCore/heap/ReservedRangeHeap.cpp b/Source/JavaScriptCore/heap/ReservedRangeHeap.cpp
+index f0bd06a5..e16e5311 100644
+--- a/Source/JavaScriptCore/heap/ReservedRangeHeap.cpp
++++ b/Source/JavaScriptCore/heap/ReservedRangeHeap.cpp
+@@ -764,6 +764,16 @@ ReservedRangeHeap* ReservedRangeHeap::tryCreate(const Request&)
+     return nullptr;
+ }
+ 
++
++// A heap cage needs an address space far larger than its heap. With 32-bit addresses there is no range.
++void* ReservedRangeHeap::tryReserveRandomWindow(size_t, size_t, OSAllocator::Usage, bool) { return nullptr; }
++void* ReservedRangeHeap::tryAllocateAligned(size_t, size_t) { RELEASE_ASSERT_NOT_REACHED(); }
++void* ReservedRangeHeap::tryAllocate(size_t) { RELEASE_ASSERT_NOT_REACHED(); }
++void* ReservedRangeHeap::tryReallocate(void*, size_t) { RELEASE_ASSERT_NOT_REACHED(); }
++void ReservedRangeHeap::free(void*) { RELEASE_ASSERT_NOT_REACHED(); }
++size_t ReservedRangeHeap::sizeOf(const void*) { RELEASE_ASSERT_NOT_REACHED(); }
++void ReservedRangeHeap::releaseFreeMemory() { RELEASE_ASSERT_NOT_REACHED(); }
++void ReservedRangeHeap::setCommitsOnDemand(bool) { }
+ #endif // CPU(ADDRESS64)
+ 
+ } // namespace JSC
+diff --git a/Source/JavaScriptCore/llint/LowLevelInterpreter.cpp b/Source/JavaScriptCore/llint/LowLevelInterpreter.cpp
+index c0a15e33..614744cb 100644
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter.cpp
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter.cpp
+@@ -359,16 +359,17 @@ JSValue CLoop::execute(OpcodeID entryOpcodeID, void* executableAddress, VM* vm,
+     JSValue functionReturnValue;
+     Opcode opcode = getOpcode(entryOpcodeID);
+ 
++// A push moves a machine register, which is wider than a pointer where addresses have 32 bits.
+ #define PUSH(cloopReg) \
+     do { \
+-        sp = sp.ip() - 1; \
+-        *sp.ip() = cloopReg.i(); \
++        sp = sp.i8p() - sizeof(CPURegister); \
++        *reinterpret_cast<CPURegister*>(sp.i8p()) = cloopReg.i64(); \
+     } while (false)
+ 
+ #define POP(cloopReg) \
+     do { \
+-        cloopReg = *sp.ip(); \
+-        sp = sp.ip() + 1; \
++        cloopReg = *reinterpret_cast<CPURegister*>(sp.i8p()); \
++        sp = sp.i8p() + sizeof(CPURegister); \
+     } while (false)
+ 
+ #if ENABLE(OPCODE_STATS)
+diff --git a/Source/JavaScriptCore/llint/LowLevelInterpreter64.asm b/Source/JavaScriptCore/llint/LowLevelInterpreter64.asm
+index 586cdae9..5f08cc09 100644
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter64.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter64.asm
+@@ -3608,7 +3608,7 @@ llintOpWithMetadata(op_iterator_next, OpIteratorNext, macro (size, get, dispatch
+     btiz StringImpl::m_hashAndFlags[t0], HashFlags8BitBuffer, .iteratorNextFastStringIs16Bit
+     loadb [t2, t3], t0
+ .iteratorNextFastStringHaveCharacter:
+-    loadp VM::smallStrings + SmallStrings::m_singleCharacterStrings[t1, t0, 8], t1
++    loadp VM::smallStrings + SmallStrings::m_singleCharacterStrings[t1, t0, PtrSize], t1
+ 
+     metadata(t5, t0)
+     loadh OpIteratorNext::Metadata::m_iterationMetadata + IterationModeMetadata::seenModes[t5], t0
+diff --git a/Source/JavaScriptCore/runtime/JSCBytecodeCacheVersion.cpp b/Source/JavaScriptCore/runtime/JSCBytecodeCacheVersion.cpp
+index 73c7f54d..226fcf4f 100644
+--- a/Source/JavaScriptCore/runtime/JSCBytecodeCacheVersion.cpp
++++ b/Source/JavaScriptCore/runtime/JSCBytecodeCacheVersion.cpp
+@@ -31,7 +31,7 @@
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/text/SuperFastHash.h>
+ 
+-#if OS(UNIX)
++#if OS(UNIX) && !OS(WASI)
+ #include <dlfcn.h>
+ #if OS(DARWIN)
+ #include <mach-o/dyld.h>
+@@ -84,7 +84,7 @@ uint32_t computeJSCBytecodeCacheVersion()
+         }
+         cacheVersion.construct(0);
+         dataLogLnIf(JSCBytecodeCacheVersionInternal::verbose, "Failed to get UUID for JavaScriptCore framework");
+-#elif OS(UNIX) && !PLATFORM(PLAYSTATION) && !OS(HAIKU) && !OS(QNX)
++#elif OS(UNIX) && !OS(WASI) && !PLATFORM(PLAYSTATION) && !OS(HAIKU) && !OS(QNX)
+         auto result = ([&] -> std::optional<uint32_t> {
+             Dl_info info { };
+             if (!dladdr(jsFunctionAddr, &info))
+diff --git a/Source/JavaScriptCore/runtime/Options.cpp b/Source/JavaScriptCore/runtime/Options.cpp
+index 527f7ff1..36d29454 100644
+--- a/Source/JavaScriptCore/runtime/Options.cpp
++++ b/Source/JavaScriptCore/runtime/Options.cpp
+@@ -234,7 +234,7 @@ std::optional<OptionsStorage::Unsigned> parse(const char* string)
+     return std::nullopt;
+ }
+ 
+-#if CPU(ADDRESS64) || OS(DARWIN) || OS(HAIKU)
++#if CPU(ADDRESS64) || OS(DARWIN) || OS(HAIKU) || OS(WASI)
+ template<>
+ std::optional<OptionsStorage::Size> parse(const char* string)
+ {
+@@ -1098,6 +1098,13 @@ void Options::notifyOptionsChanged()
+         // FIXME: Should support for OSR exit as well.
+     }
+ 
++#if OS(WASI)
++    // No signals that interrupt a thread, and the collector runs where the mutator allocates.
++    Options::useConcurrentGC() = false;
++    Options::numberOfGCMarkers() = 1;
++    Options::usePollingTraps() = true;
++#endif
++
+ #if CPU(ADDRESS32) || PLATFORM(PLAYSTATION)
+     Options::useWasmFastMemory() = false;
+ #endif
+diff --git a/Source/JavaScriptCore/runtime/StackFrame.h b/Source/JavaScriptCore/runtime/StackFrame.h
+index 66081b2f..624016a4 100644
+--- a/Source/JavaScriptCore/runtime/StackFrame.h
++++ b/Source/JavaScriptCore/runtime/StackFrame.h
+@@ -183,6 +183,8 @@ private:
+ 
+     FrameData m_frameData { JSFrameData {} };
+ };
++#if CPU(ADDRESS64)
+ static_assert(sizeof(StackFrame) == 32);
++#endif
+ 
+ } // namespace JSC
+diff --git a/Source/JavaScriptCore/tools/JSDollarVM.cpp b/Source/JavaScriptCore/tools/JSDollarVM.cpp
+index dc9ddba3..c32e8ed5 100644
+--- a/Source/JavaScriptCore/tools/JSDollarVM.cpp
++++ b/Source/JavaScriptCore/tools/JSDollarVM.cpp
+@@ -5217,7 +5217,7 @@ JSC_DEFINE_HOST_FUNCTION(functionCorruptSignatureOfReturnAddressOfCaller, (JSGlo
+     CallFrame* caller = callFrame->callerFrame();
+     // Bit 54 is part of the signature however many bits of an address the kernel uses. Taking the signature off would do nothing
+     // where all of its bits are zero.
+-    caller->setReturnPC(std::bit_cast<void*>(std::bit_cast<uintptr_t>(caller->rawReturnPC()) ^ (1ULL << 54)));
++    caller->setReturnPC(std::bit_cast<void*>(static_cast<uintptr_t>(std::bit_cast<uintptr_t>(caller->rawReturnPC()) ^ (1ULL << 54))));
+     return JSValue::encode(jsUndefined());
+ }
+ 
+diff --git a/Source/WTF/wtf/PageBlock.h b/Source/WTF/wtf/PageBlock.h
+index 46a31bf8..5c831132 100644
+--- a/Source/WTF/wtf/PageBlock.h
++++ b/Source/WTF/wtf/PageBlock.h
+@@ -54,7 +54,7 @@ namespace WTF {
+ // Use 64 KiB for any unknown CPUs to be conservative.
+ #if OS(DARWIN) || PLATFORM(PLAYSTATION) || CPU(MIPS) || CPU(MIPS64) || CPU(LOONGARCH64)
+ constexpr size_t CeilingOnPageSize = 16 * KB;
+-#elif USE(64KB_PAGE_BLOCK) || (OS(LINUX) && CPU(ARM64)) || CPU(PPC) || CPU(PPC64) || CPU(PPC64LE) || CPU(UNKNOWN)
++#elif USE(64KB_PAGE_BLOCK) || CPU(WASM32) || (OS(LINUX) && CPU(ARM64)) || CPU(PPC) || CPU(PPC64) || CPU(PPC64LE) || CPU(UNKNOWN)
+ constexpr size_t CeilingOnPageSize = 64 * KB;
+ #elif OS(WINDOWS) || CPU(X86) || CPU(X86_64) || CPU(ARM) || CPU(ARM64) || CPU(RISCV64)
+ constexpr size_t CeilingOnPageSize = 4 * KB;
+diff --git a/Source/WTF/wtf/PlatformCPU.h b/Source/WTF/wtf/PlatformCPU.h
+index 11d30691..ef636eff 100644
+--- a/Source/WTF/wtf/PlatformCPU.h
++++ b/Source/WTF/wtf/PlatformCPU.h
+@@ -281,6 +281,12 @@
+ #define WTF_CPU_KNOWN 1
+ #endif
+ 
++/* CPU(WASM32) - WebAssembly with 32-bit addresses and 64-bit integer registers */
++#if defined(__wasm32__)
++#define WTF_CPU_WASM32 1
++#define WTF_CPU_KNOWN 1
++#endif
++
+ #if !CPU(KNOWN)
+ #define WTF_CPU_UNKNOWN 1
+ #endif
+@@ -296,7 +302,7 @@
+ 
+ /* CPU general purpose register width. */
+ #if !defined(WTF_CPU_REGISTER64) && !defined(WTF_CPU_REGISTER32)
+-#if CPU(ADDRESS64) || CPU(ARM64)
++#if CPU(ADDRESS64) || CPU(ARM64) || CPU(WASM32)
+ #define WTF_CPU_REGISTER64 1
+ #else
+ #define WTF_CPU_REGISTER32 1
+diff --git a/Source/WTF/wtf/PlatformOS.h b/Source/WTF/wtf/PlatformOS.h
+index e3184e90..2e0c9b1b 100644
+--- a/Source/WTF/wtf/PlatformOS.h
++++ b/Source/WTF/wtf/PlatformOS.h
+@@ -132,6 +132,11 @@
+ #endif
+ 
+ 
++/* OS(WASI) - WebAssembly System Interface */
++#if defined(__wasi__)
++#define WTF_OS_WASI 1
++#endif
++
+ /* OS(UNIX) - Any Unix-like system */
+ #if    OS(AIX)              \
+     || OS(DARWIN)           \
+@@ -142,6 +147,7 @@
+     || OS(LINUX)            \
+     || OS(NETBSD)           \
+     || OS(OPENBSD)          \
++    || OS(WASI)             \
+     || defined(unix)        \
+     || defined(__unix)      \
+     || defined(__unix__)
+diff --git a/Source/WTF/wtf/PlatformRegisters.h b/Source/WTF/wtf/PlatformRegisters.h
+index 37efb86d..6380915c 100644
+--- a/Source/WTF/wtf/PlatformRegisters.h
++++ b/Source/WTF/wtf/PlatformRegisters.h
+@@ -37,6 +37,8 @@
+ #include <windows.h>
+ #elif OS(OPENBSD)
+ typedef ucontext_t mcontext_t;
++#elif OS(WASI)
++// No signal contexts.
+ #elif OS(QNX)
+ #include <ucontext.h>
+ #else
+diff --git a/Source/WTF/wtf/RawHex.h b/Source/WTF/wtf/RawHex.h
+index ad348c93..99418330 100644
+--- a/Source/WTF/wtf/RawHex.h
++++ b/Source/WTF/wtf/RawHex.h
+@@ -51,7 +51,7 @@ public:
+         : RawHex(static_cast<uintptr_t>(value))
+     { }
+ 
+-#if CPU(ADDRESS64) || OS(DARWIN) || OS(HAIKU)
++#if CPU(ADDRESS64) || OS(DARWIN) || OS(HAIKU) || OS(WASI)
+     // These causes build errors for CPU(ADDRESS32) on some ports because int32_t
+     // is already handled by intptr_t, and uint32_t is handled by uintptr_t.
+     explicit RawHex(int32_t value)
+diff --git a/Source/WTF/wtf/StackBounds.cpp b/Source/WTF/wtf/StackBounds.cpp
+index 37f66c7d..4d2fafef 100644
+--- a/Source/WTF/wtf/StackBounds.cpp
++++ b/Source/WTF/wtf/StackBounds.cpp
+@@ -120,11 +120,33 @@ WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
+ 
+ #else // !OS(OPENBSD)
+ 
++#if OS(WASI)
++extern "C" char __stack_low[];
++extern "C" char __stack_high[];
++#endif
++
+ StackBounds StackBounds::newThreadStackBounds(PlatformThreadHandle thread)
+ {
+     void* bound = nullptr;
+     size_t stackSize = 0;
+ 
++#if OS(WASI)
++    // The first thread's stack is the linker's; it is the current thread's that is asked for.
++    volatile char probe = 0;
++    uintptr_t here = reinterpret_cast<uintptr_t>(&probe);
++    if (here >= reinterpret_cast<uintptr_t>(__stack_low) && here < reinterpret_cast<uintptr_t>(__stack_high)) {
++        // The engine that runs the program has a stack of its own for its calls, which nothing here can
++        // measure and which a recursion may fill first. Hold this stack to less than the linker gave it,
++        // so that a recursion meets the engine's checked limit (a RangeError) and not the engine's end.
++        uintptr_t high = reinterpret_cast<uintptr_t>(__stack_high);
++        uintptr_t low = reinterpret_cast<uintptr_t>(__stack_low) + 4096; // The bound may not be null.
++        constexpr uintptr_t checkedStackSize = 5 * 512 * 1024;
++        if (high - low > checkedStackSize)
++            low = high - checkedStackSize;
++        return StackBounds { __stack_high, reinterpret_cast<char*>(low) };
++    }
++#endif
++
+     pthread_attr_t sattr;
+     pthread_attr_init(&sattr);
+ #if HAVE(PTHREAD_NP_H) || OS(NETBSD)
+diff --git a/Source/WTF/wtf/dtoa/utils.h b/Source/WTF/wtf/dtoa/utils.h
+index 3d374cf7..0e8bef37 100644
+--- a/Source/WTF/wtf/dtoa/utils.h
++++ b/Source/WTF/wtf/dtoa/utils.h
+@@ -92,6 +92,7 @@ int main(int argc, char** argv) {
+     defined(_MIPS_ARCH_MIPS32R2) || \
+     defined(__AARCH64EL__) || defined(__aarch64__) || defined(__AARCH64EB__) || \
+     defined(__riscv) || \
++    defined(__wasm__) || \
+     defined(__or1k__) || defined(__arc__) || \
+     defined(__EMSCRIPTEN__)
+ #define DOUBLE_CONVERSION_CORRECT_DOUBLE_OPERATIONS 1
+diff --git a/Source/WTF/wtf/posix/OSAllocatorPOSIX.cpp b/Source/WTF/wtf/posix/OSAllocatorPOSIX.cpp
+index 27f548a0..1b5baa0f 100644
+--- a/Source/WTF/wtf/posix/OSAllocatorPOSIX.cpp
++++ b/Source/WTF/wtf/posix/OSAllocatorPOSIX.cpp
+@@ -400,6 +400,9 @@ void OSAllocator::zeroFill(void* base, size_t size)
+ #if OS(LINUX)
+     int result = madvise(base, size, MADV_DONTNEED);
+     RELEASE_ASSERT(!result);
++#elif OS(WASI)
++    // No mapping can be laid over another, and all memory has pages behind it.
++    memset(base, 0, size);
+ #else
+     void* result = mmap(base, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
+     RELEASE_ASSERT(result != MAP_FAILED);
+diff --git a/Source/WTF/wtf/posix/ThreadingPOSIX.cpp b/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
+index d4e2bef0..29cde4e1 100644
+--- a/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
++++ b/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
+@@ -741,6 +741,12 @@ auto Thread::suspend(const ThreadSuspendLocker&) -> std::expected<void, Platform
+     if (result != KERN_SUCCESS)
+         return makeUnexpected(result);
+     return { };
++#elif OS(WASI)
++    // A signal cannot stop a thread here. The only threads a collector looks at, other than its own, are
++    // ones that wait without heap access: what they held when they began to wait stays on their stacks,
++    // so their whole stack is scanned as it is (getRegisters).
++    ++m_suspendCount;
++    return { };
+ #else
+     if (!m_suspendCount) {
+         targetThread.store(this);
+@@ -770,6 +776,8 @@ void Thread::resume(const ThreadSuspendLocker&)
+ {
+ #if OS(DARWIN)
+     thread_resume(m_platformThread);
++#elif OS(WASI)
++    --m_suspendCount;
+ #else
+     if (m_suspendCount == 1) {
+         // When allowing sigThreadSuspendResume interrupt in the signal handler by sigsuspend and SigThreadSuspendResume is actually issued,
+@@ -832,6 +840,9 @@ size_t Thread::getRegisters(const ThreadSuspendLocker&, PlatformRegisters& regis
+         CRASH_WITH_INFO(result, KERN_SUCCESS);
+     }
+     return metadata.userCount * sizeof(uintptr_t);
++#elif OS(WASI)
++    registers = PlatformRegisters { m_stack.end() };
++    return sizeof(PlatformRegisters);
+ #else
+     ASSERT_WITH_MESSAGE(m_suspendCount, "We can get registers only if the thread is suspended.");
+     ASSERT(m_platformRegisters);
+diff --git a/Source/bmalloc/bmalloc/VMAllocate.h b/Source/bmalloc/bmalloc/VMAllocate.h
+index 7a8bc793..2d0adbd2 100644
+--- a/Source/bmalloc/bmalloc/VMAllocate.h
++++ b/Source/bmalloc/bmalloc/VMAllocate.h
+@@ -291,6 +291,12 @@ bool tryVmZeroAndPurgeMTECase(void* p, size_t vmSize, VMTag usage);
+ inline void vmZeroAndPurge(void* p, size_t vmSize, VMTag usage)
+ {
+     vmValidate(p, vmSize);
++#if defined(__wasi__)
++    // No mapping can be laid over another, and all memory has pages behind it.
++    BUNUSED_PARAM(usage);
++    memset(p, 0, vmSize);
++    return;
++#endif
+     int flags = MAP_PRIVATE | MAP_ANON | MAP_FIXED | BMALLOC_NORESERVE;
+     int tag = vmTagFd(usage);
+ #if BMALLOC_USE_MADV_ZERO
+diff --git a/Source/cmake/OptionsJSCOnly.cmake b/Source/cmake/OptionsJSCOnly.cmake
+index 236626fb..77a3c230 100644
+--- a/Source/cmake/OptionsJSCOnly.cmake
++++ b/Source/cmake/OptionsJSCOnly.cmake
+@@ -107,7 +107,7 @@ else ()
+     set(ENABLE_INSPECTOR_ALTERNATE_DISPATCHERS OFF)
+ endif ()
+ 
+-if (WIN32)
++if (WIN32 OR WTF_CPU_WASM32)
+     set(ENABLE_API_TESTS OFF)
+ else ()
+     set(ENABLE_API_TESTS ON)
+diff --git a/Source/cmake/WebKitCommon.cmake b/Source/cmake/WebKitCommon.cmake
+index cc4bdada..6e0de9d9 100644
+--- a/Source/cmake/WebKitCommon.cmake
++++ b/Source/cmake/WebKitCommon.cmake
+@@ -199,6 +199,8 @@ if (NOT HAS_RUN_WEBKIT_COMMON)
+         endif ()
+     elseif (LOWERCASE_CMAKE_SYSTEM_PROCESSOR MATCHES "(i[3-6]86|x86)")
+         set(WTF_CPU_X86 1)
++    elseif (LOWERCASE_CMAKE_SYSTEM_PROCESSOR MATCHES "^wasm32")
++        set(WTF_CPU_WASM32 1)
+     elseif (LOWERCASE_CMAKE_SYSTEM_PROCESSOR MATCHES "(ppc|powerpc)")
+         set(WTF_CPU_PPC 1)
+     elseif (LOWERCASE_CMAKE_SYSTEM_PROCESSOR MATCHES "ppc64")
+@@ -216,7 +218,10 @@ if (NOT HAS_RUN_WEBKIT_COMMON)
+     # -----------------------------------------------------------------------------
+     # Determine the operating system
+     # -----------------------------------------------------------------------------
+-    if (UNIX)
++    if (CMAKE_SYSTEM_NAME MATCHES "WASI")
++        set(UNIX 1)
++        set(WTF_OS_UNIX 1)
++    elseif (UNIX)
+         if (APPLE)
+             set(WTF_OS_MACOS 1)
+         elseif (CMAKE_SYSTEM_NAME MATCHES "Linux")
