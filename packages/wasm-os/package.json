@@ -181,6 +181,18 @@
       "types": "./dist/http.d.ts",
       "default": "./dist/http.js"
     },
+    "./device-store": {
+      "types": "./dist/device-store.d.ts",
+      "default": "./dist/device-store.js"
+    },
+    "./vault": {
+      "types": "./dist/vault.d.ts",
+      "default": "./dist/vault.js"
+    },
+    "./outside": {
+      "types": "./dist/outside.d.ts",
+      "default": "./dist/outside.js"
+    },
     "./notebook-kernel": {
       "types": "./dist/notebook-kernel.d.ts",
       "default": "./dist/notebook-kernel.js"

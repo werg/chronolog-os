@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { createServer } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import test from 'node:test'
+import type { TestContext } from 'node:test'
+import { memoryHttpJournal } from '../packages/wasm-os/src/http.ts'
+import type { HttpApproval } from '../packages/wasm-os/src/http.ts'
+import { createOutside } from '../packages/wasm-os/src/outside.ts'
+import type { Exchange, OutsideOptions, OutsideQuestion } from '../packages/wasm-os/src/outside.ts'
+import { keepSecret, memoryVault } from '../packages/wasm-os/src/vault.ts'
+
+const sha = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex')
+type Asked = { url: string, method?: string, headers?: [string, string][], body?: string }
+type Got = { head: string, body: Buffer, end: string | null, parts: number, approval?: string, via?: string }
+
+/** One process of a log with the rules of Chronolog's docs/PROC_HTTP.md; `reads`: whether the program reads what comes. */
+function fakeLog(asked: readonly Asked[], { reads = true, refuse = (_: number): string | null => null } = {}) {
+  const blobs = new Map<string, Uint8Array>(), listeners = new Set<(change: object) => void>(), inputs: string[] = []
+  const put = (bytes: Uint8Array) => { const hash = sha(bytes); blobs.set(hash, bytes); return { hash } }
+  const got: Got[] = asked.map(() => ({ head: '', body: Buffer.alloc(0), end: null, parts: 0 }))
+  let list: Exchange[] = asked.map(({ url, method = 'GET', headers = [], body }, at) => ({ id: at + 1, digest: sha(`${at}${url}`), method, url, headers, n: 0, got: 0, taken: 0,
+    body: body === undefined ? null : { ref: `cas:sha256-${put(Buffer.from(body)).hash}`, sha256: sha(body), size: body.length } }))
+  let writes = 0
+  const changed = () => { for (const listener of listeners) listener({ changedTopics: ['procs'] }) }
+  const app = {
+    logId: 'log', publicKeyHex: 'ab'.repeat(32),
+    content: { async get(ref: string, { maxBytes }: { maxBytes: number }) { if (maxBytes > 16 * 1024 * 1024) throw new Error('CONTENT_READ_LIMIT_INVALID'); return blobs.get(ref) ?? null }, async put(bytes: Uint8Array) { return put(bytes) } },
+    async query() { return { procs: { p: { pid: 'p', incarnation: 1, owner: 'ann', ownerKey: '', argv: ['node'], status: 'waiting', ...(list.length ? { exchanges: structuredClone(list) } : {}) } } } },
+    onChange(listener: (change: object) => void) { listeners.add(listener); return () => listeners.delete(listener) },
+    async submit({ updates }: { updates: { input: { command: string, arguments: Record<string, unknown> } }[] }) {
+      const { arguments: args } = updates[0]!.input, text = JSON.stringify(args.answers)
+      inputs.push(text)
+      const reason = refuse(++writes) ?? take(args.answers as Delivered[], text)
+      queueMicrotask(changed)
+      const done = { outcome: reason ? 'rejected' : 'accepted', outcomes: [{ outcome: reason ? 'rejected' : 'accepted', reason }] }
+      return { operationId: 'o' + writes, async materialized() { return done } }
+    },
+  }
+  type Delivered = { id: number, digest: string, n: number, approval?: string, via?: string, parts: { head?: unknown, data?: string | { bodyRef: string }, size?: number, end?: boolean, error?: string, detail?: string }[] }
+  function take(answers: Delivered[], text: string): string | null {
+    if (Buffer.byteLength(text) > 32 * 1024) return 'proc:invalid_receipt'
+    for (const { id, digest, n, approval, via, parts } of answers) {
+      const at = list.find(each => each.id === id)
+      if (!at) continue
+      if (at.digest !== digest || (n === 0) !== (approval !== undefined)) return 'proc:invalid_receipt'
+      if (n > at.n) return 'proc:http_gap'
+      const into = got[id - 1]!
+      if (n === 0) Object.assign(into, { approval, via })
+      for (const part of parts.slice(at.n - n)) {
+        if (part.data !== undefined) {
+          if (at.got - at.taken >= 1024 * 1024) return 'proc:http_window'
+          const bytes = typeof part.data === 'string' ? Buffer.from(part.data, 'base64') : Buffer.from(blobs.get(part.data.bodyRef.slice(11))!)
+          assert.equal(bytes.length, part.size)
+          into.body = Buffer.concat([into.body, bytes])
+          at.got += bytes.length
+          if (reads) at.taken = at.got
+        } else if (part.head) into.head = JSON.stringify(part.head)
+        else into.end = part.error ?? 'end'
+        at.n++
+        into.parts++
+      }
+      if (into.end) list = list.filter(each => each !== at)
+    }
+    return null
+  }
+  return { app, got, inputs, writes: () => writes, close: (id: number) => { list = list.filter(each => each.id !== id); changed() }, read: () => { for (const each of list) each.taken = each.got; changed() }, blobs }
+}
+
+async function setUp(t: TestContext, answer: (request: IncomingMessage, response: ServerResponse) => void) {
+  const server = createServer(answer).listen(0, '127.0.0.1')
+  await new Promise(resolve => server.once('listening', resolve))
+  t.after(() => { server.closeAllConnections(); server.close() })
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+}
+function outside(t: TestContext, log: ReturnType<typeof fakeLog>, options: Partial<OutsideOptions> = {}) {
+  const errors: unknown[] = []
+  const it = createOutside(log.app as never, { owner: 'ann', approve: () => 'origin', allowHttp: () => true, onError: error => errors.push(error), ...options })
+  t.after(() => it.stop())
+  it.start()
+  return { ...it, errors }
+}
+const until = async (done: () => boolean) => { for (let i = 0; i < 500 && !done(); i++) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(done(), 'it took too long') }
+
+test('an answer comes as it streams, in few writes', async t => {
+  const base = await setUp(t, async (request, response) => {
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    for (let i = 0; i < 20; i++) { response.write(`data: ${i}\n\n`); await new Promise(resolve => setTimeout(resolve, 30)) }
+    response.end()
+  })
+  const log = fakeLog([{ url: base + '/s' }]), it = outside(t, log)
+  await until(() => log.got[0]!.body.length > 0)
+  assert.equal(log.got[0]!.end, null, 'the beginning came before the end')
+  await until(() => log.got[0]!.end === 'end')
+  assert.equal(String(log.got[0]!.body), Array.from({ length: 20 }, (_, i) => `data: ${i}\n\n`).join(''))
+  assert.deepEqual([log.got[0]!.approval, log.got[0]!.via, JSON.parse(log.got[0]!.head).status], ['origin', 'direct', 200])
+  assert.ok(log.writes() <= 7, `${log.writes()} writes for 600 ms`)
+  assert.deepEqual(it.errors, [])
+})
+
+test('many small files are one question and share their writes', async t => {
+  const base = await setUp(t, (request, response) => response.end('file ' + request.url))
+  const log = fakeLog(Array.from({ length: 40 }, (_, i) => ({ url: `${base}/${i}` }))), questions: OutsideQuestion[] = []
+  outside(t, log, { approve: question => { questions.push(structuredClone(question)); return 'once' } })
+  await until(() => log.got.every(({ end }) => end === 'end'))
+  assert.ok(log.got.every(({ body }, i) => String(body) === `file /${i}`))
+  assert.deepEqual([questions.length, questions[0]!.urls.length], [1, 40])
+  assert.ok(log.writes() <= 6, `${log.writes()} writes`)
+})
+
+test('a large body goes as blobs, and waits while the program does not read', async t => {
+  const large = Buffer.alloc(30 * 1024 * 1024, 'abcdefg'), base = await setUp(t, (_, response) => response.end(large))
+  const log = fakeLog([{ url: base }], { reads: false })
+  outside(t, log)
+  await until(() => log.got[0]!.body.length >= 1024 * 1024)
+  await new Promise(resolve => setTimeout(resolve, 700))
+  assert.ok(log.got[0]!.body.length <= 17 * 1024 * 1024 && log.got[0]!.end === null)
+  await until(() => { log.read(); return log.got[0]!.end === 'end' })
+  assert.ok(log.got[0]!.body.equals(large))
+})
+
+test('denied, blocked and broken answers say so', async t => {
+  const base = await setUp(t, (request, response) => {
+    if (request.url !== '/broken') return response.end()
+    response.writeHead(200, { 'content-length': 100 })
+    response.write('half')
+    setTimeout(() => response.destroy(), 60)
+  })
+  const denied = fakeLog([{ url: base }])
+  outside(t, denied, { approve: () => 'denied' })
+  await until(() => denied.got[0]!.end !== null)
+  assert.deepEqual([denied.got[0]!.end, denied.got[0]!.approval, denied.got[0]!.via], ['denied', 'denied', undefined])
+  const plain = fakeLog([{ url: base }])
+  outside(t, plain, { allowHttp: () => false })
+  await until(() => plain.got[0]!.end !== null)
+  assert.deepEqual([plain.got[0]!.end, plain.got[0]!.approval], ['blocked', 'once'])
+  const broken = fakeLog([{ url: base + '/broken' }])
+  outside(t, broken)
+  await until(() => broken.got[0]!.end !== null)
+  assert.deepEqual([String(broken.got[0]!.body), broken.got[0]!.end], ['half', 'network'])
+})
+
+test('a page that is opened again sends no write twice', async t => {
+  let posts = 0
+  const base = await setUp(t, request => { if (request.method === 'POST') posts++ })
+  const journal = memoryHttpJournal(), log = fakeLog([{ url: base, method: 'POST', body: '{}' }])
+  const first = outside(t, log, { journal })
+  await until(() => posts === 1)
+  first.stop()
+  outside(t, log, { journal })
+  await until(() => log.got[0]!.end !== null)
+  assert.deepEqual([posts, log.got[0]!.end], [1, 'uncertain'])
+})
+
+test('a write that the log refuses is made again, and one that it never takes ends the answer', async t => {
+  const base = await setUp(t, (_, response) => response.end('hello'))
+  const once = fakeLog([{ url: base }], { refuse: n => n === 1 ? 'proc:inbox_full' : null })
+  outside(t, once)
+  await until(() => once.got[0]!.end === 'end')
+  assert.equal(String(once.got[0]!.body), 'hello')
+  const never = fakeLog([{ url: base }], { refuse: n => n === 1 ? 'proc:wasi:guest_trap' : null })
+  outside(t, never)
+  await until(() => never.got[0]!.end !== null)
+  assert.equal(never.got[0]!.end, 'network')
+})
+
+test('a program that closes an exchange stops the fetch', async t => {
+  let closed = false
+  const base = await setUp(t, (_, response) => { response.write('x'); response.on('close', () => { closed = true }) })
+  const log = fakeLog([{ url: base }])
+  outside(t, log)
+  await until(() => log.got[0]!.body.length === 1)
+  log.close(1)
+  await until(() => closed)
+})
+
+test('keys and tokens are never on the log', async t => {
+  const KEY = 'sk-ant-api03-Zm9vYmFyYmF6cXV4', TOKEN = 'issued-token-0123456789'
+  const seen: (string | undefined)[] = []
+  const base = await setUp(t, (request, response) => {
+    seen.push(request.headers['x-api-key'] as string)
+    if (request.url === '/token') { response.setHeader('content-type', 'application/json'); return response.end(JSON.stringify({ access_token: TOKEN, you: KEY })) }
+    response.end(`you sent ${request.headers['x-api-key']}`)
+  })
+  const vault = memoryVault(), { placeholder } = await keepSecret(vault, KEY, ['https://elsewhere.example'], 'the key')
+  const headers: [string, string][] = [['x-api-key', placeholder]], questions: OutsideQuestion[] = []
+  const log = fakeLog([{ url: base + '/echo', headers }, { url: base + '/token', method: 'POST', headers, body: '{}' }])
+  let answer: HttpApproval = 'once'
+  outside(t, log, { vault, approve: question => { questions.push(structuredClone(question)); return answer } })
+  await until(() => log.got.every(({ end }) => end === 'end'))
+  assert.deepEqual(seen, [KEY, KEY])
+  assert.ok(questions[0]!.secrets[0]!.elsewhere && questions[0]!.secrets[0]!.label === 'the key')
+  assert.equal(String(log.got[0]!.body), `you sent ${placeholder}`)
+  const { access_token: given, you } = JSON.parse(String(log.got[1]!.body))
+  assert.match(given, /^chronolog-secret-/u)
+  assert.equal(you, placeholder)
+  const all = log.inputs.join() + [...log.blobs.values()].map(bytes => Buffer.from(bytes)).join()
+  assert.ok(!all.includes(KEY) && !all.includes(TOKEN) && !all.includes(Buffer.from(KEY).toString('base64').slice(2, -4)))
+  // A key for another site, and the person says no: it does not go there
+  answer = 'denied'
+  const { placeholder: other } = await keepSecret(vault, 'another-key-0123456789', ['https://elsewhere.example'], 'another')
+  const no = fakeLog([{ url: base + '/echo', headers: [['x-api-key', other]] }])
+  outside(t, no, { vault, approve: () => 'denied' })
+  await until(() => no.got[0]!.end !== null)
+  assert.equal(seen.length, 2)
+  assert.deepEqual((await vault.all()).find(secret => secret.placeholder === other)!.origins, ['https://elsewhere.example'])
+})

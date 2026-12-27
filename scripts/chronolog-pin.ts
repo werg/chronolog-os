@@ -98,8 +98,8 @@ export function installFromLocal(repo: string, rev = 'HEAD', into = ROOT) {
     run('git', ['clone', '--quiet', '--shared', '--no-checkout', from, dir])
     run('git', ['checkout', '--quiet', '--detach', commit], { cwd: dir })
     run('pnpm', ['install', '--frozen-lockfile', '--prefer-offline', '--ignore-scripts'], { cwd: dir, stdio: 'inherit' })
-    run('node', ['tools/package-standalone.mjs', '--all', '--release', '--output', 'artifacts/standalone'], { cwd: dir, stdio: 'inherit' })
-    run('node', ['tools/package-peer-session.mjs', '--release'], { cwd: dir, stdio: 'inherit' })
+    run('node', ['tools/package-standalone.ts', '--all', '--release', '--output', 'artifacts/standalone'], { cwd: dir, stdio: 'inherit' })
+    run('node', ['tools/package-peer-session.ts', '--release'], { cwd: dir, stdio: 'inherit' })
     const archives = Object.values(PACKAGES).map(({ slug, unscoped }) => {
       const out = join(dir, 'artifacts', unscoped === 'peer-session' ? unscoped : `standalone/${unscoped}`)
       const made = readdirSync(out).filter(name => name.startsWith(`${slug}-`) && name.endsWith('.tgz'))
