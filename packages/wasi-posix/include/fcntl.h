@@ -22,16 +22,16 @@
 #define F_WRLCK 1
 #define F_UNLCK 2
 #endif
-#ifndef O_NOCTTY
-#define O_NOCTTY 0
-#endif
+/* A bit that wasi-libc has no use for. Without it, opening a pseudo-terminal makes it that of a session without one. */
+#undef O_NOCTTY
+#define O_NOCTTY 0x20000000
 /* wasi-libc's drop the mode of a file they create (open.c). */
 #ifdef __cplusplus
 extern "C" {
 #endif
-int open(const char *, int, ...) __asm__("__chronolog_open");
-int openat(int, const char *, int, ...) __asm__("__chronolog_openat");
-int creat(const char *, mode_t) __asm__("__chronolog_creat");
+int open(const char *, int, ...) __asm__("__cposix_open");
+int openat(int, const char *, int, ...) __asm__("__cposix_openat");
+int creat(const char *, mode_t) __asm__("__cposix_creat");
 #ifdef __cplusplus
 }
 #endif

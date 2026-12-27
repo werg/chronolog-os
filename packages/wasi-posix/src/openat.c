@@ -10,6 +10,7 @@
  * (packages/nix-autoport/default.nix), other links find the plain one here first. A program for WASI alone
  * has it without the rest of this library, and so without a mask (WASI_ALONE). */
 #include <errno.h>
+#include <string.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -17,6 +18,9 @@
 #ifndef WASI_ALONE
 #include <sys/resource.h>
 __attribute__((weak)) rlim_t __chronolog_rlimit_cur(int resource);
+#endif
+#ifndef WASI_ALONE
+#include "internal.h"
 #endif
 
 __attribute__((weak)) void __chronolog_created_mode(int fd, mode_t mode);
@@ -55,6 +59,18 @@ int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int flags) {
       return -1;
     }
   }
+  /* A FIFO is open once somebody has its other side. Anything else says at once that it is none. */
+  if (!(flags & (O_NONBLOCK | O_DIRECTORY | O_EXCL))) {
+    CHRONOLOG_CANCELLATION_POINT();
+    int saved = errno, rc;
+    while ((rc = __chronolog_ext_fifo_opened((int)made)) == EAGAIN) {
+      CHRONOLOG_CANCELLATION_POINT();
+      if (__chronolog_signals_dispatch()) { close((int)made); errno = EINTR; return -1; }
+    }
+    errno = saved;
+  }
+  /* The leader of a session without a terminal gets this one; for anyone else it is only open */
+  if (!(flags & O_NOCTTY) && !strncmp(path + (*path == '/'), "dev/pts/", 8)) __chronolog_ext_tty_control((int)made, 1);
   if (masked) __chronolog_created_mode((int)made, 0666 & ~(mode_t)__chronolog_umask());
 #endif
   if (__chronolog_opened && !(mode & O_WRONLY)) __chronolog_opened((int)made, fd, path);

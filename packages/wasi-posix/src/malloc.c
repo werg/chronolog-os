@@ -175,6 +175,16 @@ INLINE void *aligned(size_t align, size_t n) {
   return dlmemalign(align, n);
 }
 
+/* What the program's memory grows by for a large block is zero already, and stays so while nobody else allocates. A
+   new run of small ones has a list through it */
+INLINE void *zeroed(size_t n) {
+  if (n <= SMALL) { void *p = get(n); return p ? memset(p, 0, n) : p; }
+  uint64_t had = (uint64_t)__builtin_wasm_memory_size(0) * CHUNK;
+  void *p = get(n);
+  uint64_t at = (uintptr_t)p;
+  return !p || at >= had ? p : memset(p, 0, at + n > had ? (size_t)(had - at) : n);
+}
+
 #ifdef _REENTRANT
 extern struct { char threaded; volatile signed char need_locks; int threads_minus_1; } __libc;
 #define SHARED UNLIKELY(__libc.need_locks)
@@ -185,6 +195,7 @@ SLOW void leave(void) { __atomic_store_n(&lock, 0, __ATOMIC_RELEASE); }
 #define LOCKED(name, args, call) SLOW void *name args { take(); void *got = call; leave(); return got; }
 LOCKED(locked_get, (size_t n), get(n))
 LOCKED(locked_resize, (void *p, size_t n), resize(p, n))
+LOCKED(locked_zeroed, (size_t n), zeroed(n))
 LOCKED(locked_aligned, (size_t align, size_t n), aligned(align, n))
 SLOW void locked_put(void *p) { take(); put(p); leave(); }
 
@@ -195,6 +206,7 @@ void __chronolog_malloc_fork(int before) { if (__libc.need_locks || lock) before
 #define locked_get get
 #define locked_resize resize
 #define locked_aligned aligned
+#define locked_zeroed zeroed
 #define locked_put put
 #endif
 
@@ -206,8 +218,7 @@ void *realloc(void *p, size_t n) { return SHARED ? locked_resize(p, n) : resize(
 void *calloc(size_t count, size_t size) {
   size_t n;
   if (__builtin_mul_overflow(count, size, &n)) { errno = ENOMEM; return NULL; }
-  void *p = malloc(n);
-  return p ? memset(p, 0, n) : p;
+  return SHARED ? locked_zeroed(n) : zeroed(n);
 }
 void *aligned_alloc(size_t align, size_t n) {
   if (!align || align & (align - 1)) { errno = EINVAL; return NULL; }

@@ -6,7 +6,7 @@
 //! number, so that `>&6` inside `{ ... } > log` finds the buffer around it: what it writes is held
 //! until that one is written to again, and comes in the order it was written.
 use super::{Dup, Fd, Shell, Token};
-use crate::coreutils;
+use crate::{access, coreutils};
 use crate::input::Input;
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -37,6 +37,8 @@ pub(super) struct OpenFile {
     at: Rc<Cell<usize>>,
     /// What is read from it.
     input: RefCell<Rc<Input>>,
+    /// A FIFO, which is open for as long as this is.
+    pipe: Option<Rc<fs::File>>,
 }
 
 pub(super) type Descriptors = BTreeMap<u8, Rc<OpenFile>>;
@@ -59,21 +61,45 @@ impl OpenFile {
             Source::File(path) if both || !writes => Input::file(path.clone(), Rc::clone(&at)),
             _ => Input::none(),
         };
-        Rc::new(Self { id: new_id(), source, writes, both, at, input: RefCell::new(input) })
+        Rc::new(Self { id: new_id(), source, writes, both, at, input: RefCell::new(input), pipe: None })
+    }
+
+    /// The FIFO at `path`, if it is one: not opened again for each command, or its other end would see it closed.
+    fn fifo(path: &str, reads: bool, writes: bool) -> std::io::Result<Option<Rc<Self>>> {
+        Ok(access::open_fifo(path, reads, writes)?.map(|file| {
+            let file = Rc::new(file);
+            let input = if reads { Input::pipe(Rc::clone(&file)) } else { Input::none() };
+            Rc::new(Self { id: new_id(), source: Source::File(path.into()), writes, both: reads && writes, at: Rc::default(), input: RefCell::new(input), pipe: Some(file) })
+        }))
     }
 
     /// The copy of an input that another descriptor is.
     fn copy_of(input: &Rc<Input>) -> Rc<Self> {
-        Rc::new(Self { id: new_id(), source: Source::Null, writes: false, both: false, at: Rc::default(), input: RefCell::new(Rc::clone(input)) })
+        Rc::new(Self { id: new_id(), source: Source::Null, writes: false, both: false, at: Rc::default(), input: RefCell::new(Rc::clone(input)), pipe: None })
     }
 
     /// What a command reads from it: of a file, what it has now, if it was written to or all of it was read.
     pub(super) fn input(&self) -> Rc<Input> {
         let mut input = self.input.borrow_mut();
+        if self.pipe.is_some() { return Rc::clone(&input); }
         if let (Source::File(path), true) = (&self.source, self.both || self.at.get() > 0 && !input.has_rest()) {
             *input = Input::file(path.clone(), Rc::clone(&self.at));
         }
         Rc::clone(&input)
+    }
+
+    /// The path of a file that is only written, and what is written goes to its end.
+    pub(super) fn plain_file(&self) -> Option<&str> {
+        match &self.source {
+            Source::File(path) if self.writes && !self.both && self.pipe.is_none() => Some(path),
+            Source::Null if self.writes => Some("/dev/null"),
+            _ => None,
+        }
+    }
+
+    /// The FIFO that is written, if it is one.
+    pub(super) fn pipe(&self) -> Option<Rc<fs::File>> {
+        self.pipe.clone().filter(|_| self.writes)
     }
 
     pub(super) fn stream() -> Rc<Self> {
@@ -118,8 +144,14 @@ impl Shell {
         self.streams[0] == self.streams[1]
     }
 
+    /// `set -x`: a line before the command, where errors go. In a block with `2>&1` that is before what the command writes.
+    pub(super) fn trace(&self, line: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+        let _ = writeln!(if self.merged() { stdout } else { stderr }, "+ {line}");
+    }
+
     /// The buffer that what this shell writes goes to from here on is a new one.
     pub(super) fn capture(&mut self) {
+        self.captured = true;
         self.to[0] = OpenFile::stream();
         self.streams[0] = self.to[0].id;
     }
@@ -137,6 +169,8 @@ impl Shell {
             stderr.extend_from_slice(bytes);
         } else if matches!(to.source, Source::Stream) || self.around.contains(&to.id) {
             self.held.borrow_mut().entry(to.id).or_default().extend_from_slice(bytes);
+        } else if let (Source::File(path), Some(pipe)) = (&to.source, &to.pipe) {
+            (&**pipe).write_all(bytes).map_err(|e| format!("{path}: {}", coreutils::reason(&e)))?;
         } else if let (Source::File(path), true) = (&to.source, to.both) {
             let at = to.at.get();
             let written = fs::OpenOptions::new().write(true).open(path).and_then(|mut file| {
@@ -175,6 +209,11 @@ impl Shell {
         let path = coreutils::resolve_path(&self.cwd, &name);
         if let Some(bytes) = coreutils::read_virtual_file(&path, &self.cwd, &self.env, &self.identity) { return Ok(Input::of(bytes)); }
         let failed = |e: std::io::Error| format!("{name}: {}", coreutils::reason(&e));
+        if let Some(file) = access::open_fifo(&path, true, false).map_err(failed)? { return Ok(Input::pipe(Rc::new(file))); }
+        // A terminal is read as it is typed at, not to its end first
+        if path == "/dev/tty" || path.starts_with("/dev/pts/") {
+            return Ok(Input::pipe(Rc::new(fs::File::open(&path).map_err(failed)?)));
+        }
         if alone && !["/dev/", "/proc/", "/etc/"].iter().any(|dir| path.starts_with(dir)) && fs::File::open(&path).and_then(|file| file.metadata()).map_err(failed)?.is_file() {
             return Ok(Input::file(path, Rc::default()));
         }
@@ -185,7 +224,7 @@ impl Shell {
     /// has the status the command ends with.
     pub(super) fn redirect<'a>(&mut self, tail: &'a [Token], i: &mut usize, io: &mut Redirected<'a>, stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> Result<bool, (i32, String)> {
         let failed = |why: String| (1, why);
-        let named = matches!(&tail[*i], Token::RedirOut | Token::RedirAppend | Token::RedirIn | Token::RedirErr | Token::RedirErrAppend | Token::RedirBoth
+        let named = matches!(&tail[*i], Token::RedirOut | Token::RedirOver | Token::RedirAppend | Token::RedirIn | Token::RedirErr | Token::RedirErrAppend | Token::RedirBoth
             | Token::RedirBothAppend | Token::HereString | Token::OpenFd { .. } | Token::DupFd { from: Dup::Word, .. });
         let name = match tail.get(*i + 1) {
             _ if !named => String::new(),
@@ -193,10 +232,10 @@ impl Shell {
             _ => return Err((2, "invalid syntax".into())),
         };
         match &tail[*i] {
-            Token::RedirOut | Token::RedirAppend => io.to[0] = self.writer(&name, tail[*i] == Token::RedirAppend, io).map_err(failed)?,
-            Token::RedirErr | Token::RedirErrAppend => io.to[1] = self.writer(&name, tail[*i] == Token::RedirErrAppend, io).map_err(failed)?,
+            Token::RedirOut | Token::RedirOver | Token::RedirAppend => io.to[0] = self.writer(&name, tail[*i] == Token::RedirAppend, tail[*i] == Token::RedirOver, io).map_err(failed)?,
+            Token::RedirErr | Token::RedirErrAppend => io.to[1] = self.writer(&name, tail[*i] == Token::RedirErrAppend, false, io).map_err(failed)?,
             Token::RedirBoth | Token::RedirBothAppend => {
-                io.to[0] = self.writer(&name, tail[*i] == Token::RedirBothAppend, io).map_err(failed)?;
+                io.to[0] = self.writer(&name, tail[*i] == Token::RedirBothAppend, false, io).map_err(failed)?;
                 io.to[1] = Rc::clone(&io.to[0]);
             }
             Token::ErrToOut => io.to[1] = Rc::clone(&io.to[0]),
@@ -221,12 +260,13 @@ impl Shell {
                     self.both(&name).map_err(failed)?
                 } else if *reads {
                     let path = coreutils::resolve_path(&self.cwd, &name);
-                    if name == "/dev/null" { OpenFile::new(Source::Null, false) } else {
-                        fs::File::open(&path).map_err(|e| failed(format!("{name}: {}", coreutils::reason(&e))))?;
+                    let refused = |e: std::io::Error| failed(format!("{name}: {}", coreutils::reason(&e)));
+                    if name == "/dev/null" { OpenFile::new(Source::Null, false) } else if let Some(fifo) = OpenFile::fifo(&path, true, false).map_err(refused)? { fifo } else {
+                        fs::File::open(&path).map_err(refused)?;
                         OpenFile::new(Source::File(path), false)
                     }
                 } else {
-                    self.writer(&name, *append, io).map_err(failed)?
+                    self.writer(&name, *append, false, io).map_err(failed)?
                 };
                 Rc::make_mut(&mut self.descriptors).insert(number, file);
                 if let Fd::Named(name) = fd { self.assign(name, number.to_string()).map_err(failed)?; }
@@ -290,6 +330,7 @@ impl Shell {
     fn both(&self, name: &str) -> Result<Rc<OpenFile>, String> {
         if name == "/dev/null" { return Ok(OpenFile::of(Source::Null, true, true)); }
         let path = coreutils::resolve_path(&self.cwd, name);
+        if let Some(fifo) = OpenFile::fifo(&path, true, true).map_err(|e| format!("{name}: {}", coreutils::reason(&e)))? { return Ok(fifo); }
         let new = self.makes(&path);
         fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).map_err(|e| format!("{name}: {}", coreutils::reason(&e)))?;
         if new { self.made(&path, false); }
@@ -297,7 +338,7 @@ impl Shell {
     }
 
     /// The file `name` to write to, made or emptied now.
-    fn writer(&self, name: &str, append: bool, io: &Redirected<'_>) -> Result<Rc<OpenFile>, String> {
+    fn writer(&self, name: &str, append: bool, over: bool, io: &Redirected<'_>) -> Result<Rc<OpenFile>, String> {
         match name {
             "/dev/null" => return Ok(OpenFile::new(Source::Null, true)),
             "/dev/stdout" | "/dev/fd/1" => return Ok(Rc::clone(&io.to[0])),
@@ -308,8 +349,14 @@ impl Shell {
             return Ok(Rc::clone(file));
         }
         let path = coreutils::resolve_path(&self.cwd, name);
+        if let Some(fifo) = OpenFile::fifo(&path, false, true).map_err(|e| format!("{name}: {}", coreutils::reason(&e)))? { return Ok(fifo); }
         let new = self.makes(&path);
-        fs::OpenOptions::new().create(true).write(true).append(append).truncate(!append).open(&path).map_err(|e| format!("{name}: {}", coreutils::reason(&e)))?;
+        // With `set -C` only one of several scripts gets the file, which is how they lock
+        let first = self.noclobber && !append && !over && fs::metadata(&path).map_or(true, |meta| meta.is_file());
+        fs::OpenOptions::new().create(true).create_new(first).write(true).append(append).truncate(!append).open(&path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists if first => format!("{name}: cannot overwrite existing file"),
+            _ => format!("{name}: {}", coreutils::reason(&e)),
+        })?;
         if new { self.made(&path, false); }
         Ok(OpenFile::new(Source::File(path), true))
     }

@@ -241,8 +241,8 @@ struct Program {
     globals: Vec<String>,
 }
 
-const BUILTINS: [&str; 22] = ["length", "substr", "index", "split", "sub", "gsub", "match", "sprintf", "sin", "cos", "atan2", "exp", "log", "sqrt",
-    "int", "rand", "srand", "tolower", "toupper", "systime", "strftime", "mktime"];
+const BUILTINS: [&str; 23] = ["length", "substr", "index", "split", "sub", "gsub", "match", "sprintf", "sin", "cos", "atan2", "exp", "log", "sqrt",
+    "int", "rand", "srand", "tolower", "toupper", "systime", "strftime", "mktime", "fflush"];
 /// A function's own variables are numbered from here.
 const LOCAL: usize = 1 << 30;
 /// How deep functions and expressions may nest before the program is refused.
@@ -688,7 +688,7 @@ impl Parser {
                 self.at += 1;
                 let args = self.unrestricted(|p| p.list(")"))?;
                 if let Some(at) = self.functions.get(&name) { Expr::Call(*at, args) } else if let Some(builtin) = BUILTINS.iter().find(|b| **b == name) {
-                    let least = match *builtin { "substr" | "index" | "split" | "sub" | "gsub" | "match" | "atan2" => 2, "length" | "rand" | "srand" | "systime" | "strftime" => 0, _ => 1 };
+                    let least = match *builtin { "substr" | "index" | "split" | "sub" | "gsub" | "match" | "atan2" => 2, "length" | "rand" | "srand" | "systime" | "strftime" | "fflush" => 0, _ => 1 };
                     if args.len() < least { return Err(format!("{name}: expected {least} arguments")); }
                     if *builtin == "split" && !matches!(args[1], Expr::Variable(_)) { return Err("split: the second argument is an array".into()); }
                     Expr::Builtin(builtin, args)
@@ -757,6 +757,8 @@ struct Machine<'a> {
     /// The text of the one that is read now.
     text: Option<String>,
     stdin: &'a Input,
+    /// Where the input that is read is still coming: whether it has ended, and what of a character has
+    coming: Option<(bool, Vec<u8>)>,
     argv: [Place; 2],
     unread: bool,
     /// The input that is read, how far, and the files `getline < file` reads
@@ -1106,6 +1108,11 @@ impl Machine<'_> {
             let value = match args.first() { Some(arg) => self.eval(arg)?, None => self.field(0)? };
             return Ok(Value::Number(self.text(&value).chars().count() as f64));
         }
+        if name == "fflush" {
+            if let Some(arg) = args.first() { self.eval(arg)?; }
+            crate::stream::emit(self.out);
+            return Ok(Value::Number(0.0));
+        }
         if matches!(name, "sub" | "gsub") {
             let regex = self.pattern(&args[0])?;
             let with = self.eval(&args[1])?;
@@ -1392,7 +1399,9 @@ impl Machine<'_> {
                     self.input += 1;
                     continue;
                 }
-                let bytes = if name.is_empty() || name == "-" { Ok(self.stdin.to_vec()) } else { fs::read(resolve_path(self.cwd, &name)) };
+                let own = name.is_empty() || name == "-";
+                self.coming = (own && self.stdin.live()).then(Default::default);
+                let bytes = if self.coming.is_some() { Ok(Vec::new()) } else if own { Ok(self.stdin.to_vec()) } else { fs::read(resolve_path(self.cwd, &name)) };
                 let Ok(bytes) = bytes else {
                     let _ = writeln!(self.err, "awk: cannot open {name} (No such file or directory)");
                     self.unread = true;
@@ -1405,6 +1414,7 @@ impl Machine<'_> {
                 self.globals[self.special.fnr] = Cell::Value(Value::Number(0.0));
             }
             let separator = self.separator(self.special.rs);
+            if self.coming.is_some() { self.wait_for_record(&separator); }
             if let Some(record) = next_record(self.text.as_deref()?, &mut self.offset, &separator) {
                 for place in [self.special.nr, self.special.fnr] {
                     let count = self.value(place).number() + 1.0;
@@ -1414,6 +1424,33 @@ impl Machine<'_> {
             }
             self.input += 1;
             self.text = None;
+        }
+    }
+
+    /// Of an input that is still coming, wait until a whole record has, or its end. What there is
+    /// to say goes out first.
+    fn wait_for_record(&mut self, separator: &str) {
+        let Some((ended, begun)) = &mut self.coming else { return };
+        let Some(text) = &mut self.text else { return };
+        while !*ended {
+            let rest = &text[self.offset..];
+            let whole = match lone(separator) {
+                _ if separator.is_empty() => rest.trim_start_matches('\n').contains("\n\n"),
+                Some(c) => rest.contains(c),
+                None => compile(separator).ok().and_then(|regex| regex.find(rest).map(|m| m.end() < rest.len())).unwrap_or(false),
+            };
+            if whole { return; }
+            crate::stream::emit(self.out);
+            text.drain(..self.offset);
+            self.offset = 0;
+            *ended = self.stdin.piece(begun) == 0;
+            // The last character may not be all there
+            let all = match std::str::from_utf8(begun) {
+                Err(e) if !*ended && e.error_len().is_none() => e.valid_up_to(),
+                _ => begun.len(),
+            };
+            text.push_str(&String::from_utf8_lossy(&begun[..all]));
+            begun.drain(..all);
         }
     }
 
@@ -1569,14 +1606,17 @@ pub fn run(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdin: &I
     globals[argv[1]] = Cell::Array(std::iter::once("awk").chain(operands.iter().map(|name| name.as_str())).enumerate()
         .map(|(i, name)| (i.to_string().as_str().into(), Value::Input(name.into()))).collect());
     let mut machine = Machine {
-        program: &program, special, globals, frames: Vec::new(), record: "".into(), fields: Vec::new(), split: false, stale: false, inputs: Vec::new(), text: None, stdin, argv, unread: false, input: 0, offset: 0,
+        program: &program, special, globals, frames: Vec::new(), record: "".into(), fields: Vec::new(), split: false, stale: false, inputs: Vec::new(), text: None, stdin, coming: None, argv, unread: false, input: 0, offset: 0,
         reading: HashMap::new(), written: HashMap::new(), regexes: HashMap::new(), seed: 0x2545_f491_4f6c_dd1d, zone: Zone::of(env), status: 0,
         inside: vec![false; program.rules.len()], cwd, out: stdout, err: stderr,
     };
     let result = machine.all();
     // Ended without reading all of its input
     let from_stdin = machine.inputs.get(machine.input).is_some_and(|name| name.is_empty() || name == "-");
-    if let Some(text) = machine.text.as_ref().filter(|_| from_stdin) { stdin.leave(text.len().saturating_sub(machine.offset)); }
+    if let Some(text) = machine.text.as_ref().filter(|_| from_stdin) {
+        if machine.coming.is_some() { stdin.unread(&text.as_bytes()[machine.offset.min(text.len())..]); }
+        else { stdin.leave(text.len().saturating_sub(machine.offset)); }
+    }
     let (status, unread) = (machine.status, machine.unread);
     let written = std::mem::take(&mut machine.written);
     let mut fail = |message: &str| {

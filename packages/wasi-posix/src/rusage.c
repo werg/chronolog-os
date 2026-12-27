@@ -61,6 +61,7 @@ int getrusage(int who, struct rusage *usage) {
       ? (long long)(ns / 1000)
       : (long long)clock() / (CLOCKS_PER_SEC / 1000000);
     usage->ru_utime = (struct timeval){ .tv_sec = us / 1000000, .tv_usec = us % 1000000 };
+    usage->ru_maxrss = __builtin_wasm_memory_size(0) * 64; /* KiB, of a memory that never shrinks */
   }
   return 0;
 }

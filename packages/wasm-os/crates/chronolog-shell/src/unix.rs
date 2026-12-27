@@ -6,6 +6,7 @@ use crate::input::Input;
 use crate::links;
 use crate::shell::ProcessIdentity;
 use crate::support::unsupported;
+use chronolog_proc_sdk as sdk;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
@@ -21,7 +22,7 @@ pub const PROCESSORS: u32 = 1;
 pub fn run(cmd: &str, args: &[String], cwd: &str, env: &BTreeMap<String, String>, identity: &ProcessIdentity, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> Option<i32> {
     Some(match cmd {
         "nproc" => nproc(args, stdout, stderr),
-        "getconf" => getconf(args, stdout, stderr),
+        "getconf" => getconf(args, cwd, stdout, stderr),
         "hostname" => hostname(args, stdout, stderr),
         "logname" => {
             let _ = writeln!(stdout, "{}", access_names(identity).0);
@@ -32,20 +33,14 @@ pub fn run(cmd: &str, args: &[String], cwd: &str, env: &BTreeMap<String, String>
             let _ = writeln!(stdout, "{MACHINE}");
             0
         }
-        // No command here has a terminal
-        "tty" => {
-            let Some(given) = Given::read(cmd, args, "s", "", stderr) else { return Some(2) };
-            if !given.has('s') { let _ = writeln!(stdout, "not a tty"); }
-            1
-        }
-        "stty" => {
-            let _ = writeln!(stderr, "stty: 'standard input': Inappropriate ioctl for device");
-            1
-        }
+        "tty" => crate::stty::tty(args, stdin, stdout, stderr),
+        "stty" => crate::stty::stty(args, cwd, crate::support::terminal(), stdin, stdout, stderr),
         // What is written is kept when the run ends; there is no sooner
         "sync" => 0,
         "locale" => locale(args, env, stdout, stderr),
         "tput" => tput(args, env, stdout, stderr),
+        "clear" => clear(args, env, stdout, stderr),
+        "reset" => reset(env, stdout, stderr),
         "factor" => factor(args, stdin, stdout, stderr),
         "numfmt" => numfmt(args, stdin, stdout, stderr),
         "tsort" => tsort(args, cwd, stdin, stdout, stderr),
@@ -57,11 +52,8 @@ pub fn run(cmd: &str, args: &[String], cwd: &str, env: &BTreeMap<String, String>
         "truncate" => truncate(args, cwd, stderr),
         "install" => install(args, cwd, identity, stdout, stderr),
         "du" => du(args, cwd, stdout, stderr),
+        "mkfifo" | "mknod" => mkfifo(cmd, args, cwd, stderr),
         // Left out of the command table: there is nothing true to do
-        "mkfifo" => {
-            let _ = writeln!(stderr, "mkfifo: not supported: a named pipe needs two processes running at once, and here one runs at a time; use a file");
-            1
-        }
         "uptime" => {
             let _ = writeln!(stderr, "uptime: not supported: no boot time or load that all devices agree on");
             1
@@ -91,34 +83,90 @@ fn nproc(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     0
 }
 
-fn getconf(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let Some(name) = args.first() else {
-        let _ = writeln!(stderr, "Usage: getconf variable_name [pathname]");
-        return 2;
+/// What `getconf` knows, as sysconf, pathconf and confstr of the C library here answer; empty is undefined.
+/// The ones asked of a path come first.
+const LIMITS: &str = "\
+    LINK_MAX=8 MAX_CANON=255 MAX_INPUT=255 NAME_MAX=255 PATH_MAX=4096 PIPE_BUF= SOCK_MAXBUF= _POSIX_ASYNC_IO= _POSIX_CHOWN_RESTRICTED=1 \
+    _POSIX_NO_TRUNC=1 _POSIX_PRIO_IO= _POSIX_SYNC_IO=1 _POSIX_VDISABLE=0 FILESIZEBITS=64 POSIX_ALLOC_SIZE_MIN=4096 POSIX_REC_INCR_XFER_SIZE=4096 \
+    POSIX_REC_MAX_XFER_SIZE=4096 POSIX_REC_MIN_XFER_SIZE=4096 POSIX_REC_XFER_ALIGN=4096 SYMLINK_MAX= POSIX2_SYMLINKS=1 ARG_MAX=2097152 \
+    ATEXIT_MAX= CHAR_BIT=8 CHAR_MAX=127 CHAR_MIN=-128 CHILD_MAX=4096 CLK_TCK=100 INT_MAX=2147483647 INT_MIN=-2147483648 IOV_MAX=1024 LONG_BIT=32 \
+    MB_LEN_MAX=4 NGROUPS_MAX=32 NL_ARGMAX=9 NL_LANGMAX=32 NL_MSGMAX=32767 NL_NMAX=16 NL_SETMAX=255 NL_TEXTMAX=2048 NZERO=20 OPEN_MAX=1024 \
+    PAGESIZE=65536 PAGE_SIZE=65536 PASS_MAX= PTHREAD_KEYS_MAX=128 PTHREAD_STACK_MIN=2048 SCHAR_MAX=127 SCHAR_MIN=-128 SHRT_MAX=32767 \
+    SHRT_MIN=-32768 SSIZE_MAX=2147483647 TTY_NAME_MAX=32 TZNAME_MAX=6 UCHAR_MAX=255 UINT_MAX=4294967295 UIO_MAXIOV=1024 ULONG_MAX=4294967295 \
+    USHRT_MAX=65535 WORD_BIT=32 _AVPHYS_PAGES=16379 _NPROCESSORS_CONF=1 NPROCESSORS_CONF=1 _NPROCESSORS_ONLN=1 NPROCESSORS_ONLN=1 \
+    _POSIX2_VERSION=200809 NPROCESSORS_ONLN=1 NPROCESSORS_CONF=1 _PHYS_PAGES=16384 _POSIX_ASYNCHRONOUS_IO=200809 _POSIX_FSYNC=200809 _POSIX_JOB_CONTROL=1 _POSIX_MAPPED_FILES=200809 _POSIX_MEMLOCK=200809 \
+    _POSIX_MEMLOCK_RANGE=200809 _POSIX_MEMORY_PROTECTION=200809 _POSIX_MESSAGE_PASSING=200809 _POSIX_PRIORITIZED_IO= _POSIX_PRIORITY_SCHEDULING= \
+    _POSIX_REALTIME_SIGNALS=200809 _POSIX_SAVED_IDS=1 _POSIX_SEMAPHORES=200809 _POSIX_SHARED_MEMORY_OBJECTS=200809 _POSIX_SYNCHRONIZED_IO= \
+    _POSIX_THREADS=200809 _POSIX_THREAD_ATTR_STACKADDR=200809 _POSIX_THREAD_ATTR_STACKSIZE=200809 _POSIX_THREAD_PRIORITY_SCHEDULING=200809 \
+    _POSIX_THREAD_PRIO_INHERIT= _POSIX_THREAD_PRIO_PROTECT= _POSIX_THREAD_ROBUST_PRIO_INHERIT= _POSIX_THREAD_ROBUST_PRIO_PROTECT= \
+    _POSIX_THREAD_PROCESS_SHARED=200809 _POSIX_THREAD_SAFE_FUNCTIONS=200809 _POSIX_TIMERS=200809 TIMER_MAX= _POSIX_VERSION=200809 _XOPEN_CRYPT= \
+    _XOPEN_ENH_I18N=1 _XOPEN_LEGACY= _XOPEN_REALTIME= _XOPEN_REALTIME_THREADS= _XOPEN_SHM=1 _XOPEN_UNIX=1 _XOPEN_VERSION=700 \
+    _XOPEN_XCU_VERSION=700 _XOPEN_XPG2= _XOPEN_XPG3= _XOPEN_XPG4= BC_BASE_MAX= BC_DIM_MAX= BC_SCALE_MAX= BC_STRING_MAX= CHARCLASS_NAME_MAX=14 \
+    COLL_WEIGHTS_MAX=2 EXPR_NEST_MAX= LINE_MAX=2048 POSIX2_CHAR_TERM= POSIX2_C_BIND=200809 POSIX2_C_DEV= POSIX2_FORT_DEV= POSIX2_FORT_RUN= \
+    POSIX2_LOCALEDEF= POSIX2_SW_DEV= POSIX2_UPE= POSIX2_VERSION=200809 RE_DUP_MAX=255 PATH=/bin:/usr/bin _XBS5_ILP32_OFF32= _XBS5_ILP32_OFFBIG=1 \
+    _XBS5_LP64_OFF64= _XBS5_LPBIG_OFFBIG= _POSIX_V6_ILP32_OFF32= POSIX_V6_ILP32_OFF32_CFLAGS= POSIX_V6_ILP32_OFF32_LDFLAGS= \
+    POSIX_V6_ILP32_OFF32_LIBS= POSIX_V6_ILP32_OFF32_LINTFLAGS= _POSIX_V6_WIDTH_RESTRICTED_ENVS= POSIX_V6_WIDTH_RESTRICTED_ENVS= \
+    _POSIX_V6_ILP32_OFFBIG=1 POSIX_V6_ILP32_OFFBIG_CFLAGS= POSIX_V6_ILP32_OFFBIG_LDFLAGS= POSIX_V6_ILP32_OFFBIG_LIBS= \
+    POSIX_V6_ILP32_OFFBIG_LINTFLAGS= _POSIX_V6_LP64_OFF64= POSIX_V6_LP64_OFF64_CFLAGS= POSIX_V6_LP64_OFF64_LDFLAGS= POSIX_V6_LP64_OFF64_LIBS= \
+    POSIX_V6_LP64_OFF64_LINTFLAGS= _POSIX_V6_LPBIG_OFFBIG= POSIX_V6_LPBIG_OFFBIG_CFLAGS= POSIX_V6_LPBIG_OFFBIG_LDFLAGS= \
+    POSIX_V6_LPBIG_OFFBIG_LIBS= POSIX_V6_LPBIG_OFFBIG_LINTFLAGS= _POSIX_V7_ILP32_OFF32= POSIX_V7_ILP32_OFF32_CFLAGS= \
+    POSIX_V7_ILP32_OFF32_LDFLAGS= POSIX_V7_ILP32_OFF32_LIBS= POSIX_V7_ILP32_OFF32_LINTFLAGS= _POSIX_V7_WIDTH_RESTRICTED_ENVS= \
+    POSIX_V7_WIDTH_RESTRICTED_ENVS= _POSIX_V7_ILP32_OFFBIG=1 POSIX_V7_ILP32_OFFBIG_CFLAGS= POSIX_V7_ILP32_OFFBIG_LDFLAGS= \
+    POSIX_V7_ILP32_OFFBIG_LIBS= POSIX_V7_ILP32_OFFBIG_LINTFLAGS= _POSIX_V7_LP64_OFF64= POSIX_V7_LP64_OFF64_CFLAGS= POSIX_V7_LP64_OFF64_LDFLAGS= \
+    POSIX_V7_LP64_OFF64_LIBS= POSIX_V7_LP64_OFF64_LINTFLAGS= _POSIX_V7_LPBIG_OFFBIG= POSIX_V7_LPBIG_OFFBIG_CFLAGS= \
+    POSIX_V7_LPBIG_OFFBIG_LDFLAGS= POSIX_V7_LPBIG_OFFBIG_LIBS= POSIX_V7_LPBIG_OFFBIG_LINTFLAGS= _POSIX_ADVISORY_INFO=200809 \
+    _POSIX_BARRIERS=200809 _POSIX_CLOCK_SELECTION=200809 _POSIX_CPUTIME=200809 _POSIX_THREAD_CPUTIME=200809 _POSIX_MONOTONIC_CLOCK=200809 \
+    _POSIX_READER_WRITER_LOCKS=200809 _POSIX_SPIN_LOCKS=200809 _POSIX_REGEXP=1 _POSIX_SHELL=1 _POSIX_SPAWN=200809 _POSIX_SPORADIC_SERVER= \
+    _POSIX_THREAD_SPORADIC_SERVER= _POSIX_TIMEOUTS=200809 _POSIX_TYPED_MEMORY_OBJECTS= POSIX2_PBS= POSIX2_PBS_ACCOUNTING= POSIX2_PBS_LOCATE= \
+    POSIX2_PBS_TRACK= POSIX2_PBS_MESSAGE= SYMLOOP_MAX=40 STREAM_MAX= AIO_LISTIO_MAX= AIO_MAX= AIO_PRIO_DELTA_MAX=0 DELAYTIMER_MAX=2147483647 \
+    HOST_NAME_MAX=255 LOGIN_NAME_MAX=256 MQ_OPEN_MAX= MQ_PRIO_MAX= _POSIX_TRACE= _POSIX_TRACE_EVENT_FILTER= _POSIX_TRACE_INHERIT= \
+    _POSIX_TRACE_LOG= RTSIG_MAX= SEM_NSEMS_MAX= SEM_VALUE_MAX= SIGQUEUE_MAX= IPV6=200809 RAW_SOCKETS=200809 _POSIX_IPV6=200809 \
+    _POSIX_RAW_SOCKETS=200809 _POSIX_CLOCKRES_MIN=20000000 _POSIX_AIO_LISTIO_MAX=2 _POSIX_AIO_MAX=1 _POSIX_ARG_MAX=4096 _POSIX_CHILD_MAX=25 \
+    _POSIX_DELAYTIMER_MAX=32 _POSIX_HOST_NAME_MAX=255 _POSIX_LINK_MAX=8 _POSIX_LOGIN_NAME_MAX=9 _POSIX_MAX_CANON=255 _POSIX_MAX_INPUT=255 \
+    _POSIX_MQ_OPEN_MAX=8 _POSIX_MQ_PRIO_MAX=32 _POSIX_NAME_MAX=14 _POSIX_NGROUPS_MAX=8 _POSIX_OPEN_MAX=20 _POSIX_PATH_MAX=256 \
+    _POSIX_PIPE_BUF=512 _POSIX_RE_DUP_MAX=255 _POSIX_RTSIG_MAX=8 _POSIX_SEM_NSEMS_MAX=256 _POSIX_SEM_VALUE_MAX=32767 _POSIX_SIGQUEUE_MAX=32 \
+    _POSIX_SSIZE_MAX=32767 _POSIX_STREAM_MAX=8 _POSIX_SYMLINK_MAX=255 _POSIX_SYMLOOP_MAX=8 _POSIX_THREAD_DESTRUCTOR_ITERATIONS=4 \
+    _POSIX_THREAD_KEYS_MAX=128 _POSIX_THREAD_THREADS_MAX=64 _POSIX_TIMER_MAX=32 _POSIX_TTY_NAME_MAX=9 _POSIX_TZNAME_MAX=6 _POSIX2_BC_BASE_MAX=99 \
+    _POSIX2_BC_DIM_MAX=2048 _POSIX2_BC_SCALE_MAX=99 _POSIX2_BC_STRING_MAX=1000 _POSIX2_CHARCLASS_NAME_MAX=14 _POSIX2_COLL_WEIGHTS_MAX=2 \
+    _POSIX2_EXPR_NEST_MAX=32 _POSIX2_LINE_MAX=2048 _POSIX2_RE_DUP_MAX=255 _POSIX_UIO_MAXIOV=1024";
+const PATH_LIMITS: usize = 21;
+
+/// `getconf [-v spec] name [path]` and `getconf -a [path]`
+fn getconf(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let mut args = args;
+    // One programming environment, whatever is asked
+    if args.first().is_some_and(|a| a == "-v") { args = args.get(2..).unwrap_or_default(); }
+    let usage = |stderr: &mut Vec<u8>| {
+        let _ = writeln!(stderr, "Usage: getconf [-v specification] variable_name [pathname]\n       getconf -a [pathname]");
+        2
     };
-    // The limits of wasm32 and wasi-libc, and of the runtime (argument bytes, descriptors)
-    let value = match name.as_str() {
-        "_NPROCESSORS_ONLN" | "_NPROCESSORS_CONF" | "NPROCESSORS_ONLN" | "NPROCESSORS_CONF" => PROCESSORS.to_string(),
-        "PAGESIZE" | "PAGE_SIZE" => "65536".into(),
-        "CHAR_BIT" => "8".into(),
-        "INT_MAX" | "LONG_MAX" | "SSIZE_MAX" => i32::MAX.to_string(),
-        "INT_MIN" | "LONG_MIN" => i32::MIN.to_string(),
-        "UINT_MAX" | "ULONG_MAX" => u32::MAX.to_string(),
-        "LONG_BIT" | "WORD_BIT" => "32".into(),
-        "ARG_MAX" => (2 * 1024 * 1024).to_string(),
-        "OPEN_MAX" => "1024".into(),
-        "LINE_MAX" => "2048".into(),
-        "PATH_MAX" => "4096".into(),
-        "NAME_MAX" => "255".into(),
-        "_POSIX_VERSION" | "_POSIX2_VERSION" => "200809".into(),
-        "PATH" => "/pkg:/bin".into(),
-        _ => {
-            let _ = writeln!(stderr, "getconf: Unrecognized variable `{name}'");
-            return 2;
+    let known = || LIMITS.split_whitespace().filter_map(|entry| entry.split_once('='));
+    let there = |path: &str, stderr: &mut Vec<u8>| match fs::metadata(resolve_path(cwd, path)) {
+        Ok(_) => true,
+        Err(e) => {
+            let _ = writeln!(stderr, "getconf: pathconf: {path}: {}", reason(&e));
+            false
         }
     };
-    let _ = writeln!(stdout, "{value}");
-    0
+    match args {
+        [all, path @ ..] if all == "-a" && path.len() <= 1 => {
+            if path.first().is_some_and(|path| !there(path, stderr)) { return 3; }
+            for (name, value) in known() { let _ = writeln!(stdout, "{name:<36}{value}"); }
+            0
+        }
+        [name, path @ ..] if path.len() <= 1 => {
+            let Some((at, (_, value))) = known().enumerate().find(|(_, (known, _))| known == name) else {
+                let _ = writeln!(stderr, "getconf: Unrecognized variable `{name}'");
+                return 2;
+            };
+            // Only what is asked of a path takes one
+            if !path.is_empty() && at >= PATH_LIMITS { return usage(stderr); }
+            if path.first().is_some_and(|path| !there(path, stderr)) { return 3; }
+            let _ = writeln!(stdout, "{}", if value.is_empty() { "undefined" } else { value });
+            0
+        }
+        _ => usage(stderr),
+    }
 }
 
 fn hostname(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
@@ -209,8 +257,8 @@ fn tput(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, s
         }
     };
     let text = match name {
-        "cols" => format!("{}\n", size("COLUMNS", 80)),
-        "lines" => format!("{}\n", size("LINES", 24)),
+        "cols" => format!("{}\n", size("COLUMNS", window().map_or(80, |w| u32::from(w.cols)))),
+        "lines" => format!("{}\n", size("LINES", window().map_or(24, |w| u32::from(w.rows)))),
         "colors" => format!("{}\n", if !full { -1 } else if many { 256 } else { 8 }),
         // A terminal without the capability
         _ if !full => return 1,
@@ -230,6 +278,8 @@ fn tput(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, s
         "op" => "\x1b[39;49m".into(),
         "el" => "\x1b[K".into(),
         "clear" => "\x1b[H\x1b[2J\x1b[3J".into(),
+        "reset" => "\x1bc\x1b[!p\x1b[?3;4l\x1b[4l\x1b>".into(),
+        "init" => "\x1b[!p\x1b[?3;4l\x1b[4l\x1b>".into(),
         "cup" => format!("\x1b[{};{}H", number(0) + 1, number(1) + 1),
         "civis" => "\x1b[?25l".into(),
         "cnorm" => "\x1b[?12l\x1b[?25h".into(),
@@ -239,6 +289,39 @@ fn tput(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, s
         }
     };
     stdout.extend(text.bytes());
+    0
+}
+
+/// The terminal this has on one of its first three descriptors, whatever its output goes to.
+fn window() -> Option<sdk::TtyMode> {
+    [2, 1, 0].into_iter().find_map(sdk::tty_get).filter(|mode| mode.cols > 0 && mode.rows > 0)
+}
+
+fn clear(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    if env.get("TERM").is_none_or(String::is_empty) {
+        let _ = writeln!(stderr, "TERM environment variable not set.");
+        return 1;
+    }
+    // `-x` leaves what has scrolled away
+    stdout.extend_from_slice(if args.iter().any(|a| a == "-x") { b"\x1b[H\x1b[2J" } else { b"\x1b[H\x1b[2J\x1b[3J" });
+    0
+}
+
+/// The terminal as it was at first: its mode sane, and what a program left on the screen taken back.
+fn reset(env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    if env.get("TERM").is_none_or(String::is_empty) {
+        let _ = writeln!(stderr, "TERM environment variable not set.");
+        return 1;
+    }
+    if let Some((fd, mut mode)) = [2, 1, 0].into_iter().find_map(|fd| Some((fd, sdk::tty_get(fd)?))) {
+        mode.iflag |= sdk::ICRNL | 0o2;
+        mode.iflag &= !(sdk::INLCR | sdk::IGNCR);
+        mode.oflag |= 0o1 | 0o4;
+        mode.lflag |= sdk::ISIG | sdk::ICANON | sdk::ECHO | sdk::IEXTEN | 0o20 | 0o40;
+        sdk::tty_set(fd, &mode, false);
+    }
+    // Soft reset, the main screen, no paste brackets or mouse reports, the cursor shown
+    stdout.extend_from_slice(b"\x1bc\x1b[!p\x1b[?1049l\x1b[?2004l\x1b[?1000l\x1b[?25h\x1b>");
     0
 }
 
@@ -675,6 +758,38 @@ fn chown(cmd: &str, args: &[String], cwd: &str, identity: &ProcessIdentity, stde
 }
 
 /// `truncate [-c] -s [+-]SIZE file...` or `-r file`
+/// `mkfifo [-m mode] name…`, and `mknod [-m mode] name p`; a device takes an administrator.
+fn mkfifo(cmd: &str, args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
+    let Some(mut given) = Given::read(cmd, args, "", "m", stderr) else { return 1 };
+    let mut fail = |message: String| {
+        let _ = writeln!(stderr, "{cmd}: {message}");
+        1
+    };
+    let mode = match given.value('m').map(|spec| (spec, crate::coreutils::new_mode(spec, 0o666, false))) {
+        None => 0o644,
+        Some((_, Some(mode))) if mode <= 0o777 => mode,
+        Some((spec, _)) => return fail(format!("invalid mode '{spec}'")),
+    };
+    if cmd == "mknod" {
+        let Some(kind) = (given.names.len() > 1).then(|| given.names.remove(1)) else { return fail("missing operand".into()) };
+        match (kind.as_str(), given.names.len()) {
+            ("p", 1) => {}
+            ("p", _) => return fail("Fifos do not have major and minor device numbers.".into()),
+            ("b" | "c" | "u", 3) => return fail(format!("{}: Operation not permitted", given.names[0])),
+            ("b" | "c" | "u", _) => return fail("Special files require major and minor device numbers.".into()),
+            _ => return fail(format!("invalid device type '{kind}'")),
+        }
+    }
+    if given.names.is_empty() { return fail("missing operand".into()); }
+    let mut rc = 0;
+    for name in &given.names {
+        if let Err(e) = crate::access::make_fifo(&resolve_path(cwd, name), mode) {
+            rc = fail(format!("cannot create fifo '{name}': {}", reason(&e)));
+        }
+    }
+    rc
+}
+
 fn truncate(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
     let Some(given) = Given::read("truncate", args, "c", "sr", stderr) else { return 1 };
     let of_file = match given.value('r').map(|name| (name, fs::metadata(resolve_path(cwd, name)))) {

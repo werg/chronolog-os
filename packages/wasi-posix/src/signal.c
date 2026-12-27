@@ -95,12 +95,9 @@ static void from_mask(unsigned long long mask, sigset_t *set) {
   for (int s = 1; s <= MAX_SIGNAL; s++) if (mask & BIT(s)) sigaddset(set, s);
 }
 
-/* Default actions without job control: stop signals and the ignored group do nothing; the
- * rest end the process. */
-static int ignored_by_default(int sig) {
-  return sig == SIGCHLD || sig == SIGURG || sig == SIGWINCH || sig == SIGCONT ||
-    sig == SIGSTOP || sig == SIGTSTP || sig == SIGTTIN || sig == SIGTTOU;
-}
+/* What going on is to a stopped process, the runtime does when the signal is sent. */
+static int ignored_by_default(int sig) { return sig == SIGCHLD || sig == SIGURG || sig == SIGWINCH || sig == SIGCONT; }
+#define STOPS (BIT(SIGSTOP) | BIT(SIGTSTP) | BIT(SIGTTIN) | BIT(SIGTTOU))
 
 /* The parent's waitpid reads the signal, a shell prints 128 + signal. */
 _Noreturn static void die(int sig) {
@@ -109,8 +106,8 @@ _Noreturn static void die(int sig) {
 }
 
 /* What the runtime leaves to this process: the signals that a handler takes, that are ignored or that are blocked. */
+static unsigned long long told;
 static void tell(void) {
-  static unsigned long long told;
   unsigned long long caught = blocked;
 #ifdef _REENTRANT
   /* One that some thread blocks comes here, and another thread takes its default action. */
@@ -124,13 +121,31 @@ static void tell(void) {
   __chronolog_ext_sig_catch((uint32_t)caught, (uint32_t)(caught >> 32));
 }
 
+/* The whole process stops here until SIGCONT. */
+static void stop(int sig) {
+  tell();
+  /* One that another thread blocks would come back to this process: SIGSTOP does not */
+  __chronolog_ext_kill(getpid(), told & BIT(sig) ? SIGSTOP : sig);
+  /* The runtime stops a program at its next loop */
+  for (volatile int i = 0; i < 2; i++) {}
+}
+
+/* A signal that came. One to go on takes back those to stop, and the other way round. */
+static unsigned long long with(unsigned long long set, int sig) {
+  if (sig == SIGCONT) set &= ~STOPS;
+  else if (STOPS & BIT(sig)) set &= ~BIT(SIGCONT);
+  return set | BIT(sig);
+}
+
 /* Returns 1 when a handler without SA_RESTART ran. */
 static int deliver(int sig) {
   struct sigaction *act = &actions[sig];
-  void (*handler)(int) = act->sa_handler;
+  /* Both names of the one handler, read before SA_RESETHAND clears it */
+  void (*handler)(int) = act->sa_handler, (*informed)(int, siginfo_t *, void *) = act->sa_sigaction;
   if (handler == SIG_IGN) return 0;
   if (handler == SIG_DFL) {
     if (ignored_by_default(sig)) return 0;
+    if (STOPS & BIT(sig)) { stop(sig); return 0; }
     die(sig);
   }
   int flags = act->sa_flags;
@@ -149,7 +164,7 @@ static int deliver(int sig) {
   handled++;
   if (flags & SA_SIGINFO) {
     siginfo_t info = {.si_signo = sig, .si_code = SI_KERNEL};
-    act->sa_sigaction(sig, &info, NULL);
+    informed(sig, &info, NULL);
   } else {
     handler(sig);
   }
@@ -166,6 +181,7 @@ static int deliver_pending(void) {
       if (directed & BIT(s)) directed &= ~BIT(s);
       else pending &= ~BIT(s);
       interrupted |= deliver(s);
+      s = 0; /* what the handler raised while it was blocked comes before the program goes on */
     }
   }
   return interrupted;
@@ -214,7 +230,7 @@ int __chronolog_signals_dispatch(void) {
   for (;;) {
     int32_t sig = 0;
     if (__chronolog_ext_sig_next(&sig) || sig <= 0) break;
-    if (valid(sig)) pending |= BIT(sig);
+    if (valid(sig)) pending = with(pending, sig);
   }
 #ifdef _REENTRANT
   if (__chronolog_timers_drained) __chronolog_timers_drained();
@@ -319,7 +335,7 @@ int sigpending(sigset_t *set) {
   for (;;) {
     int32_t sig = 0;
     if (__chronolog_ext_sig_next(&sig) || sig <= 0) break;
-    if (valid(sig)) pending |= BIT(sig);
+    if (valid(sig)) pending = with(pending, sig);
   }
   from_mask((pending | directed) & blocked, set);
   return 0;
@@ -328,7 +344,7 @@ int sigpending(sigset_t *set) {
 int raise(int sig) {
   if (!valid(sig)) return fail(EINVAL);
   if (sig == SIGKILL) die(SIGKILL);
-  directed |= BIT(sig);
+  directed = with(directed, sig);
   deliver_pending();
   return 0;
 }
@@ -344,23 +360,27 @@ _Noreturn void abort(void) {
 /* A signal for the process: whichever thread does not block it takes it. */
 static int to_itself(int sig) {
   if (sig == SIGKILL) die(SIGKILL);
-  pending |= BIT(sig);
+  pending = with(pending, sig);
   deliver_pending();
   offer();
   return 0;
 }
 
-/* A child that ended is a zombie until it is waited for, and takes any signal. A group is a process alone. */
+/* A child that ended is a zombie until it is waited for, and takes any signal. */
 int kill(pid_t pid, int sig) {
   if (sig != 0 && !valid(sig)) return fail(EINVAL);
-  if (pid == getpid() || pid == 0 || pid == -1 || pid == -getpid()) return sig ? to_itself(sig) : 0;
-  if (pid < 0) pid = -pid;
+  if (pid == getpid()) return sig ? to_itself(sig) : 0;
   int rc = __chronolog_ext_kill(pid, sig);
-  return !rc || (rc == ESRCH && __chronolog_child_known(pid)) ? 0 : fail(rc);
+  if (rc && !(rc == ESRCH && pid > 0 && __chronolog_child_known(pid))) return fail(rc);
+  /* In the group itself: it takes the signal before `kill` is through */
+  if (pid <= 0 && sig) __chronolog_signals_dispatch();
+  return 0;
 }
 
 int killpg(pid_t pgrp, int sig) {
   if (pgrp < 0) return fail(EINVAL);
+  /* The group of the job's first process, whose number `kill` cannot name */
+  if (pgrp == 1) { if (getpgrp() != 1) return fail(EPERM); pgrp = 0; }
   return kill(pgrp == 0 ? 0 : -pgrp, sig);
 }
 void (*__sysv_signal(int sig, void (*handler)(int)))(int) { return signal(sig, handler); }

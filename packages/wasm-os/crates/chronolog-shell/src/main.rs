@@ -4,7 +4,7 @@
 //!   ["sh", "-c", "<script>", ...]   -> evaluate POSIX/bash script
 //!   ["sh", "-e", "<file>", ...]     -> evaluate script file, with options as for `set`
 //!   ["<cmd>", "arg1", ...]          -> direct argv dispatch (e.g. ["git", "status"], ["ls", "/mnt"])
-//!   ["sh"] or []                    -> evaluate script from stdin
+//!   ["sh"] or []                    -> evaluate script from stdin; at a terminal, commands as they are typed
 
 mod access;
 mod archive;
@@ -13,10 +13,14 @@ mod chronolog_cli;
 mod compare;
 mod coreutils;
 mod dates;
+mod diff;
+mod editor;
+mod stty;
 mod expr;
 mod format;
 mod git;
 mod glob;
+mod hex;
 mod input;
 /// The search programs' walk, so that the built-in `rg` leaves out what they do.
 #[path = "../../chronolog-search/src/ignore.rs"]
@@ -31,6 +35,7 @@ mod pkg_build;
 mod search;
 mod sed;
 mod shell;
+mod stream;
 mod support;
 mod text;
 mod textfiles;
@@ -44,6 +49,14 @@ use std::io::{self, Write};
 
 #[global_allocator]
 static HEAP: chronolog_heap::Heap = chronolog_heap::Heap::new();
+
+/// A signal from the terminal, at any point of the program.
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+extern "C" fn raise(signal: i32) -> i32 {
+    chronolog_proc_sdk::signal_came(signal);
+    0
+}
 
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -68,9 +81,12 @@ fn main() {
     let mut sh = shell::Shell::new(cwd, env_map, Vec::new());
     sh.owns(&stdout_buf, &stderr_buf);
 
-    let code = if args.is_empty() {
+    let code = if args.is_empty() && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        sh.invoke(&[], &stdin, &mut stdout_buf, &mut stderr_buf)
+    } else if args.is_empty() {
         let script = String::from_utf8_lossy(&stdin).into_owned();
         stdin.settle();
+        sh.reads_input = true;
         sh.run_script(&script, &input::Input::none(), &mut stdout_buf, &mut stderr_buf)
     } else {
         // A program of a directory (`/mnt/build.sh`) keeps its path; `/bin/ls` is the shell's own

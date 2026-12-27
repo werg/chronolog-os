@@ -79,7 +79,6 @@ let
   # wrong guess adds a replacement that costs size, and in findutils' case broke fchdir.
   posixConfigureCache = {
     bash_cv_signal_vintage = "posix";
-    ac_cv_func_mkfifo = "no";   # it is there and says ENOSYS; make's jobserver then uses a pipe
     gl_cv_func_posix_spawnp_secure_exec = "yes";
   } // builtins.fromJSON (builtins.readFile ./configure-answers.json);
   # Exported from the compiler's setup hook so structured-attrs builds see them too.

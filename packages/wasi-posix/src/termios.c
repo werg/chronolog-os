@@ -30,7 +30,9 @@ int tcsetattr(int fd, int action, const struct termios *t) {
   if (action < TCSANOW || action > TCSAFLUSH) return fail(EINVAL);
   struct chronolog_tty tty = {.iflag = t->c_iflag, .oflag = t->c_oflag, .cflag = t->c_cflag, .lflag = t->c_lflag};
   memcpy(tty.cc, t->c_cc, NCCS);
-  int rc = __chronolog_ext_tty_set(fd, action, &tty);
+  int rc;
+  /* From the background this stops the process (SIGTTOU), which does it when it goes on */
+  while ((rc = __chronolog_ext_tty_set(fd, action, &tty)) == EINTR) __chronolog_signals_dispatch();
   return rc ? fail(rc) : 0;
 }
 
@@ -83,16 +85,17 @@ int tcsendbreak(int fd, int duration) {
   return tcgetattr(fd, &t) < 0 ? -1 : 0;
 }
 
-/* No sessions or job control: the terminal's foreground group is the process's own. */
+/* Its signals go to one group of the session whose terminal it is. */
 pid_t tcgetpgrp(int fd) {
-  struct termios t;
-  return tcgetattr(fd, &t) < 0 ? -1 : getpgrp();
+  int32_t group;
+  int rc = __chronolog_ext_tty_group(fd, &group);
+  return rc ? fail(rc) : group;
 }
 
 int tcsetpgrp(int fd, pid_t pgrp) {
-  struct termios t;
-  if (tcgetattr(fd, &t) < 0) return -1;
-  return pgrp == getpgrp() ? 0 : fail(EPERM);
+  int rc;
+  while ((rc = __chronolog_ext_tty_set_group(fd, pgrp)) == EINTR) __chronolog_signals_dispatch();
+  return rc ? fail(rc) : 0;
 }
 
-pid_t tcgetsid(int fd) { return tcgetpgrp(fd); }
+pid_t tcgetsid(int fd) { return tcgetpgrp(fd) < 0 ? -1 : getsid(0); }

@@ -37,14 +37,116 @@ fn system() {
         ("locale -k LC_TIME", 1, ""),
         ("TERM=xterm-256color; export TERM; tput setaf 1; tput setaf 100; tput sgr0; tput cols", 0, "\x1b[31m\x1b[38;5;100m\x1b(B\x1b[m80\n"),
         ("tput bold", 2, ""),
-        ("mkfifo pipe; echo $?; test -e pipe; echo $?; command -v mkfifo", 1, "1\n1\n"),
         ("uptime; free", 1, ""),
+    ]);
+}
+
+#[test]
+fn diff() {
+    table(&[
+        ("mkdir -p a/s b/s; printf '1\n2\n3\n' > a/f; printf '1\nx\n3\n' > b/f; echo z > a/g; echo q > a/s/h; echo r > b/s/h; diff -r a b; diff -rq a b; diff a b", 1,
+            "diff -r a/f b/f\n2c2\n< 2\n---\n> x\nOnly in a: g\ndiff -r a/s/h b/s/h\n1c1\n< q\n---\n> r\nFiles a/f and b/f differ\nOnly in a: g\nFiles a/s/h and b/s/h differ\ndiff a/f b/f\n2c2\n< 2\n---\n> x\nOnly in a: g\nCommon subdirectories: a/s and b/s\n"),
+        ("mkdir -p a/s b; echo q > a/s/h; diff -ruN a b | cut -f1; diff -rN -x h a b; echo $?; diff -r a nope; echo $?", 0,
+            "diff -ruN a/s/h b/s/h\n--- a/s/h\n+++ b/s/h\n@@ -1 +0,0 @@\n-q\n0\n2\n"),
+        ("mkdir 'a b' c; echo 1 > 'a b/f'; echo 2 > c/f; mkfifo c/p; mkdir c/d; echo > 'a b/d'; diff -r 'a b' c", 1,
+            "File a b/d is a regular file while file c/d is a directory\ndiff -r \"a b/f\" c/f\n1c1\n< 1\n---\n> 2\nOnly in c: p\n"),
+        ("printf 'A  b\n\nc\nd\n' > x; printf 'a b\nc \nD\n' > y; diff -iwB x y; echo $?; diff -b x y; diff -y x y", 2, "0\n1,2c1\n< A  b\n< \n---\n> a b\n4c3\n< d\n---\n> D\n"),
+        ("printf 'int f(void)\n{\n  a;\n  b;\n  c;\n  d;\n}\n' > x; sed 's/d;/D;/' x > y; diff -U1 -p --label a --label b x y", 1,
+            "--- a\n+++ b\n@@ -5,3 +5,3 @@ int f(void)\n   c;\n-  d;\n+  D;\n }\n"),
+        ("printf a > x; printf 'a\n' > y; diff x y; diff -w x y; echo $?; echo 1 > z; mkdir d; echo 2 > d/z; diff z d", 1,
+            "1c1\n< a\n\\ No newline at end of file\n---\n> a\n0\n1c1\n< 1\n---\n> 2\n"),
+    ]);
+}
+
+#[test]
+fn traps() {
+    table(&[
+        ("trap 'echo \"e: $BASH_COMMAND\"' ERR; false; true && ls nope 2> /dev/null; echo end", 0, "e: false\ne: ls nope 2> /dev/null\nend\n"),
+        ("trap '' TERM; kill $$; trap 'exit 3' TERM; trap 'echo bye' EXIT; kill $$; echo no", 3, "bye\n"),
+        ("trap 'echo c' CHLD WINCH; trap -p WINCH; kill -URG $$; trap x NOSUCH", 2, "trap -- 'echo c' SIGWINCH\n"),
+        ("set -C; echo a > f; echo b > f; echo $?; echo c >> f; echo d >| g; echo e > /dev/null; cat f; (echo $$ > lock) 2> /dev/null && echo mine; (echo $$ > lock) 2> /dev/null || echo taken; set +C; echo z > f; cat f", 0,
+            "1\na\nc\nmine\ntaken\nz\n"),
+        ("y=Hello; echo ${y~} ${y~~} ${y^^[a-l]} ${y,,} ${y^^}; date -ud @0 +%F; date -u --date '1 Jan 2020' +%F", 0, "hello hELLO HELLo hello HELLO\n1970-01-01\n2020-01-01\n"),
+        ("fg; echo $?; set -m; fg %3; echo $?; case $- in *m*) echo m;; esac", 0, "1\n1\nm\n"),
+    ]);
+}
+
+#[test]
+fn hex() {
+    table(&[
+        ("printf 'hello world, this\\n\\000\\377' > f; xxd f; xxd -p f; xxd -i f; xxd -s 3 -l 5 -c 4 -g 1 f; xxd -b -l 2 f; xxd f | xxd -r | cmp - f; xxd -p f | xxd -r -p | cmp - f; echo $?", 0,
+            "00000000: 6865 6c6c 6f20 776f 726c 642c 2074 6869  hello world, thi\n00000010: 730a 00ff                                s...\n68656c6c6f20776f726c642c20746869730a00ff\nunsigned char f[] = {\n  0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x20, 0x77, 0x6f, 0x72, 0x6c, 0x64, 0x2c,\n  0x20, 0x74, 0x68, 0x69, 0x73, 0x0a, 0x00, 0xff\n};\nunsigned int f_len = 20;\n00000003: 6c 6f 20 77  lo w\n00000007: 6f           o\n00000000: 01101000 01100101                                      he\n0\n"),
+        ("printf 'ab%.0s' $(seq 25) | hexdump -C; echo abc | hexdump; echo abc | hexdump -x; echo abc | hd -n 2; hexdump nope", 1,
+            "00000000  61 62 61 62 61 62 61 62  61 62 61 62 61 62 61 62  |abababababababab|\n*\n00000030  61 62                                             |ab|\n00000032\n0000000 6261 0a63                              \n0000004\n0000000    6261    0a63                                                \n0000004\n00000000  61 62                                             |ab|\n00000002\n"),
+    ]);
+}
+
+/// What scripts that build and install things begin with
+#[test]
+fn idioms_of_scripts() {
+    table(&[
+        (r#"arr=(3 1 2); IFS=$'\n' sorted=($(sort <<< "${arr[*]}")); unset IFS; echo "${sorted[@]}" ${#sorted[@]}; i=1 sorted[i]=x j=2; echo ${sorted[*]} $j"#, 0, "1 2 3 3\n1 x 3 2\n"),
+        ("exec 200> lock; flock -n 200 && echo got >&200; exec 200>&-; cat lock; echo a 300> f; ls f; echo b 12>&1 >&12; cat f; { echo e >&2; } 2>&10 10>&1", 1, "got\nf\nb\na 300\n"),
+        ("[[ $OSTYPE == linux-gnu* ]] && [ $EUID -ge 0 ] && [ $SHLVL -ge 1 ] && [ $HOSTNAME = $(hostname) ] && echo $OPTIND; HOSTNAME=x; echo $HOSTNAME; env | grep -c OSTYPE", 1, "1\nx\n0\n"),
+        ("set -x; echo a; b=1; { set +x; } 2> /dev/null", 0, "a\n"),
+        ("{ set -x; echo a; b=1; [ $b = 2 ] || echo c; } 2>&1", 0, "+ echo a\na\n+ b=1\n+ '[' 1 = 2 ']'\n+ echo c\nc\n"),
+        ("hash ls cat; echo $?; hash -r; hash nosuch ls 2>&1", 1, "0\nsh: hash: nosuch: not found\n"),
+        ("echo in | { read -t 2 x; echo $? $x; read -t 0.5 y; echo $?; }; read -t x y 2> /dev/null; echo $?; read -t 0 <<< a; echo $?; mkfifo p; exec 5<> p; read -t 0.05 -u 5 z; echo $?; echo late >&5; read -t 5 -u 5 z; echo $? $z", 0, "0 in\n1\n1\n0\n142\n0 late\n"),
+    ]);
+}
+
+/// `cd` and `pwd` with links, `-P`, `-L` and `CDPATH`
+#[test]
+fn directories_through_links() {
+    table(&[
+        ("t=$(pwd); mkdir -p r/s; ln -s r/s l; cd -P l; echo ${PWD#$t}; cd - > /dev/null; cd -L -- l; echo ${PWD#$t}; p=$(pwd -P); echo ${p#$t}; cd ..; [ \"$PWD\" = \"$t\" ] && echo back", 0, "/r/s\n/l\n/r/s\nback\n"),
+        ("mkdir -p a/b; touch f; (cd a b) 2> /dev/null || echo many; cd f 2>&1; cd none 2>&1; cd -x 2> /dev/null; echo $?; unset OLDPWD; cd - 2>&1; t=$(pwd); x=$(CDPATH=$t/a; cd b); echo ${x#$t}; CDPATH=$t/a; cd ./b 2> /dev/null", 1,
+            "many\nsh: cd: f: Not a directory\nsh: cd: none: No such file or directory\n2\nsh: cd: OLDPWD not set\n/a/b\n"),
+    ]);
+}
+
+/// Names are shown after the directory they were asked for in
+#[test]
+fn names_under_the_directory_asked_for() {
+    table(&[
+        ("mkdir a; echo x > a/f; grep -r x; grep -r x .; grep -rl x ./a a/; cd a; grep -rc x ..", 0, "a/f:x\n./a/f:x\n./a/f\na/f\n../a/f:1\n"),
+        ("mkdir a; echo x > a/f; rg x < /dev/null; rg x . < /dev/null; rg --files; rg --files .; rg --files a", 0, "a/f:x\n./a/f:x\na/f\n./a/f\na/f\n"),
+        ("printf 'a\\nc\\nb\\nb\\n' > s; sort -c s 2>&1; printf 'a\\na\\n' | sort -cu 2>&1; printf 'a\\na\\n' | sort -c; echo $?; sort -C s", 1, "sort: s:3: disorder: b\nsort: -:2: disorder: a\n0\n"),
+        ("touch f; ln -s f l; ln -s none d; mkdir e; ln -s e m; find . -xtype l; find . -xtype f | sort; find . -xtype d | sort; find . -type l | wc -l", 0, "./d\n./f\n./l\n.\n./e\n./m\n3\n"),
+    ]);
+}
+
+#[test]
+fn tar_names() {
+    table(&[
+        ("mkdir -p p/src/.git; echo x > p/src/a; echo h > p/src/.git/HEAD; cd p; tar czf ../t.tgz .; cd ..; tar tzf t.tgz; mkdir q; tar xvzf t.tgz -C q --strip-components=1; find q | sort", 0,
+            "./\n./src/\n./src/.git/\n./src/.git/HEAD\n./src/a\n./src/\n./src/.git/\n./src/.git/HEAD\n./src/a\nq\nq/src\nq/src/.git\nq/src/.git/HEAD\nq/src/a\n"),
+        ("mkdir -p a/b c; echo 1 > a/b/f; cd c; tar cf t ../a/b; tar cf u \"$(cd ../a && pwd)/b/f\"; tar tf t; tar tf u | grep -c '^/'; tar xf t; cat a/b/f; tar xf t ./a/b/f; echo $?", 0, "a/b/\na/b/f\n0\n1\n0\n"),
+        ("d=$(printf 'd%.0s' $(seq 90)); mkdir -p $d/$d; echo long > $d/$d/f; ln -s $d/$d/f l; tar cf t ./$d l; rm -r $d l; tar xf t; cat l; tar tf t | tail -n 2 | cut -c1-4", 0, "long\n./dd\nl\n"),
+        ("mkdir a; echo 1 > a/f; touch -d '2020-01-02 03:04:05 UTC' a/f; tar cf t a; rm a/f; tar xf t; TZ=UTC date -r a/f '+%F %T'; tar cf t --mtime=@5 a; tar xf t; date -r a/f +%s; tar xf t ./nope", 2, "2020-01-02 03:04:05\n5\n"),
+        ("tar cf t -T /dev/null; echo $?; tar tf t; tar cf t 2> /dev/null", 2, "0\n"),
+        ("mkdir -p p/node_modules p/s; touch p/node_modules/x p/s/y; cd p; tar cf ../t --exclude=./node_modules .; tar tf ../t; mkdir -m 700 d; tar cf t d; rm -r d; tar xf t; stat -c %a d", 0, "./\n./s/\n./s/y\n755\n"),
+    ]);
+}
+
+#[test]
+fn fifos() {
+    table(&[
+        ("mkfifo p; mkfifo -m 600 q; mknod r p; test -p p && test -p q && [ -p r ] && [ ! -f p ]; echo $?; stat -c '%F %A' p q r", 0, "0\nfifo prw-r--r--\nfifo prw-------\nfifo prw-r--r--\n"),
+        ("mkfifo p; touch f; mkdir d; ls -F; ls -l p | cut -c1-10; find . -type p; find . -type f; test -p f; echo $?", 0, "d/\nf\np|\nprw-r--r--\n./p\n./f\n1\n"),
+        ("mkdir a; mkfifo -m 640 a/p; cp -r a b; stat -c '%A' b/p; mv b/p q; test -p q; echo $?; rm q; ls", 0, "prw-r-----\n0\na\nb\n"),
+        ("umask 027; mkfifo p; stat -c %a p; mkfifo p; echo $?; mkfifo none/p", 1, "640\n1\n"),
+        ("mkfifo; mkfifo -m 9 p; mknod d c 1 3; mknod p; ls", 0, ""),
+        // What walks a directory does not wait at one
+        ("mkdir d; mkfifo d/p; echo hi > d/f; grep -r hi d; rg hi d; rg --files d", 0, "d/f:hi\nd/f:hi\nd/f\n"),
+        ("mkfifo -m 640 p; echo hi > f; chmod 644 f; tar cf t p f; tar tvf t | cut -c1-10; mkdir o; tar xf t -C o; stat -c '%F %A' o/p; cat o/f; tar tf t p", 0, "prw-r-----\n-rw-r--r--\nfifo prw-r-----\nhi\np\n"),
     ]);
 }
 
 #[test]
 fn processes() {
     table(&[
+        ("rg --version; sed --version; bash --version | cut -d' ' -f4; echo --version; grep --version x", 2, "ripgrep 14.1.1 (chronolog-shell)\nsed (chronolog-shell)\n5.3.0(1)-release\n--version\n"),
         ("nohup echo a; setsid echo b; nice -n 5 echo c; nice", 0, "a\nb\nc\n0\n"),
         ("nohup --frob true", 125, ""),
         ("flock l echo in; flock -n l sh -c 'echo held'; flock -s l flock -sn l echo both", 0, "in\nheld\nboth\n"),

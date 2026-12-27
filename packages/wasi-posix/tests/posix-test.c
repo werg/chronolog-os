@@ -127,6 +127,31 @@ static void on_turn(int signal) { (void)signal; sem_post(&turn); }
 static char first_directory[256];
 __attribute__((constructor)) static void before_main(void) { if (!getcwd(first_directory, sizeof first_directory)) first_directory[0] = 0; }
 
+/* Blocks of all sizes, new, used before, and at the end of what the memory grew by */
+static int calloc_clears(void) {
+  static unsigned char *held[4096];
+  static size_t size[4096];
+  unsigned seed = 7;
+  int dirty = 0;
+  for (int i = 0; i < 40000; i++) {
+    seed = seed * 1103515245u + 12345u;
+    size_t at = seed >> 16 & 4095, n = seed >> 8 & 255;
+    n = n < 200 ? n * 4 + 1 : n < 250 ? n * 64 : n * 300;
+    if (held[at]) {
+      memset(held[at], 0xa5, size[at]);
+      free(held[at]);
+      held[at] = NULL;
+      continue;
+    }
+    held[at] = i & 1 ? malloc(n) : calloc(1, n);
+    size[at] = n;
+    for (size_t k = 0; held[at] && !(i & 1) && k < n; k++) if (held[at][k]) { dirty++; break; }
+    if (held[at] && i & 1) memset(held[at], 0x5a, n);
+  }
+  for (int at = 0; at < 4096; at++) free(held[at]);
+  return !dirty;
+}
+
 int main(int argc, char **argv, char **envp) {
   if (envp != environ) return 3;
   const char *name = strrchr(argv[0], '/') ? strrchr(argv[0], '/') + 1 : argv[0];
@@ -134,6 +159,7 @@ int main(int argc, char **argv, char **envp) {
   const char *c = argc > 1 ? argv[1] : "";
 
   if (!strcmp(c, "modes")) {
+    check(calloc_clears(), "calloc clears");
     struct stat st;
     int fd = open("note", O_CREAT | O_RDONLY, 0644);
     check(fd >= 0, "create note");

@@ -6,10 +6,25 @@ use std::io::Write;
 use std::path::Path;
 use std::rc::Rc;
 
-/// The options of `shopt` that this shell has.
-const SHOPTS: [&str; 8] = ["dotglob", "expand_aliases", "extglob", "globstar", "inherit_errexit", "nocaseglob", "nocasematch", "nullglob"];
+/// The options of `shopt` that change what this shell does.
+const SHOPTS: [&str; 10] = ["dotglob", "expand_aliases", "extglob", "globstar", "inherit_errexit", "lastpipe", "nocaseglob", "nocasematch", "nullglob", "promptvars"];
 
-#[derive(Clone, Copy, Default)]
+/// Bash's others, whether each is on at the start, and whether another value only changes how the
+/// prompt, history and completion feel: that is kept. For the rest this shell does what the first value says.
+const OTHER_SHOPTS: [(&str, bool, bool); 47] = [
+    ("array_expand_once", false, false), ("assoc_expand_once", false, false), ("autocd", false, true), ("bash_source_fullpath", false, false),
+    ("cdable_vars", false, false), ("cdspell", false, true), ("checkhash", false, true), ("checkjobs", false, true), ("checkwinsize", true, true),
+    ("cmdhist", true, true), ("compat31", false, false), ("compat32", false, false), ("compat40", false, false), ("compat41", false, false),
+    ("compat42", false, false), ("compat43", false, false), ("compat44", false, false), ("complete_fullquote", true, true), ("direxpand", false, true),
+    ("dirspell", false, true), ("execfail", false, false), ("extdebug", false, false), ("extquote", true, false), ("failglob", false, false),
+    ("force_fignore", true, true), ("globasciiranges", true, false), ("globskipdots", true, false), ("gnu_errfmt", false, true), ("histappend", false, true),
+    ("histreedit", false, true), ("histverify", false, true), ("hostcomplete", true, true), ("huponexit", false, false), ("interactive_comments", true, false),
+    ("lithist", false, true), ("localvar_inherit", false, false), ("localvar_unset", false, false), ("mailwarn", false, true),
+    ("no_empty_cmd_completion", false, true), ("noexpand_translation", false, false), ("patsub_replacement", true, false), ("progcomp", true, true),
+    ("progcomp_alias", false, true), ("shift_verbose", false, false), ("sourcepath", true, false), ("varredir_close", false, false), ("xpg_echo", false, false),
+];
+
+#[derive(Clone, Copy)]
 pub(super) struct Shopts {
     pub dotglob: bool,
     pub expand_aliases: bool,
@@ -20,7 +35,23 @@ pub(super) struct Shopts {
     pub inherit_errexit: bool,
     pub nocaseglob: bool,
     pub nocasematch: bool,
+    /// The last command of a pipeline runs in the shell itself
+    pub lastpipe: bool,
     pub nullglob: bool,
+    /// A prompt's variables and substitutions are replaced.
+    pub promptvars: bool,
+    /// A bit for each of `OTHER_SHOPTS` that is on.
+    others: u64,
+}
+
+impl Default for Shopts {
+    fn default() -> Self {
+        let others = OTHER_SHOPTS.iter().enumerate().map(|(at, (_, on, _))| u64::from(*on) << at).sum();
+        Shopts {
+            dotglob: false, expand_aliases: false, extglob: false, globstar: false, inherit_errexit: false, nocaseglob: false, nocasematch: false,
+            lastpipe: false, nullglob: false, promptvars: true, others,
+        }
+    }
 }
 
 impl Shopts {
@@ -33,7 +64,9 @@ impl Shopts {
             "inherit_errexit" => &mut self.inherit_errexit,
             "nocaseglob" => &mut self.nocaseglob,
             "nocasematch" => &mut self.nocasematch,
+            "lastpipe" => &mut self.lastpipe,
             "nullglob" => &mut self.nullglob,
+            "promptvars" => &mut self.promptvars,
             _ => return None,
         })
     }
@@ -98,7 +131,8 @@ impl Shell {
     pub(super) fn unaliased(&self, tokens: &[Token]) -> Result<Option<Vec<Token>>, String> {
         let mut seen: Vec<&str> = Vec::new();
         let mut found: Option<Vec<Token>> = None;
-        while self.shopts.expand_aliases {
+        if !self.shopts.expand_aliases { return Ok(None); }
+        loop {
             let Some(Token::Word(word)) = found.as_deref().unwrap_or(tokens).first() else { break };
             let Some((name, value)) = self.aliases.get_key_value(word).filter(|(name, _)| !seen.contains(&name.as_str())) else { break };
             let mut tokens = super::tokenize(value).into_iter().chain(found.as_deref().unwrap_or(tokens)[1..].iter().cloned()).collect::<Vec<_>>();
@@ -167,12 +201,24 @@ impl Shell {
         }
         let of_set = has('o');
         let sets = has('s') || has('u');
-        let all = if of_set { &SET_OPTIONS[..] } else { &SHOPTS[..] };
-        let names: Vec<&str> = if names.is_empty() { all.to_vec() } else { names.iter().map(String::as_str).collect() };
+        let mut all = if of_set { SET_OPTIONS.to_vec() } else { SHOPTS.iter().copied().chain(OTHER_SHOPTS.map(|(name, ..)| name)).collect() };
+        if !of_set { all.sort_unstable(); }
+        let names: Vec<&str> = if names.is_empty() { all } else { names.iter().map(String::as_str).collect() };
         let listed = args.len() == flags.len();
         let mut rc = 0;
         for name in names {
-            let slot = if of_set { self.set_slot(name) } else { self.shopts.slot(name) };
+            let other = OTHER_SHOPTS.iter().position(|(other, ..)| !of_set && *other == name);
+            let mut on = other.is_some_and(|at| self.shopts.others >> at & 1 == 1);
+            if let Some(at) = other.filter(|_| sets && !listed && on != has('s')) {
+                if OTHER_SHOPTS[at].2 {
+                    self.shopts.others ^= 1 << at;
+                } else {
+                    let _ = writeln!(stderr, "sh: shopt: {name}: cannot be turned {} here", if on { "off" } else { "on" });
+                    rc = 1;
+                }
+                continue;
+            }
+            let slot = if other.is_some() { Some(&mut on) } else if of_set { self.set_slot(name) } else { self.shopts.slot(name) };
             let Some(slot) = slot else {
                 let _ = writeln!(stderr, "sh: shopt: {name}: invalid {}option name", if of_set { "" } else { "shell " });
                 rc = 1;
@@ -237,9 +283,9 @@ impl Shell {
         }
     }
 
-    /// What `touch`, `mkdir` and `tee` are about to make.
+    /// What `touch`, `mkdir`, `tee` and `mkfifo` are about to make.
     pub(super) fn to_be_made(&self, command: &str, args: &[String]) -> Vec<String> {
-        if self.umask.is_none() || !matches!(command, "touch" | "mkdir" | "tee") || args.iter().any(|a| a.starts_with("-m")) {
+        if self.umask.is_none() || !matches!(command, "touch" | "mkdir" | "tee" | "mkfifo" | "mknod") || args.iter().any(|a| a.starts_with("-m")) {
             return Vec::new();
         }
         let parents = command == "mkdir" && args.iter().any(|a| a == "-p" || a == "--parents");

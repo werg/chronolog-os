@@ -21,17 +21,27 @@ impl Shell {
     /// `stdout` and `stderr` are this program's own output, for as long as this shell is used.
     pub fn owns(&mut self, stdout: &Vec<u8>, stderr: &Vec<u8>) {
         self.own.buffers = Some([stdout, stderr]);
+        crate::stream::owns(stdout, stderr);
+        self.is_process = true;
+        self.ctl.direct.set(cfg!(target_os = "wasi"));
+        self.ctl.ids.set([self.to[0].id, self.to[1].id]);
+        self.tell_signals();
     }
 
     pub(super) fn statement_done(&mut self, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
         if self.own.buffers.is_none() { return; }
         self.own.commands += 1;
-        if self.own.commands >= COMMANDS || stdout.len() + stderr.len() >= BYTES { self.write_out(stdout, stderr); }
+        // Who is at a terminal sees it at once
+        if self.ctl.seen.get() || self.own.commands >= COMMANDS || stdout.len() + stderr.len() >= BYTES { self.write_out(stdout, stderr); }
     }
 
     /// Whether `buffer` is for this program's own output.
     pub(super) fn is_own_output(&self, buffer: &Vec<u8>) -> bool {
         self.own.buffers.is_some_and(|[out, _]| std::ptr::eq(out, buffer))
+    }
+
+    pub(super) fn is_own_errors(&self, buffer: &Vec<u8>) -> bool {
+        self.own.buffers.is_some_and(|[_, err]| std::ptr::eq(err, buffer))
     }
 
     /// Write what there is of this program's own output.

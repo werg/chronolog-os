@@ -8,8 +8,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-void __chronolog_sigsave(jmp_buf, int);
-#define sigsetjmp(env, savemask) (__chronolog_sigsave((env), (savemask)), setjmp(env))
+void __cposix_sigsave(jmp_buf, int);
+#define sigsetjmp(env, savemask) (__cposix_sigsave((env), (savemask)), setjmp(env))
 #ifdef __cplusplus
 }
 #endif

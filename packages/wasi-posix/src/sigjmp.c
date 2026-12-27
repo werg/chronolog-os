@@ -10,7 +10,7 @@ int __chronolog_signal_depth(void);
 void __chronolog_signal_depth_restore(int saved);
 
 /* `__fl` keeps whether the mask was saved (bit 0) and the handler depth at sigsetjmp (above it). */
-void __chronolog_sigsave(jmp_buf env, int savemask) {
+void __cposix_sigsave(jmp_buf env, int savemask) {
   env->__fl = (savemask != 0) | ((unsigned long)__chronolog_signal_depth() << 1);
   if (savemask) {
     sigset_t mask;

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* chronolog-posix: children run to completion inside posix_spawn; waitpid reaps them. */
+/* chronolog-posix: wait.c. */
 #ifndef _SYS_WAIT_H
 #define _SYS_WAIT_H
 #include <sys/types.h>

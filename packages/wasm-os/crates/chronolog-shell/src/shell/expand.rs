@@ -4,7 +4,7 @@
 use crate::input::Input;
 use std::rc::Rc;
 use crate::glob::Glob;
-use super::{jobs::own_ids, syntax, Shell};
+use super::{syntax, Shell};
 use crate::coreutils;
 use std::borrow::Cow;
 use std::fs;
@@ -391,9 +391,9 @@ impl Shell {
             "@" | "*" => Value::List { items: self.pos_args.clone(), star: name == "*" },
             "?" => one(self.last_status.to_string()),
             "#" => one(self.pos_args.len().to_string()),
-            "$" => one(own_ids()[0].to_string()),
-            "PPID" => one(own_ids()[1].to_string()),
-            "!" => Value::One(self.background.last().map(|job| job.pid.to_string())),
+            "$" => one(self.ids()[0].to_string()),
+            "PPID" => one(self.ids()[1].to_string()),
+            "!" => Value::One(self.ctl.last.get().filter(|_| self.monitor).or_else(|| self.background.last().map(|job| job.pid)).map(|pid| pid.to_string())),
             "-" => one(self.flags()),
             "_" => one(self.last_word.clone()),
             "0" => one(self.arg0.clone()),
@@ -403,7 +403,7 @@ impl Shell {
             _ => Value::One(self.dynamic(name).or_else(|| self.env.get(name)
                 .or_else(|| self.arrays.get(name)?.get(&0))
                 .or_else(|| self.assocs.get(name)?.get("0"))
-                .cloned())),
+                .cloned()).or_else(|| self.standard(name))),
         }
     }
 
@@ -573,8 +573,16 @@ impl Shell {
                 }
                 each(value, &|text| replace(text, &glob, &with, anchor, twice))
             }
-            '^' if rest.is_empty() => each(value, &|text| change_case(text, twice, |c| c.to_uppercase().collect())),
-            ',' if rest.is_empty() => each(value, &|text| change_case(text, twice, |c| c.to_lowercase().collect())),
+            '^' | ',' | '~' => {
+                // A pattern after it says which letters
+                let which = (!rest.is_empty()).then(|| {
+                    Glob::extended(&self.expand_pattern(rest, stdin, stderr), self.shopts.extglob)
+                });
+                each(value, &|text| change_case(text, twice, |c| {
+                    if which.as_ref().is_some_and(|which| !which.matches(c.encode_utf8(&mut [0; 4]))) { return c.to_string(); }
+                    if op.starts_with('^') || op.starts_with('~') && c.is_lowercase() { c.to_uppercase().collect() } else { c.to_lowercase().collect() }
+                }))
+            }
             ':' => {
                 let range = &op[1..];
                 let split = syntax::find_unquoted(range, b':').unwrap_or(range.len());
@@ -686,7 +694,7 @@ fn replace(text: &str, glob: &Glob, with: &str, anchor: Option<char>, all: bool)
     out + rest
 }
 
-fn change_case(text: &str, all: bool, change: fn(char) -> String) -> String {
+fn change_case(text: &str, all: bool, change: impl Fn(char) -> String) -> String {
     text.chars().enumerate().map(|(i, c)| if all || i == 0 { change(c) } else { c.to_string() }).collect()
 }
 

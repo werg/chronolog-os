@@ -303,6 +303,55 @@ pub(super) fn skip_until(tokens: &[Token], mut pos: usize, stops: &[&str]) -> us
     pos
 }
 
+/// A token as it is written; the text of a here-document goes to `bodies`.
+pub(super) fn text_of(token: &Token, bodies: &mut String) -> String {
+    match token {
+        Token::Word(word) => word.clone(),
+        Token::Group(script) => format!("({script})"),
+        Token::Condition(test) => format!("[[{test}]]"),
+        Token::Arithmetic(expr) => format!("(({expr}))"),
+        Token::Process(script) => format!("<({script})"),
+        Token::Sink(script) => format!(">({script})"),
+        Token::Pipe => "|".into(),
+        Token::AndIf => "&&".into(),
+        Token::OrIf => "||".into(),
+        Token::Background => "&".into(),
+        Token::ArmEnd(end) => match end {
+            super::ArmEnd::Leave => ";;",
+            super::ArmEnd::Run => ";&",
+            super::ArmEnd::Test => ";;&",
+        }.into(),
+        Token::RedirOut => ">".into(),
+        Token::RedirOver => ">|".into(),
+        Token::RedirAppend => ">>".into(),
+        Token::RedirIn => "<".into(),
+        Token::RedirErr => "2>".into(),
+        Token::RedirErrAppend => "2>>".into(),
+        Token::RedirBoth => "&>".into(),
+        Token::RedirBothAppend => "&>>".into(),
+        Token::ErrToOut => "2>&1".into(),
+        Token::OutToErr => "1>&2".into(),
+        Token::OpenFd { fd, reads, append } => format!("{fd}{}", if *reads && *append { "<>" } else if *reads { "<" } else if *append { ">>" } else { ">" }),
+        Token::DupFd { fd, from } => {
+            let sign = if *fd == super::Fd::Number(0) { "<&" } else { ">&" };
+            match from {
+                super::Dup::Close => format!("{fd}{sign}-"),
+                super::Dup::Number(from) => format!("{fd}{sign}{from}"),
+                super::Dup::Word => format!("{fd}{sign}"),
+            }
+        }
+        Token::HereString => "<<<".into(),
+        Token::Heredoc { body, expand } => {
+            let end = (0..).map(|n| format!("EOF{n}")).find(|end| !body.lines().any(|line| line == end)).unwrap_or_default();
+            bodies.push_str(&format!("{body}{end}\n"));
+            if *expand { format!("<<{end}") } else { format!("<<'{end}'") }
+        }
+        Token::Invalid => String::new(),
+        Token::Newline => "\n".into(),
+        Token::Semi => ";".into(),
+    }
+}
+
 /// The command that defines a function, as `type` and `declare -f` print it: what its commands say,
 /// not how they were laid out.
 pub(super) fn definition(name: &str, body: &[Token]) -> String {
@@ -312,7 +361,7 @@ pub(super) fn definition(name: &str, body: &[Token]) -> String {
     let body = &body[body.iter().take_while(|t| matches!(t, Token::Newline)).count()..];
     let end = body.iter().rposition(|t| !matches!(t, Token::Newline | Token::Semi)).map_or(0, |at| at + 1);
     for token in &body[..end] {
-        let text = match token {
+        match token {
             Token::Newline => {
                 out.push('\n');
                 out.push_str(&std::mem::take(&mut bodies));
@@ -325,53 +374,17 @@ pub(super) fn definition(name: &str, body: &[Token]) -> String {
                 fresh = false;
                 continue;
             }
-            Token::Word(word) => word.clone(),
-            Token::Group(script) => format!("({script})"),
-            Token::Condition(test) => format!("[[{test}]]"),
-            Token::Arithmetic(expr) => format!("(({expr}))"),
-            Token::Process(script) => format!("<({script})"),
-            Token::Sink(script) => format!(">({script})"),
-            Token::Pipe => "|".into(),
-            Token::AndIf => "&&".into(),
-            Token::OrIf => "||".into(),
-            Token::Background => "&".into(),
-            Token::ArmEnd(end) => match end {
-                super::ArmEnd::Leave => ";;",
-                super::ArmEnd::Run => ";&",
-                super::ArmEnd::Test => ";;&",
-            }.into(),
-            Token::RedirOut => ">".into(),
-            Token::RedirAppend => ">>".into(),
-            Token::RedirIn => "<".into(),
-            Token::RedirErr => "2>".into(),
-            Token::RedirErrAppend => "2>>".into(),
-            Token::RedirBoth => "&>".into(),
-            Token::RedirBothAppend => "&>>".into(),
-            Token::ErrToOut => "2>&1".into(),
-            Token::OutToErr => "1>&2".into(),
-            Token::OpenFd { fd, reads, append } => format!("{fd}{}", if *reads && *append { "<>" } else if *reads { "<" } else if *append { ">>" } else { ">" }),
-            Token::DupFd { fd, from } => {
-                let sign = if *fd == super::Fd::Number(0) { "<&" } else { ">&" };
-                match from {
-                    super::Dup::Close => format!("{fd}{sign}-"),
-                    super::Dup::Number(from) => format!("{fd}{sign}{from}"),
-                    // Its word follows at once
-                    super::Dup::Word => {
-                        if !fresh { out.push(' '); }
-                        out.push_str(&format!("{fd}{sign}"));
-                        fresh = true;
-                        continue;
-                    }
-                }
-            }
-            Token::HereString => "<<<".into(),
-            Token::Heredoc { body, expand } => {
-                let end = (0..).map(|n| format!("EOF{n}")).find(|end| !body.lines().any(|line| line == end)).unwrap_or_default();
-                bodies.push_str(&format!("{body}{end}\n"));
-                if *expand { format!("<<{end}") } else { format!("<<'{end}'") }
-            }
             Token::Invalid => continue,
-        };
+            // Its word follows at once
+            Token::DupFd { from: super::Dup::Word, .. } => {
+                if !fresh { out.push(' '); }
+                out.push_str(&text_of(token, &mut bodies));
+                fresh = true;
+                continue;
+            }
+            _ => {}
+        }
+        let text = text_of(token, &mut bodies);
         if !fresh { out.push(' '); }
         out.push_str(&text);
         fresh = false;

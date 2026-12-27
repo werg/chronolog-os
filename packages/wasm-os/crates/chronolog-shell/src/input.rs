@@ -5,6 +5,7 @@
 //! (`subprocess.run(["mkdir", "d"])` in Python, `!cmd` in ed), so it is read only when a command wants it, `read` takes no
 //! more than its line, and of a file what was not used is given back.
 
+use chronolog_proc_sdk::Patient;
 use chronolog_proc_sdk::Stdin;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::fs::File;
@@ -26,6 +27,8 @@ enum Content {
     Bytes(Vec<u8>),
     /// A file, which is read when a command looks; a program is given the file itself.
     File { path: String, bytes: OnceCell<Vec<u8>> },
+    /// A FIFO: what was read of it until `all` is.
+    Pipe { file: Rc<File>, first: RefCell<Vec<u8>>, all: OnceCell<Vec<u8>> },
     /// This program's own: what was read of it until `all` is, and where it was then, if it is a file.
     Own { first: RefCell<Vec<u8>>, all: OnceCell<Vec<u8>>, from: Cell<Option<u64>> },
 }
@@ -47,6 +50,75 @@ impl Input {
     pub fn file(path: String, at: Rc<Cell<usize>>) -> Rc<Self> { Self::new(Content::File { path, bytes: OnceCell::new() }, at) }
     pub fn own() -> Rc<Self> { Self::new(Content::Own { first: RefCell::default(), all: OnceCell::new(), from: Cell::new(None) }, Rc::default()) }
 
+    pub fn pipe(file: Rc<File>) -> Rc<Self> { Self::new(Content::Pipe { file, first: RefCell::default(), all: OnceCell::new() }, Rc::default()) }
+
+    /// The descriptor that is read, where there is one: this program's own, or a pipe's or terminal's.
+    pub fn fd(&self) -> Option<i32> {
+        use std::os::fd::AsRawFd;
+        match &self.content {
+            Content::Own { .. } => Some(0),
+            Content::Pipe { file, .. } => Some(file.as_raw_fd()),
+            _ => None,
+        }
+    }
+
+    /// Whether it is a pipe, a terminal or a socket of which not all was read: more may still come.
+    pub fn live(&self) -> bool {
+        match &self.content {
+            Content::Pipe { file, all, .. } => all.get().is_none() && file.metadata().is_ok_and(|m| !m.is_file()),
+            Content::Own { all, .. } => all.get().is_none() && own_file().stream_position().is_err(),
+            _ => false,
+        }
+    }
+
+    /// Append to `into` what has come of a live input, waiting only while there is nothing: how many
+    /// bytes, none at its end. They are read, and not kept.
+    pub fn piece(&self, into: &mut Vec<u8>) -> usize {
+        const PIECE: usize = 65_536;
+        let (file, first) = match &self.content {
+            Content::Pipe { file, first, all } if all.get().is_none() => (Some(&**file), first),
+            Content::Own { first, all, .. } if all.get().is_none() => (None, first),
+            _ => return 0,
+        };
+        let (first, at) = (first.borrow(), self.at.get());
+        if at < first.len() {
+            let some = &first[at..first.len().min(at + PIECE)];
+            into.extend_from_slice(some);
+            self.at.set(at + some.len());
+            return some.len();
+        }
+        let from = into.len();
+        into.resize(from + PIECE, 0);
+        let read = loop {
+            let read = match file {
+                Some(mut file) => Patient(&mut file).read(&mut into[from..]),
+                None => Patient(&mut *own_file()).read(&mut into[from..]),
+            };
+            match read {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                read => break read.unwrap_or(0),
+            }
+        };
+        into.truncate(from + read);
+        read
+    }
+
+    /// Bytes of the last pieces that were not used are the next to be read.
+    pub fn unread(&self, rest: &[u8]) {
+        match &self.content {
+            Content::Pipe { first, all, .. } | Content::Own { first, all, .. } if all.get().is_none() => {
+                let mut first = first.borrow_mut();
+                let used = self.at.get().min(first.len());
+                let after = first.split_off(used);
+                first.clear();
+                first.extend_from_slice(rest);
+                first.extend(after);
+                self.at.set(0);
+            }
+            _ => {}
+        }
+    }
+
     pub fn is_own(&self) -> bool { matches!(self.content, Content::Own { .. }) }
 
     /// All its bytes, also those that were read.
@@ -54,10 +126,15 @@ impl Input {
         match &self.content {
             Content::Bytes(bytes) => bytes,
             Content::File { path, bytes } => bytes.get_or_init(|| std::fs::read(path).unwrap_or_default()),
+            Content::Pipe { file, first, all } => all.get_or_init(|| {
+                let mut bytes = first.take();
+                let _ = Patient(&**file).read_to_end(&mut bytes);
+                bytes
+            }),
             Content::Own { first, all, from } => all.get_or_init(|| {
                 let (mut file, mut bytes) = (own_file(), first.take());
                 from.set(file.stream_position().ok());
-                let _ = file.read_to_end(&mut bytes);
+                let _ = Patient(&mut *file).read_to_end(&mut bytes);
                 bytes
             }),
         }
@@ -71,24 +148,44 @@ impl Input {
     /// Whether some of it is left; what of this program's own was not asked for does not count.
     pub fn has_rest(&self) -> bool {
         match &self.content {
-            Content::Own { all, .. } if all.get().is_none() => false,
+            Content::Own { all, .. } | Content::Pipe { all, .. } if all.get().is_none() => false,
             _ => !self.rest().is_empty(),
+        }
+    }
+
+    /// Whether `next` need not wait for longer than `seconds` (for ever without them): the byte is there, or the input ended.
+    /// None: a signal came first.
+    pub fn ready(&self, seconds: Option<f64>) -> Option<bool> {
+        use std::os::fd::AsRawFd;
+        let (fd, first) = match &self.content {
+            Content::Pipe { file, first, all } if all.get().is_none() => (file.as_raw_fd(), first),
+            Content::Own { first, all, .. } if all.get().is_none() => (0, first),
+            _ => return Some(true),
+        };
+        if self.at.get() < first.borrow().len() { return Some(true); }
+        let mut asked = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        let within = seconds.map_or(-1, |seconds| (seconds.max(0.0) * 1000.0).ceil().min(f64::from(i32::MAX)) as i32);
+        match unsafe { libc::poll(&mut asked, 1, within) } {
+            0 => Some(false),
+            -1 => None,
+            _ => Some(true),
         }
     }
 
     /// The next byte, and no more is read than that.
     pub fn next(&self) -> Option<u8> {
-        let at = self.at.get();
-        let byte = match &self.content {
-            Content::Own { first, all, .. } if all.get().is_none() && own_file().stream_position().is_err() => {
-                let mut first = first.borrow_mut();
-                if at >= first.len() {
-                    let mut byte = [0];
-                    own_file().read_exact(&mut byte).ok()?;
-                    first.push(byte[0]);
-                }
-                first.get(at).copied()
+        let mut at = self.at.get();
+        // What `read` has taken of an input without end is not kept for ever
+        if let Content::Pipe { first, all, .. } | Content::Own { first, all, .. } = &self.content {
+            if all.get().is_none() && at >= 4096 && at == first.borrow().len() && self.live() {
+                first.borrow_mut().clear();
+                at = 0;
+                self.at.set(0);
             }
+        }
+        let byte = match &self.content {
+            Content::Pipe { file, first, all } if all.get().is_none() => one_more(&mut Patient(&**file), first, at),
+            Content::Own { first, all, .. } if all.get().is_none() && own_file().stream_position().is_err() => one_more(&mut Patient(&mut *own_file()), first, at),
             _ => self.whole().get(at).copied(),
         }?;
         self.at.set(at + 1);
@@ -115,6 +212,8 @@ impl Input {
                 let open = File::open(path).and_then(|mut file| file.seek(SeekFrom::Start(self.at.get() as u64)).map(|_| file));
                 open.map_or_else(|_| Stdin::Bytes(self.rest()), Stdin::File)
             }
+            Content::Pipe { file, first, all } if all.get().is_none() && self.at.get() >= first.borrow().len() => Stdin::Shared(file),
+            Content::Pipe { .. } => Stdin::Bytes(self.rest()),
             Content::Own { first, all, from } => {
                 if all.get().is_none() && self.at.get() >= first.borrow().len() { return Stdin::Own; }
                 let rest = self.rest();
@@ -158,10 +257,22 @@ impl Input {
     /// it would otherwise wait for ever. None where it is given or was read.
     pub fn pass_on(&self, out: &mut impl Write) -> Option<io::Result<()>> {
         match &self.content {
-            Content::Own { all, .. } if all.get().is_none() => Some(copy(&mut *own_file(), out)),
+            Content::Own { all, .. } if all.get().is_none() => Some(copy(&mut Patient(&mut *own_file()), out)),
+            Content::Pipe { file, first, all } if all.get().is_none() && self.at.get() >= first.borrow().len() => Some(copy(&mut Patient(&**file), out)),
             _ => None,
         }
     }
+}
+
+/// The byte at `at` of what `first` begins and `from` goes on with.
+fn one_more(from: &mut impl Read, first: &RefCell<Vec<u8>>, at: usize) -> Option<u8> {
+    let mut first = first.borrow_mut();
+    if at >= first.len() {
+        let mut byte = [0];
+        from.read_exact(&mut byte).ok()?;
+        first.push(byte[0]);
+    }
+    first.get(at).copied()
 }
 
 /// Each piece goes out before the next is waited for.
@@ -185,7 +296,7 @@ pub struct Reader<'a>(&'a Input);
 impl Read for Reader<'_> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         if let Content::Own { all, .. } = &self.0.content {
-            if all.get().is_none() { return own_file().read(out); }
+            if all.get().is_none() { return Patient(&mut *own_file()).read(out); }
         }
         let read = self.0.rest().read(out)?;
         self.0.at.set(self.0.at.get() + read);
@@ -250,6 +361,22 @@ mod tests {
     #[test]
     fn a_given_input_is_not_passed_on() {
         assert!(Input::of("x").pass_on(&mut Vec::new()).is_none());
+    }
+
+    #[test]
+    fn what_a_piece_did_not_use_is_read_next() {
+        // A reader of a pipe or terminal is given what has come; this stands for one
+        let path = std::env::temp_dir().join(format!("chronolog-shell-input-{}", std::process::id()));
+        std::fs::write(&path, "one\ntwo\n").unwrap();
+        let input = Input::pipe(Rc::new(File::open(&path).unwrap()));
+        std::fs::remove_file(&path).unwrap();
+        let mut piece = Vec::new();
+        assert_eq!(input.piece(&mut piece), 8);
+        input.unread(&piece[4..]);
+        assert_eq!(input.next(), Some(b't'));
+        piece.clear();
+        assert_eq!((input.piece(&mut piece), &piece[..]), (3, &b"wo\n"[..]));
+        assert_eq!(input.piece(&mut piece), 0);
     }
 
     #[test]

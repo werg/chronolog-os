@@ -21,6 +21,8 @@ pub fn run(cmd: &str, args: &[String], cwd: &str, env: &BTreeMap<String, String>
         "fold" => fold(args, cwd, stdin, stdout, stderr),
         "strings" => strings(args, cwd, stdin, stdout, stderr),
         "od" => od(args, cwd, stdin, stdout, stderr),
+        "xxd" => crate::hex::xxd(args, cwd, stdin, stdout, stderr),
+        "hexdump" | "hd" => crate::hex::hexdump(cmd == "hd", args, cwd, stdin, stdout, stderr),
         "shuf" => shuf(args, cwd, stdin, stdout, stderr),
         "cal" => cal(args, env, stdout, stderr),
         "column" => column(args, cwd, stdin, stdout, stderr),
@@ -665,10 +667,6 @@ fn fold(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr:
         let _ = writeln!(stderr, "fold: invalid number of columns");
         return 1;
     };
-    let data = match read_inputs(&given.names, cwd, stdin, stderr, "fold") {
-        Ok(data) => data,
-        Err(rc) => return rc,
-    };
     let advance = |column: usize, byte: u8| match byte {
         _ if given.has('b') => column + 1,
         8 => column.saturating_sub(1),
@@ -676,27 +674,37 @@ fn fold(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr:
         b'\t' => column / 8 * 8 + 8,
         _ => column + 1,
     };
-    let mut held: Vec<u8> = Vec::new();
-    let mut column = 0;
-    for &byte in data.iter() {
-        if byte == b'\n' {
-            stdout.append(&mut held);
-            stdout.push(b'\n');
-            column = 0;
-            continue;
+    let mut each = |data: &[u8], stdout: &mut Vec<u8>| {
+        let mut held: Vec<u8> = Vec::new();
+        let mut column = 0;
+        for &byte in data {
+            if byte == b'\n' {
+                stdout.append(&mut held);
+                stdout.push(b'\n');
+                column = 0;
+                continue;
+            }
+            while advance(column, byte) > width && !held.is_empty() {
+                // With -s the line ends after its last blank
+                let cut = given.has('s').then(|| held.iter().rposition(|b| matches!(b, b' ' | b'\t'))).flatten().map_or(held.len(), |i| i + 1);
+                stdout.extend(held.drain(..cut));
+                stdout.push(b'\n');
+                column = held.iter().fold(0, |c, &b| advance(c, b));
+            }
+            column = advance(column, byte);
+            held.push(byte);
         }
-        while advance(column, byte) > width && !held.is_empty() {
-            // With -s the line ends after its last blank
-            let cut = given.has('s').then(|| held.iter().rposition(|b| matches!(b, b' ' | b'\t'))).flatten().map_or(held.len(), |i| i + 1);
-            stdout.extend(held.drain(..cut));
-            stdout.push(b'\n');
-            column = held.iter().fold(0, |c, &b| advance(c, b));
-        }
-        column = advance(column, byte);
-        held.push(byte);
+        stdout.append(&mut held);
+        None
+    };
+    if crate::stream::takes(stdin, &given.names) {
+        crate::stream::lines(stdin, b'\n', stdout, &mut each);
+        return 0;
     }
-    stdout.append(&mut held);
-    0
+    match read_inputs(&given.names, cwd, stdin, stderr, "fold") {
+        Ok(data) => { each(&data, stdout); 0 }
+        Err(rc) => rc,
+    }
 }
 
 /// `strings [-a] [-f] [-n N] [-t o|d|x]`: the runs of printable characters.

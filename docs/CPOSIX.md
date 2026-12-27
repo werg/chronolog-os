@@ -25,10 +25,13 @@ Traditional POSIX assumes a mutable local machine with ambient clocks, entropy, 
 `sh` is `chronolog-shell.wasm`. It runs POSIX shell scripts and the parts of bash that scripts commonly use: arrays, `[[ … ]]`, `$(( … ))`, `local`, here-strings, `set -euo pipefail`, `trap … EXIT`. `tests/fixtures/agent-scripts` holds scripts whose output on GNU bash it must repeat.
 
 - A script needs its executable bit to be started by its path (`chmod +x`); `sh script` does not.
-- `program … &` starts the program and goes on, and so does `sh script &`; `xargs -P n` starts up to n. Up to 8 run at a time, and they compute at the same time where the session has workers. What one writes to the terminal or into a pipe comes when the shell waits for it: at `wait`, at `sleep`, or at the shell's end. `jobs`, `ps` and `kill -0` tell whether it still runs; another signal finds it at its end. Any other command or list with `&` runs to its end at once, and `wait` reports its status.
-- What bash adds is there too: `declare -A`, `shopt -s extglob`, `$LINENO`, `$RANDOM`, `$SECONDS`, `time`, `trap … ERR`, `<(…)` and `>(…)`, `|&`, `<>`, `select`, `export -f`. There are no named pipes, `coproc`, `shopt -s failglob` or `enable -n`.
+- Anything may run beside the shell: `program … &`, a list, a loop, a function or `( … ) &`, and `xargs -P n`. Each is a process of its own with its number in `$!`; up to 32 run at a time and compute at the same time where the session has workers. What they write comes as it is written. `jobs`, `ps`, `kill`, `wait -n`, `fg` and `bg` know them all.
+- At a terminal, `sh` and `bash` started without a script, or with `-i`, are interactive as Bash is: startup files, `PS1` with its escapes, `PROMPT_COMMAND`, history, a line editor with completion and bracketed paste, and job control. Each pipeline is then a process group with the terminal (`set -m` does the job part in a script): `^Z` stops it, and `jobs`, `fg`, `bg`, `kill %1`, `wait` and `disown` take it from there. A program has the terminal itself as descriptors 0, 1 and 2. What the shell does itself in its own process, such as a loop of builtins, `^C` ends but `^Z` does not stop, as in Bash. A run with stops or a terminal cannot be proved.
+- The shell's own filters take a pipe, a terminal or a socket as it comes, and write what they made of it before they wait for more (they do not hold it back in blocks as GNU's do): `node server.js | head -2` ends, `npm test 2>&1 | tee log` shows each line, `tail -f` follows a file. `sort`, `tac` and `tail -n` need all of their input. A pipeline whose stages may go on without end has a process for each; a writer whose reader is gone ends by SIGPIPE.
+- `trap` takes every signal, from other processes too: its commands run after the command that is running, and a signal ends a `wait` with 128 + its number. A subshell starts without its shell's traps. `read` runs them once its line has come.
+- What bash adds is there too: `declare -A`, `shopt -s extglob`, `$LINENO`, `$RANDOM`, `$SECONDS`, `time`, `trap … ERR`, `<(…)` and `>(…)`, `|&`, `<>`, `select`, `export -f`. `mkfifo` makes named pipes, which join the programs of one job. `set -C` keeps files from being overwritten, `>|` does it all the same. There is no `coproc`, `shopt -s failglob` or `enable -n`.
 - Time is what the run did and slept, not what the computer took, so `time` and `$SECONDS` are the same wherever it is run again.
-- The commands beside it (`cat`, `sort`, `date`, `tar`, `awk` and so on) answer as GNU's do. What one of them does not support it refuses, and the installed program of that name runs instead: `gawk` for `print | cmd`, `diffutils` for `diff -r`, `grep` for a pattern that refers back.
+- The commands beside it (`cat`, `sort`, `date`, `tar`, `awk` and so on) answer as GNU's do. What one of them does not support it refuses, and the installed program of that name runs instead: `gawk` for `print | cmd`, `diffutils` for `diff -y`, `grep` for a pattern that refers back.
 - `uname` says `Linux` and `wasm32`: scripts ask it which commands and files they may count on.
 - `ls -l`, `ls -F`, `stat -c %a`, `test -r|-w|-x`, `chmod`, `cp` of a program or script and packing with `tar` ask the runtime for a file's mode (`path_stat`, `path_chmod`). Runs that do so can be proved from Chronolog 0.7.0 on.
 
@@ -40,3 +43,19 @@ Many commands (`diff`, `sort`, `sed`, `awk`, `tar`, `jq`, …) are built into th
 - For `file`, `stat` without `-c`, `cp -p`, `cp -a` and `touch` with a time, the program is first: the builtin only comes close.
 - `bash`, `dash` and `sh` are the installed package of that name, by name, by path and in a `#!` line, and this shell without one. The terminal's own command line is always read by this shell.
 - `git`, `chronolog`, `pkg` and `sudo` are always the shell's own.
+
+### A shell in a page's terminal
+
+Whoever starts an interactive shell gives it a terminal and this much:
+
+| What | Value | Who sets it |
+| --- | --- | --- |
+| Start | `argv: ['bash']`, or `['sh']`. With a terminal on 0 and 2 and no script it is interactive; `-i` is not needed. `-l` for a login shell. | the page |
+| Terminal | A proc-tree process with `tty: { cols, rows }`, not `raw`: the shell sets the mode itself. Keys, Ctrl-C and Ctrl-Z among them, go in as `stdin`; a new size as `resize`. | the page |
+| `TERM`, `COLORTERM` | `xterm-256color`, `truecolor`. `TERM=dumb` turns line editing off. | the runtime, where the environment has none |
+| `LANG` | `C.UTF-8`. Without it, programs may take text for ASCII. | the page |
+| `HOME`, `USER`, `UID`, `PWD`, `PATH` | The account's. | the OS |
+
+`bash` reads `~/.bashrc`, and `sh` the file that `$ENV` names; a login shell reads `/etc/profile` and then `~/.bash_profile` or `~/.profile` instead. History is kept in `~/.bash_history` or `~/.sh_history`. Leave `PS1` to the user (`\w $ ` is the default), and do not set `CHRONOLOG_TERMINAL`, which is for one-shot runs.
+
+The OS's `exec` starts a program's job build. An image made with this shell has one for `sh`, which `bash` uses too (`scripts/build-job-programs.ts`); for an older image a host gives one as `jobs.sh` or `jobs.bash`.

@@ -65,8 +65,9 @@ pub fn try_run(
         "echo" => cmd_echo(args, stdout),
         "printf" => crate::format::printf(args, env, stdout, stderr),
         "pwd" => {
-            stdout.extend_from_slice(cwd.as_bytes());
-            stdout.push(b'\n');
+            let physical = args.iter().rfind(|a| matches!(a.as_str(), "-P" | "-L")).is_some_and(|a| a == "-P");
+            let real = if physical { crate::access::real_path(cwd).filter(|real| !real.is_empty()) } else { None };
+            let _ = writeln!(stdout, "{}", real.as_deref().unwrap_or(cwd));
             0
         }
         "true" | ":" => 0,
@@ -137,7 +138,7 @@ pub fn try_run(
             crate::archive::run(cmd, args, cwd, stdin, stdout, stderr),
         "cmp" | "comm" => crate::compare::run(cmd, args, cwd, stdin, stdout, stderr),
         "realpath" => cmd_realpath(args, cwd, stdout, stderr),
-        "diff" => cmd_diff(args, cwd, env, stdin, stdout, stderr),
+        "diff" => crate::diff::diff(args, cwd, env, stdin, stdout, stderr),
         "patch" => crate::patch::patch(args, cwd, stdin, stdout, stderr),
         "md5sum" | "sha1sum" | "sha224sum" | "sha256sum" | "sha384sum" | "sha512sum" => cmd_hashsum(cmd, args, cwd, stdin, stdout, stderr),
         "base64" => cmd_base64(args, cwd, stdin, stdout, stderr),
@@ -331,6 +332,34 @@ fn cmd_cat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, identity:
     let mut read = Vec::new();
     if given.names.is_empty() { given.names.push("-".into()); }
     let changes = "nbsvetAET".chars().any(|flag| given.has(flag));
+    // An input that is still coming goes out piece by piece, after what is named before it
+    if given.names.iter().any(|f| f == "-") && stdin.live() {
+        let mut shown = Shown::default();
+        for f in &given.names {
+            if f == "-" && !changes {
+                crate::stream::pieces(stdin, stdout, &mut |piece, stdout| {
+                    stdout.extend_from_slice(piece);
+                    None
+                });
+            } else if f == "-" {
+                crate::stream::lines(stdin, b'\n', stdout, &mut |data, stdout| {
+                    shown.show(&given, data, stdout);
+                    None
+                });
+            } else {
+                let p = resolve_path(cwd, f);
+                match read_virtual_file(&p, cwd, env, identity).map_or_else(|| fs::read(&p), Ok) {
+                    Ok(data) if changes => shown.show(&given, &data, stdout),
+                    Ok(mut data) => stdout.append(&mut data),
+                    Err(e) => {
+                        let _ = writeln!(stderr, "cat: {f}: {}", if Path::new(&p).is_dir() { "Is a directory".into() } else { reason(&e) });
+                        rc = 1;
+                    }
+                }
+            }
+        }
+        return rc;
+    }
     let out = if changes { &mut read } else { &mut *stdout };
     for f in &given.names {
         if f == "-" {
@@ -368,32 +397,40 @@ fn cmd_cat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, identity:
             }
         }
     }
-    if changes { show_all(&given, &read, stdout); }
+    if changes { Shown::default().show(&given, &read, stdout); }
     rc
 }
 
 /// What `cat` is asked to add to its input: numbers, and signs for what is not seen.
-fn show_all(given: &Given, data: &[u8], stdout: &mut Vec<u8>) {
-    let any = |flags: &str| flags.chars().any(|flag| given.has(flag));
-    let (signs, ends, tabs) = (any("vAet"), any("EAe"), any("TAt"));
-    let (mut n, mut empty) = (0, false);
-    for line in data.split_inclusive(|b| *b == b'\n') {
-        let blank = line == b"\n";
-        if blank && empty && given.has('s') { continue; }
-        empty = blank;
-        if given.has('b') && !blank || given.has('n') && !given.has('b') {
-            n += 1;
-            let _ = write!(stdout, "{n:6}\t");
-        }
-        for &b in line {
-            match b {
-                b'\n' => stdout.extend_from_slice(if ends { b"$\n" } else { b"\n" }),
-                b'\t' => stdout.extend_from_slice(if tabs { b"^I" } else { b"\t" }),
-                _ if !signs => stdout.push(b),
-                _ => {
-                    let low = b & 0x7f;
-                    if b >= 0x80 { stdout.extend_from_slice(b"M-"); }
-                    match low { 0..=31 => stdout.extend([b'^', low + 64]), 127 => stdout.extend_from_slice(b"^?"), _ => stdout.push(low) }
+#[derive(Default)]
+struct Shown {
+    number: usize,
+    /// The line before was empty.
+    empty: bool,
+}
+
+impl Shown {
+    fn show(&mut self, given: &Given, data: &[u8], stdout: &mut Vec<u8>) {
+        let any = |flags: &str| flags.chars().any(|flag| given.has(flag));
+        let (signs, ends, tabs) = (any("vAet"), any("EAe"), any("TAt"));
+        for line in data.split_inclusive(|b| *b == b'\n') {
+            let blank = line == b"\n";
+            if blank && self.empty && given.has('s') { continue; }
+            self.empty = blank;
+            if given.has('b') && !blank || given.has('n') && !given.has('b') {
+                self.number += 1;
+                let _ = write!(stdout, "{:6}\t", self.number);
+            }
+            for &b in line {
+                match b {
+                    b'\n' => stdout.extend_from_slice(if ends { b"$\n" } else { b"\n" }),
+                    b'\t' => stdout.extend_from_slice(if tabs { b"^I" } else { b"\t" }),
+                    _ if !signs => stdout.push(b),
+                    _ => {
+                        let low = b & 0x7f;
+                        if b >= 0x80 { stdout.extend_from_slice(b"M-"); }
+                        match low { 0..=31 => stdout.extend([b'^', low + 64]), 127 => stdout.extend_from_slice(b"^?"), _ => stdout.push(low) }
+                    }
                 }
             }
         }
@@ -413,7 +450,7 @@ fn human(size: u64) -> String {
     format!("{text}{}", ["", "K", "M", "G", "T", "P", "E"][unit])
 }
 
-fn seconds(meta: &fs::Metadata) -> std::time::Duration {
+pub fn seconds(meta: &fs::Metadata) -> std::time::Duration {
     meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default()
 }
 
@@ -434,15 +471,130 @@ fn in_quotes(name: &str) -> String {
     out
 }
 
+/// A name as GNU `ls` writes it at a terminal: as a shell reads it back.
+fn shell_quoted(name: &str) -> String {
+    let special = name.chars().any(|c| c.is_control() || " '\"$`\\!*?[=^|&;()<>".contains(c));
+    if !special && !name.starts_with(['#', '~']) && name != "{" && name != "}" { return name.into(); }
+    if name.contains('\'') && !name.chars().any(|c| c.is_control() || "\"$`\\".contains(c)) { return format!("\"{name}\""); }
+    let mut out = String::from("'");
+    // Inside `$'...'`, where control characters are written
+    let mut escaping = false;
+    for c in name.chars() {
+        if c.is_control() {
+            if !std::mem::replace(&mut escaping, true) { out += "'$'"; }
+            match c {
+                '\x07' => out += "\\a",
+                '\x08' => out += "\\b",
+                '\x0c' => out += "\\f",
+                '\n' => out += "\\n",
+                '\r' => out += "\\r",
+                '\t' => out += "\\t",
+                '\x0b' => out += "\\v",
+                c => out += &format!("\\{:03o}", c as u32),
+            }
+            continue;
+        }
+        if std::mem::take(&mut escaping) { out += "''"; }
+        if c == '\'' { out += "'\\''"; } else { out.push(c); }
+    }
+    out.push('\'');
+    out
+}
+
+/// The entries of `ls`, down the columns or `across`, in as many columns as take less than `width`.
+fn in_columns(cells: &[(String, usize)], width: usize, across: bool, tab: usize, out: &mut Vec<u8>) {
+    let count = cells.len();
+    // The narrowest entry takes three columns
+    let most = (width / 3).max(1).min(count);
+    let fits = |columns: usize| {
+        let rows = count.div_ceil(columns);
+        let mut widths = vec![0; columns];
+        for (at, (_, long)) in cells.iter().enumerate() {
+            let column = if across { at % columns } else { at / rows };
+            widths[column] = widths[column].max(long + if column + 1 == columns { 0 } else { 2 });
+        }
+        (widths.iter().sum::<usize>() < width).then_some((rows, widths))
+    };
+    let (rows, widths) = (2..=most).rev().find_map(fits).unwrap_or_else(|| (count, vec![0]));
+    let columns = widths.len();
+    for row in 0..rows {
+        let (mut at, mut column, mut index) = (0, 0, if across { row * columns } else { row });
+        while index < count {
+            let (text, long) = &cells[index];
+            out.extend_from_slice(text.as_bytes());
+            index += if across { 1 } else { rows };
+            column += 1;
+            if column >= columns || index >= count { break; }
+            // To the next column, by tabs where they get there
+            let (mut from, to) = (at + long, at + widths[column - 1]);
+            while from < to {
+                if tab != 0 && to / tab > (from + 1) / tab {
+                    out.push(b'\t');
+                    from += tab - from % tab;
+                } else {
+                    out.push(b' ');
+                    from += 1;
+                }
+            }
+            at = to;
+        }
+        out.push(b'\n');
+    }
+}
+
+/// What `ls --color` paints names with: its defaults, and what LS_COLORS says instead.
+struct Colors<'a> {
+    kinds: [&'a str; 4],
+    endings: Vec<(&'a str, &'a str)>,
+}
+
+impl<'a> Colors<'a> {
+    fn of(set: &'a str) -> Self {
+        let mut colors = Self { kinds: ["01;34", "01;36", "40;33", "01;32"], endings: Vec::new() };
+        for (key, value) in set.split(':').filter_map(|entry| entry.split_once('=')) {
+            if let Some(at) = ["di", "ln", "pi", "ex"].iter().position(|k| *k == key) { colors.kinds[at] = value; }
+            if let Some(ending) = key.strip_prefix('*') { colors.endings.push((ending, value)); }
+        }
+        colors
+    }
+
+    fn code(&self, name: &str, directory: bool, link: bool, fifo: bool, runs: bool) -> Option<&'a str> {
+        let [directories, links, fifos, programs] = self.kinds;
+        let code = if link { links } else if directory { directories } else if fifo { fifos } else if runs { programs }
+            else { self.endings.iter().rev().find(|(ending, _)| name.ends_with(ending))?.1 };
+        (!code.is_empty() && code != "0").then_some(code)
+    }
+}
+
 fn cmd_ls(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     use std::fmt::Write as _;
-    let Some(given) = Given::read("ls", args, "aAldtSrRFph1iLmQskgoU", "", stderr) else { return 2 };
+    let Some(given) = Given::read("ls", args, "aAldtSrRFph1iLmQskgoUCxN\x01", "wT\x02", stderr) else { return 2 };
     // -g and -o are -l without the owner or the group
     let has = |flag: char| given.has(flag) || flag == 'l' && (given.has('g') || given.has('o'));
     let mut names = given.names.clone();
     if names.is_empty() { names.push(".".into()); }
-    let long_fmt = has('l');
-    let needs_meta = long_fmt || has('F') || has('p') || has('t') || has('S') || has('s') || has('R');
+    let terminal = crate::support::terminal();
+    // The last of -C, -x, -m, -1 and -l says how, except that -1 leaves -l as it is
+    let mut format = if terminal.is_some() { 'C' } else { '1' };
+    for (flag, _) in given.all() {
+        let flag = if matches!(flag, 'g' | 'o') { 'l' } else { flag };
+        if matches!(flag, 'C' | 'x' | 'm' | 'l') || flag == '1' && format != 'l' { format = flag; }
+    }
+    let long_fmt = format == 'l';
+    let number = |flag: char| given.value(flag).and_then(|v| v.parse::<usize>().ok());
+    // -w, else the terminal's, else COLUMNS; 0 is no end
+    let width = number('w').or(terminal.filter(|&w| w > 0)).or_else(|| env.get("COLUMNS").and_then(|v| v.parse().ok())).unwrap_or(80);
+    let width = if width == 0 { usize::MAX } else { width };
+    let tab = number('T').or_else(|| env.get("TABSIZE").and_then(|v| v.parse().ok())).unwrap_or(8);
+    // The last `--color` counts; alone it means always
+    let color = given.all().filter(|(flag, _)| matches!(flag, '\x01' | '\x02')).last().is_some_and(|(flag, when)| {
+        flag == '\x01' || matches!(when, "always" | "yes" | "force") || matches!(when, "auto" | "tty" | "if-tty") && terminal.is_some()
+    });
+    let needs_meta = long_fmt || has('F') || has('p') || has('t') || has('S') || has('s') || has('R') || color;
+    let colors = color.then(|| Colors::of(env.get("LS_COLORS").map_or("", String::as_str)));
+    // At a terminal a name that a shell would read as something else is quoted
+    let quoting = terminal.is_some() && !given.has('N') && !given.has('Q');
+    let mut colored = false;
     let zone = long_fmt.then(|| Zone::of(env));
     type Entry = (String, String, Option<fs::Metadata>);
     let sort = |items: &mut Vec<Entry>| {
@@ -457,67 +609,84 @@ fn cmd_ls(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &m
     } else {
         0
     };
-    let show = |items: &[Entry], total: bool, stdout: &mut Vec<u8>| {
-        let commas = has('m') && !long_fmt;
+    let mut show = |items: &[Entry], total: bool, stdout: &mut Vec<u8>| {
+        let commas = format == 'm';
         // Fast path for plain `ls` / `ls -a` / `ls -A` / `ls -1` / `ls -r` / `ls -U`
-        if !long_fmt && !commas && !has('i') && !has('s') && !has('Q') && !has('F') && !has('p') {
+        if format == '1' && !quoting && colors.is_none() && !has('i') && !has('s') && !has('Q') && !has('F') && !has('p') {
             for (name, _, _) in items {
                 stdout.extend_from_slice(name.as_bytes());
                 stdout.push(b'\n');
             }
             return;
         }
-        let modes = if long_fmt || has('F') { access::modes(&items.iter().map(|i| i.1.clone()).collect::<Vec<_>>()) } else { Vec::new() };
+        let modes = if long_fmt || has('F') || colors.is_some() { access::modes(&items.iter().map(|i| i.1.clone()).collect::<Vec<_>>()) } else { Vec::new() };
         let size = |meta: &fs::Metadata| if has('h') { human(meta.len()) } else { meta.len().to_string() };
-        let width = if long_fmt { items.iter().filter_map(|i| i.2.as_ref()).map(|m| size(m).len()).max().unwrap_or(0) } else { 0 };
+        let size_width = if long_fmt { items.iter().filter_map(|i| i.2.as_ref()).map(|m| size(m).len()).max().unwrap_or(0) } else { 0 };
         let blocks = |meta: &fs::Metadata| if has('h') { human(meta.len().div_ceil(512) * 512) } else { meta.len().div_ceil(1024).to_string() };
         let room = if has('s') && !commas { items.iter().filter_map(|i| i.2.as_ref()).map(|m| blocks(m).len()).max().unwrap_or(0) } else { 0 };
         let owner = match (given.has('g'), given.has('o')) { (true, true) => "", (false, false) => "chronolog chronolog ", _ => "chronolog " };
         let mut column = 0;
+        // Where one name is quoted, the others stand one column in, to line up with it
+        let padded = quoting && !commas && format != '1' && items.iter().any(|(name, _, _)| shell_quoted(name) != *name);
+        let inode = |path: &str| crate::links::identity(&access::real_path(path).filter(|_| has('L')).unwrap_or_else(|| path.to_string())).map_or("?".into(), |(_, number)| number.to_string());
+        let inodes = if has('i') && !commas { items.iter().map(|i| inode(&i.1).len()).max().unwrap_or(0) } else { 0 };
+        // The entries of a layout in columns, each with the room it takes
+        let mut cells: Vec<(String, usize)> = Vec::new();
         if (long_fmt || has('s')) && total {
             let halves: u64 = items.iter().filter_map(|i| i.2.as_ref()).map(|m| m.len().div_ceil(512)).sum();
             let _ = writeln!(stdout, "total {}", if has('h') { human(halves * 512) } else { halves.div_ceil(2).to_string() });
         }
         for (i, (name, path, meta)) in items.iter().enumerate() {
             let is_dir = meta.as_ref().is_some_and(fs::Metadata::is_dir);
-            let link = if (long_fmt || has('F')) && !(has('L') && Path::new(path).exists()) { fs::read_link(path).ok() } else { None };
+            let link = if (long_fmt || has('F') || colors.is_some()) && !(has('L') && Path::new(path).exists()) { fs::read_link(path).ok() } else { None };
             let mode = if link.is_some() { 0o777 } else { modes.get(i).copied().flatten().unwrap_or(if is_dir { 0o755 } else { 0o644 }) };
-            let mark = if link.is_some() { if has('F') && !long_fmt { "@" } else { "" } } else if is_dir && (has('F') || has('p')) { "/" } else if has('F') && mode & 0o111 != 0 { "*" } else { "" };
+            let is_fifo = link.is_none() && meta.as_ref().is_some_and(|meta| access::is_fifo(meta, path));
+            let mark = if link.is_some() { if has('F') && !long_fmt { "@" } else { "" } } else if is_dir && (has('F') || has('p')) { "/" } else if has('F') && is_fifo { "|" } else if has('F') && mode & 0o111 != 0 { "*" } else { "" };
             let mut line = String::new();
-            if has('i') {
-                let number = crate::links::identity(&access::real_path(path).filter(|_| has('L')).unwrap_or_else(|| path.clone())).map_or("?".into(), |(_, number)| number.to_string());
-                let _ = write!(line, "{number} ");
-            }
+            if has('i') { let _ = write!(line, "{:>inodes$} ", inode(path)); }
             if has('s') {
                 if let Some(meta) = meta.as_ref() {
                     let _ = if commas { write!(line, "{} ", blocks(meta)) } else { write!(line, "{:>room$} ", blocks(meta)) };
                 }
             }
-            let quoted = |name: &str| if has('Q') { in_quotes(name) } else { name.to_string() };
-            let name = quoted(name);
+            let quoted = |name: &str| if has('Q') { in_quotes(name) } else if quoting { shell_quoted(name) } else { name.to_string() };
+            let bare = quoted(name);
+            let pad = if padded && bare == *name { " " } else { "" };
+            let color = colors.as_ref().and_then(|colors| colors.code(&bare, is_dir, link.is_some(), is_fifo, mode & 0o111 != 0));
+            let mut painted = bare.clone();
+            if let Some(code) = color {
+                // Once, before the first
+                let reset = if std::mem::replace(&mut colored, true) { "" } else { "\x1b[0m" };
+                painted = format!("{reset}\x1b[{code}m{bare}\x1b[0m");
+            }
+            let name = format!("{pad}{painted}");
+            // What the name, its mark and what stands before them take on the screen
+            let long = line.len() + pad.len() + bare.chars().map(crate::editor::width).sum::<usize>() + mark.len();
             if long_fmt {
                 let meta = meta.as_ref().expect("metadata loaded for -l");
-                let kind = if link.is_some() { 'l' } else if meta.is_dir() { 'd' } else { '-' };
+                let kind = if link.is_some() { 'l' } else if meta.is_dir() { 'd' } else if is_fifo { 'p' } else { '-' };
                 let leads = link.map(|to| format!(" -> {}", quoted(&to.to_string_lossy()))).unwrap_or_default();
                 let at = seconds(meta).as_secs() as i64;
                 // Half a year back the year says more than the hour
                 let format = if at > now - 15_778_476 && at <= now { "%b %e %R" } else { "%b %e  %Y" };
-                let _ = writeln!(stdout, "{line}{kind}{} 1 {owner}{:>width$} {} {name}{mark}{leads}", mode_text(mode), size(meta), crate::text::date_text(format, at, 0, zone.as_ref().expect("zone loaded for -l")));
+                let _ = writeln!(stdout, "{line}{kind}{} 1 {owner}{:>size_width$} {} {name}{mark}{leads}", mode_text(mode), size(meta), crate::text::date_text(format, at, 0, zone.as_ref().expect("zone loaded for -l")));
             } else if commas {
                 let _ = write!(line, "{name}{mark}");
-                let long = line.chars().count();
-                // A line holds less than 80 characters
+                // A line holds less than the width
                 if i > 0 {
-                    let fits = column + long + 2 < 80;
+                    let fits = column + long + 2 < width;
                     let _ = write!(stdout, "{}", if fits { ", " } else { ",\n" });
                     column = if fits { column + 2 } else { 0 };
                 }
                 column += long;
                 let _ = write!(stdout, "{line}");
-            } else {
+            } else if format == '1' {
                 let _ = writeln!(stdout, "{line}{name}{mark}");
+            } else {
+                cells.push((format!("{line}{name}{mark}"), long));
             }
         }
+        if !cells.is_empty() { in_columns(&cells, width, format == 'x', tab, stdout); }
         if commas && !items.is_empty() { let _ = writeln!(stdout); }
     };
     let mut rc = 0;
@@ -546,7 +715,7 @@ fn cmd_ls(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &m
         next += 1;
         if several || has('R') {
             if !std::mem::take(&mut first) { let _ = writeln!(stdout); }
-            let _ = writeln!(stdout, "{name}:");
+            let _ = writeln!(stdout, "{}:", if quoting { shell_quoted(&name) } else { name.clone() });
         }
         let Ok(entries) = fs::read_dir(&path) else {
             let _ = writeln!(stderr, "ls: cannot open directory '{name}'");
@@ -767,6 +936,8 @@ struct Copying {
     newer: bool,
     /// A link is copied as one.
     links: bool,
+    /// A FIFO is made anew. Otherwise what comes through it is copied.
+    fifos: bool,
     times: bool,
     /// All of a file's mode, not only that it is executable.
     modes: bool,
@@ -786,6 +957,10 @@ fn copy_recursive(src: &str, dst: &str, how: Copying, done: &mut Vec<(String, St
         }
     } else if how.keep && Path::new(dst).exists() || how.newer && fs::metadata(dst).and_then(|there| there.modified()).is_ok_and(|there| md.modified().is_ok_and(|time| time <= there)) {
         return Ok(());
+    } else if how.fifos && access::is_fifo(&md, src) {
+        // A new one, as the content of a FIFO is what another program writes
+        if links::is_there(dst) { fs::remove_file(dst)?; }
+        access::make_fifo(dst, access::modes(&[src.into()])[0].unwrap_or(0o644))?;
     } else {
         let data = fs::read(src)?;
         fs::write(dst, &data)?;
@@ -838,6 +1013,7 @@ fn cmd_cp(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>
         keep: given.has('n'),
         newer: given.has('u'),
         links: !given.has('L') && (recursive || given.has('d') || given.has('P')),
+        fifos: recursive,
         times: kept("timestamps"),
         modes: kept("mode"),
     };
@@ -950,14 +1126,24 @@ fn cmd_wc(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stder
             of(4, &|| text.lines().map(|line| line.chars().count()).max().unwrap_or(0)),
         ]
     };
+    // Of an input that is still coming, counted line by line as it comes
+    let come = |out: &mut Vec<u8>| {
+        let mut sum = [0; 5];
+        crate::stream::lines(stdin, b'\n', out, &mut |data, _| {
+            add(&mut sum, count(data));
+            None
+        });
+        sum
+    };
     if files.is_empty() {
-        line(count(stdin), None);
+        let counts = if stdin.live() { come(&mut Vec::new()) } else { count(stdin) };
+        line(counts, None);
         return 0;
     }
     let mut total = [0; 5];
     let mut rc = 0;
     for f in files {
-        let counts = if f == "-" { count(stdin) } else {
+        let counts = if f == "-" { if stdin.live() { come(&mut Vec::new()) } else { count(stdin) } } else {
             match fs::read(resolve_path(cwd, f)) {
                 Ok(data) => count(&data),
                 Err(e) => {
@@ -967,31 +1153,46 @@ fn cmd_wc(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stder
                 }
             }
         };
-        let longest = total[4].max(counts[4]);
-        for (sum, n) in total.iter_mut().zip(counts) { *sum += n; }
-        total[4] = longest;
+        add(&mut total, counts);
         line(counts, Some(f));
     }
     if files.len() > 1 { line(total, Some("total")); }
     rc
 }
 
+/// Of `wc`'s numbers all are sums but the last, the longest line.
+fn add(total: &mut [usize; 5], counts: [usize; 5]) {
+    let longest = total[4].max(counts[4]);
+    for (sum, n) in total.iter_mut().zip(counts) { *sum += n; }
+    total[4] = longest;
+}
+
 fn cmd_tee(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let Some(given) = Given::read("tee", args, "ai", "", stderr) else { return 1 };
-    stdout.extend_from_slice(stdin);
-    let mut rc = 0;
-    for f in &given.names {
+    // They are there, and whoever waits at a FIFO goes on, before anything is read
+    let files: Vec<_> = given.names.iter().map(|f| {
         let abs = resolve_path(cwd, f);
-        let r = if given.has('a') {
-            fs::OpenOptions::new().create(true).append(true).open(&abs).and_then(|mut file| file.write_all(stdin))
-        } else {
-            fs::write(&abs, &**stdin)
-        };
-        if let Err(e) = r {
-            let _ = writeln!(stderr, "tee: {f}: {}", reason(&e));
-            rc = 1;
+        (f, access::open_fifo(&abs, false, true).and_then(|fifo| match fifo {
+            Some(file) => Ok(file),
+            None => fs::OpenOptions::new().create(true).write(true).append(given.has('a')).truncate(!given.has('a')).open(&abs),
+        }))
+    }).collect();
+    let mut rc = 0;
+    let mut files: Vec<_> = files.into_iter().filter_map(|(f, file)| file.map_err(|e| {
+        let _ = writeln!(stderr, "tee: {f}: {}", reason(&e));
+        rc = 1;
+    }).ok().map(|file| (f, Some(file)))).collect();
+    crate::stream::pieces(stdin, stdout, &mut |piece, stdout| {
+        stdout.extend_from_slice(piece);
+        for (f, open) in &mut files {
+            if let Some(Err(e)) = open.as_mut().map(|file| file.write_all(piece)) {
+                let _ = writeln!(stderr, "tee: {f}: {}", reason(&e));
+                rc = 1;
+                *open = None;
+            }
         }
-    }
+        None
+    });
     rc
 }
 
@@ -1017,7 +1218,8 @@ fn cmd_stat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: 
                 continue;
             }
         };
-        let kind = if meta.is_symlink() { "symbolic link" } else if meta.is_dir() { "directory" } else if meta.len() == 0 { "regular empty file" } else { "regular file" };
+        let is_fifo = access::is_fifo(&meta, &path);
+        let kind = if meta.is_symlink() { "symbolic link" } else if meta.is_dir() { "directory" } else if is_fifo { "fifo" } else if meta.len() == 0 { "regular empty file" } else { "regular file" };
         let Some(format) = format else {
             let _ = writeln!(stdout, "  File: {name}\n  Size: {}\tType: {kind}", meta.len());
             continue;
@@ -1035,11 +1237,11 @@ fn cmd_stat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: 
                 Some('n') => write!(stdout, "{name}"),
                 Some('s') => write!(stdout, "{}", meta.len()),
                 Some('a') => write!(stdout, "{mode:o}"),
-                Some('A') => write!(stdout, "{}{}", if meta.is_symlink() { 'l' } else if meta.is_dir() { 'd' } else { '-' }, mode_text(mode)),
+                Some('A') => write!(stdout, "{}{}", if meta.is_symlink() { 'l' } else if meta.is_dir() { 'd' } else if is_fifo { 'p' } else { '-' }, mode_text(mode)),
                 Some('F') => write!(stdout, "{kind}"),
                 // A file has one time, one name and one owner
                 Some('Y' | 'X' | 'Z') => write!(stdout, "{}", seconds(&meta).as_secs()),
-                Some('f') => write!(stdout, "{:x}", mode | if meta.is_symlink() { 0o120_000 } else if meta.is_dir() { 0o040_000 } else { 0o100_000 }),
+                Some('f') => write!(stdout, "{:x}", mode | if meta.is_symlink() { 0o120_000 } else if meta.is_dir() { 0o040_000 } else if is_fifo { 0o010_000 } else { 0o100_000 }),
                 Some('h') => write!(stdout, "1"),
                 Some('u' | 'g') => write!(stdout, "{}", env.get("UID").map_or("1001", String::as_str)),
                 Some('U' | 'G') => write!(stdout, "{}", env.get("USER").map_or("chronolog", String::as_str)),
@@ -1088,8 +1290,9 @@ pub fn test_unary(op: &str, value: &str, cwd: &str) -> Result<bool, String> {
         "-d" => is(|m| m.is_dir()),
         "-s" => is(|m| m.len() > 0),
         "-L" | "-h" => fs::symlink_metadata(path()).is_ok_and(|m| m.is_symlink()),
-        // No pipes, sockets, devices or terminal
-        "-p" | "-S" | "-b" | "-c" | "-t" | "-g" | "-u" | "-k" => false,
+        "-p" => !value.is_empty() && fs::metadata(path()).is_ok_and(|m| access::is_fifo(&m, &path())),
+        // No sockets, devices or terminal
+        "-S" | "-b" | "-c" | "-t" | "-g" | "-u" | "-k" => false,
         "-r" | "-w" | "-x" => {
             let wanted = match op {
                 "-r" => access::READ,
@@ -1188,49 +1391,13 @@ fn test(words: &[&str], cwd: &str) -> Result<bool, String> {
     }
 }
 
-fn cmd_diff(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let Some(given) = Given::read("diff", args, "uqs", "U", stderr) else { return 2 };
-    let [old, new] = given.names.as_slice() else {
-        let _ = writeln!(stderr, "diff: expected two files");
-        return 2;
-    };
-    let Some(context) = given.value('U').map_or(Some(3), |n| n.parse().ok()) else {
-        let _ = writeln!(stderr, "diff: invalid context length");
-        return 2;
-    };
-    if [old, new].iter().any(|name| Path::new(&resolve_path(cwd, name)).is_dir()) {
-        let _ = writeln!(stderr, "diff: {}", unsupported("directories cannot be compared"));
-        return 2;
-    }
-    let mut read = |name: &str| {
-        if name == "-" { return Some((stdin.to_vec(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default())); }
-        let path = resolve_path(cwd, name);
-        fs::read(&path).and_then(|data| Ok((data, seconds(&fs::metadata(&path)?)))).map_err(|e| {
-            let _ = writeln!(stderr, "diff: {name}: {}", reason(&e));
-        }).ok()
-    };
-    let (a, b) = (read(old), read(new));
-    let (Some((a, a_at)), Some((b, b_at))) = (a, b) else { return 2 };
-    if a == b {
-        if given.has('s') { let _ = writeln!(stdout, "Files {old} and {new} are identical"); }
-        return 0;
-    }
-    if given.has('q') {
-        let _ = writeln!(stdout, "Files {old} and {new} differ");
-        return 1;
-    }
-    if a.contains(&0) || b.contains(&0) {
-        let _ = writeln!(stdout, "Binary files {old} and {new} differ");
-        return 1;
-    }
-    if given.has('u') || given.has('U') {
-        let zone = Zone::of(env);
-        let label = |name: &str, at: std::time::Duration| format!("{name}\t{}", crate::text::date_text("%F %T.%N %z", at.as_secs() as i64, at.subsec_nanos(), &zone));
-        crate::patch::unified(&label(old, a_at), &label(new, b_at), &a, &b, context, stdout);
-    } else {
-        crate::patch::normal(&a, &b, stdout);
-    }
-    1
+fn sum<D: sha2::Digest>(input: &Input) -> Vec<u8> {
+    let mut digest = D::new();
+    crate::stream::pieces(input, &mut Vec::new(), &mut |piece, _| {
+        digest.update(piece);
+        None
+    });
+    digest.finalize().to_vec()
 }
 
 fn cmd_hashsum(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
@@ -1245,16 +1412,29 @@ fn cmd_hashsum(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mu
         _ => hex(&sha2::Sha512::digest(data)),
     };
     let read = |name: &str| if name == "-" { Ok(stdin.to_vec()) } else { fs::read(resolve_path(cwd, name)) };
+    // The sum of an input that is still coming, taken piece by piece; SHA-1 has none here that goes on
+    let streamed = || match cmd {
+        "sha256sum" => Some(hex(&sum::<sha2::Sha256>(stdin))),
+        "md5sum" => Some(hex(&sum::<md5::Md5>(stdin))),
+        "sha224sum" => Some(hex(&sum::<sha2::Sha224>(stdin))),
+        "sha384sum" => Some(hex(&sum::<sha2::Sha384>(stdin))),
+        "sha512sum" => Some(hex(&sum::<sha2::Sha512>(stdin))),
+        _ => None,
+    };
     if given.names.is_empty() { given.names.push("-".into()); }
     let tag = cmd.trim_end_matches("sum").to_uppercase();
     let mut rc = 0;
     if !given.has('c') {
         for f in &given.names {
-            match read(f) {
-                Ok(bytes) => {
+            let found = match streamed().filter(|_| f == "-" && stdin.live()) {
+                Some(sum) => Ok(sum),
+                None => read(f).map(|bytes| hash(&bytes)),
+            };
+            match found {
+                Ok(sum) => {
                     let end = if given.has('z') { '\0' } else { '\n' };
-                    let _ = if given.has('g') { write!(stdout, "{tag} ({f}) = {}{end}", hash(&bytes)) }
-                        else { write!(stdout, "{} {}{f}{end}", hash(&bytes), if given.has('b') { '*' } else { ' ' }) };
+                    let _ = if given.has('g') { write!(stdout, "{tag} ({f}) = {sum}{end}") }
+                        else { write!(stdout, "{sum} {}{f}{end}", if given.has('b') { '*' } else { ' ' }) };
                 }
                 Err(e) => {
                     let _ = writeln!(stderr, "{cmd}: {f}: {}", reason(&e));
@@ -1319,6 +1499,30 @@ fn cmd_base64(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, s
         let _ = writeln!(stderr, "base64: invalid wrap size");
         return 1;
     };
+    if !given.has('d') && crate::stream::takes(stdin, &given.names) {
+        // Three bytes make four characters: what is over waits for the next piece
+        let (mut held, mut column) = (Vec::new(), 0);
+        let mut put = |bytes: &[u8], stdout: &mut Vec<u8>| {
+            for c in sdk::b64_encode(bytes).bytes() {
+                stdout.push(c);
+                column += 1;
+                if column == width {
+                    stdout.push(b'\n');
+                    column = 0;
+                }
+            }
+        };
+        crate::stream::pieces(stdin, stdout, &mut |piece, stdout| {
+            held.extend_from_slice(piece);
+            let whole = held.len() / 3 * 3;
+            put(&held[..whole], stdout);
+            held.drain(..whole);
+            None
+        });
+        put(&held, stdout);
+        if width != 0 && column != 0 { stdout.push(b'\n'); }
+        return 0;
+    }
     let data = match read_inputs(&given.names, cwd, stdin, stderr, "base64") {
         Ok(b) => b,
         Err(rc) => return rc,
@@ -1393,15 +1597,21 @@ fn cmd_dirname(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i
 
 fn cmd_rev(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let Some(given) = Given::read("rev", args, "", "", stderr) else { return 1 };
-    let data = match read_inputs(&given.names, cwd, stdin, stderr, "rev") {
-        Ok(b) => b,
-        Err(rc) => return rc,
+    let mut each = |data: &[u8], stdout: &mut Vec<u8>| {
+        for line in String::from_utf8_lossy(data).lines() {
+            let rev: String = line.chars().rev().collect();
+            let _ = writeln!(stdout, "{rev}");
+        }
+        None
     };
-    for line in String::from_utf8_lossy(&data).lines() {
-        let rev: String = line.chars().rev().collect();
-        let _ = writeln!(stdout, "{rev}");
+    if crate::stream::takes(stdin, &given.names) {
+        crate::stream::lines(stdin, b'\n', stdout, &mut each);
+        return 0;
     }
-    0
+    match read_inputs(&given.names, cwd, stdin, stderr, "rev") {
+        Ok(data) => { each(&data, stdout); 0 }
+        Err(rc) => rc,
+    }
 }
 
 fn account_fields(user: &serde_json::Value) -> Option<(String, i32)> {
@@ -1944,7 +2154,7 @@ fn cmd_help(env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {
     let _ = writeln!(stdout, "  Files:    ls, ll, la, cd, pwd, cat, head, tail, mkdir, touch, cp, mv, rm, find, stat, file, chmod, ln, realpath");
     let _ = writeln!(stdout, "  Text:     echo, printf, grep, rg, awk, sed, jq, sort, uniq, wc, cut, tr, diff, patch, tee, xargs");
     let _ = writeln!(stdout, "  Archives: tar, gzip, gunzip, zcat, zstd, base64, cksum, md5sum, sha1sum, sha256sum, sha512sum");
-    let _ = writeln!(stdout, "  More:     split, csplit, join, fmt, pr, fold, expand, unexpand, shuf, tsort, factor, numfmt, strings, od, cal, column");
+    let _ = writeln!(stdout, "  More:     split, csplit, join, fmt, pr, fold, expand, unexpand, shuf, tsort, factor, numfmt, strings, od, xxd, hexdump, cal, column");
     let _ = writeln!(stdout, "  System:   which, env, whoami, id, date, uname, nproc, getconf, ulimit, flock, ps, du, git, chronolog, pkg, help");
     let dynamic_pkgs: BTreeMap<String, String> = env
         .get("CHRONOLOG_PACKAGES")
@@ -1958,16 +2168,20 @@ fn cmd_help(env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {
     0
 }
 
+/// The names of the commands that this program has.
+pub const COMMANDS: &str = "echo printf pwd true false cat ls ll la help mkdir rm rmdir touch cp mv head tail wc grep rg awk \
+    xargs sort uniq tr cut paste tac nl expr tee find stat uname whoami id groups who w mktemp readlink env test [ cmp comm realpath diff \
+    patch sha256sum sha1sum base64 sleep basename dirname seq rev sed jq date tar gzip gunzip zcat zstd unzstd zstdcat \
+    which chronolog pkg sudo git chmod ln file dd timeout sh bash dash ash cd export unset set exit eval return local source . \
+    shift read trap kill : break continue getopts command type let wait mapfile readarray shopt exec umask hash readonly \
+    declare typeset alias unalias pushd popd dirs jobs md5sum sha224sum sha384sum sha512sum nproc getconf hostname logname arch tty stty sync \
+    locale tput clear reset factor numfmt tsort pathchk cksum envsubst link unlink chown chgrp truncate install split csplit join fmt pr expand unexpand \
+    fold strings od xxd hexdump hd shuf cal nohup setsid nice flock ulimit yes pgrep pkill disown bg fg du column ps egrep fgrep mkfifo mknod";
+
+pub fn is_command(name: &str) -> bool { COMMANDS.split_whitespace().any(|b| b == name) }
+
 /// Where a command comes from: its path in `/pkg`, or `builtin:<name>`.
 pub fn locate(name: &str, env: &BTreeMap<String, String>) -> Option<String> {
-    const BUILTINS: &str = "echo printf pwd true false cat ls ll la help mkdir rm rmdir touch cp mv head tail wc grep rg awk \
-        xargs sort uniq tr cut paste tac nl expr tee find stat uname whoami id groups who w mktemp readlink env test [ cmp comm realpath diff \
-        patch sha256sum sha1sum base64 sleep basename dirname seq rev sed jq date tar gzip gunzip zcat zstd unzstd zstdcat \
-        which chronolog pkg sudo git chmod ln file dd timeout sh bash dash ash cd export unset set exit eval return local source . \
-        shift read trap kill : break continue getopts command type let wait mapfile readarray shopt exec umask hash readonly \
-        declare typeset alias unalias pushd popd dirs jobs md5sum sha224sum sha384sum sha512sum nproc getconf hostname logname arch tty stty sync \
-        locale tput factor numfmt tsort pathchk cksum envsubst link unlink chown chgrp truncate install split csplit join fmt pr expand unexpand \
-        fold strings od shuf cal nohup setsid nice flock ulimit yes pgrep pkill disown bg fg du column ps egrep fgrep";
     let packages: BTreeMap<String, String> = env
         .get("CHRONOLOG_PACKAGES")
         .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(raw).ok())
@@ -1982,7 +2196,7 @@ pub fn locate(name: &str, env: &BTreeMap<String, String>) -> Option<String> {
     } else if ["pip", "pip3", "pytest"].contains(&package) && has("python3") {
         Some(format!("/pkg/python3/{package}"))
     } else {
-        BUILTINS.split_whitespace().any(|b| b == name).then(|| format!("builtin:{name}"))
+        is_command(name).then(|| format!("builtin:{name}"))
     }
 }
 
@@ -1995,4 +2209,37 @@ fn cmd_which(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u
         }
     }
     rc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn laid(names: &[&str], width: usize, across: bool) -> String {
+        let cells: Vec<(String, usize)> = names.iter().map(|name| (name.to_string(), name.len())).collect();
+        let mut out = Vec::new();
+        in_columns(&cells, width, across, 8, &mut out);
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn ls_lays_names_in_columns_as_gnu_does() {
+        assert_eq!(laid(&["a", "bb", "ccc", "d", "e"], 80, false), "a  bb  ccc  d  e\n");
+        // A line must be shorter than the width, not as long
+        assert_eq!(laid(&["aaaa", "bbbb"], 11, false), "aaaa  bbbb\n");
+        assert_eq!(laid(&["aaaa", "bbbb"], 10, false), "aaaa\nbbbb\n");
+        assert_eq!(laid(&["a", "b", "c", "d", "e"], 8, false), "a  d\nb  e\nc\n");
+        assert_eq!(laid(&["a", "b", "c", "d", "e"], 8, true), "a  b\nc  d\ne\n");
+        // A tab where it gets to the next column
+        assert_eq!(laid(&["abcdefg", "x", "h"], 80, false), "abcdefg  x  h\n");
+        assert_eq!(laid(&["a", "bbbbbbbbbbbbbb", "c", "d"], 23, false), "a\t\tc\nbbbbbbbbbbbbbb\td\n");
+    }
+
+    #[test]
+    fn ls_quotes_what_a_shell_would_read_otherwise() {
+        for (name, shown) in [("a b", "'a b'"), ("a*b", "'a*b'"), ("a=b", "'a=b'"), ("#a", "'#a'"), ("{", "'{'"), ("a'", "\"a'\""), ("a'$b", "'a'\\''$b'"),
+            ("a\nb", "'a'$'\\n''b'"), ("a#", "a#"), ("a{b", "a{b"), ("a]b", "a]b"), ("a,b+c@d:e%f~", "a,b+c@d:e%f~"), ("é", "é")] {
+            assert_eq!(shell_quoted(name), shown, "{name:?}");
+        }
+    }
 }

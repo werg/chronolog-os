@@ -312,9 +312,60 @@ fn put(out: &mut String, with: &[Piece], found: &Captures) {
 
 struct Lines<'a> {
     lines: Vec<&'a str>,
+    /// How many lines were taken.
     next: usize,
     /// The last line has no newline
     open: bool,
+    /// An input that is still coming, in place of `lines`: what has come from `from` on is not taken
+    coming: Option<&'a Input>,
+    bytes: Vec<u8>,
+    from: usize,
+    ended: bool,
+}
+
+impl<'a> Lines<'a> {
+    fn of(text: &'a str) -> Self {
+        let lines: Vec<&str> = text.split_terminator('\n').collect();
+        Self { lines, next: 0, open: !text.is_empty() && !text.ends_with('\n'), coming: None, bytes: Vec::new(), from: 0, ended: false }
+    }
+
+    fn coming(input: &'a Input) -> Self {
+        Self { coming: Some(input), ..Self::of("") }
+    }
+
+    /// Whether another line follows. To wait for one, what there is to say goes out first.
+    fn more(&mut self, out: &mut String, stdout: &mut Vec<u8>) -> bool {
+        let Some(input) = self.coming else { return self.next < self.lines.len() };
+        let mut seen = self.from;
+        loop {
+            if self.bytes[seen..].contains(&b'\n') { return true; }
+            if self.ended { return self.from < self.bytes.len(); }
+            stdout.extend(out.bytes());
+            out.clear();
+            crate::stream::emit(stdout);
+            self.bytes.drain(..self.from);
+            self.from = 0;
+            seen = self.bytes.len();
+            self.ended = input.piece(&mut self.bytes) == 0;
+        }
+    }
+
+    /// The next line, which `more` has found.
+    fn take(&mut self) -> String {
+        self.next += 1;
+        if self.coming.is_none() { return self.lines[self.next - 1].to_string(); }
+        let rest = &self.bytes[self.from..];
+        let end = rest.iter().position(|&b| b == b'\n');
+        self.open = end.is_none();
+        let line = String::from_utf8_lossy(&rest[..end.unwrap_or(rest.len())]).into_owned();
+        self.from += end.map_or(rest.len(), |end| end + 1);
+        line
+    }
+
+    /// Whether the line that was taken last ends without a newline.
+    fn unended(&self) -> bool {
+        self.open && (self.coming.is_some() || self.next == self.lines.len())
+    }
 }
 
 /// The pattern to look for, which is then the last one used.
@@ -382,8 +433,9 @@ struct State {
     files: BTreeMap<String, String>,
 }
 
-/// Run the script over the lines; its output, and the status when it quit.
-fn edit(commands: &mut [Command], input: &mut Lines, state: &mut State, silent: bool, cwd: &str) -> Result<(String, Option<i32>), String> {
+/// Run the script over the lines; its output, and the status when it quit. Of an input that is
+/// still coming the output goes to `stdout` while it runs.
+fn edit(commands: &mut [Command], input: &mut Lines, state: &mut State, silent: bool, cwd: &str, stdout: &mut Vec<u8>) -> Result<(String, Option<i32>), String> {
     let State { hold, pattern, files } = state;
     let mut out = String::new();
     let labels: BTreeMap<String, usize> = commands.iter().enumerate().filter_map(|(i, c)| match &c.action {
@@ -393,19 +445,19 @@ fn edit(commands: &mut [Command], input: &mut Lines, state: &mut State, silent: 
     let mut space = String::new();
     // `D` goes on with what is left
     let mut kept = false;
-    'lines: while kept || input.next < input.lines.len() {
-        if !std::mem::take(&mut kept) {
-            space = input.lines[input.next].to_string();
-            input.next += 1;
-        }
+    // Only `$` has to know whether a line is the last one before it is done with
+    let needs_last = commands.iter().any(|c| matches!(c.from, Some(Address::Last)) || matches!(c.to, Some(Address::Last)));
+    'lines: while kept || input.more(&mut out, stdout) {
+        if !std::mem::take(&mut kept) { space = input.take(); }
         let mut after: Vec<String> = Vec::new();
         let mut changed = false;
         let mut at = 0;
         let mut quit = None;
         let mut deleted = false;
         while at < commands.len() {
-            let (line, last) = (input.next, input.next == input.lines.len());
-            let end = if last && input.open { "" } else { "\n" };
+            let last = needs_last && !input.more(&mut out, stdout);
+            let line = input.next;
+            let end = if input.unended() { "" } else { "\n" };
             let holds = commands[at].holds(line, last, &space, pattern)?;
             let command = &commands[at];
             at += 1;
@@ -437,7 +489,7 @@ fn edit(commands: &mut [Command], input: &mut Lines, state: &mut State, silent: 
                 }
                 Action::Next | Action::Append => {
                     let append = matches!(command.action, Action::Append);
-                    if last {
+                    if !input.more(&mut out, stdout) {
                         // Without a next line GNU's sed ends, printing what it has
                         break;
                     }
@@ -446,8 +498,7 @@ fn edit(commands: &mut [Command], input: &mut Lines, state: &mut State, silent: 
                         space.clear();
                     }
                     out.extend(after.drain(..));
-                    space.push_str(input.lines[input.next]);
-                    input.next += 1;
+                    space.push_str(&input.take());
                 }
                 Action::Hold('h') => hold.clone_from(&space),
                 Action::Hold('H') => { hold.push('\n'); hold.push_str(&space); }
@@ -496,7 +547,7 @@ fn edit(commands: &mut [Command], input: &mut Lines, state: &mut State, silent: 
                 }
             }
         }
-        let open = input.open && input.next == input.lines.len();
+        let open = input.unended();
         if !silent && !deleted {
             out.push_str(&space);
             if !open || !after.is_empty() { out.push('\n'); }
@@ -592,7 +643,13 @@ pub fn run(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stde
     }
     let mut rc = 0;
     let mut texts: Vec<(Option<String>, String)> = Vec::new();
-    if files.is_empty() { texts.push((None, String::from_utf8_lossy(stdin).into_owned())); }
+    let live = in_place.is_none() && crate::stream::takes(stdin, &files);
+    if live {
+        files.clear();
+        texts.push((None, String::new()));
+    } else if files.is_empty() {
+        texts.push((None, String::from_utf8_lossy(stdin).into_owned()));
+    }
     for file in files {
         let path = resolve_path(cwd, &file);
         match if file == "-" { Ok(stdin.to_vec()) } else { crate::coreutils::system_text(&path).map_or_else(|| fs::read(&path), |text| Ok(text.into())) } {
@@ -612,13 +669,14 @@ pub fn run(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stde
     }
     let mut code = None;
     for (path, text) in &texts {
-        let lines: Vec<&str> = text.split_terminator('\n').collect();
-        let mut input = Lines { lines, next: 0, open: !text.is_empty() && !text.ends_with('\n') };
-        let (mut out, quit) = match edit(&mut commands, &mut input, &mut state, silent, cwd) {
+        let mut input = if live { Lines::coming(stdin) } else { Lines::of(text) };
+        let (mut out, quit) = match edit(&mut commands, &mut input, &mut state, silent, cwd, stdout) {
             Ok(edited) => edited,
             Err(e) => return fail(&format!("-e expression: {e}")),
         };
-        if quit.is_some() && path.is_none() {
+        if quit.is_some() && live {
+            stdin.unread(&input.bytes[input.from..]);
+        } else if quit.is_some() && path.is_none() {
             stdin.leave(input.lines[input.next..].iter().map(|line| line.len() + 1).sum::<usize>().saturating_sub(usize::from(input.open)));
         }
         if let (Some(suffix), Some(path)) = (&in_place, path) {
