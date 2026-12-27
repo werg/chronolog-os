@@ -331,8 +331,8 @@ async function defaultCodingPackages(cas: Cas, { toolBuilds = null }: { toolBuil
 
 const shippedNixCatalogue = () => checkNixCatalogue(JSON.parse(readFileSync(resolve(import.meta.dirname, 'nix-catalogue.json'), 'utf8')))
 
-export function preinstalledPackages(cas: Cas, { dir = PREINSTALLED_DIR, includeCodingTools = dir === PREINSTALLED_DIR }: ImageDir & { includeCodingTools?: boolean } = {}): Promise<PackageRefs> {
-  return cached(cas, `packages:${includeCodingTools ? 'coding' : 'plain'}:${dir}`, async () => {
+export function preinstalledPackages(cas: Cas, { dir = PREINSTALLED_DIR }: ImageDir = {}): Promise<PackageRefs> {
+  return cached(cas, `packages:${dir}`, async () => {
     const indexPath = resolve(dir, 'preinstalled.json')
     if (!existsSync(indexPath)) throw new Error('PREINSTALLED_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs, or createOs({ image })')
     requireImageFiles(dir)
@@ -341,7 +341,7 @@ export function preinstalledPackages(cas: Cas, { dir = PREINSTALLED_DIR, include
     const rust = installedRustIndex(dir)
     const toolBuilds = installedToolBuilds(dir)
     const [codingPkgs, clangPkgs, rustPkgs, nodePkgs, pythonPkgs, commands] = await Promise.all([
-      includeCodingTools ? defaultCodingPackages(cas, { toolBuilds }) : Promise.resolve({}),
+      defaultCodingPackages(cas, { toolBuilds }),
       clang ? clangImagePackages(cas, { index: clang, readFile }) : Promise.resolve({}),
       rust ? rustImagePackages(cas, { index: rust, readFile }) : Promise.resolve({}),
       installedNodeIndex(dir) ? preinstalledNode(cas, { dir }).then(node => node.packages) : Promise.resolve({}),
@@ -349,7 +349,6 @@ export function preinstalledPackages(cas: Cas, { dir = PREINSTALLED_DIR, include
       imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), readFile, toolBuilds }),
     ])
     const image = { ...codingPkgs, ...clangPkgs, ...rustPkgs, ...nodePkgs, ...pythonPkgs, ...commands }
-    if (!includeCodingTools) return image
     const shellBytes = new Uint8Array(readFileSync(SHELL_WASM_PATH))
     const [shellBlob, shellBuilds] = await Promise.all([
       putBlobDag(cas, shellBytes, 'public'),
