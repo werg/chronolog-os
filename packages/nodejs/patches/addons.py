@@ -84,7 +84,7 @@ t=cut(t,'struct napi_threadsafe_function__ {','struct napi_callback_scope__ {')
 t=cut(t,'napi_status NAPI_CDECL napi_create_threadsafe_function(','napi_status NAPI_CDECL napi_add_async_cleanup_hook(')
 shutil.copy2(os.path.join(HERE,'src/threadsafe.inc'),'src/edge_threadsafe.inc')
 a='extern "C" {\n\nnapi_status NAPI_CDECL node_api_post_finalizer('; assert t.count(a)==1
-t=t.replace(a,'#include "edge_threadsafe.inc"\n\n'+a).replace('#include <atomic>\n','#include <atomic>\n#include <condition_variable>\n#include <deque>\n',1)
+t=t.replace(a,'#include "edge_threadsafe.inc"\n\n'+a).replace('#include <atomic>\n','#include <atomic>\n#include <condition_variable>\n#include <deque>\n#include <sched.h>\n',1)
 open(P,'w').write(t)
 
 # Every call leaves what it answered as the last error, with Node's words for it, and a call that worked leaves none. The C++ wrapper reads that.
