@@ -91,7 +91,7 @@ test('stopped every few hundred instructions, a C++ program resumes mid-unwind w
   assert.equal(whole.status, 'exited')
   assert.equal(whole.exitCode, 0)
   assert.equal(whole.stdout, 'start? cleanup? cleanup:quantum\ncaught? caught:5:ok\nwhat:from libc++\n')
-  const quanta = Math.max(150, Math.floor(Number(whole.fuelUsed) / 300))
+  const quanta = Math.max(100, Math.floor(Number(whole.fuelUsed) / 300))
   const sliced = present(await run('sliced', quanta))
   assert.equal(sliced.stdout, whole.stdout)
   assert.equal(sliced.exitCode, 0)

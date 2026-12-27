@@ -42,7 +42,8 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
     await app.sync()
     return app
   }
-  const app = await open(owner, { policy: { mode: 'execute' } })
+  // One device runs nothing itself (`claims-only` below), so it needs a claim also for what is cheaper to run than to send
+  const app = await open(owner, { policy: { mode: 'execute' }, claimAnySize: true })
   const imports = await seedStandardModules(app.cas)
   assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
