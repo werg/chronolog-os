@@ -1,0 +1,88 @@
+# Node.js
+
+`packages/nodejs` ports Node 24 to the process kernel. It is Node itself, not an imitation: Node's JavaScript library, libuv and
+OpenSSL over the QuickJS engine, from [Edge.js](https://github.com/wasmerio/edgejs) (MIT), built with wasi-sdk and the OS's C
+library (`packages/wasi-posix`) into one WebAssembly program. To programs the system is Linux.
+
+The OS image does not include it yet. `chronolog-js` is still the OS's `node`.
+
+## Parts
+
+In `packages/nodejs/`:
+
+- `build.sh`, `toolchain.cmake`, `compat.h`: fetch the sources and build.
+- `patches/`: changes to Edge.js, applied by `patch.py` to the files as fetched. Each names its reason. `src/` holds C++ that they include.
+- `lib/outside.js`: connections to other hosts.
+- `programs/esbuild`: stands in for esbuild's program, which exists for processors only. With `ESBUILD_BINARY_PATH=/pkg/node/lib/programs/esbuild` an
+  unchanged `esbuild` package runs the WebAssembly build of its version.
+- [`webassembly/`](../packages/nodejs/webassembly/README.md): the `WebAssembly` object.
+- `library.js`, `index.ts`: the compiled form of Node's library, read one module at a time.
+- `names.ts`: the symbols the program gives to native addons.
+- `addons/common.gypi`: node-gyp's settings for addons.
+- `test/`: programs that check themselves.
+- `run.mts`, `suite.mts`: run one program, or Node's own tests, on the kernel. Each says at its top how.
+
+## Build
+
+On Linux, x64 or arm64, with Node 24, git, curl, CMake, Python 3, make and rsync. Allow 3 GB of disk.
+
+```sh
+export NODE_BUILD=/path/to/build J=4
+RUN="node $PWD/packages/nodejs/run.mts $NODE_BUILD/build/edge -p node=$NODE_BUILD/data --" \
+  packages/nodejs/build.sh src posix ssl patch cfg mk data headers library
+```
+
+`build.sh` says at its top what each step does. Run `patch mk` after changing a patch. The `library` step runs the new program on the
+kernel (`RUN`) to compile Node's library ahead of time.
+
+## The package
+
+A package `node` is two things:
+
+- the program, `$NODE_BUILD/build/edge`, as `bin/node.wasm`;
+- the folder `$NODE_BUILD/data` as its library, which processes see at `/pkg/node/lib`: `node-lib/` (Node's JavaScript), `icu/`,
+  `node-lib.qjsb` with its `.index` (the compiled form), `include/node/` (headers for addons) and `programs/`.
+
+`run.mts -p node=$NODE_BUILD/data` makes such a package for one run.
+
+## What works
+
+The programs in `test/` cover: child processes and `fork` with IPC, signals, worker threads, the file system and `fs.watch`,
+compression, `crypto`, HTTP and HTTP/2, Unix sockets and UDP inside the sandbox, a terminal, ES modules and `import()`, `Intl`,
+`node:sqlite`, TypeScript files, npm installing and running packages, and requests to other hosts. Run one on the kernel with `run.mts`. All but
+`outside-gateway.cjs`, which needs the port's own module, also run on Node on Linux, where they must pass too.
+
+These run unchanged as well: npm, express, TypeScript, tsx, esbuild, Vite, webpack, Rollup, Jest, Vitest, Mocha, ESLint, Prettier, ink, and
+Gemini CLI with its full-screen interface.
+
+`suite.mts` runs Node's own tests. `WebAssembly` has its [own tests](../packages/nodejs/webassembly/README.md#tests).
+
+## Requests to other hosts
+
+A program has no network of its own. `lib/outside.js` ends a socket to an outside host inside the process, at an HTTP server of
+Node's own, so `http`, `https`, `fetch` and what builds on them work unchanged. Each request becomes one exchange through
+`/dev/http`, which the kernel records.
+
+The device of the person who started the process serves it (`packages/wasm-os/src/outside.ts`): it asks the person, fetches, and
+puts the answer on the log part by part, so every replica runs the program on the same bytes. TLS is the device's. A TLS socket in
+the program reports a verified connection.
+
+Keys and tokens stay on the device (`packages/wasm-os/src/vault.ts`). The program holds a placeholder, and the device puts the value
+in only for an origin the secret is bound to. Everything else on the drive is visible to the page's members.
+
+## Native addons
+
+An addon is a shared library that `process.dlopen` loads into the program. node-gyp builds it in the sandbox with its clang
+(`cc -shared`), from the headers in `/pkg/node/lib/include/node` and the settings in `addons/common.gypi`. The addon brings no libc
+or libc++ of its own: it takes them, Node-API and libuv from the program, which exports the names that `names.ts` lists.
+
+## Missing
+
+- A package in the OS image, and replacing `chronolog-js` with it.
+- Anything but HTTP to other hosts: other protocols are refused, and so are upgrades such as WebSocket.
+- A Desktop that serves the requests, and lets a person add a key there.
+- npm choosing a package's `wasm32-wasi` build over its Linux binaries.
+- Running programs that ship only as Linux x86-64 executables, and a clear error for a `.node` file that is one.
+- Checking the large CLIs, installed unchanged with `npm i -g`: Claude Code, Codex, opencode, Pi; Next.
+- The inspector, QUIC and V8 snapshots. V8's flags are taken and change nothing.
+- Some WebAssembly features: [refused modules](../packages/nodejs/webassembly/README.md#refused-with-a-compileerror).

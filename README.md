@@ -160,7 +160,7 @@ The [curated base image](docs/NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpk
 - [Zero-knowledge process proofs](docs/ZK_PROCESSES.md) and [jets](docs/JETS.md) (optional native accelerators checked against the Wasm original).
 
 **Building and packaging**
-- [Content-addressed builds](docs/NIX_DERIVATION_ARCHITECTURE.md), [POSIX programs](docs/POSIX_ON_WASM.md) and [Python wheels](docs/PYTHON_WHEELS.md).
+- [Content-addressed builds](docs/NIX_DERIVATION_ARCHITECTURE.md), [POSIX programs](docs/POSIX_ON_WASM.md), [Python wheels](docs/PYTHON_WHEELS.md) and [Node.js](docs/NODEJS.md).
 - [Wasm sandbox guide](docs/AGENTIC_SANDBOX_GUIDE.md), [verification guide](docs/VERIFICATION.md) and [performance harness](docs/PERFORMANCE.md).
 
 Project icon: [`docs/images/chronolog-icon.png`](docs/images/chronolog-icon.png).

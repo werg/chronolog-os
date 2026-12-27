@@ -1,0 +1,47 @@
+#!/usr/bin/env node
+// esbuild has programs for processors only. ESBUILD_BINARY_PATH names this one, which runs the esbuild-wasm of the version that is asked for:
+// one that is installed beside it, else the registry's, kept in the person's cache.
+'use strict';
+const fs = require('fs'), path = require('path'), os = require('os');
+
+const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return undefined; } };
+/** `node_modules/<name>` here or further up, of whatever version `fits`. */
+function installed(name, fits) {
+  for (const start of [process.cwd(), ...module.paths.map(path.dirname)]) for (let at = start; ; at = path.dirname(at)) {
+    const dir = path.join(at, 'node_modules', name), found = read(path.join(dir, 'package.json'));
+    if (found && fits(found.version)) return { dir, version: found.version };
+    if (path.dirname(at) === at) break;
+  }
+}
+const asked = process.argv.find((a) => a.startsWith('--service='))?.slice('--service='.length);
+const own = read('package.json'); // its install script asks for the version
+const version = asked ?? (own?.name === 'esbuild' ? own.version : installed('esbuild', () => true)?.version);
+if (!/^\d+\.\d+\.\d+[\w.+-]*$/.test(version ?? '')) { console.error('esbuild: there is no esbuild in node_modules to say which version'); process.exit(1); }
+
+async function fetched() {
+  const cache = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'esbuild-wasm'), dir = path.join(cache, version);
+  if (fs.existsSync(path.join(dir, 'package.json'))) return dir;
+  const registry = (process.env.npm_config_registry || 'https://registry.npmjs.org').replace(/\/+$/, '');
+  const get = async (url) => { const answer = await fetch(url); if (!answer.ok) throw new Error(`${url} answered ${answer.status}`); return answer; };
+  const { dist } = await (await get(`${registry}/esbuild-wasm/${version}`)).json();
+  const packed = Buffer.from(await (await get(dist.tarball)).arrayBuffer());
+  const [, kind, digest] = /^(sha\d+)-(\S+)/.exec(dist.integrity) ?? [];
+  if (!kind || require('crypto').createHash(kind).update(packed).digest('base64') !== digest) throw new Error('what the registry sent is not esbuild-wasm ' + version);
+  const tar = require('zlib').gunzipSync(packed), to = `${dir}.${process.pid}`;
+  for (let at = 0; at + 512 <= tar.length && tar[at];) {
+    const text = (from, n) => tar.toString('utf8', at + from, at + from + n).replace(/\0.*$/s, '');
+    const name = text(0, 100).replace(/^[^/]+\//, ''), size = parseInt(text(124, 12), 8), file = path.join(to, name);
+    if ((tar[at + 156] === 0 || tar[at + 156] === 48) && file.startsWith(to + path.sep)) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, tar.subarray(at + 512, at + 512 + size));
+    }
+    at += 512 + Math.ceil(size / 512) * 512;
+  }
+  try { fs.renameSync(to, dir); } catch (error) { fs.rmSync(to, { recursive: true, force: true }); if (!fs.existsSync(dir)) throw error; } // another was first
+  return dir;
+}
+// It writes to process.stdout from inside of fs.writeSync, without end if a stream to a file finds that version of it
+const run = (dir) => { process.stdout; process.stderr; require(path.join(dir, 'bin', 'esbuild')); };
+const here = installed('esbuild-wasm', (v) => v === version);
+if (here) run(here.dir);
+else fetched().then(run, (error) => { console.error(`esbuild: ${error.message}`); process.exit(1); });

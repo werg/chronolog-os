@@ -20,10 +20,18 @@ const root = resolve(import.meta.dirname, '..')
  *    recipe (`packages/nix-autoport/default.nix`); changing path or bytes invalidates image hashes.
  * 4. `packages/nix-autoport/python/{collect,image,pyext-link,pyext-object,smoke,wheel}.mjs` — Node
  *    steps hashed whole into the published Nix Python & Clang image recipes (`toolchain.nix`).
+ * 5. `packages/nodejs/{lib/,library.js,patches/sqlite/,webassembly/edge/}` — compiled into or run by the sandbox's Node.js, which
+ *    is Edge.js over QuickJS and does not strip TS types (docs/NODEJS.md).
+ * 6. `packages/nodejs/test/` and the programs of `packages/nodejs/webassembly/test/` — guest programs that the sandbox's Node.js
+ *    runs as JS source, and that must do the same on stock Node.
  */
 export const ALLOWED_JS_PREFIXES: readonly string[] = Object.freeze([
   'packages/wasm-os/crates/chronolog-js/lib/',
   'packages/wasm-os/crates/chronolog-js/test/',
+  'packages/nodejs/lib/',
+  'packages/nodejs/patches/sqlite/',
+  'packages/nodejs/webassembly/edge/',
+  'packages/nodejs/test/',
 ])
 
 export const ALLOWED_JS_FILES: ReadonlySet<string> = new Set([
@@ -34,6 +42,13 @@ export const ALLOWED_JS_FILES: ReadonlySet<string> = new Set([
   'packages/nix-autoport/python/pyext-object.mjs',
   'packages/nix-autoport/python/smoke.mjs',
   'packages/nix-autoport/python/wheel.mjs',
+  'packages/nodejs/library.js',
+  'packages/nodejs/webassembly/test/api.mjs',
+  'packages/nodejs/webassembly/test/bench.mjs',
+  'packages/nodejs/webassembly/test/calls.mjs',
+  'packages/nodejs/webassembly/test/real.mjs',
+  'packages/nodejs/webassembly/test/shared.mjs',
+  'packages/nodejs/webassembly/test/worker.mjs',
 ])
 
 export function isAllowedJs(relPath: string): boolean {

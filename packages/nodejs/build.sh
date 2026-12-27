@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# build.sh <step>…: Node.js for Chronolog OS (docs/NODEJS.md), in the folder NODE_BUILD (Linux; x64 or arm64; 3 GB).
+#   src      Edge.js (Node 24's own library, libuv and OpenSSL over QuickJS), a few files of Node's that it lacks, and wasi-sdk at the versions below
+#   posix    our C library, packages/wasi-posix
+#   ssl      OpenSSL
+#   patch    our changes to Edge.js; a file that stays as it is keeps its time, so only what changed is compiled again
+#   cfg      CMake, from nothing
+#   mk       the program, build/edge
+#   data     its library and ICU's data, data/{node-lib,icu}
+#   headers  what addons are compiled with, data/include/node
+#   library  the library's compiled form, data/node-lib.qjsb, made by the program itself (RUN: a command that runs it on the kernel)
+set -u
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); X=${NODE_BUILD:?a folder for sources and objects}; J=${J:-4}; SDK=$X/sdk
+EDGE=5957e7b37fc8a84e3df4eca8d7f6f91a0c53fe5d; NODE=refs/tags/v24.13.0 WASI_SDK=34
+mkdir -p "$X"; cd "$X"; export PATH=$SDK/bin:$PATH NODE_PORT=$HERE
+F="--target=wasm32-wasip1-threads --sysroot=$SDK/share/wasi-sysroot -pthread -O2 -D_GNU_SOURCE -D_BSD_SOURCE -isystem $X/posix/include -Wno-everything"
+src() {
+  local arch; arch=$(uname -m); [ "$arch" = aarch64 ] && arch=arm64
+  [ -d sdk ] || { mkdir sdk; curl -fsSL "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$WASI_SDK/wasi-sdk-$WASI_SDK.0-$arch-linux.tar.gz" | tar xz -C sdk --strip-components 1; }
+  [ -d edgejs ] || { git init -q edgejs; git -C edgejs fetch -q --depth 1 https://github.com/wasmerio/edgejs "$EDGE"; git -C edgejs checkout -q FETCH_HEAD; git -C edgejs submodule update -q --init --depth 1 deps/libuv-wasix napi ssl-certs test; git -C edgejs/napi submodule update -q --init --depth 1; }
+  [ -d node ] || { git init -q node; git -C node sparse-checkout set --no-cone /deps/uvwasi /src/node_wasi.cc /deps/amaro/dist/index.js /deps/amaro/package.json; git -C node fetch -q --depth 1 --filter=blob:none https://github.com/nodejs/node "$NODE"; git -C node checkout -q FETCH_HEAD; }
+}
+posix() {
+  mkdir -p posix/build; rsync -a --delete "$HERE/../wasi-posix/src" "$HERE/../wasi-posix/include" posix/; rm -f posix/build/*
+  for f in posix/src/*.c; do x=; [ "$(basename $f)" = sigjmp.c ] && x="-mexception-handling -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false"
+    clang $F $x -std=c11 -c $f -o posix/build/$(basename $f .c).o 2>posix/build/$(basename $f).err || { echo "C library: $f"; grep error: posix/build/$(basename $f).err | head -5; } & [ $(jobs -r | wc -l) -ge $J ] && wait -n; done; wait
+  llvm-ar rcs posix/build/libchronolog-posix.a posix/build/*.o
+  llvm-ar rcs posix/build/libdl.a # for -ldl: the kernel has these calls, and wasi-libc's own can only say no
+}
+ssl() {
+  rm -rf ssl; cp -r edgejs/deps/openssl/openssl ssl; cd ssl
+  CC="$SDK/bin/clang $F -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_PROCESS_CLOCKS" AR=llvm-ar RANLIB=llvm-ranlib \
+    ./Configure linux-generic32 -static no-shared no-pic no-asm no-dso no-tests no-apps no-afalgeng no-async no-secure-memory no-docs threads -DUSE_TIMEGM > conf.log 2>&1 || tail -5 conf.log
+  make -j$J build_generated > gen.log 2>&1; make -j$J libcrypto.a libssl.a > make.log 2>&1; grep -m12 "error:" make.log; ls -la libcrypto.a libssl.a; cd ..
+}
+patch() { python3 "$HERE/patch.py" edgejs; }
+cfg() {
+  rm -rf build; cmake -S edgejs -B build -DCMAKE_TOOLCHAIN_FILE="$HERE/toolchain.cmake" -DCMAKE_BUILD_TYPE=Release -DEDGE_NAPI_PROVIDER=quickjs -DEDGE_BUILD_CLI=ON \
+    -DEDGE_QUICKJS_WEBASSEMBLY=ON -DEDGE_EMBED_BUILTIN_SOURCES=OFF -DEDGE_EMBED_ICU_DATA=OFF -DEDGE_OPENSSL_WASIX_ROOT=$X/ssl -DBUILD_TESTING=OFF -DNAPI_QUICKJS_BUILD_TESTS=OFF -DEDGE_WEBCONTAINER_VERSION=chronolog > cfg.log 2>&1 || tail -${T:-25} cfg.log
+}
+mk() {
+  [ -f build/build.ninja ] || [ -f build/Makefile ] || cfg
+  printf 'dlopen\ndlsym\ndlclose\ndlerror\n' > dl.txt; [ -f names.txt ] || : > names.txt
+  # Names from before that this link cannot have must not stop it
+  [ "$HERE/names.ts" -nt names.txt ] && : > names.txt
+  cmake --build build -j$J -- -k > make.log 2>&1; local e=$?
+  # The names that it gives to addons, once its archives are there: the program is linked again if they are others
+  if [ $e = 0 ]; then
+    node "$HERE/names.ts" "$SDK/bin/llvm-nm" "$SDK/share/wasi-sysroot" "$(ls "$SDK"/lib/clang/*/lib/wasm32-unknown-wasip1-threads/libclang_rt.builtins.a)" posix/build/libchronolog-posix.a build names.new || return 1
+    cmp -s names.new names.txt || { mv names.new names.txt; rm -f build/edge; cmake --build build -j$J >> make.log 2>&1; e=$?; }
+  fi; echo "make $e"
+  grep "error:" make.log | sed 's/^.*edgejs\///' | sort | uniq -c | sort -rn | head -${T:-60}; grep "undefined symbol" make.log | sed 's/.*undefined symbol/undefined/' | sort | uniq -c | sort -rn | head -60; return $e
+}
+data() { python3 edgejs/scripts/stage_wasix_static_data.py --project-root edgejs --build-dir build 2>&1 | tail -3; mkdir -p data; rm -rf data/node-lib data/icu; cp -r build/node-lib build/icu "$HERE/programs" data/; }
+headers() {
+  local to=data/include/node; rm -rf data/include; mkdir -p $to
+  cp edgejs/napi/include/{node_api,node_api_types,js_native_api,js_native_api_types}.h edgejs/src/node_version.h $to/ 2>/dev/null || cp "$(find edgejs/src edgejs/deps -name node_version.h | head -1)" $to/
+  # An addon takes these from the program as it takes libc: not from a module of their own
+  sed -i 's/__attribute__((__import_module__("napi\(_extension_wasmer_v0\)\?")))//' $to/*.h
+  cp -r edgejs/deps/libuv-wasix/include/. $to/; cp edgejs/deps/zlib/zlib.h $to/; cp edgejs/deps/zlib/zconf.h.included $to/zconf.h; cp -rL ssl/include/openssl $to/; rm -f $to/openssl/*.in
+  cp "$HERE/addons/common.gypi" $to/; echo '{"variables":{"napi_build_version":"10","node_prefix":"/pkg/node/lib"},"target_defaults":{}}' > $to/config.gypi
+}
+library() {
+  rm -f data/node-lib.qjsb*; cp "$HERE/library.js" data/library.js
+  $RUN /pkg/node/lib/library.js > library.out 2> library.err || { tail -5 library.err; return 1; }
+  node -e 'const z=require("zlib"),fs=require("fs");fs.writeFileSync("data/node-lib.qjsb",z.brotliDecompressSync(fs.readFileSync("library.out")))' && node "$HERE/index.ts" data/node-lib.qjsb; rm -f data/library.js; ls -la data/node-lib.qjsb
+}
+for s in "$@"; do echo "== $s $(date +%T)"; $s || { echo "$s failed"; exit 1; }; done; echo "done $(date +%T)"
