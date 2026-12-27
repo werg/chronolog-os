@@ -946,8 +946,11 @@ impl Shell {
             let (to, outside) = (self.to.clone(), self.streams);
             self.around.extend(outside);
             self.streams = ids;
+            self.write_out(stdout, stderr);
             let (mut out, mut err) = (Vec::new(), Vec::new());
-            let rc = self.exec_one(block, tail, input.as_ref().unwrap_or(stdin), &mut out, &mut err);
+            // One that still leads where it did is written to as before: a program writes there itself, after what is there already
+            let rc = self.exec_one(block, tail, input.as_ref().unwrap_or(stdin),
+                if ids[0] == outside[0] { &mut *stdout } else { &mut out }, if ids[1] == outside[1] { &mut *stderr } else { &mut err });
             self.streams = outside;
             self.around.truncate(self.around.len() - 2);
             if self.own_input.is_none() { self.own_input = input; }
@@ -1137,6 +1140,8 @@ impl Shell {
         let ids = [io.to[0].id, io.to[1].id];
         let direct = ids == self.streams;
         self.release(stdout, stderr);
+        // A program writes to this process's output itself, and doesn't see what these still hold
+        if !direct { self.write_out(stdout, stderr); }
         let own_input = if redirected { self.own_input.take() } else { None };
         let (outside, to) = (self.streams, self.to.clone());
         if !direct {
