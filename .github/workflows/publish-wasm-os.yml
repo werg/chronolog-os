@@ -115,20 +115,11 @@ jobs:
         run: |
           set -euo pipefail
           (cd verified && sha256sum --check SHA256SUMS)
-          for file in packages/wasm-os/artifacts/*.wasm packages/wasm-os-tools/artifacts/*.wasm; do
-            case "${file##*/}" in
-              # Chronolog's own build, from the commit of the pinned peer-session
-              zk.wasm)
-                commit=$(jq -er .source node_modules/@chronolog/peer-session/provenance.json)
-                curl --fail --silent --show-error --retry 3 "https://raw.githubusercontent.com/werg/chronolog/$commit/packages/materializer/assets/wasi-process-zk.wasm" -o upstream.wasm
-                cmp upstream.wasm "$file" ;;
-              *.continuation.wasm) ;;
-              *) cp "verified/${file##*/}" "$file" ;;
-            esac
-          done
-          mkdir -p packages/wasm-os/target
-          cp verified/js-job.wasm packages/wasm-os/target/
-          node scripts/build-tools-job.ts
+          # Chronolog's own build, from the commit of the pinned peer-session
+          commit=$(jq -er .source node_modules/@chronolog/peer-session/provenance.json)
+          curl --fail --silent --show-error --retry 3 "https://raw.githubusercontent.com/werg/chronolog/$commit/packages/materializer/assets/wasi-process-zk.wasm" -o upstream.wasm
+          cmp upstream.wasm packages/wasm-os-tools/artifacts/zk.wasm
+          node scripts/use-verified-programs.ts verified
       - name: Fetch what the live processes read and what must go with them
         run: npm run build:wasm-os:live -- --data
       - run: npm run chronolog:check
