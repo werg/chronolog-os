@@ -11,7 +11,11 @@ const maxNpmAttempts = 128
 const hash = (bytes: string | Uint8Array, algo: string = 'sha256', format: 'hex' | 'base64' | 'base64url' = 'hex') => createHash(algo).update(bytes).digest(format)
 
 export async function download(url: string, fetchFn: typeof fetch, limit: number = maxSize, init?: RequestInit) {
-  const response = await fetchFn(url, { ...init, redirect: 'error' })
+  return readBody(await fetchFn(url, { ...init, redirect: 'error' }), limit)
+}
+
+/** The body of a successful response, at most `limit` bytes of it. */
+export async function readBody(response: Response, limit: number) {
   if (!response.ok) throw new Error('IMPORT_HTTP_' + response.status)
   if (!response.body || Number(response.headers.get('content-length')) > limit) throw new Error('IMPORT_SIZE')
   const chunks: Uint8Array[] = []

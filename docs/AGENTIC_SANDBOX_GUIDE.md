@@ -286,9 +286,31 @@ before upgrading an existing log.
 Remote imports run during locking. `npm:name@range` verifies the tarball
 integrity and maps supported ESM entries. CommonJS-only libraries remain
 data. `pypi:name==version` selects a pure Python wheel and checks SHA-256.
-`oci://registry.example/org/tool@sha256:…` verifies the manifest and the
-single Wasm layer. To inspect one import without writing a lock, use
+`oci://registry.example/org/tool@sha256:…` imports a WebAssembly program from a
+registry (see [Images from a registry](#images-from-a-registry)). To inspect one import without writing a lock, use
 `npm run chronolog -- pkg import npm:is-number@7.0.0 --name is-number`.
+
+### Images from a registry
+
+An `oci://registry/repository:tag` or `@sha256:…` spec takes a CNCF Wasm
+artifact, a bare Wasm layer or an image of tar layers (plain, gzip or zstd),
+directly or through an index that offers `wasi/wasm` or `wasip1/wasm`. Every
+digest is checked. The registry's anonymous token and https redirects are
+followed; private registries need a mirror with its own transport.
+
+The command named after the mount runs the image's program with the image's
+environment (variables named `CHRONOLOG_*` are left out). The image's files are
+at `/pkg/<mount>/lib/`, not at their paths in the image. File modes, empty
+directories and symbolic links are recorded in `/pkg/<mount>/image.json`; the
+tree at `lib/` holds contents only.
+
+Where the image has arguments or a working directory, the command is a
+`#!/bin/sh` script of the package: `<mount> a b` starts the entry point with
+`a b`, or with the image's `Cmd` when nothing is given.
+
+x86 and ARM images and WebAssembly components are refused. So are images above
+256 MiB unpacked or 16,384 entries, names with `..` or a leading `/`, links that
+lead out of the image or to a directory, and layers compressed twice.
 
 ### Publish a reviewed starter
 
@@ -316,7 +338,7 @@ command does not say that anybody rebuilt or audited the package.
 
 For `env lock --session ./host.mjs` and `pkg import --session ./host.mjs`,
 the host can return an `ociMirrors` Map alongside `app`. The same option
-works with `lockEnv` and `importOciWasmToCas`.
+works with `lockEnv` and `importOciImageToCas`.
 
 ```js
 const ociMirrors = new Map([

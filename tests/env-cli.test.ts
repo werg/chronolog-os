@@ -84,7 +84,7 @@ test('host-only OCI routes preserve content and lock provenance for both import 
   const route: { repository: string, fetchFn: (url: string, init?: RequestInit) => Response | Promise<Response> } = {
     repository: 'mirror.example:8443/cache/team/tool',
     fetchFn: async (url, init) => {
-      assert.equal(init?.redirect, 'error')
+      assert.equal(init?.redirect, 'manual')
       requests.push(url)
       return reply(url)
     },
@@ -136,7 +136,7 @@ test('OCI command with a library rejects a modified or duplicate sysroot', async
     cas: store(), fetchFn: async (url: string | URL | Request) => new Response(String(url).includes('/manifests/') ? JSON.stringify({ schemaVersion: 2, layers })
       : String(url).endsWith(bin.digest) ? wasm : archive),
   })
-  await assert.rejects(request(), /OCI_LIBRARY_DIGEST_MISMATCH/)
+  await assert.rejects(request(), /OCI_DIGEST_MISMATCH/)
 })
 
 test('CLI help lists zk prove --po2 and invalid session modules throw ENV_SESSION_INVALID consistently', async t => {

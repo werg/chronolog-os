@@ -521,6 +521,7 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/accounts` | Account principal helpers, `sudoView`, and fuel/limit constants (`MEMBER_MAX_FUEL`, etc.) |
 | `@chronolog/wasm-os/packages` | Optional `/pkg/*` starter artifact resolution & `installStarterPackages` |
 | `@chronolog/wasm-os/env` | Declarative `chronolog.env.json` manifests, lockfiles, nixpkgs/OCI/PyPI/npm importers |
+| `@chronolog/wasm-os/oci` | `importOciImageToCas`: WebAssembly images from OCI registries |
 | `@chronolog/wasm-os/converge` | Atomic `diffEnv` & `applyEnv` convergence |
 | `@chronolog/wasm-os/registry` | Signed `chronolog/registry` FTS5 package channels |
 | `@chronolog/wasm-os/preinstalled` | Browser-safe `imagePackages` and `pythonImagePackages`: the preinstalled nixpkgs commands and Python from served artifacts |

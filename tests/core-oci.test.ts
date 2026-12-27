@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import {
   ContentAddressedStore, MemoryBytesStore, executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT,
 } from '@chronolog/peer-session/kernel'
-import { importOciWasmToCas } from '../packages/wasm-os/src/env.ts'
+import { importOciImageToCas } from '../packages/wasm-os/src/oci.ts'
 import { present } from './present.ts'
 
 test('a mirrored CPython command runs with its digest-pinned stdlib and no host installation', {
@@ -29,7 +29,7 @@ test('a mirrored CPython command runs with its digest-pinned stdlib and no host 
   blobs.set('/v2/werg/chronolog-pkg/cpython/manifests/' + digest(manifest), manifest)
   const imageRef = 'oci://ghcr.io/werg/chronolog-pkg/cpython@' + digest(manifest)
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-  const { ref } = await importOciWasmToCas(cas, {
+  const { ref } = await importOciImageToCas(cas, {
     imageRef, name: 'python3',
     fetchFn: async (url: string | URL | Request) => {
       const urlStr = String(url)

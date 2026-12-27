@@ -3,7 +3,7 @@
 //   - Unified `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`, `tool: { bin, libRoot, env }`)
 //   - Rebased SQLite+FTS5 `chronolog/registry` channels (`createPackageRegistry`, `searchRegistry`, `installFromRegistry`)
 //   - Declarative `chronolog.env.json` + `chronolog.lock.json` (`lockEnv`, `applyEnv`, `ENV_PRESETS`)
-//   - Upstream importers: PyPI pure-Python `.whl` (`importPyPiWheelToCas`), OCI 1.1 Wasm (`importOciWasmToCas`), CAS library trees
+//   - Upstream importers: PyPI pure-Python `.whl` (`importPyPiWheelToCas`), OCI 1.1 Wasm (`importOciImageToCas`), CAS library trees
 //   - Core Wasm-native packages: QuickJS-NG `js.wasm` (709 KiB), `jaq` `jq.wasm` (951 KiB),
 //     Oxc `tendril-build.wasm` (`page`, `transpile`, `lint`, `ast`, `check`)!
 
@@ -39,10 +39,10 @@ import {
   ENV_MANIFEST_FORMAT,
   applyEnv,
   importLibraryTreeToCas,
-  importOciWasmToCas,
   importPyPiWheelToCas,
   lockEnv,
 } from '../packages/wasm-os/src/env.ts'
+import { importOciImageToCas } from '../packages/wasm-os/src/oci.ts'
 import { present } from './present.ts';
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
@@ -352,7 +352,7 @@ EOF
     assert.equal(rPy.result?.exitCode, 0, rPy.result?.stderr)
     assert.equal(rPy.result?.stdout.trim(), 'PYPI-CAS!')
 
-    // 8. OCI 1.1 Wasm importer (`importOciWasmToCas`) with SHA-256 verification + tamper rejection
+    // 8. OCI 1.1 Wasm importer (`importOciImageToCas`) with SHA-256 verification + tamper rejection
     const jqBytes = present(readStarterPackageBytes('jq'))
     const jqDigest = `sha256:${createHash('sha256').update(jqBytes).digest('hex')}`
     const ociManifest = JSON.stringify({
@@ -362,17 +362,17 @@ EOF
     const mockFetch = async (url: string | URL | Request) => new Response(String(url).includes('/manifests/') ? ociManifest : jqBytes)
     const manifestDigest = 'sha256:' + createHash('sha256').update(ociManifest).digest('hex')
     const imageRef = 'oci://registry.example:8443/agent/jq@' + manifestDigest
-    const pinned = await importOciWasmToCas(app.cas, { imageRef, fetchFn: mockFetch })
+    const pinned = await importOciImageToCas(app.cas, { imageRef, fetchFn: mockFetch })
     assert.equal(pinned.manifestDigest, manifestDigest)
-    await assert.rejects(importOciWasmToCas(app.cas, { imageRef, fetchFn: async () => new Response('{}') }),
+    await assert.rejects(importOciImageToCas(app.cas, { imageRef, fetchFn: async () => new Response('{}') }),
       /OCI_MANIFEST_DIGEST_MISMATCH/)
-    const ociPkg = await importOciWasmToCas(app.cas, { imageRef: 'oci://ghcr.io/chronolog/jq:2.2.1', fetchFn: mockFetch })
+    const ociPkg = await importOciImageToCas(app.cas, { imageRef: 'oci://ghcr.io/chronolog/jq:2.2.1', fetchFn: mockFetch })
     assert.equal(ociPkg.manifest.runtime, 'wasi-proc-v3')
     assert.equal(ociPkg.digest, jqDigest)
 
     // Tampered OCI blob must fail digest verification!
     await assert.rejects(
-      () => importOciWasmToCas(app.cas, {
+      () => importOciImageToCas(app.cas, {
         imageRef: 'oci://ghcr.io/chronolog/jq:2.2.1',
         fetchFn: async (url) => String(url).includes('/manifests/')
           ? mockFetch(url)

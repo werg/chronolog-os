@@ -1,7 +1,7 @@
 //! Declarative Agentic Sandbox Manifest (`chronolog.env.json` / `chronolog-env/v1`),
 //! Deterministic Lockfiles (`chronolog.lock.json`), and Upstream Ecosystem Importers:
 //! - Python wheels (pure Python or Wasm side modules) -> demand-paged CAS `chronolog-tree/v1` `libRoot`
-//! - OCI 1.1 Wasm artifacts (`oci://ghcr.io/...`, `wkg`) -> `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`)
+//! - WebAssembly from OCI registries (`oci://ghcr.io/...`, oci.ts) -> `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`)
 //! - Pure JS/TS / npm file trees -> `chronolog-pkg/v1` mounted read-only at `/pkg/<name>/lib`
 //! - Signed `chronolog/registry` channels (inspired by GNU Guix Channels + Nix Flakes)
 
@@ -18,6 +18,8 @@ import { readStarterPackageBytes, STARTER_PACKAGES } from './packages.ts'
 import { putWasiToolPackage } from './registry.ts'
 
 import type { ContentAddressedStore } from '@chronolog/peer-session/kernel'
+import type { OciMirrors } from './oci.ts'
+export type { OciMirrors }
 export type Session = import('./shapes.ts').Session
 
 /** The policy of an environment: the OS's ceilings (os-topic) and the environment variables of its runs. */
@@ -263,101 +265,6 @@ export async function importPyPiWheelToCas(cas: ContentAddressedStore, {
   return putWheelFiles(cas, { name, version, files: extractZipEntries(bytes), sha256: actualSha })
 }
 
-const ociImage = /^(?:oci:\/\/)?([a-zA-Z0-9.-]+(?::\d{1,5})?)\/([a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*)(?::([\w][\w.-]{0,127})|@(sha256:[a-f0-9]{64}))?$/u
-
-// A host-supplied routing table is exhaustive. Keep mirror locations and
-// transports outside the package, its provenance and the guest environment.
-/** `registry/repository` -> where to fetch it. */
-export type OciMirrors = Map<string, { repository: string, fetchFn?: typeof fetch }>
-function ociSource(registry: string, repository: string, ociMirrors: OciMirrors | undefined, fetchFn: typeof fetch) {
-  if (ociMirrors === undefined) return { base: 'https://' + registry + '/v2/' + repository, fetchFn }
-  const source = registry + '/' + repository
-  const mirror = ociMirrors instanceof Map && ociMirrors.get(source)
-  if (!mirror) throw new Error('OCI_MIRROR_MISSING:' + source)
-  const target = typeof mirror.repository === 'string' && ociImage.exec(mirror.repository)
-  if (!target || target[3] || target[4] || (mirror.fetchFn !== undefined && typeof mirror.fetchFn !== 'function')) {
-    throw new Error('OCI_MIRROR_INVALID:' + source)
-  }
-  return { base: 'https://' + target[1] + '/v2/' + target[2], fetchFn: mirror.fetchFn ?? fetchFn }
-}
-
-export type OciLayer = { mediaType: string, digest: string, size: number }
-export interface ImportOciWasmToCasOptions {
-  imageRef: string
-  name?: string | null
-  version?: string | null
-  ociMirrors?: OciMirrors
-  fetchFn?: typeof fetch
-}
-/**
- * Ingest an OCI 1.1 WebAssembly artifact (`oci://ghcr.io/org/tool:tag`) into CAS as a
- * `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`), verifying the layer's exact SHA-256 digest.
- */
-export async function importOciWasmToCas(cas: ContentAddressedStore, {
-  imageRef,
-  name = null,
-  version = null,
-  ociMirrors,
-  fetchFn = globalThis.fetch,
-}: ImportOciWasmToCasOptions = ({} as ImportOciWasmToCasOptions)) {
-  const match = ociImage.exec(imageRef)
-  if (!match) throw new Error('OCI_REF_INVALID:' + imageRef)
-  const [, registry, repository, tag, pinned] = match
-  if (!registry || !repository) throw new Error('OCI_REF_INVALID:' + imageRef)
-  const { base, fetchFn: request } = ociSource(registry, repository, ociMirrors, fetchFn)
-  const { download } = await import('./imports.ts')
-  const bytes = await download(base + '/manifests/' + (pinned ?? tag ?? 'latest'), (url, init) =>
-    request(url, { ...init, headers: { Accept: 'application/vnd.oci.image.manifest.v1+json' } }), 4 * 1024 * 1024)
-  const manifestDigest = 'sha256:' + sha256Hex(bytes)
-  if (pinned && manifestDigest !== pinned) throw new Error('OCI_MANIFEST_DIGEST_MISMATCH')
-  const manifest = JSON.parse(bytes.toString('utf8'))
-  const allLayers = ((Array.isArray(manifest.layers) ? manifest.layers : []) as OciLayer[])
-  const layers = Array.isArray(manifest.layers) ? allLayers.filter(l =>
-    ['application/vnd.wasm.content.layer.v1+wasm', 'application/wasm', 'application/vnd.module.wasm.content.layer.v1+wasm'].includes(l.mediaType)) : []
-  const [layer] = layers
-  if (manifest.schemaVersion !== 2 || layers.length !== 1 || !layer || !/^sha256:[a-f0-9]{64}$/u.test(layer.digest) ||
-      !Number.isSafeInteger(layer.size) || layer.size <= 0 || layer.size > 96 * 1024 * 1024) throw new Error('OCI_WASM_LAYER_INVALID')
-  const expectedSha = layer.digest.slice('sha256:'.length)
-  const wasmBytes = await download(base + '/blobs/' + layer.digest, request, layer.size)
-  const actualSha = sha256Hex(wasmBytes)
-  if (actualSha !== expectedSha) {
-    throw new Error(`OCI_DIGEST_MISMATCH:expected=${expectedSha}:actual=${actualSha}`)
-  }
-  if (wasmBytes.length !== layer.size || !WebAssembly.validate(wasmBytes)) throw new Error('OCI_INVALID_WASM')
-  // The compiler's verified SDK is a second OCI layer. Both descriptors
-  // belong to the same manifest and both digests must match before install.
-  const stdlib = 'application/vnd.chronolog.cpython.stdlib.v1+zip'
-  const libs = allLayers.filter(l => l.mediaType === 'application/vnd.chronolog.library.v1+zip' || l.mediaType === stdlib)
-  let libFiles: Record<string, Uint8Array> | null = null
-  if (libs.length) {
-    const [lib] = libs
-    if (libs.length !== 1 || !lib || !/^sha256:[a-f0-9]{64}$/u.test(lib.digest) ||
-        !Number.isSafeInteger(lib.size) || lib.size < 1 || lib.size > 64 * 1024 * 1024) throw new Error('OCI_LIBRARY_INVALID')
-    const zip = await download(base + '/blobs/' + lib.digest, request, lib.size)
-    if (zip.length !== lib.size || 'sha256:' + sha256Hex(zip) !== lib.digest) throw new Error('OCI_LIBRARY_DIGEST_MISMATCH')
-    libFiles = extractZipEntries(zip)
-  }
-  const pkgName = name ?? (repository.split('/').pop() as string)
-  let env: Record<string, string> | null = null
-  if (libs[0]?.mediaType === stdlib) {
-    assertMount(pkgName)
-    if (!libFiles?.['python3.13/encodings/__init__.py'] || !libFiles.LICENSE) throw new Error('OCI_STDLIB_INVALID')
-    // Only fixed runtime settings are inferred: the image's Python environment (the layers are the
-    // image's interpreter and library, packages/core/python.ts) at this mount. No environment
-    // variables or commands are accepted from the remote registry configuration.
-    const { pythonEnv } = await import('./jobs.ts')
-    env = { ...pythonEnv(), PYTHONHOME: '/pkg/' + pkgName, PYTHONPATH: '/pkg/' + pkgName + '/lib/python3.13' }
-  }
-  const pkgVer = version ?? tag ?? (pinned ? pinned.slice(7) : 'latest')
-  const stored = await putWasiToolPackage(cas, {
-    name: pkgName,
-    version: pkgVer,
-    wasmBytes, libFiles, env,
-    description: `OCI Wasm artifact ${imageRef} (sha256:${actualSha.slice(0, 12)})`,
-  })
-  return { ...stored, sha256: actualSha, digest: layer.digest, manifestDigest }
-}
-
 /**
  * Package pure-JS/TS library files (e.g. from npm/JSR or `@tendriller/runtime-bundle`) into CAS as
  * a read-only `chronolog-pkg/v1` mounted at `/pkg/<name>/lib/`.
@@ -588,7 +495,8 @@ export async function lockEnv(manifest: EnvManifest, {
       continue
     }
     if (spec.startsWith('oci://')) {
-      const pkg = await importOciWasmToCas(cas, { imageRef: spec, name: mountName, ociMirrors, fetchFn })
+      const { importOciImageToCas } = await import('./oci.ts')
+      const pkg = await importOciImageToCas(cas, { imageRef: spec, name: mountName, ociMirrors, fetchFn })
       lockedPackages[mountName] = { ref: pkg.ref, source: spec, digest: pkg.digest, manifestDigest: pkg.manifestDigest, version: pkg.manifest.version }
     } else if (spec.startsWith('pypi:')) {
       const match = /^pypi:([^=]+)==([^=]+)$/u.exec(spec)
