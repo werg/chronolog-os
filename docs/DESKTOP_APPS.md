@@ -128,7 +128,15 @@ In a shared window, each device that has it open sees the others' pointers with 
 
 An app in a window can share its own place, so others see the exact board cell or notebook cell rather than a pointer over letterboxing. It posts `{ type: 'presence', cell, at }` on its Desktop port (an app in the page dispatches an `app-presence` event with `{ cell, at }` on its window instead). `cell` is the app's own name for the place, such as `"12,7"` for a board cell or a notebook cell id: at most 64 of `A-Za-z0-9_.:,-`, or `null` to clear it. `at` is `[x, y]` from 0 to 1 over the app's own surface, or `null`. Every device checks these like any other viewer's fields and drops a bad value. The app receives the other viewers as `{ type: 'presence', viewers: [{ key, label, color, cell, at, on, typing }] }`, with `on: 'app'` for places posted by the app; the Desktop draws no pointer for those over the app, which draws them where only it can.
 
-The tour walks through real actions: bring a second screen, play Freedoom together (when you may write), run a command in the shared terminal ("Run it for me" really runs it), draw in the Game of Life, run a notebook cell, rewind. A step that waits for something finishes when it happens, such as a person joining or the command finishing. Escape or **End tour** stops it.
+The tour walks through real actions: bring a second screen, play multiplayer Freedoom peer to peer (when you may write), run a command in the shared terminal ("Run it for me" really runs it), draw in the Game of Life, run a notebook cell, rewind. A step that waits for something finishes when it happens, such as a person joining or the command finishing. Escape or **End tour** stops it.
+
+### Time travel and private forks
+
+**Time travel** (in the command palette, or **Alt+Shift+[**) opens the history bar above the taskbar. Drag to an earlier moment to see the files and windows of that time, and restore a file or folder from it. **Close** puts the bar away and returns to now. **Escape** goes back to now, then closes the bar.
+
+**Fork from here** opens a private copy of the whole computer as it was at that moment, and **Fork** in the bar copies it as it is now. Anyone who can open the page can do this, including a visitor who may only read. A purple bar marks the fork. Its terminals, files, programs and notebooks run in this browser only: other people see nothing of it, and nothing done in it is written to the shared computer. **Back to shared** shows the shared windows again, and the **Private fork** button in the status bar returns to the fork. **Compare** lists what differs from the shared computer, and **Discard** deletes the fork.
+
+A tab holds one fork at a time, in memory: reloading the tab deletes it. App windows such as the Notebook or Chess open from their last saved point before the moment. Live games and package windows stay in shared, and the purple bar says how many.
 
 ### The network indicator and working offline
 

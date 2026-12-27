@@ -1,5 +1,5 @@
 diff --git a/src/ast/ast.hpp b/src/ast/ast.hpp
-index 682e228..efd3382 100644
+index 682e2289..efd33821 100644
 --- a/src/ast/ast.hpp
 +++ b/src/ast/ast.hpp
 @@ -163,6 +163,7 @@ public:
@@ -19,7 +19,7 @@ index 682e228..efd3382 100644
      } m_markings;
  
 diff --git a/src/debug.cpp b/src/debug.cpp
-index c7350c1..4de5d51 100644
+index c7350c18..4de5d51f 100644
 --- a/src/debug.cpp
 +++ b/src/debug.cpp
 @@ -89,7 +89,9 @@ bool debug_enabled()
@@ -51,7 +51,7 @@ index c7350c1..4de5d51 100644
  
  extern void debug_init_phases(const char* env_var_name, std::initializer_list<const char*> il)
 diff --git a/src/expand/codegen.cpp b/src/expand/codegen.cpp
-index bfb4e6b..deaef6d 100644
+index bfb4e6bd..deaef6d9 100644
 --- a/src/expand/codegen.cpp
 +++ b/src/expand/codegen.cpp
 @@ -441,6 +441,7 @@ class CHandler_Link:
@@ -124,6 +124,7 @@ index bfb4e6b..deaef6d 100644
      public ExpandDecorator
  {
 diff --git a/src/expand/proc_macro.cpp b/src/expand/proc_macro.cpp
+index 30bbddf3..616d41a0 100644
 --- a/src/expand/proc_macro.cpp
 +++ b/src/expand/proc_macro.cpp
 @@ -28,9 +28,17 @@
@@ -145,7 +146,7 @@ diff --git a/src/expand/proc_macro.cpp b/src/expand/proc_macro.cpp
  extern char **environ;
  #endif
  
-@@ -255,6 +263,13 @@
+@@ -255,6 +263,13 @@ struct ProcMacroInv:
          HANDLE  child_handle;
          HANDLE  child_stdin;
          HANDLE  child_stdout;
@@ -159,7 +160,7 @@ diff --git a/src/expand/proc_macro.cpp b/src/expand/proc_macro.cpp
  #else
          // POSIX
          pid_t   child_pid;  // Questionably needed
-@@ -406,6 +421,9 @@
+@@ -406,6 +421,9 @@ private:
  
      uint8_t recv_u8();
      ::std::string recv_bytes();
@@ -169,7 +170,7 @@ diff --git a/src/expand/proc_macro.cpp b/src/expand/proc_macro.cpp
      void recv_bytes_raw(void* out_void, size_t len);
      uint64_t recv_v128u();
      U128 recv_v128u_u128();
-@@ -1791,6 +1809,9 @@
+@@ -1791,6 +1809,9 @@ ProcMacroInv::ProcMacroInv(const Span& sp, AST::Edition edition, const char* exe
      CloseHandle(stdin_read);
      CloseHandle(stdout_write);
      CloseHandle(piProcInfo.hThread);
@@ -179,7 +180,7 @@ diff --git a/src/expand/proc_macro.cpp b/src/expand/proc_macro.cpp
  #else
       int    stdin_pipes[2];
      if( pipe(stdin_pipes) != 0 )
-@@ -1837,6 +1858,13 @@
+@@ -1837,6 +1858,13 @@ ProcMacroInv::Handles::Handles(Handles&& x):
      child_handle(x.child_handle),
      child_stdin(x.child_stdin),
      child_stdout(x.child_stdout)
@@ -193,7 +194,7 @@ diff --git a/src/expand/proc_macro.cpp b/src/expand/proc_macro.cpp
  #else
      child_pid(x.child_pid),
      child_stdin(x.child_stdin),
-@@ -1847,6 +1875,9 @@
+@@ -1847,6 +1875,9 @@ ProcMacroInv::Handles::Handles(Handles&& x):
      x.child_handle = INVALID_HANDLE_VALUE;
      x.child_stdin = INVALID_HANDLE_VALUE;
      x.child_stdout = INVALID_HANDLE_VALUE;
@@ -203,7 +204,7 @@ diff --git a/src/expand/proc_macro.cpp b/src/expand/proc_macro.cpp
  #else
      x.child_pid = 0;
      x.child_stdin = -1;
-@@ -1886,6 +1917,8 @@
+@@ -1886,6 +1917,8 @@ ProcMacroInv::~ProcMacroInv()
          CloseHandle(this->handles.child_stdin);
          CloseHandle(this->handles.child_handle);
      }
@@ -212,7 +213,7 @@ diff --git a/src/expand/proc_macro.cpp b/src/expand/proc_macro.cpp
  #else
      if( this->handles.child_pid != 0 )
      {
-@@ -1899,6 +1932,9 @@
+@@ -1899,6 +1932,9 @@ ProcMacroInv::~ProcMacroInv()
  }
  bool ProcMacroInv::check_good()
  {
@@ -222,7 +223,7 @@ diff --git a/src/expand/proc_macro.cpp b/src/expand/proc_macro.cpp
      char    v;
  #ifdef _WIN32
      DWORD rv = 0;
-@@ -1926,6 +1962,7 @@
+@@ -1926,6 +1962,7 @@ bool ProcMacroInv::check_good()
      if( v != 0 )
          return false;
      return true;
@@ -230,7 +231,7 @@ diff --git a/src/expand/proc_macro.cpp b/src/expand/proc_macro.cpp
  }
  void ProcMacroInv::send_u8(uint8_t v)
  {
-@@ -1944,6 +1981,9 @@
+@@ -1944,6 +1981,9 @@ void ProcMacroInv::send_bytes_raw(const void* val, size_t size)
      DWORD bytesWritten = 0;
      if( !WriteFile(this->handles.child_stdin, val, size, &bytesWritten, nullptr) || bytesWritten != size )
          BUG(m_parent_span, "Error writing to child, " << GetLastError());
@@ -240,7 +241,7 @@ diff --git a/src/expand/proc_macro.cpp b/src/expand/proc_macro.cpp
  #else
      if( write(this->handles.child_stdin, val, size) != static_cast<ssize_t>(size) )
          BUG(m_parent_span, "Error writing to child, " << strerror(errno));
-@@ -1982,8 +2022,92 @@
+@@ -1982,8 +2022,92 @@ uint8_t ProcMacroInv::recv_u8()
  
      return val;
  }
@@ -333,7 +334,7 @@ diff --git a/src/expand/proc_macro.cpp b/src/expand/proc_macro.cpp
      uint8_t* val = reinterpret_cast<uint8_t*>(out_void);
      size_t  ofs = 0, rem = len;
      while( rem > 0 )
-@@ -2004,6 +2128,7 @@
+@@ -2004,6 +2128,7 @@ void ProcMacroInv::recv_bytes_raw(void* out_void, size_t len)
          ofs += n;
          rem -= n;
      }
@@ -342,7 +343,7 @@ diff --git a/src/expand/proc_macro.cpp b/src/expand/proc_macro.cpp
      if( m_dump_file_res.is_open() ) {
          m_dump_file_res.write( reinterpret_cast<const char*>(out_void), len );
 diff --git a/src/expand/test_harness.cpp b/src/expand/test_harness.cpp
-index f07239e..661992a 100644
+index f07239e6..661992a2 100644
 --- a/src/expand/test_harness.cpp
 +++ b/src/expand/test_harness.cpp
 @@ -52,10 +52,6 @@ void Expand_TestHarness(::AST::Crate& crate)
@@ -357,7 +358,7 @@ index f07239e..661992a 100644
          // `name: "foo",`
          desc_vals.push_back({ {}, "name", NEWNODE(_CallPath,
 diff --git a/src/hir/deserialise.cpp b/src/hir/deserialise.cpp
-index 923ff9a..99eb0e8 100644
+index 923ff9a6..99eb0e88 100644
 --- a/src/hir/deserialise.cpp
 +++ b/src/hir/deserialise.cpp
 @@ -794,6 +794,8 @@ namespace {
@@ -370,7 +371,7 @@ index 923ff9a..99eb0e8 100644
          }
  
 diff --git a/src/hir/from_ast.cpp b/src/hir/from_ast.cpp
-index b5700be..b690ef4 100644
+index b5700be7..b690ef45 100644
 --- a/src/hir/from_ast.cpp
 +++ b/src/hir/from_ast.cpp
 @@ -1865,6 +1865,7 @@ namespace {
@@ -389,8 +390,27 @@ index b5700be..b690ef4 100644
  
          if( e.m_markings.link_name != "" ) {
              linkage.name = e.m_markings.link_name;
+diff --git a/src/hir/from_ast_expr.cpp b/src/hir/from_ast_expr.cpp
+index 80c271bf..0318764e 100644
+--- a/src/hir/from_ast_expr.cpp
++++ b/src/hir/from_ast_expr.cpp
+@@ -606,11 +606,12 @@ struct LowerHIR_ExprNode_Visitor:
+                 }
+             }
+         };
+-        if( v.m_datatype == CORETYPE_F32 || v.m_datatype == CORETYPE_F64 ) {
++        if( v.m_datatype == CORETYPE_F16 || v.m_datatype == CORETYPE_F32 || v.m_datatype == CORETYPE_F64 || v.m_datatype == CORETYPE_F128 ) {
+             DEBUG("Integer annotated as float, create float node");
+             m_rv.reset( new ::HIR::ExprNode_Literal( v.span(),
+                 ::HIR::ExprNode_Literal::Data::make_Float({
+-                    (v.m_datatype == CORETYPE_F32 ? ::HIR::CoreType::F32 : ::HIR::CoreType::F64),
++                    v.m_datatype == CORETYPE_F16 ? ::HIR::CoreType::F16 : v.m_datatype == CORETYPE_F32 ? ::HIR::CoreType::F32
++                        : v.m_datatype == CORETYPE_F128 ? ::HIR::CoreType::F128 : ::HIR::CoreType::F64,
+                     v.m_value.to_double()
+                     })
+                 ) );
 diff --git a/src/hir/hir.hpp b/src/hir/hir.hpp
-index 311cc47..aecbf1b 100644
+index 311cc47c..aecbf1ba 100644
 --- a/src/hir/hir.hpp
 +++ b/src/hir/hir.hpp
 @@ -115,6 +115,10 @@ struct Linkage
@@ -405,7 +425,7 @@ index 311cc47..aecbf1b 100644
  
  class Static
 diff --git a/src/hir/serialise.cpp b/src/hir/serialise.cpp
-index a1c1e5a..10dc0e3 100644
+index a1c1e5ae..10dc0e37 100644
 --- a/src/hir/serialise.cpp
 +++ b/src/hir/serialise.cpp
 @@ -1209,6 +1209,8 @@
@@ -418,7 +438,7 @@ index a1c1e5a..10dc0e3 100644
  
          // - Value items
 diff --git a/src/hir/serialise_lowlevel.hpp b/src/hir/serialise_lowlevel.hpp
-index 2bd6543..1d6478e 100644
+index 2bd65435..1d6478e3 100644
 --- a/src/hir/serialise_lowlevel.hpp
 +++ b/src/hir/serialise_lowlevel.hpp
 @@ -454,7 +454,7 @@ public:
@@ -430,11 +450,330 @@ index 2bd6543..1d6478e 100644
              std::cerr << "Expecting OpenNamed(" << name << "), got OpenNamed(" << m_objname_cache[key] << ")" << std::endl;
              abort();
          }
+diff --git a/src/hir_conv/constant_evaluation.cpp b/src/hir_conv/constant_evaluation.cpp
+index f52d0204..202952d8 100644
+--- a/src/hir_conv/constant_evaluation.cpp
++++ b/src/hir_conv/constant_evaluation.cpp
+@@ -690,6 +690,7 @@ namespace MIR { namespace eval {
+         double read_float(const ::MIR::TypeResolve& state, unsigned bits) const {
+             switch(bits)
+             {
++            case 16: { F16 v_f; read_bytes(state, &v_f, sizeof(v_f)); return v_f; } break;
+             case 32: { float  v_f32 = 0; read_bytes(state, &v_f32, sizeof(v_f32)); return v_f32; } break;
+             case 64: { double v_f64 = 0; read_bytes(state, &v_f64, sizeof(v_f64)); return v_f64; } break;
+             case 128:{ F128 v_f; read_bytes(state, &v_f, sizeof(v_f)); return v_f; } break;
+@@ -1524,7 +1525,8 @@ namespace MIR { namespace eval {
+                     return EncodedLiteralSlice(el).read_float();
+                 }
+                 MIR_ASSERT(state, e.is_Float(), "Expected a float, got " << e);
+-                return e.as_Float().v;
++                const auto& f = e.as_Float();
++                return f.v == f.v ? float_result(f.v, f.t) : f.v;
+                 }
+             }
+             abort();
+@@ -1696,11 +1698,11 @@ namespace {
+             auto r = local_state.read_param_float(ti.bits, val_r);
+             switch(op)
+             {
+-            case ::MIR::eBinOp::ADD:    dst.write_float(state, ti.bits, l + r);  break;
+-            case ::MIR::eBinOp::SUB:    dst.write_float(state, ti.bits, l - r);  break;
+-            case ::MIR::eBinOp::MUL:    dst.write_float(state, ti.bits, l * r);  break;
+-            case ::MIR::eBinOp::DIV:    dst.write_float(state, ti.bits, l / r);  break;
+-            case ::MIR::eBinOp::MOD:
++            case ::MIR::eBinOp::ADD:    dst.write_float(state, ti.bits, float_result(l + r));  break;
++            case ::MIR::eBinOp::SUB:    dst.write_float(state, ti.bits, float_result(l - r));  break;
++            case ::MIR::eBinOp::MUL:    dst.write_float(state, ti.bits, float_result(l * r));  break;
++            case ::MIR::eBinOp::DIV:    dst.write_float(state, ti.bits, float_result(l / r));  break;
++            case ::MIR::eBinOp::MOD:    dst.write_float(state, ti.bits, float_result(::std::fmod(l, r)));  break;
+             case ::MIR::eBinOp::ADD_OV:
+             case ::MIR::eBinOp::SUB_OV:
+             case ::MIR::eBinOp::MUL_OV:
+@@ -2083,10 +2085,7 @@ namespace HIR {
+                         dst.write_uint( state, ti.bits, inval.read_uint(state, src_ti.bits) );
+                         break;
+                     case TypeInfo::Float:
+-                        if( ti.ty == TypeInfo::Signed )
+-                            dst.write_uint( state, ti.bits, static_cast<int64_t>(inval.read_float(state, src_ti.bits)) );
+-                        else
+-                            dst.write_uint( state, ti.bits, static_cast<uint64_t>(inval.read_float(state, src_ti.bits)) );
++                        dst.write_uint( state, ti.bits, float_to_int_saturate(inval.read_float(state, src_ti.bits), ti.bits, ti.ty == TypeInfo::Signed) );
+                         break;
+                     case TypeInfo::Other: {
+                         MIR_ASSERT(state, TU_TEST1(src_ty.data(), Path, .binding.is_Enum()), "Constant cast Variant to integer with invalid type - " << src_ty);
+@@ -2116,7 +2115,7 @@ namespace HIR {
+                         dst.write_float(state, ti.bits, ti.bits == 32 ? v.to_float() : v.to_double() );
+                         break; }
+                     case TypeInfo::Float:
+-                        dst.write_float(state, ti.bits, inval.read_float(state, src_ti.bits) );
++                        dst.write_float(state, ti.bits, float_result(inval.read_float(state, src_ti.bits)) );
+                         break;
+                     case TypeInfo::Other:
+                         MIR_TODO(state, "Cast " << src_ty << " to float");
+@@ -2800,7 +2799,7 @@ namespace HIR {
+                 else if( te->name == "transmute" || te->name == "transmute_unchecked" ) {
+                     local_state.write_param(dst, e.args.at(0));
+                 }
+-                else if( te->name == "unlikely" ) {
++                else if( te->name == "unlikely" || te->name == "black_box" ) {
+                     local_state.write_param(dst, e.args.at(0));
+                 }
+                 else if( te->name == "assume" ) {
+@@ -2943,6 +2942,25 @@ namespace HIR {
+                     MIR_ASSERT(state, !ty.data().is_Borrow(), "`assert_zero_valid`: Borrow cannot be zero");
+                     // TODO: Other cases?
+                 }
++                // Float operations that are `const` in 1.90. Each of them is exact, so a double does for the narrower ones
++                else if( te->name.size() > 3 && (strcmp(te->name.c_str() + te->name.size() - 3, "f16") == 0
++                      || strcmp(te->name.c_str() + te->name.size() - 3, "f32") == 0 || strcmp(te->name.c_str() + te->name.size() - 3, "f64") == 0) ) {
++                    const unsigned bits = ::std::atoi(te->name.c_str() + te->name.size() - 2);
++                    const auto op = ::std::string(te->name.c_str(), te->name.size() - 3);
++                    const double a = local_state.read_param_float(bits, e.args.at(0));
++                    double rv;
++                    if( op == "fabs" )  rv = ::std::fabs(a);
++                    else if( op == "floor" )    rv = ::std::floor(a);
++                    else if( op == "ceil" ) rv = ::std::ceil(a);
++                    else if( op == "trunc" )    rv = ::std::trunc(a);
++                    else if( op == "round" )    rv = ::std::round(a);
++                    else if( op == "round_ties_even_" ) rv = ::std::nearbyint(a);
++                    else if( op == "copysign" ) rv = ::std::copysign(a, local_state.read_param_float(bits, e.args.at(1)));
++                    else if( op == "maxnum" )   rv = ::std::fmax(a, local_state.read_param_float(bits, e.args.at(1)));
++                    else if( op == "minnum" )   rv = ::std::fmin(a, local_state.read_param_float(bits, e.args.at(1)));
++                    else    MIR_TODO(state, "Call intrinsic \"" << te->name << "\"");
++                    dst.write_float(state, bits, op == "fabs" || op == "copysign" ? rv : float_result(rv));
++                }
+                 else if( te->name == "is_val_statically_known" ) {
+                     dst.write_uint(state, 8, e.args.at(0).is_Constant() || e.args.at(0).is_Borrow());
+                 }
+diff --git a/src/hir_expand/static_borrow_constants.cpp b/src/hir_expand/static_borrow_constants.cpp
+index 7961638d..15b8905f 100644
+--- a/src/hir_expand/static_borrow_constants.cpp
++++ b/src/hir_expand/static_borrow_constants.cpp
+@@ -270,7 +270,10 @@ namespace static_borrow_constants {
+                 MonomorphState  ms_unused;
+                 auto v = m_resolve.get_value(node.span(), node.m_path, ms_unused, true);
+                 DEBUG(node.m_path << " is " << (v.as_Function()->m_const ? "" : "NOT ") << "constant");
+-                if( v.as_Function()->m_const ) {
++                // `black_box` is `const`, but it is there to keep a value from being computed in advance
++                const bool is_black_box = node.m_path.m_data.is_Generic()
++                    && node.m_path.m_data.as_Generic().m_path == ::HIR::SimplePath(g_core_crate, {"hint", "black_box"});
++                if( v.as_Function()->m_const && !is_black_box ) {
+                     m_is_constant = !is_maybe_interior_mut(node);
+                 }
+             }
+diff --git a/src/include/floats.hpp b/src/include/floats.hpp
+index 95b0a569..719bcc10 100644
+--- a/src/include/floats.hpp
++++ b/src/include/floats.hpp
+@@ -1,5 +1,54 @@
+ #pragma once
+ #include <cstdint>
++#include <cmath>
++#include <cstring>
++#include <limits>
++#include "int128.h"
++#include <hir/type.hpp>
++
++// What a constant evaluates to must not depend on the machine that the compiler runs on.
++
++/// The result of float arithmetic or of a cast between float widths: one quiet NaN, positive, whose
++/// payload is clear (Rust's `f64::NAN`). The host's own NaN is negative on x86 and positive on ARM,
++/// and wasm leaves it open. Not for copies: a NaN that the program states keeps its bits.
++static inline double float_result(double v) {
++    return v != v ? ::std::numeric_limits<double>::quiet_NaN() : v;
++}
++
++/// Rust's float-to-integer `as`, as the bits of the two's complement result: NaN is 0 and a value
++/// out of range saturates. C++ leaves both undefined, and x86 and ARM answer differently.
++static inline U128 float_to_int_saturate(double v, unsigned bits, bool is_signed) {
++    if( v != v )
++        return U128(0);
++    const unsigned value_bits = bits - (is_signed ? 1 : 0);
++    const U128 max = U128::max() >> (128 - value_bits);
++    const double limit = ::std::ldexp(1.0, static_cast<int>(value_bits));
++    if( v >= limit )
++        return max;
++    if( is_signed ? v <= -limit : v <= 0 )
++        return is_signed ? ~max : U128(0);
++    const double mag = ::std::fabs(::std::trunc(v));
++    const double two64 = ::std::ldexp(1.0, 64);
++    const double hi = ::std::floor(mag / two64);
++    const U128 rv( static_cast<uint64_t>(mag - hi * two64), static_cast<uint64_t>(hi) );
++    return v < 0 ? ~rv + U128(1) : rv;
++}
++
++static inline uint64_t float_bits(double v) {
++    uint64_t    rv;
++    ::std::memcpy(&rv, &v, sizeof(rv));
++    return rv;
++}
++static inline double float_from_bits(uint64_t v) {
++    double  rv;
++    ::std::memcpy(&rv, &v, sizeof(rv));
++    return rv;
++}
++/// `v` without its last `shift` bits (1 to 63), rounded to the nearest, a tie to the even one. `more`: there were set bits below those.
++static inline uint64_t float_round_off(uint64_t v, unsigned shift, bool more) {
++    const uint64_t rv = v >> shift, rest = v & ((UINT64_C(1) << shift) - 1), half = UINT64_C(1) << (shift - 1);
++    return rv + ((rest > half || (rest == half && (more || (rv & 1) != 0))) ? 1 : 0);
++}
+ 
+ struct F16
+ {
+@@ -8,29 +57,31 @@ struct F16
+ 
+     F16(): v(0) {}
+ 
+-    F16(float f)
++    F16(double f)
+     {
+-        union {
+-            // 1.8.23
+-            float f;
+-            uint32_t    i;
+-        } c;
+-        c.f = f;
+-        auto sign_exp = (c.i >> 23) >> 3;
+-        auto mantissa = c.i >> (23 - 10);
+-        this->v = (sign_exp << 10) | mantissa;
++        // 1.11.52
++        const uint64_t bits = float_bits(f), mantissa = bits & ((UINT64_C(1) << 52) - 1);
++        const int exp_d = static_cast<int>((bits >> 52) & 0x7FF), exp = exp_d - 1023 + 15;
++        uint64_t rv;
++        if( exp_d == 0x7FF )
++            rv = 0x7C00 | (mantissa != 0 ? 0x200 | (mantissa >> 42) : 0);
++        else if( exp >= 0x1F )
++            rv = 0x7C00;
++        else if( exp > 0 )  // Rounding up carries into the exponent, up to infinity
++            rv = float_round_off((static_cast<uint64_t>(exp) << 52) | mantissa, 42, false);
++        else if( exp >= -10 )
++            rv = float_round_off((UINT64_C(1) << 52) | mantissa, 43 - exp, false);
++        else
++            rv = 0;
++        this->v = static_cast<uint16_t>(((bits >> 63) << 15) | rv);
+     }
+-    operator float() const {
+-        auto sign_exp = v >> 10;
+-        auto mantissa = v & ((1 << 10)-1);
+-        auto sign_ext_f = (sign_exp << 3) | ((sign_exp & 1) == 1 ? 0x7 : 0);
+-        auto mantissa_f = (mantissa << (23 - 10)) | ((mantissa & 1) == 1 ? (1 << (23 - 10))-1 : 0);
+-        union {
+-            float f;
+-            uint32_t    i;
+-        } dc;
+-        dc.i = (sign_ext_f << 23) | mantissa_f;
+-        return dc.f;
++    operator double() const {
++        const uint64_t sign = static_cast<uint64_t>(v >> 15) << 63, mantissa = v & 0x3FF;
++        const int exp = (v >> 10) & 0x1F;
++        if( exp == 0x1F )
++            return float_from_bits(sign | (UINT64_C(0x7FF) << 52) | (mantissa << 42));
++        const double mag = exp == 0 ? ::std::ldexp(static_cast<double>(mantissa), -24) : ::std::ldexp(static_cast<double>(0x400 | mantissa), exp - 25);
++        return float_from_bits(sign | float_bits(mag));
+     }
+ };
+ 
+@@ -42,37 +93,45 @@ struct F128
+ 
+     F128(): lo(0), hi(0) {}
+ 
+-    F128(double v)
++    F128(double f)
+     {
+-        typedef union {
+-            double f;
+-            // 1.11.52
+-            uint64_t    i;
+-        } double_cast;
+-        double_cast dc;
+-        dc.f = v;
+-        auto exp_sign_d = dc.i >> 52;
+-        // Trailing extend the exponent, so max stays max and min stays min
+-        auto exp_sign_q = exp_sign_d << (15-11) | ((exp_sign_d & 1) == 1 ? 0xF : 0);
+-        auto mantissa_d = dc.i & ((1LL << 52)-1);
+-        auto mantissa_qh = mantissa_d >> 4; // 4 bits of extra exponent
+-        auto mantissa_ql = (mantissa_d & 0xF) << 60;    // Those lost 4 bits
+-        // Fill the tail of the mantissa with the final bit (so INF stays INF, and doesn't become a NaN)
+-        if( mantissa_d & 1 ) {
+-            mantissa_ql |= (1LL << 60) - 1;
++        const uint64_t bits = float_bits(f);
++        uint64_t mantissa = bits & ((UINT64_C(1) << 52) - 1), exp = (bits >> 52) & 0x7FF;
++        if( exp == 0x7FF )
++            exp = 0x7FFF;
++        else if( exp != 0 )
++            exp += 16383 - 1023;
++        else if( mantissa != 0 ) {
++            // What is subnormal as a double is not here
++            for( exp = 16383 - 1022; (mantissa >> 52) == 0; exp -- )
++                mantissa <<= 1;
++            mantissa &= (UINT64_C(1) << 52) - 1;
+         }
+-        this->lo = mantissa_ql;
+-        this->hi = (exp_sign_q << (112-64)) | mantissa_qh;
++        this->lo = mantissa << 60;
++        this->hi = ((bits >> 63) << 63) | (exp << 48) | (mantissa >> 4);
+     }
+     operator double() const {
+-        auto exp_sign_q = hi >> (112-64);
+-        auto mantissa_d = (hi & ((1LL << (112-64)) - 1)) | (lo >> 60);
+-        auto exp_sign_d = exp_sign_q >> 4;
+-        union {
+-            double  f;
+-            uint64_t    i;
+-        } dc;
+-        dc.i = (exp_sign_d << 52) | mantissa_d;
+-        return dc.f;
++        const uint64_t sign = (hi >> 63) << 63, mantissa = ((hi & ((UINT64_C(1) << 48) - 1)) << 4) | (lo >> 60), rest = lo & ((UINT64_C(1) << 60) - 1);
++        const int exp_q = static_cast<int>((hi >> 48) & 0x7FFF), exp = exp_q - 16383 + 1023;
++        const bool up = rest > (UINT64_C(1) << 59) || (rest == (UINT64_C(1) << 59) && (mantissa & 1) != 0);
++        uint64_t rv;
++        if( exp_q == 0x7FFF )
++            rv = (UINT64_C(0x7FF) << 52) | mantissa | (mantissa == 0 && rest != 0 ? UINT64_C(1) << 51 : 0);
++        else if( exp >= 0x7FF )
++            rv = UINT64_C(0x7FF) << 52;
++        else if( exp > 0 )
++            rv = ((static_cast<uint64_t>(exp) << 52) | mantissa) + (up ? 1 : 0);
++        else if( exp >= -52 )
++            rv = float_round_off((UINT64_C(1) << 52) | mantissa, 1 - exp, rest != 0);
++        else
++            rv = 0;
++        return float_from_bits(sign | rv);
+     }
+-};
+\ No newline at end of file
++};
++
++/// The value `v` has as a constant of type `ct`. Constants are held as doubles, and arithmetic on
++/// them is rounded to their type here, as the program would round it.
++static inline double float_result(double v, ::HIR::CoreType ct) {
++    v = float_result(v);
++    return ct == ::HIR::CoreType::F16 ? static_cast<double>(F16(v)) : ct == ::HIR::CoreType::F32 ? static_cast<double>(static_cast<float>(v)) : v;
++}
 diff --git a/src/main.cpp b/src/main.cpp
-index f9995fa..1a580eb 100644
+index f9995fac..7af96487 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
-@@ -929,13 +929,23 @@ ProgramParams::ProgramParams(int argc, char *argv[])
+@@ -745,7 +745,18 @@ int main(int argc, char *argv[])
+         trans_opt.panic_crate = params.codegen.panic_type == "" ? "panic_abort" : "panic_"+params.codegen.panic_type;
+         for(const char* libdir : params.lib_search_dirs ) {
+             // Store these paths for use in final linking.
+-            hir_crate->m_link_paths.push_back( libdir );
++            // MRUSTC_PATH_PREFIX_MAP=<old>=<new> (as `-ffile-prefix-map`): the metadata of a library
++            // must not name the directory it happened to be built in.
++            ::std::string   path = libdir;
++            if( const char* map = getenv("MRUSTC_PATH_PREFIX_MAP") ) {
++                if( const char* eq = ::std::strchr(map, '=') ) {
++                    ::std::string   from(map, eq);
++                    if( !from.empty() && path.compare(0, from.size(), from) == 0 && (path.size() == from.size() || path[from.size()] == '/') ) {
++                        path = eq+1 + path.substr(from.size());
++                    }
++                }
++            }
++            hir_crate->m_link_paths.push_back( path );
+         }
+         for(const char* libname : params.libraries ) {
+             hir_crate->m_ext_libs.push_back(::HIR::ExternLibrary { libname });
+@@ -929,13 +940,23 @@ ProgramParams::ProgramParams(int argc, char *argv[])
          }
      }
      else {
@@ -458,8 +797,109 @@ index f9995fa..1a580eb 100644
  
      // Hacky command-line parsing
      for( int i = 1; i < argc; i ++ )
+diff --git a/src/mir/from_hir.cpp b/src/mir/from_hir.cpp
+index 89d1d8c7..dc039827 100644
+--- a/src/mir/from_hir.cpp
++++ b/src/mir/from_hir.cpp
+@@ -21,6 +21,7 @@
+ #include <trans/target.hpp> // Target_GetSizeAndAlignOf - for `box`
+ #include <cctype>   // isdigit
+ #include "helpers.hpp"
++#include <floats.hpp>
+ 
+ namespace {
+     class ExprVisitor_Conv:
+@@ -2626,7 +2627,7 @@ namespace {
+             TU_ARMA(Float, e) {
+                 ASSERT_BUG(node.span(), node.m_res_type.data().is_Primitive(), "Non-primitive return type for Float literal - " << node.m_res_type);
+                 auto ity = node.m_res_type.data().as_Primitive();
+-                m_builder.set_result(node.span(), ::MIR::RValue::make_Constant( ::MIR::Constant::make_Float({ e.m_value, ity }) ));
++                m_builder.set_result(node.span(), ::MIR::RValue::make_Constant( ::MIR::Constant::make_Float({ float_result(e.m_value, ity), ity }) ));
+                 }
+             TU_ARMA(Boolean, e) {
+                 m_builder.set_result(node.span(), ::MIR::RValue::make_Constant( ::MIR::Constant::make_Bool({e}) ));
+diff --git a/src/mir/optimise.cpp b/src/mir/optimise.cpp
+index 66c462ba..d1492eb1 100644
+--- a/src/mir/optimise.cpp
++++ b/src/mir/optimise.cpp
+@@ -15,6 +15,7 @@
+ #include <mir/visit_crate_mir.hpp>
+ #include <algorithm>
+ #include <cmath>
++#include <floats.hpp>
+ #include <iomanip>
+ #include <trans/target.hpp>
+ #include <trans/trans_list.hpp> // Note: This is included for inlining after enumeration and monomorph
+@@ -3565,16 +3566,10 @@ bool MIR_Optimise_ConstPropagate(::MIR::TypeResolve& state, ::MIR::Function& fcn
+                                 }
+                                 else if( const auto* vp = nv.opt_Float() )
+                                 {
+-                                    if( 0.0 <= vp->v && vp->v <= UINT64_MAX )
+-                                    {
+-                                        new_value = ::MIR::Constant::make_Uint({
+-                                            H::truncate_u(*te, U128(static_cast<uint64_t>(vp->v))),
+-                                            *te
+-                                            });
+-                                    }
+-                                    else {
+-                                        // UB: Casting float out of range?
+-                                    }
++                                    const unsigned bits =
++                                        *te == ::HIR::CoreType::U8 ? 8 : *te == ::HIR::CoreType::U16 ? 16 : *te == ::HIR::CoreType::U32 ? 32 :
++                                        *te == ::HIR::CoreType::U64 ? 64 : *te == ::HIR::CoreType::U128 ? 128 : Target_GetPointerBits();
++                                    new_value = ::MIR::Constant::make_Uint({ float_to_int_saturate(vp->v, bits, false), *te });
+                                 }
+                                 else
+                                 {
+@@ -3721,7 +3716,7 @@ bool MIR_Optimise_ConstPropagate(::MIR::TypeResolve& state, ::MIR::Function& fcn
+                                     break;
+                                 TU_ARMA(Float, le, re) {
+                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::ADD - " << val_l << " / " << val_r);
+-                                    new_value = ::MIR::Constant::make_Float({ le.v + re.v, le.t });
++                                    new_value = ::MIR::Constant::make_Float({ float_result(le.v + re.v, le.t), le.t });
+                                     }
+                                 TU_ARMA(Int  , le, re) {
+                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::ADD - " << val_l << " + " << val_r);
+@@ -3740,7 +3735,7 @@ bool MIR_Optimise_ConstPropagate(::MIR::TypeResolve& state, ::MIR::Function& fcn
+                                     break;
+                                 TU_ARMA(Float, le, re) {
+                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::SUB - " << val_l << " / " << val_r);
+-                                    new_value = ::MIR::Constant::make_Float({ le.v - re.v, le.t });
++                                    new_value = ::MIR::Constant::make_Float({ float_result(le.v - re.v, le.t), le.t });
+                                     }
+                                 TU_ARMA(Int, le, re) {
+                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::SUB - " << val_l << " - " << val_r);
+@@ -3759,7 +3754,7 @@ bool MIR_Optimise_ConstPropagate(::MIR::TypeResolve& state, ::MIR::Function& fcn
+                                     break;
+                                 TU_ARMA(Float, le, re) {
+                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::MUL - " << val_l << " / " << val_r);
+-                                    new_value = ::MIR::Constant::make_Float({ le.v * re.v, le.t });
++                                    new_value = ::MIR::Constant::make_Float({ float_result(le.v * re.v, le.t), le.t });
+                                     }
+                                 TU_ARMA(Int  , le, re) {
+                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::MUL - " << val_l << " * " << val_r);
+@@ -3778,7 +3773,7 @@ bool MIR_Optimise_ConstPropagate(::MIR::TypeResolve& state, ::MIR::Function& fcn
+                                     break;
+                                 TU_ARMA(Float, le, re) {
+                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::DIV - " << val_l << " / " << val_r);
+-                                    new_value = ::MIR::Constant::make_Float({ le.v / re.v, le.t });
++                                    new_value = ::MIR::Constant::make_Float({ float_result(le.v / re.v, le.t), le.t });
+                                     }
+                                 TU_ARMA(Int  , le, re) {
+                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::DIV - " << val_l << " / " << val_r);
+@@ -3805,6 +3800,10 @@ bool MIR_Optimise_ConstPropagate(::MIR::TypeResolve& state, ::MIR::Function& fcn
+                                 TU_MATCH_HDRA( (val_l, val_r), {)
+                                 default:
+                                     break;
++                                TU_ARMA(Float, le, re) {
++                                    MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::MOD - " << val_l << " % " << val_r);
++                                    new_value = ::MIR::Constant::make_Float({ float_result(::std::fmod(le.v, re.v), le.t), le.t });
++                                    }
+                                 TU_ARMA(Int, le, re) {
+                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::MOD - " << val_l << " % " << val_r);
+                                     MIR_ASSERT(state, re.v != 0, "Const eval error: Constant division by zero");
 diff --git a/src/span.cpp b/src/span.cpp
-index 75de124..9d68ec2 100644
+index 75de124b..9d68ec24 100644
 --- a/src/span.cpp
 +++ b/src/span.cpp
 @@ -77,7 +77,7 @@ void Span::print_span_message(::std::function<void(::std::ostream&)> tag, ::std:
@@ -481,11 +921,14 @@ index 75de124..9d68ec2 100644
  #else
      exit(1);
 diff --git a/src/trans/codegen_c.cpp b/src/trans/codegen_c.cpp
-index 9ca695c..882ee64 100644
+index 9ca695ca..db98f894 100644
 --- a/src/trans/codegen_c.cpp
 +++ b/src/trans/codegen_c.cpp
-@@ -21,6 +21,11 @@
+@@ -19,8 +19,14 @@
+ #include "target.hpp"
+ #include "allocator.hpp"
  #include <iomanip>
++#include <floats.hpp>
  #include "target_version.hpp"
  #include <string_view.hpp>
 +#ifdef __wasi__
@@ -496,7 +939,7 @@ index 9ca695c..882ee64 100644
  
  namespace {
      struct FmtShell
-@@ -278,7 +283,7 @@ namespace {
+@@ -278,7 +284,7 @@ namespace {
              {
              case CodegenMode::Gnu11:
                  m_compiler = Compiler::Gcc;
@@ -505,7 +948,7 @@ index 9ca695c..882ee64 100644
                  {
                      WARNING(Span(), W0000, "Potentially misconfigured target, 32-bit targets require i128 emulation");
                  }
-@@ -355,8 +360,11 @@ namespace {
+@@ -355,8 +361,11 @@ namespace {
              switch(m_compiler)
              {
              case Compiler::Gcc:
@@ -518,7 +961,7 @@ index 9ca695c..882ee64 100644
                      << "#define ALIGNOF(t) __alignof__(t)\n"
                      ;
                  break;
-@@ -376,6 +384,11 @@ namespace {
+@@ -376,6 +385,11 @@ namespace {
                      << "extern __thread jmp_buf*    mrustc_panic_target;\n"
                      << "extern __thread void* mrustc_panic_value;\n"
                      ;
@@ -530,7 +973,53 @@ index 9ca695c..882ee64 100644
                  // 64-bit bit ops (gcc intrinsics)
                  m_of
                      << "static inline uint64_t __builtin_clz64(uint64_t v) {\n"
-@@ -1047,11 +1060,21 @@ namespace {
+@@ -848,11 +862,43 @@ namespace {
+                     ;
+             }
+ 
++            // Float to integer: `bits` without the sign
++            for(int sz = 64; sz <= (m_options.emulated_i128 || m_compiler != Compiler::Gcc ? 64 : 128); sz *= 2)
++            {
++                m_of
++                    << "static inline uint"<<sz<<"_t __mrustc_float_to_u"<<sz<<"(double v, int bits) {"
++                    << " const uint"<<sz<<"_t max = ~(uint"<<sz<<"_t)0 >> ("<<sz<<" - bits); const double limit = 2.0 * (double)((uint"<<sz<<"_t)1 << (bits - 1));"
++                    << " return !(v > 0) ? 0 : v >= limit ? max : (uint"<<sz<<"_t)v; }\n"
++                    << "static inline int"<<sz<<"_t __mrustc_float_to_i"<<sz<<"(double v, int bits) {"
++                    << " const int"<<sz<<"_t max = (int"<<sz<<"_t)(~(uint"<<sz<<"_t)0 >> ("<<sz<<" - bits)); const double limit = (double)((uint"<<sz<<"_t)1 << bits);"
++                    << " return v != v ? 0 : v >= limit ? max : v < -limit ? -max - 1 : (int"<<sz<<"_t)v; }\n"
++                    ;
++            }
++
+             // Float16 and Float128
+             m_of
+                 << "typedef struct f16 { uint16_t v; } f16;\n"
+-                << "static f16 f16_disabled(){ abort(); }\n"
+-                << "static int f16_cmp(f16 a, f16 b){ abort(); }\n"
++                // Computed as doubles and rounded once: for + - * / % and sqrt that is the exact answer rounded
++                << "static inline uint64_t __mrustc_f64_bits(double v){ uint64_t rv; memcpy(&rv, &v, 8); return rv; }\n"
++                << "static inline double __mrustc_f64_from_bits(uint64_t v){ double rv; memcpy(&rv, &v, 8); return rv; }\n"
++                << "static inline double __mrustc_f16_to_f64(f16 a){"
++                    << " uint64_t s = (uint64_t)(a.v >> 15) << 63, m = a.v & 0x3FF; int e = (a.v >> 10) & 0x1F;"
++                    << " if(e == 0x1F) return __mrustc_f64_from_bits(s | (0x7FFull << 52) | (m << 42));"
++                    << " if(e == 0) return __mrustc_f64_from_bits(s | __mrustc_f64_bits((double)m * (1.0 / 16777216.0)));"
++                    << " return __mrustc_f64_from_bits(s | ((uint64_t)(e + 1008) << 52) | (m << 42)); }\n"
++                << "static inline f16 __mrustc_f16_from_f64(double v){"
++                    << " f16 rv; uint64_t b = __mrustc_f64_bits(v), m = b & ((1ull << 52) - 1), r, rest, half; int d = (b >> 52) & 0x7FF, e = d - 1008, n;"
++                    << " if(d == 0x7FF) r = 0x7C00 | (m ? 0x200 | (m >> 42) : 0);"
++                    << " else if(e >= 0x1F) r = 0x7C00;"
++                    << " else if(e < -10) r = 0;"
++                    << " else { if(e > 0) { m |= (uint64_t)e << 52; n = 42; } else { m |= 1ull << 52; n = 43 - e; }"
++                        << " r = m >> n; rest = m & ((1ull << n) - 1); half = 1ull << (n - 1); r += rest > half || (rest == half && (r & 1)); }"
++                    << " rv.v = (uint16_t)(((b >> 63) << 15) | r); return rv; }\n"
++                // The sum rounded to odd, so that rounding it again to 16 bits gives what rounding once would
++                << "static inline f16 __mrustc_f16_fma(f16 a, f16 b, f16 c){"
++                    << " double p = __mrustc_f16_to_f64(a) * __mrustc_f16_to_f64(b), q = __mrustc_f16_to_f64(c), s = p + q, t = s - p, e = (p - (s - t)) + (q - t);"
++                    << " if(s - s == 0 && e != 0 && !(__mrustc_f64_bits(s) & 1)) s = __mrustc_f64_from_bits(__mrustc_f64_bits(s) + ((e > 0) == (s > 0) ? 1 : -1));"
++                    << " return __mrustc_f16_from_f64(s); }\n"
+                 << "typedef struct f128 { uint128_t v; } f128;\n"
+                 << "static f128 f128_disabled(){ abort(); }\n"
+                 << "static int f128_cmp(f128 a, f128 b){ abort(); }\n"
+@@ -1047,11 +1093,21 @@ namespace {
                  if(TARGETVER_LEAST_1_29)
                  {
                      // Bind `panic_impl` lang item to the item tagged with `panic_implementation`
@@ -556,7 +1045,7 @@ index 9ca695c..882ee64 100644
                  }
              }
  
-@@ -1316,12 +1339,18 @@ namespace {
+@@ -1316,12 +1372,18 @@ namespace {
                      else if( getenv("CC") ) {
                              args.push_back( getenv("CC") );
                      }
@@ -575,7 +1064,7 @@ index 9ca695c..882ee64 100644
                  }
                  arg_file_start = args.get_vec().size();
                  for( const auto& a : Target_GetCurSpec().m_backend_c.m_compiler_opts )
-@@ -1361,7 +1390,10 @@ namespace {
+@@ -1361,7 +1423,10 @@ namespace {
                      args.push_back("-g");
                  }
                  // TODO: Why?
@@ -587,7 +1076,7 @@ index 9ca695c..882ee64 100644
                  args.push_back("-o");
                  switch(out_ty)
                  {
-@@ -1381,7 +1413,13 @@ namespace {
+@@ -1386,7 +1451,13 @@ namespace {
                      }
                      for(const auto& c : ext_crates)
                      {
@@ -602,7 +1091,7 @@ index 9ca695c..882ee64 100644
                      }
                      for(const auto& c : ext_crates_dylib)
                      {
-@@ -1401,7 +1439,10 @@ namespace {
+@@ -1401,7 +1472,10 @@ namespace {
                              args.push_back(l_d.second);
                              break;
                          case LinkList::Ty::Implicit:
@@ -614,7 +1103,7 @@ index 9ca695c..882ee64 100644
                                  args.push_back("-framework");
                                  args.push_back(l_d.second + strlen("framework="));
                              }
-@@ -1529,6 +1564,11 @@ namespace {
+@@ -1529,6 +1603,11 @@ namespace {
                  cmd_ss << "ccache ";
              }
              bool use_arg_file = arg_file_start > 0;
@@ -626,7 +1115,7 @@ index 9ca695c..882ee64 100644
              if(use_arg_file) {
                  command_file_stream.open(command_file);
                  ASSERT_BUG(Span(), command_file_stream.is_open(), "Failed to open command file `" << command_file << "` for writing");
-@@ -1556,7 +1596,9 @@ namespace {
+@@ -1556,7 +1635,9 @@ namespace {
                  ASSERT_BUG(Span(), !command_file_stream.bad(), "Error set on output stream for: " << m_outfile_path_c);
              }
              //DEBUG("- " << cmd_ss.str());
@@ -637,7 +1126,7 @@ index 9ca695c..882ee64 100644
              if( opt.build_command_file != "" )
              {
                  ::std::cerr << "INVOKE CC: " << cmd_ss.str() << ::std::endl;
-@@ -1564,6 +1606,32 @@ namespace {
+@@ -1564,6 +1645,32 @@ namespace {
              }
              else
              {
@@ -670,7 +1159,7 @@ index 9ca695c..882ee64 100644
                  int ec = system(cmd_ss.str().c_str());
                  if( ec == -1 )
                  {
-@@ -1576,6 +1644,7 @@ namespace {
+@@ -1576,6 +1683,7 @@ namespace {
                      ::std::cerr << "C Compiler failed to execute - error code " << ec << ::std::endl;
                      exit(1);
                  }
@@ -678,7 +1167,7 @@ index 9ca695c..882ee64 100644
              }
  
              // HACK! Static libraries aren't implemented properly yet, just touch the output file
-@@ -1771,7 +1840,7 @@ namespace {
+@@ -1771,7 +1879,7 @@ namespace {
              const auto& te = ty.data().as_Function();
              m_of << "typedef ";
              // TODO: ABI marker, need an ABI enum?
@@ -687,7 +1176,7 @@ index 9ca695c..882ee64 100644
                  m_of << "void";
              else
                  // TODO: Better emit_ctype call for return type?
-@@ -2550,6 +2619,10 @@ namespace {
+@@ -2550,6 +2658,10 @@ namespace {
              }
  
              m_of << "extern ";
@@ -698,7 +1187,7 @@ index 9ca695c..882ee64 100644
              emit_static_ty(type, p, /*is_proto=*/true);
              if( linkage_name != "" && m_compiler == Compiler::Gcc)
              {
-@@ -2617,6 +2690,9 @@ namespace {
+@@ -2617,6 +2729,9 @@ namespace {
              if( item.m_params.is_generic() ) {
                  m_of << "static ";
              }
@@ -708,7 +1197,7 @@ index 9ca695c..882ee64 100644
              emit_static_ty(type, p, /*is_proto=*/true);
              m_of << ";";
              m_of << "\t// static " << p << " : " << type;
-@@ -2638,6 +2714,9 @@ namespace {
+@@ -2638,6 +2753,9 @@ namespace {
                  if( item.m_params.is_generic() ) {
                      m_of << "static ";
                  }
@@ -718,7 +1207,16 @@ index 9ca695c..882ee64 100644
                  bool is_packed = emit_static_ty(type, p, /*is_proto=*/false);
                  m_of << " = ";
  
-@@ -2928,6 +3007,11 @@ namespace {
+@@ -2719,7 +2837,7 @@ namespace {
+         }
+         void emit_float(double v, HIR::CoreType ty) {
+             if( ty == HIR::CoreType::F16 ) {
+-                m_of << "f16_disabled()";
++                m_of << "((f16){ " << F16(v).v << "u })";
+             }
+             else if( ty == HIR::CoreType::F128 ) {
+                 m_of << "f128_disabled()";
+@@ -2928,6 +3046,11 @@ namespace {
                      m_of << "\t__asm__ __volatile__ (\"isb\");\n";
                      m_of << "\treturn ;\n";
                  }
@@ -730,7 +1228,7 @@ index 9ca695c..882ee64 100644
                  else {
                      // TODO: Hand off to compiler-specific intrinsics
                      //MIR_TODO(*m_mir_res, "LLVM extern linkage: " << item.m_linkage.name);
-@@ -2955,6 +3039,20 @@ namespace {
+@@ -2955,6 +3078,20 @@ namespace {
                  m_of << "}\n";
                  return;
              }
@@ -751,7 +1249,7 @@ index 9ca695c..882ee64 100644
              else
              {
                  m_of << "extern ";
-@@ -3336,8 +3429,8 @@ namespace {
+@@ -3336,8 +3473,8 @@ namespace {
                      m_of << "\tfor(;;);\n";
                      }
                  TU_ARMA(Return, e) {
@@ -762,7 +1260,134 @@ index 9ca695c..882ee64 100644
                          m_of << "\treturn ;\n";
                      else
                          m_of << "\treturn rv;\n";
-@@ -6005,7 +6098,7 @@ namespace {
+@@ -4003,16 +4140,42 @@ namespace {
+                         break;
+                     }
+                     else if( ve.op == ::MIR::eBinOp::MOD && (ty == ::HIR::CoreType::F32 || ty == ::HIR::CoreType::F64) ) {
++                        // Rust's `%` truncates, as `fmod`; `remainder` goes to the nearest multiple
+                         if( ty == ::HIR::CoreType::F32 )
+-                            m_of << "remainderf";
++                            m_of << "fmodf";
+                         else
+-                            m_of << "remainder";
++                            m_of << "fmod";
+                         m_of << "("; emit_param(ve.val_l); m_of << ", "; emit_param(ve.val_r); m_of << ")";
+                         break;
+                     }
+-                    else if( ty == ::HIR::CoreType::F16 || ty == ::HIR::CoreType::F128 )
++                    else if( ty == ::HIR::CoreType::F16 )
+                     {
+-                        auto ty_s = ty == ::HIR::CoreType::F16 ? "f16" : "f128";
++                        const char* op = nullptr;
++                        bool is_cmp = false;
++                        switch(ve.op)
++                        {
++                        case ::MIR::eBinOp::ADD:   op = " + ";  break;
++                        case ::MIR::eBinOp::SUB:   op = " - ";  break;
++                        case ::MIR::eBinOp::MUL:   op = " * ";  break;
++                        case ::MIR::eBinOp::DIV:   op = " / ";  break;
++                        case ::MIR::eBinOp::MOD:   op = ", ";   break;
++                        case ::MIR::eBinOp::EQ:    op = " == "; is_cmp = true;  break;
++                        case ::MIR::eBinOp::NE:    op = " != "; is_cmp = true;  break;
++                        case ::MIR::eBinOp::GT:    op = " > ";  is_cmp = true;  break;
++                        case ::MIR::eBinOp::GE:    op = " >= "; is_cmp = true;  break;
++                        case ::MIR::eBinOp::LT:    op = " < ";  is_cmp = true;  break;
++                        case ::MIR::eBinOp::LE:    op = " <= "; is_cmp = true;  break;
++                        default:
++                            MIR_BUG(mir_res, "Unknown operation on f16 - " << e.src);
++                        }
++                        m_of << (is_cmp ? "(" : ve.op == ::MIR::eBinOp::MOD ? "__mrustc_f16_from_f64(fmod(" : "__mrustc_f16_from_f64((");
++                        m_of << "__mrustc_f16_to_f64("; emit_param(ve.val_l); m_of << ")" << op << "__mrustc_f16_to_f64("; emit_param(ve.val_r); m_of << ")";
++                        m_of << (is_cmp ? ")" : "))");
++                        break;
++                    }
++                    else if( ty == ::HIR::CoreType::F128 )
++                    {
++                        auto ty_s = "f128";
+                         switch(ve.op)
+                         {
+                         case ::MIR::eBinOp::EQ:    m_of << "0 == "; if(0)
+@@ -4141,7 +4304,7 @@ namespace {
+                         switch (ve.op)
+                         {
+                         case ::MIR::eUniOp::NEG:
+-                            emit_lvalue(e.dst); m_of << " = f16_disabled(/*"; emit_lvalue(ve.val); m_of << "*/)";
++                            emit_lvalue(e.dst); m_of << ".v = "; emit_lvalue(ve.val); m_of << ".v ^ 0x8000";
+                             break;
+                         case ::MIR::eUniOp::INV:
+                             MIR_TODO(*m_mir_res, "f16 INV");
+@@ -4434,7 +4597,10 @@ namespace {
+                     }
+                     break;
+                 case ::HIR::CoreType::F16:
+-                    MIR_TODO(mir_res, "f16 from i128/u128");
++                    // Rounding to a double first is safe: only what is below 2^16 fits, and that is exact
++                    emit_lvalue(dst);
++                    m_of << " = __mrustc_f16_from_f64(" << (ty == ::HIR::CoreType::U128 ? "cast128_double(" : "cast128s_double("); emit_lvalue(ve.val); m_of << "))";
++                    break;
+                 case ::HIR::CoreType::F32:
+                     emit_lvalue(dst);
+                     m_of << " = ";
+@@ -4472,13 +4638,55 @@ namespace {
+                 }
+                 return;
+             }
+-            if(
+-                ve.type == ::HIR::CoreType::F16 || ve.type == ::HIR::CoreType::F128
+-                || ty == ::HIR::CoreType::F16 || ty == ::HIR::CoreType::F128 )
++            if( ve.type == ::HIR::CoreType::F128 || ty == ::HIR::CoreType::F128 )
+             {
+                 m_of << "abort()";
+                 return ;
+             }
++            if( ty == ::HIR::CoreType::F16 || ty == ::HIR::CoreType::F32 || ty == ::HIR::CoreType::F64 )
++            {
++                auto emit_src = [&]() {
++                    if( ty == ::HIR::CoreType::F16 ) { m_of << "__mrustc_f16_to_f64("; emit_lvalue(ve.val); m_of << ")"; }
++                    else    emit_lvalue(ve.val);
++                };
++                unsigned bits = 0;
++                bool is_signed = false;
++                MIR_ASSERT(mir_res, ve.type.data().is_Primitive(), "Cast of a float to " << ve.type);
++                switch(ve.type.data().as_Primitive())
++                {
++                case ::HIR::CoreType::I8:   bits = 8;   is_signed = true;   break;
++                case ::HIR::CoreType::I16:  bits = 16;  is_signed = true;   break;
++                case ::HIR::CoreType::I32:  bits = 32;  is_signed = true;   break;
++                case ::HIR::CoreType::I64:  bits = 64;  is_signed = true;   break;
++                case ::HIR::CoreType::I128: bits = 128; is_signed = true;   break;
++                case ::HIR::CoreType::Isize:    bits = Target_GetPointerBits(); is_signed = true;   break;
++                case ::HIR::CoreType::U8:   bits = 8;   break;
++                case ::HIR::CoreType::U16:  bits = 16;  break;
++                case ::HIR::CoreType::U32:  bits = 32;  break;
++                case ::HIR::CoreType::U64:  bits = 64;  break;
++                case ::HIR::CoreType::U128: bits = 128; break;
++                case ::HIR::CoreType::Usize:    bits = Target_GetPointerBits(); break;
++                case ::HIR::CoreType::F16:
++                    emit_lvalue(dst); m_of << " = __mrustc_f16_from_f64("; emit_src(); m_of << ")";
++                    return ;
++                default:
++                    break;
++                }
++                emit_lvalue(dst); m_of << " = ("; emit_ctype(ve.type); m_of << ")";
++                // `as` gives the nearest value there is, and 0 for a NaN. In C the first is undefined
++                if( bits != 0 ) {
++                    m_of << "__mrustc_float_to_" << (is_signed ? "i" : "u") << (bits == 128 ? "128" : "64") << "("; emit_src(); m_of << ", " << (is_signed ? bits - 1 : bits) << ")";
++                }
++                else {
++                    emit_src();
++                }
++                return ;
++            }
++            if( ve.type == ::HIR::CoreType::F16 )
++            {
++                emit_lvalue(dst); m_of << " = __mrustc_f16_from_f64((double)"; emit_lvalue(ve.val); m_of << ")";
++                return ;
++            }
+ 
+             // Standard cast
+             emit_lvalue(dst);
+@@ -6005,7 +6213,7 @@ namespace {
                      ss << "\n\t\t)";
                  }
                  );
@@ -771,8 +1396,95 @@ index 9ca695c..882ee64 100644
              {
                  emit_ctype( ret_ty, cb );
              }
+@@ -6527,9 +6735,12 @@ namespace {
+                     m_of << "abort()";
+                     //emit_lvalue(e.ret_val); m_of << " = ("; emit_ctype(dst_ty); m_of << ")"; emit_param(e.args.at(0));
+                 }
+-                else if( src_ty == HIR::CoreType::F16 || src_ty == HIR::CoreType::F128 ) {
++                else if( src_ty == HIR::CoreType::F128 ) {
+                     m_of << "abort()";
+                 }
++                else if( src_ty == HIR::CoreType::F16 ) {
++                    emit_lvalue(e.ret_val); m_of << " = ("; emit_ctype(dst_ty); m_of << ")__mrustc_f16_to_f64("; emit_param(e.args.at(0)); m_of << ")";
++                }
+                 else {
+                     emit_lvalue(e.ret_val); m_of << " = ("; emit_ctype(dst_ty); m_of << ")"; emit_param(e.args.at(0));
+                 }
+@@ -7436,7 +7647,31 @@ namespace {
+                 || (name.size() > 4 && name.compare(name.size() - 4, 4, "f128") == 0)
+             ) {
+                 if( name.compare(name.size() - 3, 3, "f16") == 0 ) {
+-                    m_of << "abort();";
++                    const auto op = ::std::string(name.c_str(), name.size() - 3);
++                    auto arg = [&](size_t i) { m_of << "__mrustc_f16_to_f64("; emit_param(e.args.at(i)); m_of << ")"; };
++                    auto call = [&](const char* fcn, size_t n_args) {
++                        emit_lvalue(e.ret_val); m_of << " = __mrustc_f16_from_f64(" << fcn << "(";
++                        for(size_t i = 0; i < n_args; i ++) { if(i != 0) m_of << ", "; arg(i); }
++                        m_of << "))";
++                    };
++                    if( op == "fabs" ) { emit_lvalue(e.ret_val); m_of << ".v = "; emit_param(e.args.at(0)); m_of << ".v & 0x7FFF"; }
++                    else if( op == "copysign" ) {
++                        emit_lvalue(e.ret_val); m_of << ".v = ("; emit_param(e.args.at(0)); m_of << ".v & 0x7FFF) | ("; emit_param(e.args.at(1)); m_of << ".v & 0x8000)";
++                    }
++                    else if( op == "fma" || op == "fmuladd" ) {
++                        emit_lvalue(e.ret_val); m_of << " = __mrustc_f16_fma("; emit_param(e.args.at(0)); m_of << ", "; emit_param(e.args.at(1)); m_of << ", "; emit_param(e.args.at(2)); m_of << ")";
++                    }
++                    else if( op == "powi" ) { emit_lvalue(e.ret_val); m_of << " = __mrustc_f16_from_f64(pow("; arg(0); m_of << ", "; emit_param(e.args.at(1)); m_of << "))"; }
++                    else if( op == "maxnum" )   call("fmax", 2);
++                    else if( op == "minnum" )   call("fmin", 2);
++                    else if( op == "round_ties_even_" || op == "rint" || op == "nearbyint" )    call("rint", 1);
++                    else if( op == "pow" )  call("pow", 2);
++                    else if( op == "sqrt" || op == "floor" || op == "ceil" || op == "trunc" || op == "round" || op == "exp" || op == "exp2" || op == "log"
++                          || op == "log2" || op == "log10" || op == "sin" || op == "cos" )
++                        call(op.c_str(), 1);
++                    else
++                        MIR_BUG(mir_res, "Unknown float intrinsic '" << name << "'");
++                    m_of << ";";
+                     return ;
+                 }
+                 if( name.compare(name.size() - 4, 4, "f128") == 0 ) {
+@@ -7444,20 +7679,15 @@ namespace {
+                     return ;
+                 }
+                 auto emit1 = [&](const char* op) {
+-                    if( name.compare(name.size() - 3, 3, "f16") == 0 ) {
+-                        m_of << "abort();";
+-                        return ;
+-                    }
+                     emit_lvalue(e.ret_val); m_of << " = " << op << (name.back()=='2'?"f":"") << "("; emit_param(e.args.at(0)); m_of << ")";
+                 };
+-                // > Round to nearest integer, half-way rounds away from zero
++                // > Round to nearest integer, half-way to the even one
+                 if( name == "rintf32" || name == "rintf64" ) {
+-                    emit1("round");
++                    emit1("rint");
+                 }
+-                // > Round to nearest integer, half-way rounds to zero
++                // > Round to nearest integer, half-way to the even one
+                 else if( name == "round_ties_even_f32" || name == "round_ties_even_f64" ) {
+-                    // TODO: What's the libc version?
+-                    emit1("round");
++                    emit1("rint");
+                 }
+                 else if( name == "fabsf32" || name == "fabsf64" ) {
+                     emit1("fabs");
+@@ -7512,10 +7742,12 @@ namespace {
+                     emit_lvalue(e.ret_val); m_of << " = fma" << (name.back()=='2'?"f":"") << "("; emit_param(e.args.at(0)); m_of << ", "; emit_param(e.args.at(1)); m_of << ", "; emit_param(e.args.at(2)); m_of << ")";
+                 }
+                 else if( name == "maxnumf32" || name == "maxnumf64" ) {
+-                    emit_lvalue(e.ret_val); m_of << " = ("; emit_param(e.args.at(0)); m_of << " > "; emit_param(e.args.at(1)); m_of << ") ? "; emit_param(e.args.at(0)); m_of << " : "; emit_param(e.args.at(1));
++                    // A NaN beside a number gives the number
++                    emit_lvalue(e.ret_val); m_of << " = fmax" << (name.back()=='2'?"f":"") << "("; emit_param(e.args.at(0)); m_of << ", "; emit_param(e.args.at(1)); m_of << ")";
+                 }
+                 else if( name == "minnumf32" || name == "minnumf64" ) {
+-                    emit_lvalue(e.ret_val); m_of << " = ("; emit_param(e.args.at(0)); m_of << " < "; emit_param(e.args.at(1)); m_of << ") ? "; emit_param(e.args.at(0)); m_of << " : "; emit_param(e.args.at(1));
++                    // A NaN beside a number gives the number
++                    emit_lvalue(e.ret_val); m_of << " = fmin" << (name.back()=='2'?"f":"") << "("; emit_param(e.args.at(0)); m_of << ", "; emit_param(e.args.at(1)); m_of << ")";
+                 }
+                 else {
+                     MIR_BUG(mir_res, "Unknown float intrinsic '" << name << "'");
 diff --git a/src/trans/mangling_v2.cpp b/src/trans/mangling_v2.cpp
-index 357423f..9032237 100644
+index 357423f3..90322375 100644
 --- a/src/trans/mangling_v2.cpp
 +++ b/src/trans/mangling_v2.cpp
 @@ -380,7 +380,13 @@ namespace {
@@ -791,7 +1503,7 @@ index 357423f..9032237 100644
              ss << s.substr(0, MAX_LEN-9) << "$" << ::std::hex << hash;
              DEBUG("Over-long symbol '" << s << "' -> '" << ss.str() << "'");
 diff --git a/src/trans/target.cpp b/src/trans/target.cpp
-index 324601a..bd6747f 100644
+index 324601a5..bac9437a 100644
 --- a/src/trans/target.cpp
 +++ b/src/trans/target.cpp
 @@ -81,6 +81,12 @@ const TargetArch ARCH_RISCV64 = {
@@ -850,7 +1562,7 @@ index 324601a..bd6747f 100644
      Cfg_SetValue("target_env", g_target.m_env_name);
      Cfg_SetValue("target_os", g_target.m_os_name);
 diff --git a/tools/common/target_detect.h b/tools/common/target_detect.h
-index 2a5eafb..a8d88a6 100644
+index 2a5eafbd..a8d88a6f 100644
 --- a/tools/common/target_detect.h
 +++ b/tools/common/target_detect.h
 @@ -143,6 +143,9 @@
@@ -863,177 +1575,3 @@ index 2a5eafb..a8d88a6 100644
  // - Unknown
  #else
  # warning "Unable to detect a suitable default target"
-diff --git a/src/main.cpp b/src/main.cpp
-index 1a580ebd..7af96487 100644
---- a/src/main.cpp
-+++ b/src/main.cpp
-@@ -745,7 +745,18 @@ int main(int argc, char *argv[])
-         trans_opt.panic_crate = params.codegen.panic_type == "" ? "panic_abort" : "panic_"+params.codegen.panic_type;
-         for(const char* libdir : params.lib_search_dirs ) {
-             // Store these paths for use in final linking.
--            hir_crate->m_link_paths.push_back( libdir );
-+            // MRUSTC_PATH_PREFIX_MAP=<old>=<new> (as `-ffile-prefix-map`): the metadata of a library
-+            // must not name the directory it happened to be built in.
-+            ::std::string   path = libdir;
-+            if( const char* map = getenv("MRUSTC_PATH_PREFIX_MAP") ) {
-+                if( const char* eq = ::std::strchr(map, '=') ) {
-+                    ::std::string   from(map, eq);
-+                    if( !from.empty() && path.compare(0, from.size(), from) == 0 && (path.size() == from.size() || path[from.size()] == '/') ) {
-+                        path = eq+1 + path.substr(from.size());
-+                    }
-+                }
-+            }
-+            hir_crate->m_link_paths.push_back( path );
-         }
-         for(const char* libname : params.libraries ) {
-             hir_crate->m_ext_libs.push_back(::HIR::ExternLibrary { libname });
-diff --git a/src/hir_conv/constant_evaluation.cpp b/src/hir_conv/constant_evaluation.cpp
-index f52d0204..93bbb2c7 100644
---- a/src/hir_conv/constant_evaluation.cpp
-+++ b/src/hir_conv/constant_evaluation.cpp
-@@ -1696,10 +1696,10 @@ namespace {
-             auto r = local_state.read_param_float(ti.bits, val_r);
-             switch(op)
-             {
--            case ::MIR::eBinOp::ADD:    dst.write_float(state, ti.bits, l + r);  break;
--            case ::MIR::eBinOp::SUB:    dst.write_float(state, ti.bits, l - r);  break;
--            case ::MIR::eBinOp::MUL:    dst.write_float(state, ti.bits, l * r);  break;
--            case ::MIR::eBinOp::DIV:    dst.write_float(state, ti.bits, l / r);  break;
-+            case ::MIR::eBinOp::ADD:    dst.write_float(state, ti.bits, float_result(l + r));  break;
-+            case ::MIR::eBinOp::SUB:    dst.write_float(state, ti.bits, float_result(l - r));  break;
-+            case ::MIR::eBinOp::MUL:    dst.write_float(state, ti.bits, float_result(l * r));  break;
-+            case ::MIR::eBinOp::DIV:    dst.write_float(state, ti.bits, float_result(l / r));  break;
-             case ::MIR::eBinOp::MOD:
-             case ::MIR::eBinOp::ADD_OV:
-             case ::MIR::eBinOp::SUB_OV:
-@@ -2083,10 +2083,7 @@ namespace HIR {
-                         dst.write_uint( state, ti.bits, inval.read_uint(state, src_ti.bits) );
-                         break;
-                     case TypeInfo::Float:
--                        if( ti.ty == TypeInfo::Signed )
--                            dst.write_uint( state, ti.bits, static_cast<int64_t>(inval.read_float(state, src_ti.bits)) );
--                        else
--                            dst.write_uint( state, ti.bits, static_cast<uint64_t>(inval.read_float(state, src_ti.bits)) );
-+                        dst.write_uint( state, ti.bits, float_to_int_saturate(inval.read_float(state, src_ti.bits), ti.bits, ti.ty == TypeInfo::Signed) );
-                         break;
-                     case TypeInfo::Other: {
-                         MIR_ASSERT(state, TU_TEST1(src_ty.data(), Path, .binding.is_Enum()), "Constant cast Variant to integer with invalid type - " << src_ty);
-@@ -2116,7 +2113,7 @@ namespace HIR {
-                         dst.write_float(state, ti.bits, ti.bits == 32 ? v.to_float() : v.to_double() );
-                         break; }
-                     case TypeInfo::Float:
--                        dst.write_float(state, ti.bits, inval.read_float(state, src_ti.bits) );
-+                        dst.write_float(state, ti.bits, float_result(inval.read_float(state, src_ti.bits)) );
-                         break;
-                     case TypeInfo::Other:
-                         MIR_TODO(state, "Cast " << src_ty << " to float");
-diff --git a/src/include/floats.hpp b/src/include/floats.hpp
-index 95b0a569..2cf87a72 100644
---- a/src/include/floats.hpp
-+++ b/src/include/floats.hpp
-@@ -1,5 +1,36 @@
- #pragma once
- #include <cstdint>
-+#include <cmath>
-+#include <limits>
-+#include "int128.h"
-+
-+// What a constant evaluates to must not depend on the machine that the compiler runs on.
-+
-+/// The result of float arithmetic or of a cast between float widths: one quiet NaN, positive, whose
-+/// payload is clear (Rust's `f64::NAN`). The host's own NaN is negative on x86 and positive on ARM,
-+/// and wasm leaves it open. Not for copies: a NaN that the program states keeps its bits.
-+static inline double float_result(double v) {
-+    return v != v ? ::std::numeric_limits<double>::quiet_NaN() : v;
-+}
-+
-+/// Rust's float-to-integer `as`, as the bits of the two's complement result: NaN is 0 and a value
-+/// out of range saturates. C++ leaves both undefined, and x86 and ARM answer differently.
-+static inline U128 float_to_int_saturate(double v, unsigned bits, bool is_signed) {
-+    if( v != v )
-+        return U128(0);
-+    const unsigned value_bits = bits - (is_signed ? 1 : 0);
-+    const U128 max = U128::max() >> (128 - value_bits);
-+    const double limit = ::std::ldexp(1.0, static_cast<int>(value_bits));
-+    if( v >= limit )
-+        return max;
-+    if( is_signed ? v <= -limit : v <= 0 )
-+        return is_signed ? ~max : U128(0);
-+    const double mag = ::std::fabs(::std::trunc(v));
-+    const double two64 = ::std::ldexp(1.0, 64);
-+    const double hi = ::std::floor(mag / two64);
-+    const U128 rv( static_cast<uint64_t>(mag - hi * two64), static_cast<uint64_t>(hi) );
-+    return v < 0 ? ~rv + U128(1) : rv;
-+}
- 
- struct F16
- {
-diff --git a/src/mir/optimise.cpp b/src/mir/optimise.cpp
-index 66c462ba..aef29420 100644
---- a/src/mir/optimise.cpp
-+++ b/src/mir/optimise.cpp
-@@ -15,6 +15,7 @@
- #include <mir/visit_crate_mir.hpp>
- #include <algorithm>
- #include <cmath>
-+#include <floats.hpp>
- #include <iomanip>
- #include <trans/target.hpp>
- #include <trans/trans_list.hpp> // Note: This is included for inlining after enumeration and monomorph
-@@ -3565,16 +3566,10 @@ bool MIR_Optimise_ConstPropagate(::MIR::TypeResolve& state, ::MIR::Function& fcn
-                                 }
-                                 else if( const auto* vp = nv.opt_Float() )
-                                 {
--                                    if( 0.0 <= vp->v && vp->v <= UINT64_MAX )
--                                    {
--                                        new_value = ::MIR::Constant::make_Uint({
--                                            H::truncate_u(*te, U128(static_cast<uint64_t>(vp->v))),
--                                            *te
--                                            });
--                                    }
--                                    else {
--                                        // UB: Casting float out of range?
--                                    }
-+                                    const unsigned bits =
-+                                        *te == ::HIR::CoreType::U8 ? 8 : *te == ::HIR::CoreType::U16 ? 16 : *te == ::HIR::CoreType::U32 ? 32 :
-+                                        *te == ::HIR::CoreType::U64 ? 64 : *te == ::HIR::CoreType::U128 ? 128 : Target_GetPointerBits();
-+                                    new_value = ::MIR::Constant::make_Uint({ float_to_int_saturate(vp->v, bits, false), *te });
-                                 }
-                                 else
-                                 {
-@@ -3721,7 +3716,7 @@ bool MIR_Optimise_ConstPropagate(::MIR::TypeResolve& state, ::MIR::Function& fcn
-                                     break;
-                                 TU_ARMA(Float, le, re) {
-                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::ADD - " << val_l << " / " << val_r);
--                                    new_value = ::MIR::Constant::make_Float({ le.v + re.v, le.t });
-+                                    new_value = ::MIR::Constant::make_Float({ float_result(le.v + re.v), le.t });
-                                     }
-                                 TU_ARMA(Int  , le, re) {
-                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::ADD - " << val_l << " + " << val_r);
-@@ -3740,7 +3735,7 @@ bool MIR_Optimise_ConstPropagate(::MIR::TypeResolve& state, ::MIR::Function& fcn
-                                     break;
-                                 TU_ARMA(Float, le, re) {
-                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::SUB - " << val_l << " / " << val_r);
--                                    new_value = ::MIR::Constant::make_Float({ le.v - re.v, le.t });
-+                                    new_value = ::MIR::Constant::make_Float({ float_result(le.v - re.v), le.t });
-                                     }
-                                 TU_ARMA(Int, le, re) {
-                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::SUB - " << val_l << " - " << val_r);
-@@ -3759,7 +3754,7 @@ bool MIR_Optimise_ConstPropagate(::MIR::TypeResolve& state, ::MIR::Function& fcn
-                                     break;
-                                 TU_ARMA(Float, le, re) {
-                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::MUL - " << val_l << " / " << val_r);
--                                    new_value = ::MIR::Constant::make_Float({ le.v * re.v, le.t });
-+                                    new_value = ::MIR::Constant::make_Float({ float_result(le.v * re.v), le.t });
-                                     }
-                                 TU_ARMA(Int  , le, re) {
-                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::MUL - " << val_l << " * " << val_r);
-@@ -3778,7 +3773,7 @@ bool MIR_Optimise_ConstPropagate(::MIR::TypeResolve& state, ::MIR::Function& fcn
-                                     break;
-                                 TU_ARMA(Float, le, re) {
-                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::DIV - " << val_l << " / " << val_r);
--                                    new_value = ::MIR::Constant::make_Float({ le.v / re.v, le.t });
-+                                    new_value = ::MIR::Constant::make_Float({ float_result(le.v / re.v), le.t });
-                                     }
-                                 TU_ARMA(Int  , le, re) {
-                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::DIV - " << val_l << " / " << val_r);
