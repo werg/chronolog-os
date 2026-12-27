@@ -56,7 +56,7 @@ def sources(group):
         files = [f for f in files if '/bindings/v8/' not in f and not f.startswith('src/jsc/bindings/v8/')]
         # What runs a program compiled ahead of time: there is none without JavaScriptCore's compiler
         files = [f for f in files if os.path.basename(f) not in (
-            'AOTTextCoding.cpp', 'BunAOTCompile.cpp', 'BunAOTRuntime.cpp', 'BunCompiledEntryPoint.cpp',
+            'AOTTextCoding.cpp', 'BunAOTCompile.cpp', 'BunAOTRuntime.cpp', 'BunCompilers.cpp', 'BunCompiledEntryPoint.cpp',
             'BunCompiledModules.cpp', 'quic.cpp', 'node_quic_shim.c')]
         # The debugger and its agents (JavaScriptCore is built without the remote inspector), the sampling profiler, the
         # views of a web page, and what only Bun's own tests call

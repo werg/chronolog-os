@@ -117,6 +117,8 @@ export interface PutWasiToolPackageOptions {
   binName?: string | null
   commands?: readonly string[] | null // the names it is started by, if they are others than `binName`: it is told which
   libFiles?: Record<string, string | Uint8Array> | null
+  fileRefs?: Readonly<Record<string, string>> | null // more files of the package, beside the program
+  script?: string | null // a `#!` file that is the command, in place of the program
   libRoot?: string | null
   env?: Readonly<Record<string, string>> | null
   description?: string | null
@@ -146,6 +148,8 @@ export async function putWasiToolPackage(cas: ContentAddressedStore, {
   binName = null,
   commands = null,
   libFiles = null,
+  fileRefs = null,
+  script = null,
   libRoot = null,
   env = null,
   description = null,
@@ -157,6 +161,7 @@ export async function putWasiToolPackage(cas: ContentAddressedStore, {
   startOf = null,
 }: PutWasiToolPackageOptions = ({} as PutWasiToolPackageOptions)) {
   const entryPath = `bin/${binName ?? name}.wasm`, names = commands ?? [binName ?? name]
+  const commandPath = script === null ? entryPath : `bin/${binName ?? name}`
   let binRef = wasmRef
   if (binRef === null) {
     if (!(wasmBytes instanceof Uint8Array)) throw new Error('WASI_TOOL_WASM_REQUIRED')
@@ -179,11 +184,11 @@ export async function putWasiToolPackage(cas: ContentAddressedStore, {
     name,
     version,
     runtime: 'wasi-proc-v3',
-    fileRefs: { [entryPath]: binRef },
+    fileRefs: { ...fileRefs, [entryPath]: binRef, ...(script === null ? {} : { [commandPath]: script }) },
     ...(startOf !== null && resolvedLibRoot !== null ? { files: startFiles(startOf) } : {}),
     wasm: { entry: entryPath, abi: 'wasi-proc-v3' },
     tool: {
-      bin: Object.fromEntries(names.map(command => [command, entryPath])),
+      bin: Object.fromEntries(names.map(command => [command, commandPath])),
       ...(resolvedLibRoot !== null ? { libRoot: resolvedLibRoot } : {}),
       ...(env !== null && Object.keys(env).length > 0 ? { env } : {}),
       ...(schema !== null ? { schema } : {}),

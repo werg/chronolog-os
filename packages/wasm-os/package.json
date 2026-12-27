@@ -57,6 +57,10 @@
       "types": "./dist/env.d.ts",
       "default": "./dist/env.js"
     },
+    "./oci": {
+      "types": "./dist/oci.d.ts",
+      "default": "./dist/oci.js"
+    },
     "./accounts": {
       "types": "./dist/accounts.d.ts",
       "default": "./dist/accounts.js"
