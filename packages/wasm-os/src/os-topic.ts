@@ -437,6 +437,7 @@ function commandEnv(state: OsState, { command, cwd, pkgRefs, account, principal,
         ...(hasDynamicPkgs ? { CHRONOLOG_PACKAGES: JSON.stringify(pkgRefs) } : {}),
       }
     : {
+        LANG: 'C.UTF-8',
         ...sanitizeCallerEnv(command.env),
         ...state.policy?.env,
         ...(sudo !== null
@@ -448,7 +449,8 @@ function commandEnv(state: OsState, { command, cwd, pkgRefs, account, principal,
         CHRONOLOG_PRINCIPAL: principal,
         CHRONOLOG_IDENTITY: identityKind(tx),
         PWD: cwd,
-        PATH: OS_PATH,
+        // What a person installs for themselves (`npm i -g`, `pip install --user`) comes last: it stands in for no command of the OS
+        PATH: sudo !== null ? OS_PATH : `${OS_PATH}:/mnt/home/${account.user}/.local/bin`,
         ...(hasDynamicPkgs ? { CHRONOLOG_PACKAGES: JSON.stringify(pkgRefs) } : {}),
       }
   delete env.CHRONOLOG_ACCOUNTS

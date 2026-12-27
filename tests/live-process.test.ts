@@ -91,6 +91,13 @@ test('a stretch played live runs again in the process, on every device, and only
   await sync()
   assert.deepEqual(present(await live(bob)).seats.map(seat => seat?.key), [eve.id, bob.id])
   assert.equal(await say(eve, ['seat', { slot: 1, leave: true }]), 'proc:seat_denied')
+  // Whoever runs the process frees a seat, and only of the one that they mean
+  assert.equal(await say(ada, ['seat', { slot: 0, leave: true, of: ada.id }]), null)
+  assert.deepEqual(present(await live(ada)).seats.map(seat => seat?.key), [eve.id, bob.id])
+  assert.equal(await say(ada, ['seat', { slot: 0, leave: true, of: eve.id }]), null)
+  assert.equal(await say(ada, ['seat', { slot: 0, of: eve.id }]), 'proc:invalid_seat')
+  assert.deepEqual(present(await live(ada)).seats.map(seat => seat?.key), [undefined, bob.id])
+  await sync()
   assert.equal(await say(bob, ['seat', { leave: true }]), null)
 })
 

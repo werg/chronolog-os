@@ -78,13 +78,14 @@ export function liveAction(state: TreeState, tx: ProcTx, ctx: ProcContext, tools
   const sits = (seat: LiveSeat | null): boolean => seat !== null && seat.key === tx.author
 
   if (action === 'seat') {
-    const { slot, leave } = input
-    if (slot !== undefined && (!natural(slot) || slot >= seats.length)) return refuse('invalid_seat')
+    const { slot, leave, of } = input
+    if ((slot !== undefined && (!natural(slot) || slot >= seats.length)) || (of !== undefined && (typeof of !== 'string' || leave !== true))) return refuse('invalid_seat')
     const set = (at: number, seat: LiveSeat | null): ProcOutcome => ({ ok: true, state: { ...state, live: { ...live, seats: seats.map((s, i) => i === at ? seat : s) } } })
     const mine = seats.findIndex(sits)
     if (leave === true) {
       const at = slot === undefined ? mine : slot as number, held = seats[at]
-      if (held == null) return { ok: true, state }
+      // Whoever has sat down there since keeps it
+      if (held == null || (of !== undefined && held.key !== of)) return { ok: true, state }
       if (held.who !== principal(tx) && !tools.may(state, pid, 'owner')) return refuse('seat_denied')
       return set(at, null)
     }

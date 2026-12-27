@@ -574,13 +574,14 @@ const { pid, seats } = live
 const sits = (seat ) => seat !== null && seat.key === tx.author
 
 if (action === 'seat') {
-const { slot, leave } = input
-if (slot !== undefined && (!natural(slot) || slot >= seats.length)) return refuse('invalid_seat')
+const { slot, leave, of } = input
+if ((slot !== undefined && (!natural(slot) || slot >= seats.length)) || (of !== undefined && (typeof of !== 'string' || leave !== true))) return refuse('invalid_seat')
 const set = (at , seat ) => ({ ok: true, state: { ...state, live: { ...live, seats: seats.map((s, i) => i === at ? seat : s) } } })
 const mine = seats.findIndex(sits)
 if (leave === true) {
 const at = slot === undefined ? mine : slot , held = seats[at]
-if (held == null) return { ok: true, state }
+
+if (held == null || (of !== undefined && held.key !== of)) return { ok: true, state }
 if (held.who !== principal(tx) && !tools.may(state, pid, 'owner')) return refuse('seat_denied')
 return set(at, null)
 }
@@ -1327,6 +1328,7 @@ PATH: OS_PATH,
 ...(hasDynamicPkgs ? { CHRONOLOG_PACKAGES: JSON.stringify(pkgRefs) } : {}),
 }
 : {
+LANG: 'C.UTF-8',
 ...sanitizeCallerEnv(command.env),
 ...state.policy?.env,
 ...(sudo !== null
@@ -1338,7 +1340,8 @@ CHRONOLOG_NEEDS_VOTE: JSON.stringify(needsVote),
 CHRONOLOG_PRINCIPAL: principal,
 CHRONOLOG_IDENTITY: identityKind(tx),
 PWD: cwd,
-PATH: OS_PATH,
+
+PATH: sudo !== null ? OS_PATH : \`\${OS_PATH}:/mnt/home/\${account.user}/.local/bin\`,
 ...(hasDynamicPkgs ? { CHRONOLOG_PACKAGES: JSON.stringify(pkgRefs) } : {}),
 }
 delete env.CHRONOLOG_ACCOUNTS
@@ -2249,8 +2252,8 @@ return { ...desc, commands: [...desc.commands,
 { name: 'completeVirtualHttp', description: 'Resume one active virtual HTTP request with its claimed response', input: anyObj },
 { name: 'openLive', description: 'Let a process that speaks the live protocol run by ticks, with so many seats',
 input: { type: 'object', properties: { pid: { type: 'string' }, seats: { type: 'integer', minimum: 1, maximum: 16 }, tick: { type: 'integer', minimum: 0 } }, required: ['pid', 'seats'], additionalProperties: false } },
-{ name: 'seat', description: 'Take a seat of the live process, the first free one unless it is named, or leave it',
-input: { type: 'object', properties: { slot: { type: 'integer', minimum: 0 }, leave: { type: 'boolean' } }, additionalProperties: false } },
+{ name: 'seat', description: 'Take a seat of the live process, the first free one unless it is named, or leave it (\`of\`: only if this key sits there)',
+input: { type: 'object', properties: { slot: { type: 'integer', minimum: 0 }, leave: { type: 'boolean' }, of: { type: 'string' } }, additionalProperties: false } },
 { name: 'live', description: 'Run a stretch of ticks that was played live: refused if the program comes to another digest',
 input: { type: 'object', properties: { from: { type: 'integer', minimum: 0 }, runs: { type: 'array', items: { type: 'array', items: { anyOf: [{ type: 'integer' }, { type: 'array', items: { type: 'string' } }] } } }, digest: { type: 'string' } }, required: ['from', 'runs', 'digest'], additionalProperties: false } },
 { name: 'start', description: 'Run the program that an OS exec earlier in this write chose',
