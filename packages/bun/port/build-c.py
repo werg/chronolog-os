@@ -44,9 +44,9 @@ bun_flags = common + ['-fno-rtti'] + [f'-D{d}' for d in bun_defines] + [f'-I{i}'
 
 def sources(group):
     if group == 'bun':
-        script = ('const {globAllSources}=await import("./scripts/glob-sources.ts");'
-                  'const s=globAllSources();console.log(JSON.stringify([...s.cxx,...s.c]))')
-        files = json.loads(subprocess.run(['bun', '-e', script], cwd=port, capture_output=True, text=True, check=True).stdout)
+        script = ('const {globSources}=await import("./scripts/glob-sources.ts");'
+                  'console.log(JSON.stringify([...globSources("cxx"),...globSources("c")]))')
+        files = json.loads(subprocess.run(['bun', '-e', script], cwd=port, stdout=subprocess.PIPE, text=True, check=True).stdout)
         files += sorted(f'{codegen}/{f}' for f in os.listdir(codegen) if f.endswith('.cpp'))
         # The V8 C++ ABI that native addons import: it is the 64-bit one, and no addon can be loaded here
         files = [f for f in files if '/bindings/v8/' not in f and not f.startswith('src/jsc/bindings/v8/')]
