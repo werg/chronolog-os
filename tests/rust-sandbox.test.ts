@@ -280,6 +280,75 @@ fn main() {
   assert.equal(run.stdout.trim(), '7ff8000000000000 7fc00000 7ff8000000000000 fff8000000000001 255 0 0 -128 18446744073709551615')
 })
 
+test('float arithmetic gives what Rust says, in constants and while the program runs', { timeout: 600_000 }, async t => {
+  const { sh } = await openOs(t)
+  // `v` hides a value from the optimiser, so that the generated code computes it
+  const floats = `
+use std::hint::black_box as v;
+const REM: (f64, f64, f32) = (5.5 % 2.0, -7.5 % 2.0, 5.5f32 % -2.0);
+const MAX: (f64, f64) = (1.0f64.max(f64::NAN), f64::NAN.min(1.0));
+const BOX: u8 = v(7);
+// Each step is rounded to f32, also where the compiler does the sum
+const STEP: (f32, f64) = (16777216.0f32 + 1.0 - 16777216.0, 0.1f32 as f64);
+fn main() {
+    println!("{:?} {:?} {:?} {}", REM, MAX, STEP, BOX);
+    let big = 16777216.0f32;
+    println!("{} {} {}", big + 1.0 - big, 7.5f32 % 2.0, v(big) + 1.0 - v(big));
+    println!("{} {} {} {}", v(5.5f64) % v(2.0), v(-7.5f64) % v(2.0), v(5.5f32) % v(-2.0), v(1.0e300f64) % v(7.0));
+    println!("{} {} {} {}", v(1.0f64).max(v(f64::NAN)), v(f64::NAN).max(v(1.0)), v(1.0f32).min(v(f32::NAN)), v(2.0f32).min(v(3.0)));
+    println!("{} {} {} {} {}", v(2.5f64).round_ties_even(), v(3.5f64).round_ties_even(), v(-0.5f32).round_ties_even(), v(2.5f64).round(), v(-2.5f32).round());
+    println!("{} {} {} {} {}", v(300.0f32) as u8, v(-1.0f64) as u32, v(f64::NAN) as i32, v(-1000.0f64) as i8, v(1.0e30f64) as u64);
+    println!("{} {} {} {}", v(1.0e30f64) as i64, v(-1.0e30f32) as i32, v(70000.0f32) as i16, v(3.99f64) as usize);
+    println!("{} {} {}", v(-1.5f64) as i128, v(1.0e30f64) as u128, v(-1.0f32) as u128);
+}
+`
+  const run = await sh('cd /mnt && rustc -O floats.rs -o floats && ./floats', { files: { '/mnt/floats.rs': floats } })
+  assert.equal(run.exitCode, 0, run.stderr)
+  assert.deepEqual(run.stdout.trim().split('\n'), [
+    '(1.5, -1.5, 1.5) (1.0, 1.0) (0.0, 0.10000000149011612) 7',
+    '0 1.5 0',
+    '1.5 -1.5 1.5 1',
+    '1 1 1 2',
+    '2 4 -0 3 -3',
+    '255 0 0 -128 18446744073709551615',
+    '9223372036854775807 -2147483648 32767 3',
+    '-1 1000000000000000019884624838656 0',
+  ])
+})
+
+test('f16 computes as in Rust: rounded once, to the nearest, a tie to the even one', { timeout: 600_000 }, async t => {
+  const { sh } = await openOs(t)
+  const half = `
+#![feature(f16)]
+use std::hint::black_box as v;
+const TENTH: u16 = 0.1f16.to_bits();
+const TINY: u16 = 6.0e-8f16.to_bits();
+const OVER: u16 = 65520.0f16.to_bits();
+const LAST: u16 = 65519.0f16.to_bits();
+const SUM: u16 = (0.1f16 + 0.2f16).to_bits() + (1f16 - 1.0).to_bits();
+const WIDE: f64 = 0.1f16 as f64;
+fn main() {
+    println!("{:x} {:x} {:x} {:x} {:x} {}", TENTH, TINY, OVER, LAST, SUM, WIDE);
+    let (a, b) = (v(0.1f16), v(0.2f16));
+    println!("{:x} {:x} {:x} {:x} {:x}", (a + b).to_bits(), (a - b).to_bits(), (a * b).to_bits(), (a / b).to_bits(), (v(5.5f16) % v(-2.0f16)).to_bits());
+    println!("{} {} {} {}", a < b, a == a, v(f16::NAN) == v(f16::NAN), v(f16::NAN) != a);
+    println!("{:x} {:x} {:x} {:x}", (-a).to_bits(), v(2049i32) as f16 as u32, v(1.0e6f64) as f16 as i32, v(f16::MAX) as f32 as u32);
+    println!("{} {} {}", v(300.0f16) as u8, v(-1.0f16) as u32, v(f16::NAN) as i64);
+    println!("{:x} {:x}", v(2.0f16).sqrt().to_bits(), v(1.0f16).max(v(f16::NAN)).to_bits());
+}
+`
+  const run = await sh('cd /mnt && rustc -O half.rs -o half && ./half', { files: { '/mnt/half.rs': half } })
+  assert.equal(run.exitCode, 0, run.stderr)
+  assert.deepEqual(run.stdout.trim().split('\n'), [
+    '2e66 1 7c00 7bff 34cc 0.0999755859375',
+    '34cc ae66 251e 3800 3e00',
+    'true true false true',
+    'ae66 800 7fffffff ffe0',
+    '255 0 0',
+    '3da8 3c00',
+  ])
+})
+
 test('rustc 1.90.0 supports macro_rules!, dyn Trait, async fn/.await state machines, and borrow-check rejection', { timeout: 600_000 }, async t => {
   const { sh } = await openOs(t)
 
