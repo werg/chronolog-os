@@ -53,7 +53,7 @@ The Desktop is a demo of the sandbox. It adds windows, games and a notebook so t
 
 Open the **[demo desktop](https://chronolog-os.tendriller.site/)**. No account is needed: anyone with the link can use it. There you can:
 
-- Play **Freedoom**, a Doom clone, in real-time co-op with up to 4 players. Every browser runs the game. Verify the match, rewind it, or take over from an earlier moment.
+- Play **Freedoom**, a free shooter, with up to 4 players in real time. It is a process of the OS that every browser runs live. Rewind it, verify it, or take over from an earlier moment.
 - Use a shared **terminal** (shell, `nano`, Python) and a **notebook** whose kernel is a CPython process.
 - Play **chess** against Stockfish and re-run any engine move in your own browser to check it.
 - Draw together in **Excalidraw** or on a **Game of Life** board.

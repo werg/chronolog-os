@@ -1,32 +1,29 @@
 // SPDX-License-Identifier: MIT
-// Builds Freedoom as an ordinary WASI program (doom-proc-main.c over doom-proc-port.c) from the
-// same pinned Doomgeneric source as doom-engine-build.ts, with a pinned wasi-sdk. The same inputs
-// give the same bytes.
+// Builds Freedoom as an ordinary WASI program (doom-proc-main.c over doom-proc-port.c and live-proc.c)
+// from a pinned Doomgeneric source with a pinned compiler (wasi-sdk.ts). The same inputs give the same bytes.
 //
 //   node scripts/desktop-apps/doom-proc-build.ts [out]     (artifacts/desktop/freedoom-proc)
 //
-// WASI_SDK_PATH names wasi-sdk 34.0 (default ~/.cache/chronolog-wasi-sdk/). CHRONOLOG_DOOM_SOURCE
-// names a copy of the source archive, to build without a download.
+// CHRONOLOG_DOOM_SOURCE names a copy of the source archive, to build without a download.
 import { execFile as execFileCallback } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { ownedTempDir } from '../owned-temp-dir.ts'
+import { clang, sdk } from './wasi-sdk.ts'
 
 const execFile = promisify(execFileCallback)
 const revision = 'e257a09527062bfb986b6e5e0780839b6cbd5b71'
 const url = `https://codeload.github.com/ozkl/doomgeneric/tar.gz/${revision}`
 const expected = '26f8f60daa6c6e4d3c01e5eac9fb700d592dede803d13ac848154ff356b2a2e7'
-/** The lines of wasi-sdk's VERSION file that name the compiler and C library. */
-export const sdk = ['34.0', 'wasi-libc: 2e6fb9d8ee0c', 'llvm: 895aa2c896ad']
-const flags = ['--target=wasm32-wasip1', '-O2', '-std=gnu11', '-Wno-everything', '-fno-strict-aliasing',
+const flags = ['-std=gnu11', '-Wno-everything', '-fno-strict-aliasing',
   '-DDOOMGENERIC_RESX=320', '-DDOOMGENERIC_RESY=200', '-D_WASI_EMULATED_SIGNAL', '-lwasi-emulated-signal',
-  // wasm-opt, when one happens to be on PATH, would change the bytes from machine to machine.
-  '--no-wasm-opt', '-Wl,--strip-all', '-Wl,-z,stack-size=262144', '-Wl,--wrap=__wasi_fd_write', '-Wl,--wrap=M_MakeDirectory']
+  '-Wl,-z,stack-size=262144', '-Wl,--wrap=__wasi_fd_write', '-Wl,--wrap=M_MakeDirectory']
+/** This program's own files. */
+const own = ['doom-proc-main.c', 'doom-proc-port.c', 'doom-proc.h', 'live-proc.c', 'live-proc.h']
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
 function once(text: string, fragment: string, replacement: string) {
@@ -159,56 +156,52 @@ uint64_t chronolog_digest(void)
   await writeFile(save, text)
 }
 
-export async function buildDoomProc(out: string) {
-  const output = resolve(out)
-  const toolchain = process.env.WASI_SDK_PATH ?? join(homedir(), '.cache/chronolog-wasi-sdk',
-    `wasi-sdk-34.0-${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-linux`)
-  const version = (await readFile(join(toolchain, 'VERSION'), 'utf8')).split('\n')
-  if (!sdk.every(line => version.includes(line))) throw Error(`WASI_SDK_PATH must be wasi-sdk ${sdk.join(', ')}`)
+/** The pinned Doomgeneric source below `work`: its archive, and unpacked in `upstream`. */
+async function upstream(work: string) {
+  const archive = join(work, 'doomgeneric-source.tar.gz'), source = join(work, 'upstream')
+  if (process.env.CHRONOLOG_DOOM_SOURCE) await copyFile(process.env.CHRONOLOG_DOOM_SOURCE, archive)
+  else await execFile('curl', ['--fail', '--location', '--retry', '3', '--max-time', '60', '--silent', '--show-error', '--output', archive, url])
+  if (sha(await readFile(archive)) !== expected) throw Error('Doomgeneric source SHA-256 mismatch')
+  await mkdir(source)
+  await execFile('tar', ['-xzf', archive, '--strip-components=1', '-C', source])
+  return { archive, source }
+}
+
+/** The program is GPL: its licence, and the corresponding source that goes with it. */
+export async function doomProcSource(): Promise<{ license: Buffer, source: Buffer }> {
+  const work = ownedTempDir('chronolog-doom-source-')
+  try {
+    const { archive, source } = await upstream(work)
+    const release = join(work, 'freedoom-source'), scripts = join(release, 'scripts/desktop-apps')
+    await mkdir(scripts, { recursive: true })
+    for (const name of ['doom-proc-build.ts', 'wasi-sdk.ts', ...own]) await copyFile(join(import.meta.dirname, name), join(scripts, name))
+    await copyFile(join(import.meta.dirname, '../owned-temp-dir.ts'), join(release, 'scripts/owned-temp-dir.ts'))
+    await copyFile(archive, join(release, 'doomgeneric-source.tar.gz'))
+    await copyFile(join(source, 'LICENSE'), join(release, 'GPL-2.0.txt'))
+    await writeFile(join(release, 'BUILD-CHRONOLOG.txt'), `Doomgeneric ${revision}\nUpstream archive SHA-256 ${expected}\nwasi-sdk ${sdk.join(', ')}\n\nSet WASI_SDK_PATH and run\n  CHRONOLOG_DOOM_SOURCE=$PWD/doomgeneric-source.tar.gz node scripts/desktop-apps/doom-proc-build.ts ./build\nFreedoom is separate and is not included in this archive.\n`)
+    const tar = join(work, 'freedoom-source.tar')
+    await execFile('tar', ['--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner', '--mode=u=rwX,go=rX',
+      '--format=gnu', '-cf', tar, '-C', work, 'freedoom-source'])
+    return { license: await readFile(join(source, 'LICENSE')), source: gzipSync(await readFile(tar), { level: 9 }) }
+  } finally { await rm(work, { recursive: true, force: true }) }
+}
+
+export async function buildDoomProc(out: string): Promise<{ path: string, bytes: number, digest: string }> {
   const work = ownedTempDir('chronolog-doom-proc-')
   try {
-    const archive = join(work, 'doomgeneric-source.tar.gz')
-    if (process.env.CHRONOLOG_DOOM_SOURCE) await copyFile(process.env.CHRONOLOG_DOOM_SOURCE, archive)
-    else await execFile('curl', ['--fail', '--location', '--retry', '3', '--max-time', '60', '--silent', '--show-error', '--output', archive, url])
-    if (sha(await readFile(archive)) !== expected) throw Error('Doomgeneric source SHA-256 mismatch')
-    const source = join(work, 'upstream')
-    await mkdir(source)
-    await execFile('tar', ['-xzf', archive, '--strip-components=1', '-C', source])
-    const engine = join(source, 'doomgeneric')
+    const { source } = await upstream(work)
+    const engine = join(source, 'doomgeneric'), built = join(engine, 'freedoom.wasm')
     await patch(engine)
     const make = await readFile(join(engine, 'Makefile.emscripten'), 'utf8')
     const names = /^SRC_DOOM = (.+)$/m.exec(make)?.[1]?.split(' ').map(name => name.replace(/\.o$/, '.c'))
     if (!names?.includes('doomgeneric_emscripten.c')) throw Error('Missing Doomgeneric compilation units')
     const compile = names.filter(name => !['doomgeneric_emscripten.c', 'i_sdlmusic.c', 'i_sdlsound.c', 'mus2mid.c'].includes(name))
-    const own = ['doom-proc-port.c', 'doom-proc-main.c']
-    for (const name of [...own, 'doom-proc.h']) await copyFile(join(import.meta.dirname, name), join(engine, name))
-    // Relative source names and a fixed working directory keep this build's paths out of the program.
-    await execFile(join(toolchain, 'bin/clang'), [...flags, `-ffile-prefix-map=${work}=.`, '-o', '../../freedoom.wasm', ...compile, ...own],
-      { cwd: engine, maxBuffer: 16 * 1024 * 1024 })
-    const program = await readFile(join(work, 'freedoom.wasm'))
-
-    // The program is GPL: its corresponding source goes with it.
-    const releaseSource = join(work, 'freedoom-source')
-    const scripts = join(releaseSource, 'scripts/desktop-apps')
-    await mkdir(scripts, { recursive: true })
-    for (const name of ['doom-proc-build.ts', 'doom-proc-port.c', 'doom-proc-main.c', 'doom-proc.h']) await copyFile(join(import.meta.dirname, name), join(scripts, name))
-    await copyFile(join(import.meta.dirname, '../owned-temp-dir.ts'), join(releaseSource, 'scripts/owned-temp-dir.ts'))
-    await copyFile(archive, join(releaseSource, 'doomgeneric-source.tar.gz'))
-    await copyFile(join(source, 'LICENSE'), join(releaseSource, 'GPL-2.0.txt'))
-    await writeFile(join(releaseSource, 'BUILD-CHRONOLOG.txt'), `Doomgeneric ${revision}\nUpstream archive SHA-256 ${expected}\nwasi-sdk ${sdk.join(', ')}\n\nSet WASI_SDK_PATH and run\n  CHRONOLOG_DOOM_SOURCE=$PWD/doomgeneric-source.tar.gz node scripts/desktop-apps/doom-proc-build.ts ./build\nFreedoom is separate and is not included in this archive.\n`)
-    const tar = join(work, 'freedoom-source.tar')
-    await execFile('tar', ['--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner', '--mode=u=rwX,go=rX',
-      '--format=gnu', '-cf', tar, '-C', work, 'freedoom-source'])
-
-    await mkdir(output, { recursive: true })
-    await Promise.all([
-      writeFile(join(output, 'freedoom.wasm'), program),
-      writeFile(join(output, 'freedoom-source.tar.gz'), gzipSync(await readFile(tar), { level: 9 })),
-      copyFile(join(source, 'LICENSE'), join(output, 'GPL-2.0.txt')),
-      writeFile(join(output, 'PROVENANCE.json'), JSON.stringify({ doomgeneric: revision, archiveDigest: expected,
-        wasiSdk: sdk, flags, bytes: program.length, digest: sha(program) }, null, 2) + '\n'),
-    ])
-    return { path: join(output, 'freedoom.wasm'), bytes: program.length, digest: sha(program) }
+    for (const name of own) await copyFile(join(import.meta.dirname, name), join(engine, name))
+    await clang(engine, [...flags, '-o', built, ...compile, ...own.filter(name => name.endsWith('.c'))])
+    const program = await readFile(built), path = join(resolve(out), 'freedoom.wasm')
+    await mkdir(resolve(out), { recursive: true })
+    await writeFile(path, program)
+    return { path, bytes: program.length, digest: sha(program) }
   } finally { await rm(work, { recursive: true, force: true }) }
 }
 

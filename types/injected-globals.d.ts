@@ -1,17 +1,4 @@
-// Names that a build step concatenates in front of a module's source, so the module never
-// declares them. Each belongs to one file; they are declared here because a module cannot
-// declare a name its own concatenation supplies.
-
-/** doom-engine-runtime.mjs: the Emscripten module factory and emport's build constants. */
-declare const createDoomModule: (options?: Record<string, unknown>) => Promise<Record<string, unknown>>
-declare const doomWasm: Record<string, unknown>
-/** emport's capture of a pinned Emscripten module (scripts/desktop-apps/emport/capture.mjs). */
-declare function emscriptenCapture(options: Record<string, unknown>): {
-  start(factory: typeof createDoomModule, options?: Record<string, unknown>): Promise<Record<string, unknown>>
-  readonly [member: string]: unknown
-}
-/** life-engine-runtime.mjs: the engine's Wasm bytes (life-engine.wat), base64. */
-declare const lifeWasm: string
+// What a page's scripts put on its window for each other.
 
 interface DesktopBridgeAPI {
   readonly connected?: boolean

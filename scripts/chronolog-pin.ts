@@ -191,7 +191,7 @@ export function madeForAnother({ compiler, guest }: { compiler: string, guest: s
     return profile === 'sp1-rv64-wasi/v1' && engine === 'reference' && image !== guest
   })
   return [
-    ...programs.map(file => `${file}: made by another compiler than ${compiler}: run scripts/build-tools-job.ts and build-interactive-apps.ts`),
+    ...programs.map(file => `${file}: made by another compiler than ${compiler}: run scripts/build-tools-job.ts, build-interactive-apps.ts and build-live-apps.ts`),
     ...proofs.map(file => `${file}: proved by another guest than ${guest}: prove its run again`),
   ].sort()
 }

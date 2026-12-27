@@ -12,6 +12,7 @@ artifacts/
 !packages/wasi-posix/artifacts/SHA256SUMS
 !packages/wasm-os-apps/artifacts/*.continuation.wasm
 !packages/wasm-os-apps/artifacts/*.continuation.json
+packages/wasm-os-apps/artifacts/*.zip
 *.tgz
 /.chronolog/
 /out-*/

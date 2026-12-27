@@ -18,7 +18,6 @@
 //   needs        { tools, emscripten }: what the machine must have
 //   build(ctx)   writes the bundle with the existing builder; ctx is { tendriller, dirs, artifacts }
 // The builders are imported when they run, so reading this list costs nothing.
-import { copyFile, mkdir, mkdtemp, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SourceInputsSpec } from './provenance.ts'
 
@@ -55,7 +54,6 @@ export interface AppEntry {
   build: (ctx: BuildContext) => Promise<void>
 }
 
-const here = import.meta.dirname
 const D = 'scripts/desktop-apps/'
 const T = 'docs/tutorial/'
 const helper = (name: string) => `${T}shared/helpers/${name}`
@@ -90,28 +88,9 @@ export const compiles: Record<string, CompileStage> = {
       await buildApp(artifacts, 'nethack', build)
     },
   },
-  'doom-data': {
-    artifact: 'doom-data',
-    inputs: { modules: [D + 'doom-data.ts'] },
-    needs: { tools: ['curl', 'unzip'] },
-    async build({ artifacts }) {
-      await (await import('./doom-data.ts')).build(artifacts)
-    },
-  },
 }
 
 export const apps: AppEntry[] = [
-  {
-    id: 'life',
-    title: 'Game of Life',
-    dir: 'inline',
-    bundle: { match: /^life(?:-engine)?\.json$/, count: 2 },
-    generated: ['life-engine.mjs'],
-    inputs: { modules: [D + 'life-engine-build.ts'], files: [D + 'life-engine.wat', D + 'life-engine-runtime.ts'], packages: ['binaryen'] },
-    async build({ dirs }) {
-      await (await import('./life-engine-build.ts')).buildLifeEngine(dirs.inline)
-    },
-  },
   {
     id: 'notebook',
     title: 'Notebook',
@@ -203,49 +182,6 @@ export const apps: AppEntry[] = [
     inputs: { modules: [D + 'embed-nethack.ts'] },
     async build({ artifacts, dirs }) {
       await (await import('./embed-nethack.ts')).embed(join(artifacts, 'nethack'), dirs.external)
-    },
-  },
-  {
-    id: 'freedoom',
-    title: 'Freedoom data',
-    dir: 'external',
-    bundle: { match: /^freedoom\.json$/, count: 1 },
-    parts: /^freedoom-\d+\.json$/,
-    extra: ['freedoom-licenses.json'],
-    compile: 'doom-data',
-    inputs: {},
-    async build({ artifacts, dirs }) {
-      await (await import('./doom-data.ts')).embed(join(artifacts, 'doom-data'), dirs.external)
-    },
-  },
-  {
-    id: 'doom',
-    title: 'Doom engine',
-    dir: 'external',
-    bundle: { match: /^doom-(?:engine|source)\.json$/, count: 2 },
-    generated: ['doom-engine.mjs'],
-    inputs: {
-      modules: [D + 'doom-engine-build.ts'],
-      files: [D + 'doom-engine-port.c', D + 'doom-engine-runtime.ts'],
-    },
-    needs: { tools: ['curl', 'tar'], emscripten: pin('./doom-engine-build.ts', 'sdk') },
-    // The builder writes its three files to one directory; the module is the kit's, the two JSON
-    // documents are served by sha256
-    async build({ artifacts, dirs }) {
-      const { buildDoomEngine } = await import('./doom-engine-build.ts')
-      await mkdir(artifacts, { recursive: true })
-      const staging = await mkdtemp(join(artifacts, '.doom-template-'))
-      const saved = process.env.CHRONOLOG_DOOM_SOURCE
-      try {
-        const included = join(here, 'doomgeneric-source.tar.gz')
-        if (!saved && await stat(included).then(() => true, () => false)) process.env.CHRONOLOG_DOOM_SOURCE = included
-        await buildDoomEngine(join(artifacts, 'doom-engine'), staging)
-        await copyFile(join(staging, 'doom-engine.mjs'), join(dirs.inline, 'doom-engine.mjs'))
-        for (const file of ['doom-engine.json', 'doom-source.json']) await copyFile(join(staging, file), join(dirs.external, file))
-      } finally {
-        if (saved === undefined) delete process.env.CHRONOLOG_DOOM_SOURCE; else process.env.CHRONOLOG_DOOM_SOURCE = saved
-        await rm(staging, { recursive: true, force: true })
-      }
     },
   },
 ]

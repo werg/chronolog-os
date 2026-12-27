@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT
+// Freedoom's data and notices from its pinned release (CHRONOLOG_FREEDOOM_ARCHIVE names a copy), into <out>/doom-data.
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { gzipSync } from 'node:zlib'
 import { ownedTempDir } from '../owned-temp-dir.ts'
-import { defaultTendriller, templateDirs } from './layout.ts'
 
 const run = promisify(execFile)
 const version = '0.13.0'
@@ -18,8 +17,6 @@ const archiveDigest = '3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db
 const wadFile = 'freedoom2.wad'
 const wadDigest = 'a8772e088847032510d97ba2312406a6998f21cbab44d4ff10696faa9c0ecd4b'
 const notices = ['COPYING.txt', 'CREDITS.txt', 'CREDITS-MUSIC.txt']
-// Leave space for the quotes and newline while splitting at base64 boundaries.
-const pieceSize = 3 * 1024 * 1024 - 4
 const fileBufferLimit = 32 * 1024 * 1024
 const mapLumps = ['THINGS', 'LINEDEFS', 'SIDEDEFS', 'VERTEXES', 'SEGS',
   'SSECTORS', 'NODES', 'SECTORS', 'REJECT', 'BLOCKMAP']
@@ -93,7 +90,7 @@ export async function build(out: string) {
     const map = inspectWad(wad)
     await mkdir(destination, {recursive: true})
     for (const file of notices) await writeFile(join(destination, file), await extract(file))
-    // Publish the WAD as one complete file for consumers preparing the engine.
+    // The WAD appears as one complete file.
     const temporary = await mkdtemp(join(destination, '.freedoom-'))
     try {
       await writeFile(join(temporary, wadFile), wad)
@@ -112,31 +109,4 @@ export async function build(out: string) {
   }
 }
 
-export async function embed(directory: string, destination: string) {
-  const wad = await readFile(join(directory, wadFile))
-  inspectWad(wad)
-  const compressed = gzipSync(wad, {level: 9})
-  const encoded = compressed.toString('base64')
-  const parts = Math.ceil(encoded.length / pieceSize)
-  const licenses: { release: string, source: string, files: Record<string, string> } = { release: version, source: `${upstream}/tag/v${version}`, files: {} }
-  for (const file of notices) licenses.files[file] = await readFile(join(directory, file), 'utf8')
-  await mkdir(destination, {recursive: true})
-  for (let i = 0; i < parts; i++) {
-    const part = encoded.slice(i * pieceSize, (i + 1) * pieceSize)
-    await writeFile(join(destination, `freedoom-${i}.json`), JSON.stringify(part) + '\n')
-  }
-  for (const name of await readdir(destination)) {
-    const stale = /^freedoom-(\d+)\.json$/.exec(name)
-    if (stale && Number(stale[1]) >= parts) await rm(join(destination, name))
-  }
-  await writeFile(join(destination, 'freedoom-licenses.json'), JSON.stringify(licenses) + '\n')
-  await writeFile(join(destination, 'freedoom.json'), JSON.stringify({digest: wadDigest, parts}) + '\n')
-  console.log(`Freedoom Phase 2 ${version} · ${wad.length} WAD bytes · ${compressed.length} gzip bytes · ${parts} pieces`)
-}
-
-if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  const out = resolve(process.argv[2] ?? join(import.meta.dirname, '../../artifacts/desktop'))
-  const destination = resolve(process.argv[3] ?? templateDirs(defaultTendriller).external)
-  const directory = await build(out)
-  await embed(directory, destination)
-}
+if (import.meta.main) console.log(await build(process.argv[2] ?? join(import.meta.dirname, '../../artifacts/desktop')))

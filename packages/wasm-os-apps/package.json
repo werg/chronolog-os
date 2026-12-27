@@ -3,7 +3,7 @@
   "version": "0.9.0",
   "type": "module",
   "license": "MIT",
-  "description": "Optional continuation apps for @chronolog/wasm-os",
+  "description": "Optional continuation apps for @chronolog/wasm-os: pi, Life and Freedoom (GPL-2.0-or-later, source in freedoom.lib.zip)",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/werg/chronolog-os.git",
@@ -17,6 +17,7 @@
   },
   "files": [
     "artifacts/*.continuation.json",
-    "artifacts/*.continuation.wasm"
+    "artifacts/*.continuation.wasm",
+    "artifacts/*.lib.zip"
   ]
 }

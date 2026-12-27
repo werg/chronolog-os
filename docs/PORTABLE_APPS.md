@@ -73,7 +73,7 @@ The receipt identifies the submitter. Chronolog stores signed derivation claims 
 
 - The browser process scheduler uses `dispatchLatest` to coalesce observations and withdraw obsolete work. It observes process continuations independently of the visible app type. A pending HTTP request blocks autonomous resumption. An inbox wins over the timer. The OS checks incarnation, predecessor and consumed step on settlement.
 - `gui-runtime` checks checkpoint integrity, application identity, semantic commands and observations. A failed replay restores the retained checkpoint.
-- `simulation-runtime` validates bounded seat inputs and recordings, connects the fixed clock to an engine, and checks tick and digest before presenting replay. Live peer traffic stays on the opted-in session.
+- A program that goes on by ticks can run live as a process of the OS (`@chronolog/wasm-os/live-session`): inputs go over direct links, and the log runs each stretch again. See [one shared world](SHARED_INTERACTIONS.md#one-shared-world-independent-players).
 
 ## Integrate another runtime
 

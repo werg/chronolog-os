@@ -17,6 +17,7 @@
     "chronolog": "node packages/wasm-os/src/cli.ts",
     "build:wasm-os:tools": "node scripts/build-wasm-tools.ts",
     "build:wasm-os:interactive": "node scripts/build-interactive-apps.ts",
+    "build:wasm-os:live": "node scripts/build-live-apps.ts",
     "build:types": "node scripts/build-types.ts",
     "build:reducers": "node scripts/build-reducers.ts",
     "check:reducers": "node scripts/build-reducers.ts --check",

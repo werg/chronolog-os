@@ -16,7 +16,7 @@ test('every shipped program that can be stopped is made by the compiler that run
   const manifests = globSync(['*/artifacts/*.continuation.json', 'nix-autoport/jobs/*.continuation.json'], { cwd })
   for (const place of ['nix-autoport/jobs', 'wasm-os-tools', 'wasm-os-apps']) assert.ok(manifests.some(file => file.startsWith(place)), place)
   const others = manifests.filter(file => JSON.parse(readFileSync(join(cwd, file), 'utf8')).profile.compiler !== WASM_CONTINUATION_COMPILER)
-  assert.deepEqual(others, [], `made for another Chronolog than ${WASM_CONTINUATION_COMPILER}: run scripts/build-job-programs.ts, build-tools-job.ts or build-interactive-apps.ts`)
+  assert.deepEqual(others, [], `made for another Chronolog than ${WASM_CONTINUATION_COMPILER}: run scripts/build-job-programs.ts, build-tools-job.ts, build-interactive-apps.ts or build-live-apps.ts`)
 })
 
 test('the pin check names each committed program and example proof that another Chronolog made', () => {

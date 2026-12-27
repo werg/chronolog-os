@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* Platform adapter for Doomgeneric as a WASI process (doom-proc-main.c drives it).
+/* Platform adapter for Doomgeneric as a WASI process (doom-proc-main.c starts it).
    Simulation and rendering stay upstream. The picture is read where the engine draws it, as
    palette indexes (I_VideoBuffer) with the palette of I_SetPalette (colors). */
 #include <stddef.h>
@@ -14,6 +14,7 @@
 #include "d_items.h"
 #include "g_game.h"
 #include "m_menu.h"
+#include "p_local.h"
 #include "i_sound.h"
 #include "sounds.h"
 #include "w_wad.h"
@@ -72,15 +73,22 @@ void __wrap_M_MakeDirectory(char *path) { (void)path; }
 
 void chronolog_draw(int seat)
 {
+    /* Its clock and seat here select presentation only. The simulation always uses console 0.
+       D_Display skips the level view before the first tic, in which a player's eyes first get
+       their height: the picture of a game that nobody played yet has them where that tic will. */
     const int tic = gametic;
-    /* D_Display skips the level view before the first tic. Its clock and seat
-       here select presentation only. The simulation always uses console 0. */
+    player_t *const player = &players[seat];
+    const fixed_t eyes = player->viewz;
+    if (!tic) {
+        gametic = 1;
+        player->viewz = player->mo->z + VIEWHEIGHT;
+    }
     displayplayer = seat;
-    if (!tic) gametic = 1;
     wipegamestate = gamestate;
     D_Display();
-    gametic = tic;
     displayplayer = 0;
+    player->viewz = eyes;
+    gametic = tic;
 }
 
 int chronolog_start(const char *wad, int map, int skill, int seats)

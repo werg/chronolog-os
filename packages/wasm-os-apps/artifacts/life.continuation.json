@@ -1,0 +1,39 @@
+{
+  "format": "chronolog-pausing/v2+pages",
+  "sourceHash": "af0c7ee3c0cad10c9dd627e1ff94a6978d477374d2dee83c27dafa8770bc7055",
+  "moduleHash": "be2b48dc1273f08cdfcc8623e5398f8805d2e6daaeecd5829e25179e812a896d",
+  "preparedHash": "0daa170190ebaab566b779807b9ecc3ad2dd5bcd1e713a773effa54dbad80892",
+  "maxMemoryBytes": 1048576,
+  "stackMemoryBytes": 262144,
+  "maxCounterBytes": 32,
+  "globals": [
+    {
+      "exportName": "__chronolog_pause_global_0",
+      "type": "i32"
+    },
+    {
+      "exportName": "__chronolog_pause_global_2",
+      "type": "i64"
+    },
+    {
+      "exportName": "__chronolog_pause_global_3",
+      "type": "i32"
+    },
+    {
+      "exportName": "__chronolog_pause_global_4",
+      "type": "i32"
+    }
+  ],
+  "entries": [
+    {
+      "name": "_start",
+      "params": [],
+      "results": []
+    }
+  ],
+  "profile": {
+    "compiler": "chronolog-pausing-compiler/v6",
+    "polls": "io+fuel"
+  },
+  "moduleBytes": 95162
+}

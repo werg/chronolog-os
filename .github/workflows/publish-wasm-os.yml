@@ -129,6 +129,8 @@ jobs:
           mkdir -p packages/wasm-os/target
           cp verified/js-job.wasm packages/wasm-os/target/
           node scripts/build-tools-job.ts
+      - name: Fetch what the live processes read and what must go with them
+        run: npm run build:wasm-os:live -- --data
       - run: npm run chronolog:check
       - run: npm run check:consistency
       - name: Fetch and verify the indexed compiler before packing

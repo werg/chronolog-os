@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // What the builders need from the machine, checked before the first of them starts: a run that
-// compiles forty puzzles should not find out an hour in that Doom's compiler is missing.
+// compiles forty puzzles should not find out an hour in that a compiler is missing.
 import { execFile } from 'node:child_process'
 import { accessSync, constants, existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -30,7 +30,7 @@ export async function activateEmscripten({ env = process.env, home = homedir(), 
   if (!which('emcc', env.PATH)) {
     const script = join(home, 'emsdk/emsdk_env.sh')
     if (!existsSync(script)) {
-      throw Error(`Emscripten is required (the puzzles and the Doom engine compile C), but emcc is not on PATH ` +
+      throw Error(`Emscripten is required (the puzzles compile C), but emcc is not on PATH ` +
         `and ${script} does not exist. ${INSTALL_EMSDK.replaceAll('PIN', pin?.split(' ')[0] ?? '<version>')}`)
     }
     const { stdout } = await exec('bash', ['-c', 'source "$1" >/dev/null 2>&1 && env -0', 'activate', script],

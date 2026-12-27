@@ -47,7 +47,7 @@ let runs = 0
  * One process from start to the end of its standard input. A string is one delivery; a list is one
  * delivery per read. `count` compares memory and counts host calls from each read to the next.
  */
-function run(stdin: string | string[], args: string[] = [], { count = false } = {}) {
+function run(stdin: string | string[], args: string[] = ['--seats', '2'], { count = false } = {}) {
   const at = join(ownedTempDir('chronolog-freedoom-stdio-'), String(runs++))
   const deliveries = (typeof stdin === 'string' ? [stdin] : stdin).map(text => Buffer.from(text))
   const fds = [openSync(at + 'out', 'w'), openSync(at + 'err', 'w')] as const
@@ -110,7 +110,7 @@ const lines = (tics: number, inputs: (i: number) => Command[], draw: (i: number)
 const each = (text: string) => text.split(/(?<=\n)/)
 const last = <T>(list: T[]) => list[list.length - 1] as T
 
-// The scripts of doom-engine-verify.ts, whose final digests the Emscripten engine pins.
+// Two plays whose final digests are pinned.
 const pair = (i: number): Command[] => i < 35 ? [{ forward: 25 }, { side: 16 }]
   : i < 70 ? [{ turn: 320, fire: true }, { forward: 25 }] : [{}, {}]
 const squad = (i: number): Command[] => [
@@ -132,7 +132,7 @@ function picture(frame: Frame) {
   return pixels
 }
 
-test('the same inputs give the same output, and the game is the Emscripten engine\'s', () => {
+test('the same inputs give the same output, and the game is the pinned one', () => {
   const stdin = lines(350, pair, i => i % 7 === 0 ? 0 : '-')
   const one = run(stdin), two = run(stdin)
   assert.equal(one.code, 0, one.stderr)
@@ -179,6 +179,18 @@ test('drawing changes neither the game nor its sounds, whichever seat is drawn',
   assert.equal(late.stdout, blind.stdout)
 })
 
+test('a game that nobody played yet can be looked at, which changes nothing', () => {
+  const played = lines(9, pair, () => '-')
+  const seen = run(liveLines(0, [], 2, { draw: 1, digest: true }) + played)
+  assert.deepEqual(seen.reports.map(report => report.tick), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+  assert.equal(seen.stdout.slice(seen.stdout.indexOf('\n') + 1), run(played).stdout)
+  // From where the player's eyes will be: the far half of the picture is that of the first tic
+  const still = run(liveLines(0, [[1, ['-', '-']]], 2, { draw: 1 }))
+  const [before, after] = [seen, still].map(({ frames }) => picture(JSON.parse(frames[0]!) as Frame).subarray(0, 320 * 60))
+  assert.ok(new Set(before).size > 16)
+  assert.deepEqual(before, after)
+})
+
 test('the digest is computed when asked for and asking changes nothing', () => {
   const every = run(lines(90, pair, () => '-')), once = run(lines(90, pair, () => '-', i => i === 89))
   assert.deepEqual(once.reports.filter(report => report.digest !== undefined).map(report => report.tick), [90])
@@ -191,7 +203,7 @@ test('a step reads once, writes once, draws once at most and leaves the WAD alon
   const measure = (draw: number | '-', perStep: number) => {
     const all = each(lines(tics, pair, i => (i + 1) % perStep === 0 ? draw : '-', () => false))
     const deliveries = Array.from({ length: tics / perStep }, (_, i) => all.slice(i * perStep, (i + 1) * perStep).join(''))
-    return run(deliveries, [], { count: true })
+    return run(deliveries, undefined, { count: true })
   }
   const blind = measure('-', 1), seen = measure(0, 1), catchUp = measure(0, 10)
   for (const [result, frames] of [[blind, 0], [seen, 1], [catchUp, 1]] as const) {
@@ -249,15 +261,15 @@ test('what is no input counts as none and ends nobody\'s game', () => {
 test('a malformed line is refused with a message, before it changes the game', () => {
   const good = '0 1 d - -\n'
   const refused: [string, RegExp][] = [
-    ['0 1 d - -\n', /line 2: the game is at tic 1/],
-    ['2 1 d - -\n', /line 2: the game is at tic 1/],
-    ['1 -1 d - -\n', /line 2: expected how many tics/],
-    ['1 1 2 - -\n', /line 2: cannot be asked for 2/],
+    ['0 1 d - -\n', /line 2: the game is at tick 1/],
+    ['2 1 d - -\n', /line 2: the game is at tick 1/],
+    ['1 -1 d - -\n', /line 2: expected how many ticks/],
+    ['1 1 2 - -\n', /line 2: cannot be asked for that/],
     ['1 1 d -\n', /line 2: expected inputs for 2 seats/],
     ['1 1 d - - -\n', /line 2: expected inputs for 2 seats/],
-    ['1 1\n', /line 2: expected how many tics/],
-    ['x'.repeat(600) + '\n', /line 2: longer than 510 bytes/],
-    ['\n', /line 2: the game is at tic 1/],
+    ['1 1\n', /line 2: expected how many ticks/],
+    ['x'.repeat(1200) + '\n', /line 2: longer than 1100 bytes/],
+    ['\n', /line 2: the game is at tick 1/],
   ]
   for (const [bad, message] of refused) {
     const result = run(good + bad + '1 1 d - -\n')
@@ -289,7 +301,7 @@ async function osProcess() {
   return async (quantum: Record<string, unknown>) => {
     const { output } = await executeWasiProcV3({ cas, partition: 'public', context: {}, descriptor, inputs: { timeMs: 1000,
       // The tty makes a read of an empty standard input wait instead of ending it.
-      quantum: { entry: '_start', argv: ['freedoom'], tty: { cols: 80, rows: 25 }, env: { DOOM_WAD: '/pkg/freedoom/freedoom2.wad' },
+      quantum: { entry: '_start', argv: ['freedoom', '--seats', '2'], tty: { cols: 80, rows: 25 }, env: { DOOM_WAD: '/pkg/freedoom/freedoom2.wad' },
         quantumFuel: 2_000_000_000, maxFuel: 9e15, ...quantum } } })
     return output as unknown as { waitReason?: string, checkpointRoot?: string, stdoutDelta?: string, frame?: unknown }
   }

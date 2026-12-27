@@ -4,10 +4,10 @@
 //
 //   npm run desktop-apps:build -- [ids…] [--tendriller ../tendriller]
 //
-// No ids: every app (--list names them). The slow compile of the puzzles, NetHack and Freedoom data is
+// No ids: every app (--list names them). The slow compile of the puzzles and NetHack is
 // kept in artifacts/desktop and reused while its sources are unchanged, so a bridge or design change
 // repacks everything in minutes; Emscripten (~/emsdk/emsdk_env.sh or emcc on PATH) is needed only when
-// the puzzles or the Doom engine must be compiled.
+// the puzzles must be compiled.
 //
 //   --check            build nothing: say which bundles are stale (exit 1), with the command to run
 //   --manifest         only rewrite desktop-assets.mjs from the files

@@ -9,7 +9,7 @@ Use the page URL of a [current Desktop](../README.md#try-a-desktop) and open the
 | Window | Where it executes |
 | --- | --- |
 | Bundled games | Browser sandbox with an opaque origin, no external frame URL. Private history or shared checkpoints. |
-| Freedoom: 4-player co-op | A simulation worker in each player's browser, with per-seat inputs, rollback and shared replay. |
+| Freedoom, Game of Life | A process of the OS that runs live: in a worker of everybody who plays or watches, with inputs over direct links and stretches of them in the log. |
 | Terminal, Pi and other process windows | A private browser VM, or a shared Chronolog process that each browser renders. |
 | Shared Browser | Every member's own browser, in a sandbox. The site loads through one member's computer, with the `chronolog-browser` companion. |
 | Files and Process Manager | Browser views over the workspace. A private window can still read and edit shared files. |
@@ -146,7 +146,7 @@ Offline, keep working: your changes are saved on this device. When the network i
 
 A short drop (a tunnel, a laptop waking, Wi-Fi switching) changes nothing on screen: the page reconnects on its own, the indicator keeps what it showed with "Reconnecting…" as its tooltip, and no "Synced" message follows. The indicator says Offline once the page has been offline for 8 seconds; its panel always says the true state. **Go offline** shows at once.
 
-A large download says how much has arrived out of its size, for example "Loading the match · Downloading 6.1 MB of 15 MB · 41%" while Freedoom's game data arrives. The percentage appears only once the server has stated every part's size; otherwise the Desktop shows how much has arrived so far. Pointing at or focusing an app's launcher fetches its data ahead only when it is under 512 KB, never under data saver or on a 2G connection, so Freedoom's data and the Python image load only when you open them.
+A large download says how much has arrived out of its size, for example "Downloading 2.1 MB of 5.1 MB · 41%". The percentage appears only once the server has stated every part's size; otherwise the Desktop shows how much has arrived so far. Pointing at or focusing an app's launcher fetches its data ahead only when it is under 512 KB, never under data saver or on a 2G connection, so the Python image loads only when you open it, and Freedoom's data when you play or watch.
 
 ### Programs that reach the network
 
@@ -284,41 +284,37 @@ The board uses cm-chessboard and chess.js. Stockfish is GPL-3. **Stockfish sourc
 
 NetHack runs NetHackWeb and the upstream NetHack 5.0 Wasm engine. In a shared window, finish character creation and dismiss the welcome text. After a short pause at the dungeon prompt, Desktop shares the first turn. Another browser opening NetHack joins that window. Take turns and wait for the other screen to catch up. A menu or unfinished prompt can delay sharing. **Save** still works at a command prompt.
 
-### Freedoom: multiplayer co-op
+### Freedoom
 
-Play a multiplayer Doom clone (Freedoom): real-time co-op, peer to peer. Up to 4 players play together live, with no server, and every browser runs the game. Freedoom is the free game on the Doom engine; it is not id Software's Doom.
+Freedoom is a free first-person shooter, on your own or together with up to 4 players, peer to peer and with no server. Everybody's browser runs the game.
 
-Open **Freedoom: 4-player co-op** from the Apps drawer, or **Play a multiplayer Doom clone**, the first card on the Welcome screen. The tour offers it right after bringing a second screen. It opens a shared window with four seats, P1 to P4, in Doom's player colours: green, indigo, brown and red. Each seat shows who holds it, by the name they show on the page or their guest name, whether they are ready, and **live** while their inputs arrive directly. Anyone who may write to the page chooses **Join** on a free seat; a reader can only watch. A seat whose player sent nothing for 15 sealed seconds shows **Take**, and anyone may take it. **Invite** on a free seat shows a link and a QR code that open the window with that seat offered.
+Open **Freedoom** from the Apps drawer or the Welcome screen. A shared window first shows the game as the log has it, and who plays. **Play**, or **Join Game** when somebody plays already, sits you down on a free seat, and you play at once; nobody waits for anybody. The game and its data (14 MB) load then, not before. With all four seats taken, or without the right to write, **Watch Live** shows the game. **Invite friends** shows a link and a QR code for this window. Each player has one of Doom's player colours: green, indigo, brown and red. A seat whose player did nothing for ten minutes is free to take.
 
-A new match waits in the lobby: its clock does not move until every seated player chooses **I'm ready**. Until it starts, the lobby says how many friends you can bring, for example "Invite up to 3 friends to play together in real time", beside **Invite friends**, which shows a link and a QR code for the game; each friend takes a free seat. A ready player can choose **Start now** to begin without the others; they catch up when they are ready. Once the match has its first input, nothing waits: someone who joins later plays at once. There is no host and no one to wait for. Every viewer runs the engine; each seat sends its own inputs to the others and writes them to the page a second at a time.
+A private window plays alone, and waits while it is out of sight. **Restart** begins again. **Multiplayer** goes to a Shared VM.
 
-Without a seat you are **Watching**, as the badge over the view says. A watcher's engine stops while the window is hidden or the tab is in the background, and starts again from the newest snapshot when shown.
+Click the view to focus it. Use W/S to move, A/D to strafe, the arrow keys to turn, Space to use and F to fire; the Desktop's shortcut help lists them while the view has focus. On a touch screen, on-screen controls appear for a player: a stick to move and strafe, buttons to turn, use and fire. **Touch** shows or hides them anywhere.
 
-Click the view to focus it. Use W/S to move, A/D to strafe, the arrow keys to turn, Space to use and F to fire; the Desktop's shortcut help lists them while the view has focus. On a touch screen, on-screen controls appear for a seated player: a stick to move and strafe, buttons to turn, use and fire. **Touch controls** shows or hides them anywhere.
+**⋯** has the players, **Stop playing**, **Past games**, **Verify** and what the connection is like: the input delay (2 ticks, 57 ms), how far the game ran ahead of the other players, how many ticks were played again because an input came late, and how much is not in the log yet. When a player leaves, the others are told, and that player stands still until someone takes the seat. A device plays its seat in one tab: another tab offers **Play here**.
 
-The line under the view reports the connection from the engine's own numbers: the input delay (2 ticks, 57 ms), how many ticks it is predicting another player, the largest rollback in the last two seconds, and how much of the match is not yet sealed. A watcher sees how far behind the players it is. The dot is green, amber or red. When a player leaves mid-match the others are told, and that player stands still until someone takes the seat.
+Sound is the game's own effects, as loud and as far left or right as Doom mixes it from where your marine stands and faces. A sound of a tick that is played again is not heard again. It is on for a player and off for a watcher until they turn it on. The browser starts sound only after you click or press a key in the game, and a hidden window plays nothing. There is no music.
 
-Sound plays from the WAD's own sound effects, as loud and as far left or right as Doom mixes it from where your marine stands and faces. The engine lists the sounds each new tick starts; the page plays them and nothing else uses them, so sound never changes the game or its digests. A sound from a tick that a rollback corrects is not played again. **Sound on** / **Sound off** mutes the game. It is on for a seated player and off for a watcher until they turn it on. The browser starts sound only after you click or press a key in the game, and a hidden window plays nothing. There is no music.
+**Credits** has the licences and authors, and **Engine source** saves the source that goes with the program. The engine is [Doomgeneric](https://github.com/ozkl/doomgeneric/tree/e257a09527062bfb986b6e5e0780839b6cbd5b71), the game [Freedoom Phase 2](https://github.com/freedoom/freedoom/releases/tag/v0.13.0); it is not id Software's Doom.
 
-**Verify** replays the latest sealed stretch in a separate engine and compares every recorded digest. **Rewind** scrubs sealed moments, and **Take over from here** forks the match at one.
+### Watch a game again
 
-### Recordings
+The log has the inputs of every stretch of a game, so nothing needs to be recorded. **Rewind** plays Freedoom or Game of Life back in the same window: Play and Pause (Space or K), one second back and forward (J and L), 0.5× to 4×, a slider to any moment, and a picture for each stretch that still has one. It runs the same process on the same inputs, so everybody sees what the players saw. **Past games** lists the games whose windows were closed here; whoever can read the page can play them back.
 
-A Game of Life or Freedoom window can save its match as a recording. In **Rewind**, **Save recording** copies the match so far to `/shared/recordings/` on the shared drive: the sealed inputs of every seat, where the match started, and the state digests its players sealed. **Recordings** in the window's bar lists the saved ones. Anyone who can read the page can play one.
+**Take over from here** continues from the moment shown, in a new window, for anyone who can write. **Fork live** does so from now. The first game goes on.
 
-The player plays a recording like a video: Play and Pause (Space or K), one second back and forward (the arrow keys, J and L), a speed of 0.5× to 4×, and a slider to any moment. It runs the same engine on the same inputs, so each frame is the frame the players saw. As it plays, it compares each sealed checkpoint with the digest the players sealed and says how many match. If a copy was changed after the match sealed it, the player stops and says from which moment it differs. A recording is always labelled **Recording · not live**: nobody in it is here now, and it takes no input.
-
-**Take over from here** continues the match from that moment in a new shared window, at the nearest sealed moment before it, for anyone who can write. A recording of the window you are in forks that window's match. Any other recording, including one whose window was closed, starts a new match from the recording's own inputs, which the Desktop stages on the shared drive first. That window's title ends in "from a recording", and everyone who opens it rebuilds it from those inputs.
-
-The page includes [Freedoom Phase 2](https://github.com/freedoom/freedoom/releases/tag/v0.13.0) and a [Doomgeneric](https://github.com/ozkl/doomgeneric/tree/e257a09527062bfb986b6e5e0780839b6cbd5b71) port. Use **Credits** and **Engine source** in the window for licenses and corresponding source. See [one shared world, independent players](SHARED_INTERACTIONS.md#one-shared-world-independent-players) for how seats, inputs, sealing and saves fit together.
+**Verify** runs the newest stretches again and compares what they come to with what the log says.
 
 ### Game of Life
 
-Open **Game of Life** from the Apps drawer, or the `life` scene. Take one of four seats to draw; everyone else watches. Drag to draw and right-drag to erase. Pick **Glider**, **Glider gun**, **Pulsar** or **Soup** and click to stamp it; a preview in your seat colour shows exactly the cells it will place, centred on the pointer. **Turn** or R mirrors the glider and the gun. The board is a torus, so a stamp at an edge wraps around.
+Open **Game of Life** from the Apps drawer, or the `life` scene. The first to open it sits down, and up to three others do by drawing. Drag to draw and right-drag to erase. Pick **Glider**, **Glider gun**, **Pulsar** or **Soup** and click to stamp it; a preview in your seat colour shows exactly the cells it will place, centred on the pointer. **Turn** or R mirrors the glider and the gun. The board is a torus, so a stamp at an edge wraps around.
 
 From the keyboard, focus the board and press an arrow key: a drawing cursor appears in the middle. The arrows move it one cell, and Shift with an arrow moves it eight. Space or Enter flips the cell under it, or stamps the chosen pattern there. A screen reader hears the cell's column and row and whether it is alive.
 
-Pause, Step, Clear and the speed are shared: they act on everyone's board. The line beside them says who paused and who set the speed, and the list under the board names who paused, stepped, cleared, stamped or changed the speed, and who took or left a seat. Every viewer sees the others' pointers on the board. The seat that saves the shared snapshots signs a small picture of the board with each one. A visitor's window summary shows that picture before anything runs.
+Pause, Step, Clear and the speed are shared: they act on everyone's board. The line beside them says who paused and who set the speed, and the list under the board names who paused, stepped, cleared, stamped or changed the speed, and who took or left a seat. Every viewer sees the others' pointers on the board. A paused board that nobody touches is put in the log and rests.
 
 ### Room Chat and coding agents
 
@@ -361,17 +357,19 @@ Local inference stays in your browser. In a shared window, the conversation and 
 
 An administrator installs a package under **Workspace apps** in the Apps drawer. The acting browser runs each metered step and submits it through Chronolog. See [Install portable Wasm apps](PORTABLE_APPS.md) and [collaboration without an app-specific adapter](GENERIC_INTERACTIONS.md).
 
-### Freedoom as a process program
+### Programs that run live
 
-The engine also builds as an ordinary WASI program that runs as a Chronolog OS process. The page does not use it yet; the Emscripten build above is still what it runs.
+Freedoom and Life are ordinary WASI programs that run as Chronolog OS processes. `@chronolog/wasm-os-apps` ships both, in the form a process tree runs, each with the package it reads below `/pkg/<name>`: data, licences and, for Freedoom, the source.
 
 ```sh
-node scripts/desktop-apps/doom-data.ts                       # the Freedoom data
-node scripts/desktop-apps/doom-proc-build.ts                 # artifacts/desktop/freedoom-proc/freedoom.wasm (wasi-sdk 34.0)
+npm run build:wasm-os:live                # both programs (wasi-sdk 34.0) and their packages; -- --data: the packages only
+node --test tests/live-life.test.ts
 node --test scripts/desktop-apps/doom-proc-verify.ts
 ```
 
-Run it as `freedoom [--seats 2..4] [--map 1..32] [--skill 1..5]`, with `DOOM_WAD` naming the Freedoom Phase 2 WAD. It needs a terminal to wait for input in the OS, which it sets to no line editing and no echo. It speaks the live protocol, which any program that goes on by ticks can speak (`packages/wasm-os/src/live-lines.ts`). Each line of standard input runs some ticks and says what to tell of them:
+`scripts/desktop-apps/live-proc.{h,c}` is what such a program needs in C: it reads the lines, answers them and presents the frame. Life (`life-proc.c`) is a small example of a program over it.
+
+Run Freedoom as `freedoom [--seats 2..4] [--map 1..32] [--skill 1..5]`, with `DOOM_WAD` naming the Freedoom Phase 2 WAD. It needs a terminal to wait for input in the OS, which it sets to no line editing and no echo. It speaks the live protocol, which any program that goes on by ticks can speak (`packages/wasm-os/src/live-lines.ts`). Each line of standard input runs some ticks and says what to tell of them:
 
 ```text
 <tick> <count> <ask> <seat 0> <seat 1> [<seat 2> [<seat 3>]]
@@ -383,21 +381,21 @@ Standard output has one JSON line for each line that asks for something: `tick`,
 
 In a process tree, three commands make such a process a shared game (`packages/wasm-os/src/live-tree.ts`): `openLive { pid, seats }` checks that it speaks the protocol, `seat { slot?, leave? }` takes or leaves a seat, and `live { from, runs, digest }` puts in the log what was played, which the log runs again and refuses if it comes to another game or others sit there by now. After that nothing else may write to the process's input. A seat whose holder did nothing for ten minutes is free to take.
 
-The WAD is read once, into memory that nothing writes afterwards, and every wall texture is put together at start. In the verify script's two-seat play, an undrawn tic changes at most 46 pages of 4 KiB (13 of 64 KiB) and a drawn one at most 99 (17 of 64 KiB), out of 37.6 MB.
+The WAD is read once, into memory that nothing writes afterwards, and every wall texture is put together at start. In the verify script's two-seat play, an undrawn tic changes at most 47 pages of 4 KiB (13 of 64 KiB) and a drawn one at most 102 (17 of 64 KiB), out of 37.6 MB.
 
 ## Refresh packaged assets
 
-The desktop ships its app bundles. Maintainers regenerate them from the Chronolog OS checkout beside Tendriller with Node 24, npm, curl, tar, unzip, CMake, Ninja, Perl and, for the puzzles and the Doom engine, Emscripten 4.0.20 (`emcc` on `PATH`, or `~/emsdk/emsdk_env.sh`, which the command sources).
+The desktop ships its app bundles. Maintainers regenerate them from the Chronolog OS checkout beside Tendriller with Node 24, npm, curl, tar, unzip, CMake, Ninja, Perl and, for the puzzles, Emscripten 4.0.20 (`emcc` on `PATH`, or `~/emsdk/emsdk_env.sh`, which the command sources).
 
 ```sh
 npm run desktop-apps:build -- [ids…] [--tendriller ../tendriller]
 ```
 
-With no ids it rebuilds every app: `life`, `notebook`, `excalidraw`, `chess`, `fifteen`, `puzzles`, `nethack`, `freedoom`, `doom` (`--list` shows where each goes). It runs the builders in `scripts/desktop-apps`, writes each bundle to the directory it belongs in, records what it was built from, and rewrites Tendriller's `docs/tutorial/templates/desktop/desktop-assets.mjs` from the files.
+With no ids it rebuilds every app: `notebook`, `excalidraw`, `chess`, `fifteen`, `puzzles`, `nethack` (`--list` shows where each goes). It runs the builders in `scripts/desktop-apps`, writes each bundle to the directory it belongs in, records what it was built from, and rewrites Tendriller's `docs/tutorial/templates/desktop/desktop-assets.mjs` from the files.
 
-- **Two directories.** Bundles shipped in the kit (`fifteen`, `notebook`, `life`, and the generated modules) go to `docs/tutorial/templates/desktop`; the large ones (`chess`, `excalidraw`, `nethack`, the puzzles, Freedoom, Doom) go to `docs/tutorial/templates/desktop-assets` and are pinned by sha256 in the manifest. A build fails when a bundle was not rewritten where it belongs or was written to the other directory.
+- **Two directories.** Bundles shipped in the kit (`fifteen`, `notebook` and the generated modules) go to `docs/tutorial/templates/desktop`; the large ones (`chess`, `excalidraw`, `nethack`, the puzzles) go to `docs/tutorial/templates/desktop-assets` and are pinned by sha256 in the manifest. A build fails when a bundle was not rewritten where it belongs or was written to the other directory.
 - **Provenance.** Each bundle JSON carries `source: { sha256, files, packages }` beside its `digest`: a hash of the app's modules (every relative import, with comments and layout ignored), the bridge, the Tendriller helpers and design CSS it inlines, and the locked package versions. `scripts/desktop-apps/registry.ts` lists the inputs of each app; an import it does not classify stops the hash.
-- **Compile stages.** The puzzles, NetHack and Freedoom data are compiled or downloaded into `artifacts/desktop` once and reused while their own sources are unchanged, so a bridge or design change repacks in minutes. Pass `--force` to recompile. After the first run on an existing `artifacts/desktop`, `--adopt-artifacts` declares the old builds current (refused for any whose sources are newer than the artifact).
+- **Compile stages.** The puzzles and NetHack are compiled into `artifacts/desktop` once and reused while their own sources are unchanged, so a bridge or design change repacks in minutes. Pass `--force` to recompile. After the first run on an existing `artifacts/desktop`, `--adopt-artifacts` declares the old builds current (refused for any whose sources are newer than the artifact).
 - **`--check`** builds nothing and names the bundles that are stale. Tendriller's `scripts/test/desktop-bundle-sources.test.mjs` runs the same check against the sibling checkout, and `desktop-assets.test.mjs` compares the manifest with the files.
 - **`--manifest`** only rewrites the manifest.
 
@@ -405,7 +403,8 @@ Do not run a builder directly (`node scripts/desktop-apps/chess.ts`): its bundle
 
 | App | What runs |
 | --- | --- |
-| Freedoom: 4-player co-op | Doomgeneric in a Wasm worker, independent views, 35 ticks a second, prediction and rollback |
+| Freedoom | Doomgeneric as a process of the OS, a view for each player, 35 ticks a second |
+| Game of Life | `life-proc.c` as a process of the OS, 12 ticks a second |
 | Puzzles | Forty upstream C games compiled with Emscripten |
 | NetHack | NetHackWeb and the upstream NetHack 5.0 Wasm engine |
 | Chess | Stockfish 19 lite single-threaded WebAssembly from the pinned stockfish.js release, cm-chessboard 8.15.8 and chess.js 1.4.0 |
@@ -449,7 +448,6 @@ The page's Chronolog must read the past (`readViewAt`) for **Files then**, **Res
 | Fifteen and the 40-game collection | Accepted actions at the common C frontend, after control returns to JavaScript | Linear memory, typed mutable Wasm globals, drawing surfaces, timers and UI controls |
 | NetHack | Shared windows save after idle input at a dungeon prompt. Use Save in a private window. | Native dungeon save and settings. The engine reopens the save to continue. Its normal save semantics apply. |
 | Excalidraw | A settled scene: no pointer down and two equal readings of the canonical scene | Elements, referenced image files and the canvas background. Selection, zoom, scroll and open menus stay in each window. |
-| Freedoom engine | Between tics. `engine.save()` and `engine.restore(bytes)` | Linear memory, typed mutable Wasm globals and the open WAD descriptor for two to four seats. The WAD is named by its SHA-256 digest, not copied. Only nonzero pages are kept, about 6.8 MiB, 2.2 to 2.7 MiB gzipped, because Doom's zone has a fixed size. |
 
 For the Wasm path, `emport/wasm.ts` exports numeric mutable globals at build time and copies the heap and global values at a safe point. It assumes a fixed function table, an idle stack and a host adapter that can restore every relevant resource. All puzzle titles share one adapter. Arbitrary browser windows with live workers, network requests or GPU objects need separate support.
 

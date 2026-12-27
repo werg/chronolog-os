@@ -15,11 +15,12 @@ import { staleReducers } from './build-reducers.ts'
 const root = resolve(import.meta.dirname, '..')
 const tools = ['chronolog-tools', 'fd', 'jq', 'js', 'pkg-build', 'rg', 'rustc', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc', 'zk']
 const toolContinuations = ['chronolog-tools', 'js']
-const apps = ['pi']
+const apps = ['freedoom', 'life', 'pi']
 const packageArtifacts = {
   'wasm-os': ['chronolog-shell.wasm'],
   'wasm-os-tools': [...tools.map(name => `${name}.wasm`), ...toolContinuations.flatMap(name => [`${name}.continuation.json`, `${name}.continuation.wasm`]), 'wcc.lib.zip'],
-  'wasm-os-apps': apps.flatMap(name => [`${name}.continuation.json`, `${name}.continuation.wasm`]),
+  // (scripts/build-live-apps.ts makes the zip files)
+  'wasm-os-apps': [...apps.flatMap(name => [`${name}.continuation.json`, `${name}.continuation.wasm`]), 'freedoom.lib.zip', 'life.lib.zip'],
 }
 
 // Treat known build-environment markers and common credential shapes as fatal.
@@ -238,7 +239,7 @@ function checkPackages(destination?: string) {
       const files = packageArtifacts[pack.name.replace('@chronolog/', '') as keyof typeof packageArtifacts]
       assert.deepEqual(pack.files.filter(f => f.path.startsWith('artifacts/')).map(f => f.path).sort(),
         files.map(file => `artifacts/${file}`).sort(), pack.name)
-      assert.ok(!pack.files.some(f => /specialty|\.node$|(?<!\/wcc)\.lib\.zip$/u.test(f.path)))
+      assert.ok(!pack.files.some(f => /specialty|\.node$|(?<!\/(?:wcc|freedoom|life))\.lib\.zip$/u.test(f.path)))
       for (const file of files) if (file.endsWith('.wasm')) {
         const bytes = execFileSync('tar', ['-xOzf', join(cwd, pack.filename), `package/artifacts/${file}`], { maxBuffer: 32 * 1024 * 1024 })
         assertCleanWasm(bytes, file)
