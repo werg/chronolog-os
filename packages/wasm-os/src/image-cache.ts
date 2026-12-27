@@ -121,7 +121,7 @@ function hashFileIfExists(hash: import('node:crypto').Hash, label: string, path:
 export const IMAGE_SOURCES = Object.freeze([
   'os.mjs', 'os-browser.mjs', 'os-topic.mjs', 'accounts.mjs', 'processes.mjs', 'preinstalled.mjs', 'program-forms.mjs', 'continuation-file.mjs',
   'clang-image.mjs', 'rust-image.mjs', 'node-image.mjs', 'jobs.mjs', 'nix-catalogue.mjs', 'wasi-package.mjs',
-  'cpython.mjs', 'starter-packages.mjs', 'effect-jobs.mjs',
+  'cpython.mjs', 'starter-packages.mjs', 'effect-jobs.mjs', 'start-files.generated.mjs',
   'chronolog.py', 'chronolog_ipython.py', 'chronolog_kernel.py', 'chronolog_pip.py',
   'sitecustomize.py', 'chronolog_pytest.py', 'chronolog_hot.py', 'chronolog_jit.py', 'chronolog_kernels.py', 'chronolog_adapt.py',
 ])

@@ -3,6 +3,7 @@
 import { casRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { sha256Hex } from './internal/util.ts'
 import { toolBuildKey, toolLowering } from './program-forms.ts'
+import { START_FILES } from './start-files.generated.ts'
 import { admitWasmProgram, wasmImportNames } from './wasm-admit.ts'
 
 export { toolBuildKey, toolLowering, wasmImportNames }
@@ -124,7 +125,14 @@ export interface PutWasiToolPackageOptions {
   builds?: Record<string, string> | null
   continuation?: string | null // the program that stops where it waits, for the processes of a job that start the command
   prebuild?: boolean
+  startOf?: string | null // the package of the image whose `startFiles` it has
 }
+/** The file of package `name` of the image that names what its programs read of the library when they start, if that was noted. */
+export function startFiles(name: string): Record<string, string> {
+  const paths = Object.hasOwn(START_FILES, name) ? START_FILES[name]! : []
+  return paths.length === 0 ? {} : { 'start-files': paths.join('\n') + '\n' }
+}
+
 /**
  * Package a `wasm32-wasip1` tool binary (and optional read-only library tree `libFiles` / `libRoot`)
  * as a canonical `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`) DAG in `cas`, with `limits`
@@ -146,6 +154,7 @@ export async function putWasiToolPackage(cas: ContentAddressedStore, {
   builds = null,
   continuation = null,
   prebuild = false,
+  startOf = null,
 }: PutWasiToolPackageOptions = ({} as PutWasiToolPackageOptions)) {
   const entryPath = `bin/${binName ?? name}.wasm`, names = commands ?? [binName ?? name]
   let binRef = wasmRef
@@ -171,6 +180,7 @@ export async function putWasiToolPackage(cas: ContentAddressedStore, {
     version,
     runtime: 'wasi-proc-v3',
     fileRefs: { [entryPath]: binRef },
+    ...(startOf !== null && resolvedLibRoot !== null ? { files: startFiles(startOf) } : {}),
     wasm: { entry: entryPath, abi: 'wasi-proc-v3' },
     tool: {
       bin: Object.fromEntries(names.map(command => [command, entryPath])),

@@ -9,7 +9,7 @@
 //                  and readelf.
 import { casRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { withCasBatch } from './internal/util.ts'
-import { toolLimits } from './wasi-package.ts'
+import { startFiles, toolLimits } from './wasi-package.ts'
 
 import type { ContentAddressedStore } from '@chronolog/peer-session/kernel'
 export type ProgramLimits = import('./wasi-package.ts').ProgramLimits
@@ -64,7 +64,7 @@ export async function clangImagePackages(cas: ContentAddressedStore, { index, re
       const { hash } = await putBlobDag(store, bytes, 'public')
       const ref = (await putPackageDag(store, {
         name, version, runtime: 'wasi-proc-v3',
-        fileRefs: { [entry]: casRef(hash) },
+        fileRefs: { [entry]: casRef(hash) }, ...(tool.libRoot === undefined ? {} : { files: startFiles(name) }),
         wasm: { entry, abi: 'wasi-proc-v3' },
         tool: { bin: Object.fromEntries(commands.map(command => [command, entry])), ...tool, limits },
       }, 'public')).ref

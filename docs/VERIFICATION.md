@@ -14,6 +14,8 @@ npm test
 
 The OS image is not in Git, only its name and digest are: [Build and release](BUILD_AND_RELEASE.md). `npm test` and `scripts/test-strict.ts` fetch it when the checkout lacks it or has another. What somebody changed there stays, and the tests run on it.
 
+A device that lacks a library brings first what `packages/wasm-os/src/start-files.generated.ts` lists of it: the files that its programs read when they start. Where an interpreter, a library or the compiler of the image changed, `node scripts/note-start-files.ts` notes them anew from the image that is in use. The list is advice alone: one that is out of date costs time and changes no answer, and `--check` says how much of it still holds.
+
 `npm run verify` is the same command. For a focused rerun use `node scripts/test-strict.ts tests/process-writes.test.ts` or pass `--group` and a group name. `portable` is every test file that [the runner](../scripts/test-strict.ts) does not list under a group needing its own environment, so a new test file needs no registration. The runner rejects failures, skips, todos and files without a passing test, so a group whose artifacts this machine lacks fails rather than passing on skips.
 
 ## Reusing WASI builds
