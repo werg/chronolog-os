@@ -42,7 +42,6 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
     await app.sync()
     return app
   }
-  // One device runs nothing itself (`claims-only` below), so it needs a claim also for what is cheaper to run than to send
   const app = await open(owner, { policy: { mode: 'execute' } })
   const imports = await seedStandardModules(app.cas)
   assert.ok((await app.session.bindTopic({ topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
@@ -114,6 +113,9 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
   const executing = await open(createLogIdentity(), { policy: { mode: 'execute' } })
   const trusting = await open(createLogIdentity(),
     { policy: { mode: 'claims-only', trustedSigners: new Set([owner.id]), threshold: 1 } })
+  // It runs nothing, so it asks whoever is there, and the size of an answer doesn't count then
+  for (const one of [app, trusting]) one.presence.start()
+  for (let i = 0; i < 600 && trusting.session.interruptedFolds.size > 0; i++) { await new Promise(resolve => setTimeout(resolve, 50)); await trusting.sync() }
   const store = new MemoryBytesStore()
   const first = await open(createLogIdentity(), { policy: { mode: 'execute' } }, store)
   await first.close()

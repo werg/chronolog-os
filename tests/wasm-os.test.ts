@@ -259,7 +259,7 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
       assert.equal(rLocal.result?.stdout.trim(), 'ephemeral draft')
       // Main log does NOT see the un-published branch write!
       assert.equal(await submitter.query('vfs', { query: 'stat', arguments: { path: '/draft.txt' } }), null)
-      // Publish promotes it cleanly to main with attestation!
+      // Publish promotes it cleanly to main!
       const published = await branch.publish()
       assert.equal(published.length, 1)
       await submitter.sync()
@@ -275,6 +275,8 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
 
     // 7. Zero-exec trusting replica catches up on EVERYTHING without ever downloading chronolog-shell.wasm!
     // A write does not wait for what its claims name to reach the service, and a device that looks before it is there runs the step
+    await submitter.session.publishAttestations() // as the last device there does once it is quiet
+    await submitter.sync()
     const { runs } = await submitter.exportHistory({ domain: '/' })
     const claims = runs.flatMap(run => run.entries).flatMap(({ entry }) => claimsIn(readEntry(decodeEntry(entry as Uint8Array)) as unknown as Parameters<typeof claimsIn>[0]))
     const results = [...new Set(contentResourceHashes(claims.map(({ outputRoot, context }) => [outputRoot, context])))]
