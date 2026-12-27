@@ -14,13 +14,11 @@ export type TopicEvent = import('./shapes.ts').TopicEvent
 export type VfsState = import('./shapes.ts').VfsState
 /** what a service process last saw of a topic it watches */
 export type WatchCursor = { incarnation: number, sequence: number, digest: string }
-/** a warm process: which launch it stands for, and its exact state */
-export type JobTemplate = { pid: string, profile: string, digest: string }
 /** a virtual HTTP request a process waits on */
 export type VirtualEffect = { id: string, digest: string, requestId: string, incarnation: number }
 export type VirtualHttpClaim = VirtualEffect & { status: 'claimed' | 'completed' | 'inherited', author?: string, claimToken?: string, receiptDigest?: string }
 /** The tree's state with what this program adds. It is null before the first command. */
-export type TreeState = import('./shapes.ts').ProcTreeState & { watchCursors?: Record<string, WatchCursor>, jobTemplates?: JobTemplate[],
+export type TreeState = import('./shapes.ts').ProcTreeState & { watchCursors?: Record<string, WatchCursor>,
    virtualHttp?: Record<string, VirtualHttpClaim>, launches?: Record<string, Launch>, live?: LiveTree }
 /** what an OS's `exec` sent, until the `start` of the same write runs it */
 export type Launch = { source: string, spawn: JobSpawn }
@@ -134,13 +132,6 @@ function virtualHttpAction(state: TreeState, tx: ProcTx, ctx: ProcContext): Proc
     virtualHttp: { ...records, [pid]: { ...record, status: 'completed', receiptDigest: sha256(data) } } } }
 }
 
-// A shared warm template is a root process whose PID starts with `tpl-`: every member forks it,
-// so only an administrator boots one, and from the program's own start, never from a checkpoint,
-// memory or output the caller supplies. Such a process carries `sharedTemplate: true`, which
-// nothing else sets and a fork does not inherit; template finders fork only marked processes.
-const TEMPLATE_PID_PREFIX = 'tpl-'
-const TEMPLATE_SEEDS = ['initialCheckpointRoot', 'initialRamRoot', 'initialStdout', 'initialFrame', 'checkpointRoot', 'ramRoot']
-
 // The pinned component's general data-write gate includes admitted guests.
 // A process's explicit 'writers' permission is narrower than data admission.
 function reduceProc(state: TreeState, tx: ProcTx, ctx: ProcContext, virtualReceipt: boolean = false, tick: boolean = false): ProcDone | Refusal {
@@ -158,11 +149,6 @@ function reduceProc(state: TreeState, tx: ProcTx, ctx: ProcContext, virtualRecei
   if (rootSpawn) {
     const target = tx.updates[tx.updateIndex]?.topic ?? ''
     if (target.startsWith('proc-tree/') && (typeof pid !== 'string' || target !== 'proc-tree/' + pid)) return refuse('wrong_tree')
-  }
-  const templateSpawn = rootSpawn && typeof pid === 'string' && pid.startsWith(TEMPLATE_PID_PREFIX)
-  if (templateSpawn) {
-    if (!ctx.can('administrator', tx.author)) return refuse('template_admin_required')
-    if (TEMPLATE_SEEDS.some(key => tx.payload[key] !== undefined && tx.payload[key] !== null)) return refuse('template_seeded')
   }
   if (!virtualReceipt && action === 'deliver' && tx.payload.kind === 'message' && virtualEffect(procOf(state, pid))) {
     // Both direct and staged messages must use the same receipt boundary.
@@ -195,10 +181,6 @@ function reduceProc(state: TreeState, tx: ProcTx, ctx: ProcContext, virtualRecei
   if (!result.ok) return result
   let claims = state?.virtualHttp
   let procs = result.state.procs
-  const spawned = templateSpawn ? procOf(result.state, pid) : null
-  if (templateSpawn && spawned) {
-    procs = { ...procs, [pid]: { ...spawned, sharedTemplate: true } }
-  }
   // A notebook cell run's fact, author and reply digest (kernel-runs.ts): its provenance is read here
   const target = typeof pid === 'string' ? procOf({ procs }, pid) : null
   const noted = target ? noteKernelRuns(target, tx, tx.payload, sha256) : target
@@ -207,36 +189,13 @@ function reduceProc(state: TreeState, tx: ProcTx, ctx: ProcContext, virtualRecei
     const childPid = (result.events?.find(event => event.type === 'proc.forked')?.payload?.childPid as string)
     const inherited = virtualEffect(procOf(result.state, childPid))
     if (inherited) claims = { ...claims, [childPid]: { ...inherited, status: 'inherited' } }
-    const child = procOf(result.state, childPid)
-    if (child && Object.hasOwn(child, 'sharedTemplate')) {
-      const { sharedTemplate: _, ...unmarked } = child
-      procs = { ...procs, [childPid]: unmarked }
-    }
   }
   return { ...result, state: { ...result.state, procs,
     ...(state?.watchCursors ? { watchCursors: state.watchCursors } : {}),
-    ...(state?.jobTemplates ? { jobTemplates: state.jobTemplates } : {}),
     ...(state?.launches ? { launches: state.launches } : {}),
     ...(claims ? { virtualHttp: claims } : {}),
     ...(state?.live ? { live: state.live } : {}),
   } }
-}
-
-// A template is a genuine copy-on-write fork of an OS launch, never a PID or
-// checkpoint supplied by a caller. The signed tree keeps proof of its exact
-// state. Only its list of subsequent forks may grow without invalidating it.
-const templatePrograms = ['python', 'python3', 'sqlite3', 'node', 'js', 'ipython', 'pi']
-const protectedRules = { compute: 'admins', deliver: 'admins', signal: 'admins', fork: 'owner' }
-// The usable templates a tree keeps, most recently used last.
-const MAX_TEMPLATES = 8
-function templateDigest(proc: ProcRecord | null) {
-  try { return sha256(canonicalJson({ ...proc, children: [] })) }
-  catch { return null }
-}
-// A template is usable while its process is live and unchanged since it was taken.
-function usableTemplate(tree: TreeState, entry: JobTemplate) {
-  const proc = procOf(tree, entry?.pid)
-  return liveProc(proc) && templateDigest(proc) === entry.digest
 }
 
 /** An OS launch's spawn, as its reducer sent it. */
@@ -249,64 +208,6 @@ export interface JobSpawn {
   runFirstQuantum: boolean
   capabilities?: import('./shapes.ts').ProcCapabilities
 }
-function applyJob(state: TreeState, tx: ProcTx, ctx: ProcContext, source: string, input: JobSpawn): ProcOutcome {
-  const run = (tree: TreeState, action: string, args: object) => reduceProc(tree, { ...tx, payload: { ...args, action } }, ctx)
-  const cold = () => run(state, 'spawn', input)
-  if (tx.payload.useTemplate !== true || input.argv?.length !== 1 ||
-      input.env?.PYTHONSTARTUP || input.env?.CHRONOLOG_PYTHON_LIBDIRS || input.capabilities || !input.runFirstQuantum ||
-      !ctx.config?.derive?.descriptors?.includes(input.descriptorRef)) return cold()
-  const exec = tx.updates[tx.updateIndex - 1]
-  // The source folded this update right before: an exec, whose `command` is what to run
-  const execInput = (exec?.input as { command?: { argv?: string[], env?: unknown }, pid?: string } | null | undefined)
-  const argv = execInput?.command?.argv
-  const prog = argv?.[0]
-  if (exec?.topic !== source || argv?.length !== 1 || prog === undefined || execInput?.command?.env ||
-      !templatePrograms.includes(prog) || execInput?.pid !== input.pid) return cold()
-  const isPython = prog === 'python' || prog === 'python3'
-  if (isPython && (input.argv[0] !== '/pkg/python3/bin/python3.wasm' || input.env?.PYTHON_BASIC_REPL !== '1')) return cold()
-
-  const drive = (ctx.topic(state?.drive ?? 'vfs') as VfsState | undefined)
-  // A user site can run arbitrary startup code (.pth, sitecustomize), even
-  // with no input. Always let such a launch execute its startup hooks.
-  if (input.env?.PYTHONUSERBASE && (input.env.PYTHONUSERBASE !== '/mnt/shared/.venv' ||
-      (drive?.treeRoot && prollyGet(drive.treeRoot, '/shared/.venv') !== null))) return cold()
-  const profile = sha256(canonicalJson({ source, author: tx.author, account: tx.account ?? null,
-    spawn: { ...input, pid: null }, drive: drive ?? null, limits: ctx.config?.capabilities ?? null }))
-  // An ended or changed template is dropped from the list, so it never holds a place there.
-  const entries = (state?.jobTemplates ?? []).filter(entry => usableTemplate(state, entry))
-  for (const [i, entry] of entries.entries()) {
-    if (entry.profile !== profile) continue
-    const fork = run(state, 'fork', { pid: entry.pid, childPid: input.pid })
-    if (!fork.ok) return cold()
-    const result = run(fork.state, 'setPermissions', { pid: input.pid, permissions: input.permissions })
-    if (!result.ok) return cold()
-    return { ...result, state: { ...result.state, jobTemplates: [...entries.slice(0, i), ...entries.slice(i + 1), entry] },
-      events: [...fork.events, ...result.events] }
-  }
-
-  const result = cold()
-  const target = tx.updates[tx.updateIndex]?.topic ?? ''
-  // Per-PID process tree topics (`proc-tree/<prog>-<uuid>`) never host later independent
-  // launches; creating a local `tpl-*` child there leaks an unusable orphan template.
-  if (!result.ok || result.applies ||
-      (target.startsWith('proc-tree/') && !target.startsWith('proc-tree/tpl-'))) return result
-  const p = procOf(result.state, input.pid)
-  if (p?.step !== 1 || p.status !== 'waiting' || (p.waitReason !== 'stdin' && p.waitReason !== 'input') || !p.checkpointRoot ||
-      p.lastInput || p.inbox.length || p.children.length || (isPython && !p.stdout.endsWith('>>> '))) return result
-  const pid = `tpl-${prog}-${sha256(tx.opId).slice(0, 40)}`
-  const fork = run(result.state, 'fork', { pid: p.pid, childPid: pid })
-  if (!fork.ok) return result
-  const locked = run(fork.state, 'setPermissions', { pid, permissions: protectedRules })
-  if (!locked.ok) return result
-  const digest = templateDigest(procOf(locked.state, pid))
-  if (!digest) return result
-  // A full list forgets its least recently used templates. Their processes stay, protected and
-  // waiting: ending one with SIGKILL would end every process forked from it as well.
-  const kept = [...entries.slice(Math.max(0, entries.length - (MAX_TEMPLATES - 1))), { pid, profile, digest }]
-  return { ...locked, state: { ...locked.state, jobTemplates: kept },
-    events: [...result.events, ...fork.events, ...locked.events] }
-}
-
 // Capture only the destination and its ancestors, never the drive root. The
 // guest still has to produce exactly this write and VFS still authorizes it.
 function fileBasis(state: TreeState, ctx: ProcContext, path: string) {
@@ -432,7 +333,7 @@ function start(state: TreeState, tx: ProcTx, ctx: ProcContext): ProcOutcome {
   const { launches, ...tree } = state
   const { [(pid as string)]: _, ...others } = (launches as Record<string, Launch>)
   const next = Object.keys(others).length > 0 ? { ...tree, launches: others } : tree
-  return protectLaunch(applyJob(next, tx, ctx, launch.source, launch.spawn), launch.spawn, tx.payload.protectFile, ctx)
+  return protectLaunch(reduceProc(next, { ...tx, payload: { ...launch.spawn, action: 'spawn' } }, ctx), launch.spawn, tx.payload.protectFile, ctx)
 }
 
 /** A shell may send signals to the processes of the OS, unless this tree's ceiling says otherwise. */
@@ -521,7 +422,7 @@ export default componentProgram({
     if (query?.query === 'virtualHttp') return own(state?.virtualHttp, query.pid)
     if (query?.query === 'live') return state?.live ?? null
     const result = procTreeComponent.query(state, query, ctx)
-    if (query?.query === 'describe') return { ...(result as object), templatePrograms, supportsInteraction: true, supportsSlimHistory: true }
+    if (query?.query === 'describe') return { ...(result as object), supportsInteraction: true, supportsSlimHistory: true }
     const historyMode = query?.history ?? query?.arguments?.history
     if (historyMode === 'refs' && result && typeof result === 'object') {
       const kind = query?.query ?? query?.kind ?? 'list'
@@ -549,7 +450,7 @@ export default componentProgram({
       { name: 'live', description: 'Run a stretch of ticks that was played live: refused if the program comes to another digest',
         input: { type: 'object', properties: { from: { type: 'integer', minimum: 0 }, runs: { type: 'array', items: { type: 'array', items: { anyOf: [{ type: 'integer' }, { type: 'array', items: { type: 'string' } }] } } }, digest: { type: 'string' } }, required: ['from', 'runs', 'digest'], additionalProperties: false } },
       { name: 'start', description: 'Run the program that an OS exec earlier in this write chose',
-        input: { type: 'object', properties: { pid: { type: 'string' }, useTemplate: { type: 'boolean' }, protectFile: { type: 'string' } }, required: ['pid'], additionalProperties: false } },
+        input: { type: 'object', properties: { pid: { type: 'string' }, protectFile: { type: 'string' } }, required: ['pid'], additionalProperties: false } },
       { name: 'applyFrom', description: 'What other topics sent with this write: deliveries, signals and an OS exec\'s program (only the fold)', input: anyObj }],
     queries: [...desc.queries,
       { name: 'watchCursor', description: 'Read one retained service watch cursor', input: anyObj },

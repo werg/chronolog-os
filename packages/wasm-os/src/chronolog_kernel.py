@@ -489,12 +489,6 @@ def handle(kernel, line):
         return refusal(request_id, 'A cell source is text of at most %d KiB.' % (MAX_SOURCE // 1024))
     if not isinstance(cell, str) or not 0 < len(cell) <= 64:
         return refusal(request_id, 'The request names no cell.')
-    # Deterministic post-fork PRNG hygiene: a kernel forked from a shared booted template receives
-    # an explicit signed seed on its first cell so sibling forks never draw identical random values.
-    reseed = request.get('reseed')
-    if isinstance(reseed, str) and 0 < len(reseed) <= 128:
-        import random
-        random.seed(reseed)
     outputs = Outputs()
     emit_stream = None
     if request.get('stream') is True:

@@ -153,7 +153,7 @@ device, and the prompt is a job of its image.
   `config: { takesFrom: COMMAND_SENDERS }` (from `./jobs`), else the run is refused as
   `APPLY_NOT_TAKEN:<topic>`. `createOs`, `bindOsVfs` and the rest of this package do so for their topics.
   A program of your own gets them as `applyFrom { commands }`, and the sender is `tx.from.topic`.
-- `exec` is followed by `start { pid, protectFile, useTemplate }` to the process tree in the same write, else
+- `exec` is followed by `start { pid, protectFile }` to the process tree in the same write, else
   it is refused as `os:exec_unstarted`. `execOnOs` does both. `terminalJobStart(argv, pid, cwd)` gives its
   arguments, in place of `terminalJobApply`.
 - `upgradeOsServices` updates the mail and sudo programs and keeps the page's rules. `setSudoRules(app, { minQuorum, voters })`
@@ -542,12 +542,13 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/provenance` | Browser-safe file and run provenance queries (`runProvenance`, `pathProvenance`, `fileHistory`) |
 | `@chronolog/wasm-os/fork` | O(1) `forkComputer` (VFS + SQL + Git + suspended `proc-tree`) |
 | `@chronolog/wasm-os/timeline` | The machine's moments (`machineMoments`), the machine at one of them (`openPast`), restoring a file or folder from it (`restoreFromPast`) and the difference between two machines (`diffMachines`) |
-| `@chronolog/wasm-os/procs` | Cohesive process-tree entrypoint re-exporting `proc-tree`, `proc-templates`, `proc-coprocessor`, `slice-fuel`, `proc-interactions`, `jobs`, `effect-jobs`, `typed-input`, `continuation-file`, `run-output`, `stopped`, `step-refusals`, `http`, `interaction`, `control-surface`, and `persistent-surface` |
+| `@chronolog/wasm-os/procs` | Cohesive process-tree entrypoint re-exporting `proc-tree`, `start-ahead`, `proc-coprocessor`, `slice-fuel`, `proc-interactions`, `jobs`, `effect-jobs`, `typed-input`, `continuation-file`, `run-output`, `stopped`, `step-refusals`, `http`, `interaction`, `control-surface`, and `persistent-surface` |
 | `@chronolog/wasm-os/live-session` | A page's side of a process that runs live: `openLiveSession` (`onEnd`: the process ended, by a signal say), seats (`takeSeat`, `leaveSeat`), `openLiveProcessIn`, `liveTree` |
 | `@chronolog/wasm-os/live-lines` | The lines by which a game or a simulation is told its ticks and answers with pictures, events and digests: `liveLines` and what reads the answers |
 | `@chronolog/wasm-os/live-process` | The worker's side: `serveLiveProcesses()` runs the process between two commands of the log, with nothing signed or stored |
+| `@chronolog/wasm-os/process-input` | `openProcessInput`: what somebody types into or does to a process, as drafts of the log that the others see at once (browser safe) |
 | `@chronolog/wasm-os/proc-tree` | Sleep-at-zero-cost resident daemons and process-tree driver (`createProcTreeDriver`). It sizes the steps of a job that runs on by this device's clock, at most about 4 s each ([`slice-fuel.ts`](src/slice-fuel.ts)) |
-| `@chronolog/wasm-os/proc-templates` | Browser-safe zygote / fork template pool helpers for fast interactive launches |
+| `@chronolog/wasm-os/start-ahead` | `startAhead(app, launch)`: makes the start of a likely launch before it is asked for (browser safe) |
 | `@chronolog/wasm-os/proc-coprocessor` | Browser-safe cross-peer coprocessor & live process activity tracking (`createProcessCoprocessor`) |
 | `@chronolog/wasm-os/proc-interactions` | Browser-safe process interaction protocol: basis guards, checked multi-step `interact`, file guards (`fileGuard`, `guardSave`) |
 | `@chronolog/wasm-os/jobs` | Browser-safe foreground jobs: `foregroundArgv`, `execOnOs`, `imageJobs`, `putJobProgram`; and `listProcesses`, the processes of the whole OS |

@@ -10,6 +10,7 @@ const ROOT = resolve(import.meta.dirname, '..')
 const QJS_VERSION = 'v0.18.0'
 const CACHE_DIR = join(ROOT, 'packages/wasm-os/target/quickjs-ng-src')
 const MAIN_C = join(ROOT, 'packages/wasm-os/crates/chronolog-js/quickjs_main.c')
+const START_C = join(ROOT, 'packages/nix-autoport/start-directory.c')
 const LIB_DIR = join(ROOT, 'packages/wasm-os/crates/chronolog-js/lib')
 const OUT_WASM = join(ROOT, 'packages/wasm-os-tools/artifacts/js.wasm')
 /** What a terminal runs, before scripts/build-tools-job.ts makes it pausable. */
@@ -51,6 +52,22 @@ change('    ret = JS_EvalInternal(ctx, this_obj, str, len, "<input>", 1, flags, 
     }
     ret = JS_EvalInternal(ctx, this_obj, str, len, name, 1, flags, scope_idx);
 `)
+// Math.random draws its seed with its first number, from the system and not from the clock: a program that draws none is
+// the same whenever it starts, and two that start at once draw different ones
+change(`    // TODO(bnoordhuis) use getrandom() etc.
+    ctx->random_state = js__gettimeofday_us();
+    // the state must be non zero
+    if (ctx->random_state == 0)
+        ctx->random_state = 1;
+    ctx->hash_seed = xorshift64star(&ctx->random_state);
+`, `    ctx->random_state = 0;
+    ctx->hash_seed = 0x9E3779B9;
+`)
+change('#include "cutils.h"\n', '#include <unistd.h>\n#include "cutils.h"\n')
+change(`    v = xorshift64star(&ctx->random_state);
+    /* 1.0`, `    while (ctx->random_state == 0) if (getentropy(&ctx->random_state, sizeof(ctx->random_state))) abort();
+    v = xorshift64star(&ctx->random_state);
+    /* 1.0`)
 // The async context (AsyncLocalStorage): a job runs in the one its `then` or `await` was reached in
 change('typedef struct JSJobEntry {\n', `static JSValue async_context = JS_UNDEFINED;
 JSValue JS_SwapAsyncContext(JSValue next) { JSValue last = async_context; async_context = next; return last; }
@@ -878,6 +895,7 @@ const args = [
   '-I', CACHE_DIR, '-I', ZLIB_DIR,
   ...sources,
   MAIN_C,
+  START_C,
 ]
 
 // The Node modules (lib/*.js): each a script whose value is its function. `core` runs at every

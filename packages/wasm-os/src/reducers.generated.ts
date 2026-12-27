@@ -1792,8 +1792,6 @@ import { canonicalJson, sha256 } from 'chronolog:crypto'
 
 
 
-
-
 const procTreeComponent = ((component ) )
 const isRecord = (value ) => value !== null && typeof value === 'object'
 const denied = (action ) => ({ ok: false, code: \`proc:\${action}_denied\` })
@@ -1893,13 +1891,6 @@ virtualHttp: { ...records, [pid]: { ...record, status: 'completed', receiptDiges
 
 
 
-
-
-const TEMPLATE_PID_PREFIX = 'tpl-'
-const TEMPLATE_SEEDS = ['initialCheckpointRoot', 'initialRamRoot', 'initialStdout', 'initialFrame', 'checkpointRoot', 'ramRoot']
-
-
-
 function reduceProc(state , tx , ctx , virtualReceipt = false, tick = false) {
 const { action, pid, parentPid, step, signal, immediate } = tx.payload
 
@@ -1915,11 +1906,6 @@ const rootSpawn = action === 'spawn' && !(typeof parentPid === 'string' && paren
 if (rootSpawn) {
 const target = tx.updates[tx.updateIndex]?.topic ?? ''
 if (target.startsWith('proc-tree/') && (typeof pid !== 'string' || target !== 'proc-tree/' + pid)) return refuse('wrong_tree')
-}
-const templateSpawn = rootSpawn && typeof pid === 'string' && pid.startsWith(TEMPLATE_PID_PREFIX)
-if (templateSpawn) {
-if (!ctx.can('administrator', tx.author)) return refuse('template_admin_required')
-if (TEMPLATE_SEEDS.some(key => tx.payload[key] !== undefined && tx.payload[key] !== null)) return refuse('template_seeded')
 }
 if (!virtualReceipt && action === 'deliver' && tx.payload.kind === 'message' && virtualEffect(procOf(state, pid))) {
 
@@ -1952,10 +1938,6 @@ const result = procTreeComponent.reduce(state, tx, ctx)
 if (!result.ok) return result
 let claims = state?.virtualHttp
 let procs = result.state.procs
-const spawned = templateSpawn ? procOf(result.state, pid) : null
-if (templateSpawn && spawned) {
-procs = { ...procs, [pid]: { ...spawned, sharedTemplate: true } }
-}
 
 const target = typeof pid === 'string' ? procOf({ procs }, pid) : null
 const noted = target ? noteKernelRuns(target, tx, tx.payload, sha256) : target
@@ -1964,15 +1946,9 @@ if (action === 'fork') {
 const childPid = (result.events?.find(event => event.type === 'proc.forked')?.payload?.childPid )
 const inherited = virtualEffect(procOf(result.state, childPid))
 if (inherited) claims = { ...claims, [childPid]: { ...inherited, status: 'inherited' } }
-const child = procOf(result.state, childPid)
-if (child && Object.hasOwn(child, 'sharedTemplate')) {
-const { sharedTemplate: _, ...unmarked } = child
-procs = { ...procs, [childPid]: unmarked }
-}
 }
 return { ...result, state: { ...result.state, procs,
 ...(state?.watchCursors ? { watchCursors: state.watchCursors } : {}),
-...(state?.jobTemplates ? { jobTemplates: state.jobTemplates } : {}),
 ...(state?.launches ? { launches: state.launches } : {}),
 ...(claims ? { virtualHttp: claims } : {}),
 ...(state?.live ? { live: state.live } : {}),
@@ -1982,87 +1958,12 @@ return { ...result, state: { ...result.state, procs,
 
 
 
-const templatePrograms = ['python', 'python3', 'sqlite3', 'node', 'js', 'ipython', 'pi']
-const protectedRules = { compute: 'admins', deliver: 'admins', signal: 'admins', fork: 'owner' }
-
-const MAX_TEMPLATES = 8
-function templateDigest(proc ) {
-try { return sha256(canonicalJson({ ...proc, children: [] })) }
-catch { return null }
-}
-
-function usableTemplate(tree , entry ) {
-const proc = procOf(tree, entry?.pid)
-return liveProc(proc) && templateDigest(proc) === entry.digest
-}
 
 
 
 
 
 
-
-
-
-
-
-function applyJob(state , tx , ctx , source , input ) {
-const run = (tree , action , args ) => reduceProc(tree, { ...tx, payload: { ...args, action } }, ctx)
-const cold = () => run(state, 'spawn', input)
-if (tx.payload.useTemplate !== true || input.argv?.length !== 1 ||
-input.env?.PYTHONSTARTUP || input.env?.CHRONOLOG_PYTHON_LIBDIRS || input.capabilities || !input.runFirstQuantum ||
-!ctx.config?.derive?.descriptors?.includes(input.descriptorRef)) return cold()
-const exec = tx.updates[tx.updateIndex - 1]
-
-const execInput = (exec?.input )
-const argv = execInput?.command?.argv
-const prog = argv?.[0]
-if (exec?.topic !== source || argv?.length !== 1 || prog === undefined || execInput?.command?.env ||
-!templatePrograms.includes(prog) || execInput?.pid !== input.pid) return cold()
-const isPython = prog === 'python' || prog === 'python3'
-if (isPython && (input.argv[0] !== '/pkg/python3/bin/python3.wasm' || input.env?.PYTHON_BASIC_REPL !== '1')) return cold()
-
-const drive = (ctx.topic(state?.drive ?? 'vfs') )
-
-
-if (input.env?.PYTHONUSERBASE && (input.env.PYTHONUSERBASE !== '/mnt/shared/.venv' ||
-(drive?.treeRoot && prollyGet(drive.treeRoot, '/shared/.venv') !== null))) return cold()
-const profile = sha256(canonicalJson({ source, author: tx.author, account: tx.account ?? null,
-spawn: { ...input, pid: null }, drive: drive ?? null, limits: ctx.config?.capabilities ?? null }))
-
-const entries = (state?.jobTemplates ?? []).filter(entry => usableTemplate(state, entry))
-for (const [i, entry] of entries.entries()) {
-if (entry.profile !== profile) continue
-const fork = run(state, 'fork', { pid: entry.pid, childPid: input.pid })
-if (!fork.ok) return cold()
-const result = run(fork.state, 'setPermissions', { pid: input.pid, permissions: input.permissions })
-if (!result.ok) return cold()
-return { ...result, state: { ...result.state, jobTemplates: [...entries.slice(0, i), ...entries.slice(i + 1), entry] },
-events: [...fork.events, ...result.events] }
-}
-
-const result = cold()
-const target = tx.updates[tx.updateIndex]?.topic ?? ''
-
-
-if (!result.ok || result.applies ||
-(target.startsWith('proc-tree/') && !target.startsWith('proc-tree/tpl-'))) return result
-const p = procOf(result.state, input.pid)
-if (p?.step !== 1 || p.status !== 'waiting' || (p.waitReason !== 'stdin' && p.waitReason !== 'input') || !p.checkpointRoot ||
-p.lastInput || p.inbox.length || p.children.length || (isPython && !p.stdout.endsWith('>>> '))) return result
-const pid = \`tpl-\${prog}-\${sha256(tx.opId).slice(0, 40)}\`
-const fork = run(result.state, 'fork', { pid: p.pid, childPid: pid })
-if (!fork.ok) return result
-const locked = run(fork.state, 'setPermissions', { pid, permissions: protectedRules })
-if (!locked.ok) return result
-const digest = templateDigest(procOf(locked.state, pid))
-if (!digest) return result
-
-
-const kept = [...entries.slice(Math.max(0, entries.length - (MAX_TEMPLATES - 1))), { pid, profile, digest }]
-return { ...locked, state: { ...locked.state, jobTemplates: kept },
-events: [...result.events, ...fork.events, ...locked.events] }
-}
 
 
 
@@ -2189,7 +2090,7 @@ if (launch === null) return refuse('nothing_to_start')
 const { launches, ...tree } = state
 const { [(pid )]: _, ...others } = (launches )
 const next = Object.keys(others).length > 0 ? { ...tree, launches: others } : tree
-return protectLaunch(applyJob(next, tx, ctx, launch.source, launch.spawn), launch.spawn, tx.payload.protectFile, ctx)
+return protectLaunch(reduceProc(next, { ...tx, payload: { ...launch.spawn, action: 'spawn' } }, ctx), launch.spawn, tx.payload.protectFile, ctx)
 }
 
 
@@ -2278,7 +2179,7 @@ if (query?.query === 'watchCursor') return own(state?.watchCursors, watchKey(que
 if (query?.query === 'virtualHttp') return own(state?.virtualHttp, query.pid)
 if (query?.query === 'live') return state?.live ?? null
 const result = procTreeComponent.query(state, query, ctx)
-if (query?.query === 'describe') return { ...(result ), templatePrograms, supportsInteraction: true, supportsSlimHistory: true }
+if (query?.query === 'describe') return { ...(result ), supportsInteraction: true, supportsSlimHistory: true }
 const historyMode = query?.history ?? query?.arguments?.history
 if (historyMode === 'refs' && result && typeof result === 'object') {
 const kind = query?.query ?? query?.kind ?? 'list'
@@ -2306,7 +2207,7 @@ input: { type: 'object', properties: { slot: { type: 'integer', minimum: 0 }, le
 { name: 'live', description: 'Run a stretch of ticks that was played live: refused if the program comes to another digest',
 input: { type: 'object', properties: { from: { type: 'integer', minimum: 0 }, runs: { type: 'array', items: { type: 'array', items: { anyOf: [{ type: 'integer' }, { type: 'array', items: { type: 'string' } }] } } }, digest: { type: 'string' } }, required: ['from', 'runs', 'digest'], additionalProperties: false } },
 { name: 'start', description: 'Run the program that an OS exec earlier in this write chose',
-input: { type: 'object', properties: { pid: { type: 'string' }, useTemplate: { type: 'boolean' }, protectFile: { type: 'string' } }, required: ['pid'], additionalProperties: false } },
+input: { type: 'object', properties: { pid: { type: 'string' }, protectFile: { type: 'string' } }, required: ['pid'], additionalProperties: false } },
 { name: 'applyFrom', description: 'What other topics sent with this write: deliveries, signals and an OS exec\\'s program (only the fold)', input: anyObj }],
 queries: [...desc.queries,
 { name: 'watchCursor', description: 'Read one retained service watch cursor', input: anyObj },

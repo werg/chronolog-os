@@ -374,7 +374,7 @@ test('signed proc actions enforce writer and owner rules and ignore forged VFS b
   assert.equal(present((await signalProc(app, { pid: 'private', signal: 'SIGKILL' }))).status, 'killed')
 })
 
-test('only an administrator boots a shared tpl-* template, from its own start, and only it carries the template mark', async t => {
+test('whoever started a process has it watch something, and nobody else but an administrator', async t => {
   const fixture = await openSession(t)
   const { app, host, genesis, creator } = fixture
   await createOs(app, { packages: {}, name: 'dev' })
@@ -386,14 +386,9 @@ test('only an administrator boots a shared tpl-* template, from its own start, a
   await app.sync()
   const member = await openPeer(t, fixture, memberId)
   const halt = { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 2_000_000 }
-  const spawn = (peer: LogApplicationSession, pid: string, extra: Record<string, unknown> = {}) => submitUpdates(peer, [update('procs', 'spawn', {
-    pid, descriptorRef: present(bound.programs.canvas).descriptorRef, halt, runFirstQuantum: false, ...extra })])
-  const get = (pid: string) => app.query<import('../packages/wasm-os/src/shapes.ts').ProcRecord>('procs', { query: 'get', arguments: { pid } })
-
-  assert.equal((await spawn(member, 'tpl-python-repl-squat')).rejectionCode, 'proc:template_admin_required',
-    'a writer must not occupy a shared template PID')
-  assert.equal((await spawn(member, 'own-shell')).outcome, 'accepted', 'a writer still spawns ordinary processes')
-  // Whoever started a process has it watch something; anybody else needs to be an administrator
+  const spawn = (peer: LogApplicationSession, pid: string) => submitUpdates(peer, [update('procs', 'spawn', {
+    pid, descriptorRef: present(bound.programs.canvas).descriptorRef, halt, runFirstQuantum: false })])
+  assert.equal((await spawn(member, 'own-shell')).outcome, 'accepted')
   const watch = async (peer: LogApplicationSession, pid: string) => submitUpdates(peer, [update('procs', 'watch', { pid, incarnation: present(await peer.query<{ incarnation: number } | null>('procs', { query: 'get', arguments: { pid } })).incarnation, subject: 'vfs', prefix: '/shared',
     digest: 'a'.repeat(64), sequence: -1 })])
   await app.sync()
@@ -403,17 +398,6 @@ test('only an administrator boots a shared tpl-* template, from its own start, a
   const watched = await watch(member, 'own-shell')
   assert.equal(watched.outcome, 'accepted', watched.rejectionCode ?? undefined)
   assert.equal((await watch(member, 'ann-shell')).rejectionCode, 'proc:watch_denied')
-  assert.equal((await spawn(app, 'tpl-seeded', { initialStdout: '>>> ' })).rejectionCode, 'proc:template_seeded',
-    'a template must boot from its program, not from supplied output or state')
-  assert.equal((await spawn(app, 'tpl-canvas')).outcome, 'accepted')
-  await member.sync()
-  await app.sync()
-  assert.equal((await get('tpl-canvas')).sharedTemplate, true, 'an administrator\'s template spawn is marked')
-  assert.equal((await get('own-shell')).sharedTemplate, undefined)
-  const { forkProc } = await import('../packages/wasm-os/src/proc-tree.ts')
-  await forkProc(app, { pid: 'tpl-canvas', childPid: 'canvas-copy' })
-  await app.sync()
-  assert.equal((await get('canvas-copy')).sharedTemplate, undefined, 'a fork must not inherit the template mark')
 })
 
 test('a precompiled program binds with the memory it was compiled for', async t => {

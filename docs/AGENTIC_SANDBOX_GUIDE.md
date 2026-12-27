@@ -469,17 +469,15 @@ take turns on one core, at the same points on every device, so they help a
 program wait for several things and do not make it compute faster. Use several
 processes to use several cores.
 
-For repeated bare Python launches, `execOnOs(app, { ...options, useTemplate: true })`
-asks the process tree to keep a protected fork of a clean first prompt.
-Check `app.query('procs', { query: 'describe', arguments: {} })` for
-`templatePrograms` on an existing page. An eligible launch on the same
-device, account, drive and job profile can fork that checkpoint. The child
-has its own process identity and the requested terminal permissions.
-The OS records every launch. The child inherits the boot fuel counter.
-A changed template, working directory, terminal size, package or drive
-forces a fresh start. The tree keeps at most eight template records.
-Script arguments, custom startup hooks and a shared user site take the
-ordinary launch path. Use the default launch for a new interpreter boot.
+A program that a person is likely to open next can be started before they do:
+`await startAhead(app, { name: 'dev', argv: ['python3'], tty, cwd })`, with what
+the launch itself (`execOnOs`) will name. It tries that launch and sends nothing,
+so there is no process, and it takes no more rights than the launch. The launch then finds the
+program at its prompt. Another terminal size, directory, environment or changed
+file that the program read is another start. `kernel().startAhead()` does the same
+for a notebook's Python. Every program of the image starts without a look at the
+clock or at random numbers, so all its starts share one answer; one that does look
+has only its loaded code ready.
 
 ## Stage a branch preview
 
@@ -553,8 +551,7 @@ share counters. The default path does not sample the clock.
 
 Required reads reject on failure. Handle those exceptions directly. Check
 `exec()` results for `ok` and optional `warnings` about command discovery or
-output storage. A failed log save does not undo a command. Inspect each result
-from `templates().warmDefaults()`. Pass `onError(error, operation)` to
+output storage. A failed log save does not undo a command. Pass `onError(error, operation)` to
 `kernel().coprocess()` to receive background failures as they occur.
 
 ```js

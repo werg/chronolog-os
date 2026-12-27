@@ -23,11 +23,10 @@ import { bytesToBase64 } from './base64.ts'
 import { readDriveFile } from './drive-read.ts'
 import { forkComputer, snapshotVfsEntries } from './fork.ts'
 import { explainFailure, explainMissingCommand, HTTP_EGRESS_PRESETS, suggestRecovery } from './friendly-errors.ts'
-import { createKernelCoprocessor, createKernelSession, isCleanKernelTemplate, KERNEL_ARGS, KERNEL_BUDGET, kernelBasis, kernelLiveStatus, kernelOutputs, procTreeKernelTransport } from './notebook-kernel.ts'
+import { createKernelCoprocessor, createKernelSession, kernelBasis, kernelLiveStatus, kernelOutputs, procTreeKernelTransport } from './notebook-kernel.ts'
 import { binaryOutputNote, osTopic, runOnOs } from './os-browser.ts'
 import { isSealed } from './run-output.ts'
 import { stoppedCommands, stopSummary, takeBackCommand } from './stopped.ts'
-import { createProcessTemplatePool, DEFAULT_TEMPLATE_PROGRAMS, procTreeTemplateTransport, templatePidFor } from './proc-templates.ts'
 import { OS_PATH } from './accounts.ts'
 import { PYTHON_FUEL, pythonEnv } from './jobs.ts'
 
@@ -42,7 +41,6 @@ export type ComputerDiff = Awaited<ReturnType<ComputerFork['diff']>>
 export type PublishForkOptions = Parameters<ComputerFork['publish']>[0]
 export type PublishedFork = Awaited<ReturnType<ComputerFork['publish']>>
 export type KernelSession = ReturnType<typeof createKernelSession>
-export type TemplatePool = ReturnType<typeof createProcessTemplatePool>
 
 export type PatchLine = { tag: ' ' | '-' | '+', text: string }
 export type PatchHunk = { oldStart: number, oldCount: number, newStart: number, newCount: number, lines: PatchLine[] }
@@ -201,9 +199,6 @@ export interface SandboxKernelOptions {
   simulate?: ((input: { updates: import('./notebook-kernel.ts').KernelUpdate[], states: string[], signal?: AbortSignal }) => unknown) | null
   transport?: KernelTransport | null
   maxQuanta?: number
-  templatePid?: string | null
-  useTemplate?: CreateKernelSessionOptions['useTemplate']
-  autoSeedTemplate?: boolean
 }
 export type CoprocessorOptions = import('./notebook-kernel.ts').CreateKernelCoprocessorOptions
 export interface SandboxKernel {
@@ -219,31 +214,10 @@ export interface SandboxKernel {
    ReturnType<KernelSession['continueRun']>
   fork: (options?: { window?: string, fromStep?: number | null, fromCheckpointRoot?: CasRef | null }) => Promise<SandboxKernel>
   end: () => Promise<boolean>
-  warmTemplate: (pid?: string) => ReturnType<KernelSession['warmTemplate']>
+  /** Compute the kernel's start before the first `run` needs it. Whether the log would take it now. */
+  startAhead: (options?: { signal?: AbortSignal | null }) => Promise<boolean>
   coprocess: (options?: Partial<Pick<CoprocessorOptions, 'signals' | 'peerId' | 'by' | 'maxQuanta' | 'leaseMs' | 'mode' | 'relayHandOffMs' | 'onStatus' | 'onError'>>) =>
    Promise<ReturnType<typeof createKernelCoprocessor>>
-}
-
-/** What a warm template is booted from; unset fields come from the OS's job of that name. */
-export interface TemplateOverrides {
-  descriptorRef?: CasRef
-  argv?: string[]
-  env?: Record<string, string>
-  cwd?: string
-  tty?: { cols: number, rows: number, raw?: boolean }
-  maxFuel?: number
-  signal?: AbortSignal | null
-}
-export type WarmedProgram = import('./proc-templates.ts').WarmedProgram
-export interface SandboxTemplates {
-  pool: TemplatePool
-  templatePidFor: typeof templatePidFor
-  list: TemplatePool['list']
-  evictStale: TemplatePool['evictStale']
-  warm: (program?: string, overrides?: TemplateOverrides) => ReturnType<TemplatePool['warm']>
-  warmDefaults: (options?: { programs?: readonly string[], signal?: AbortSignal | null }) => Promise<WarmedProgram[]>
-  forkOrSpawn: (programOrSpec: string | Parameters<TemplatePool['forkOrSpawn']>[0], options: TemplateOverrides & Parameters<TemplatePool['forkOrSpawn']>[1]) =>
-   ReturnType<TemplatePool['forkOrSpawn']>
 }
 
 export type SandboxForkOptions = { shared?: boolean, follow?: boolean, at?: import('./fork.ts').ForkComputerOptions['at'], cwd?: string, accountName?: string | null }
@@ -297,7 +271,6 @@ export interface Sandbox {
   leases: SandboxLeases
   egressPresets: typeof HTTP_EGRESS_PRESETS
   kernel: (options?: SandboxKernelOptions) => SandboxKernel
-  templates: (options?: { procsTopic?: string, maxTemplates?: number, transport?: import('./proc-templates.ts').TemplateTransport | null }) => SandboxTemplates
   agentTools: () => AgentTool[]
 }
 export type ForkedSandbox = Sandbox & Required<Pick<Sandbox, 'branch' | 'diff' | 'publish' | 'discard'>>
@@ -1893,14 +1866,12 @@ function buildSandbox(target: SandboxApp, {
     simulate = null,
     transport: customTransport = null,
     maxQuanta: defaultMaxQuanta = 1,
-    templatePid = null,
-    useTemplate = 'auto',
-    autoSeedTemplate = false,
   }: SandboxKernelOptions = {}): SandboxKernel {
     const base = customTransport ?? procTreeKernelTransport(target, { topic: procsTopic, simulate })
     const transport = timings ? {
       get: timed('kernel.read', base.get.bind(base)),
       apply: timed('kernel.apply', (((...args) => base.apply(...args)) as KernelTransport['apply'])),
+      ...(base.ahead && { ahead: timed('kernel.ahead', base.ahead.bind(base)) }),
       ...(base.settled && { settled: timed('kernel.settled', base.settled.bind(base)) }),
     } : base
     let current: KernelName | null = initialNamed ?? null
@@ -1924,9 +1895,6 @@ function buildSandbox(target: SandboxApp, {
         topic: procsTopic,
         ...(cellFuel !== undefined ? { cellFuel } : {}),
         ...(env !== undefined ? { env } : {}),
-        ...(templatePid !== null ? { templatePid } : {}),
-        ...(useTemplate !== undefined ? { useTemplate } : {}),
-        ...(autoSeedTemplate ? { autoSeedTemplate: true } : {}),
         permissions,
       })
     }
@@ -2028,9 +1996,8 @@ function buildSandbox(target: SandboxApp, {
         const session = await makeSession(win, false)
         return session.end(pid)
       },
-      async warmTemplate(pid = templatePid ?? undefined) {
-        const session = await makeSession(win, true)
-        return session.warmTemplate(pid)
+      async startAhead({ signal = null } = {}) {
+        return (await makeSession()).startAhead(signal)
       },
       async coprocess({ signals = rootApp?.signals ?? null, peerId, by = 'peer', maxQuanta = 32, leaseMs = 2500, mode = 'auto', relayHandOffMs = 120, onStatus = null, onError = null } = {}) {
         const pid = current?.pid ?? attachedPid
@@ -2043,82 +2010,6 @@ function buildSandbox(target: SandboxApp, {
             else console.warn(operation, error)
           },
         })
-      },
-    }
-  }
-
-  /**
-   * Tier 1 semi-automatic Process Template Pool (Zygote / forkserver) on `procs`.
-   * Pre-boots heavy resident programs (`python-kernel`, `python3`, `ipython`, `pi`, `sqlite3`, `js`)
-   * once into write-protected clean templates so every subsequent launch O(1) CoW forks in one fact.
-   */
-  function templates({ procsTopic = 'procs', maxTemplates, transport: customTransport = null }: NonNullable<Parameters<Sandbox['templates']>[0]> = {}): SandboxTemplates {
-    const tx = customTransport ?? procTreeTemplateTransport(target, { topic: procsTopic })
-    const pool = createProcessTemplatePool({
-      transport: tx,
-      topic: procsTopic,
-      ...(maxTemplates !== undefined ? { maxTemplates } : {}),
-    })
-    async function specFor(program: string, overrides: TemplateOverrides = {}, jobs: Record<string, SandboxJob> | null = null) {
-      jobs ??= overrides.descriptorRef ? {} : await jobDescriptors()
-      const jobKey = program === 'python-kernel' ? (jobs.python3 ? 'python3' : jobs.python ? 'python' : 'cpython') : program
-      const entry = jobs[jobKey]
-      const descriptorRef = overrides.descriptorRef ?? (typeof entry === 'string' ? entry : entry?.descriptor) ?? null
-      if (typeof descriptorRef !== 'string' || !descriptorRef.startsWith('cas:sha256-')) {
-        throw sandboxError('SANDBOX_NO_KERNEL_PROGRAM', `No job descriptorRef available for template program: ${program}`)
-      }
-      if (program === 'python-kernel') {
-        return {
-          program: 'python-kernel',
-          descriptorRef,
-          argv: [...KERNEL_ARGS],
-          env: { ...pythonEnv(), PYTHONUNBUFFERED: '1', ...(overrides.env ?? {}) },
-          cwd: overrides.cwd ?? '/mnt',
-          tty: { cols: 80, rows: 24, raw: true },
-          maxFuel: overrides.maxFuel ?? KERNEL_BUDGET.cellFuel,
-          readyCheck: (proc: import('./notebook-kernel.ts').KernelProc) => isCleanKernelTemplate(proc, descriptorRef),
-          ...overrides,
-        }
-      }
-      const isPython = program === 'python3' || program === 'python' || program === 'ipython'
-      return {
-        program,
-        descriptorRef,
-        argv: overrides.argv ?? (Array.isArray(entry?.argv) ? entry.argv : [program]),
-        env: { PATH: OS_PATH, ...(isPython ? pythonEnv() : {}), ...(entry?.env ?? {}), ...(overrides.env ?? {}) },
-        cwd: overrides.cwd ?? '/mnt',
-        tty: overrides.tty ?? { cols: 80, rows: 24, raw: program === 'pi' },
-        maxFuel: overrides.maxFuel ?? (Number.isSafeInteger(entry?.maxFuel) ? entry!.maxFuel : isPython ? PYTHON_FUEL : undefined),
-        ...overrides,
-      }
-    }
-    return {
-      pool,
-      templatePidFor,
-      list: () => pool.list(),
-      evictStale: opts => pool.evictStale(opts),
-      async warm(program = 'python-kernel', overrides = {}) {
-        return pool.warm(await specFor(program, overrides), { signal: overrides.signal ?? null })
-      },
-      async warmDefaults({ programs = DEFAULT_TEMPLATE_PROGRAMS, signal = null } = {}) {
-        if (!programs.length) return []
-        const jobs = await jobDescriptors()
-        const results: WarmedProgram[] = []
-        for (const program of programs) {
-          try {
-            const spec = await specFor(program, {}, jobs)
-            results.push({ ok: true, program, ...(await pool.warm(spec, { signal })) })
-          } catch (thrown) {
-            if (signal?.aborted) throw thrown
-            const error = (thrown as { code?: string, reason?: string, message?: string } | null | undefined)
-            results.push({ ok: false, program, code: error?.code ?? 'template:error', ...(error?.reason && { reason: error.reason }), message: error?.message ?? String(thrown) })
-          }
-        }
-        return results
-      },
-      async forkOrSpawn(programOrSpec, opts = ({} as TemplateOverrides & Parameters<TemplatePool['forkOrSpawn']>[1])) {
-        const spec = typeof programOrSpec === 'string' ? await specFor(programOrSpec, opts) : programOrSpec
-        return pool.forkOrSpawn(spec, opts)
       },
     }
   }
@@ -2156,7 +2047,6 @@ function buildSandbox(target: SandboxApp, {
     leases,
     egressPresets: HTTP_EGRESS_PRESETS,
     kernel,
-    templates,
     agentTools,
   }
 }

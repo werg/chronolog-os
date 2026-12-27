@@ -45,31 +45,7 @@ export {
   EXTERNAL_EFFECT_TOOL_JOBS,
   JOB_EFFECTS,
 } from './effect-jobs.ts'
-export {
-  collectJobContentHashes,
-  createProcessTemplatePool,
-  DEFAULT_TEMPLATE_MAX,
-  DEFAULT_TEMPLATE_PROGRAMS,
-  DEFAULT_TEMPLATE_TTY,
-  deterministicForkSeed,
-  ensureWarmProcessTemplate,
-  ensureWarmProgramTemplates,
-  ensureWarmPythonRepl,
-  findWarmProcessTemplate,
-  isCleanTemplateProcess,
-  normalizeTemplatePermissions,
-  procTreeTemplateTransport,
-  pythonReplTemplatePid,
-  sameTemplatePermissions,
-  shouldUseTemplate,
-  TEMPLATE_PERMISSIONS,
-  TEMPLATE_PREFIX,
-  templateForkUpdates,
-  templatePidFor,
-  templateProfileKey,
-  templateSpawnUpdates,
-  warmTemplateForkUpdates,
-} from './proc-templates.ts'
+export { startAhead, tryAhead } from './start-ahead.ts'
 export {
   isCookedLineTty,
   isRawTuiTty,

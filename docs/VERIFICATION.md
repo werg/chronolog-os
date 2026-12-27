@@ -70,13 +70,11 @@ exist, so its state space is unchanged. Who may introduce, and that nobody takes
 a tree over, is Chronolog's rule (`introduce.test.ts` there);
 `tests/os-hardening.test.ts` checks it through the OS.
 
-The interactive Python template path composes existing spawn, fork and
-permission transitions within one fact. It adds no scheduler action,
-deadline or waiting state to the bounded model. The signed launch tests in
-`tests/os-upgrade.test.ts` check the profile and protected process guards,
-guest permissions and replica replay. The real interpreter test in
-`tests/python-jobs.test.ts` compares the original and forked prompt,
-checkpoint, RAM, input result and cumulative fuel.
+Starting a program ahead (`startAhead`) is the launch, simulated. It sends
+nothing and adds no transition, so the models' state space is unchanged.
+`tests/start-ahead.test.ts` checks that nothing is written, that the launch then runs
+nothing, that a launch with another environment does run, and that two programs with one
+start still draw random numbers of their own.
 
 A signal from a shell to another process tree is one more command of the write that
 ran the shell (`chronolog/signals`, processes.ts): all of the write counts or none, as with

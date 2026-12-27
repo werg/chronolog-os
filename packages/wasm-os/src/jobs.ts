@@ -112,7 +112,6 @@ const NODE_PROFILE = Object.freeze({
   id: 'node',
   title: 'Node.js',
   inputModel: 'line-repl',
-  warmTemplate: 'node',
   virtualHttp: false,
   stagedEditor: false,
   rebaseLineMode: true,
@@ -122,14 +121,13 @@ const NODE_PROFILE = Object.freeze({
 
 /**
  * Canonical interactive program profiles shared across Chronolog OS UIs (Desktop, CLI clients,
- * embedded terminals) so input mode, line-rebasing, staged editing, virtual HTTP, and warm-template
- * eligibility are declared once upstream instead of hardcoded per app.
+ * embedded terminals) so input mode, line-rebasing, staged editing and virtual HTTP are
+ * declared once upstream instead of hardcoded per app.
  */
 export interface ProgramInteractionProfile {
   id: string
   title: string
   inputModel: 'raw-tui' | 'line-repl'
-  warmTemplate: string | null
   virtualHttp: boolean
   stagedEditor: boolean
   rebaseLineMode: boolean
@@ -141,7 +139,6 @@ export const PROGRAM_INTERACTION_PROFILES = Object.freeze({
     id: 'pi',
     title: 'Pi Agent',
     inputModel: 'raw-tui',
-    warmTemplate: null,
     virtualHttp: true,
     stagedEditor: false,
     rebaseLineMode: false,
@@ -152,7 +149,6 @@ export const PROGRAM_INTERACTION_PROFILES = Object.freeze({
     id: 'nano',
     title: 'Nano',
     inputModel: 'raw-tui',
-    warmTemplate: null,
     virtualHttp: false,
     stagedEditor: true,
     rebaseLineMode: false,
@@ -163,7 +159,6 @@ export const PROGRAM_INTERACTION_PROFILES = Object.freeze({
     id: 'python',
     title: 'Python REPL',
     inputModel: 'line-repl',
-    warmTemplate: 'python3',
     virtualHttp: false,
     stagedEditor: false,
     rebaseLineMode: true,
@@ -174,7 +169,6 @@ export const PROGRAM_INTERACTION_PROFILES = Object.freeze({
     id: 'python3',
     title: 'Python REPL',
     inputModel: 'line-repl',
-    warmTemplate: 'python3',
     virtualHttp: false,
     stagedEditor: false,
     rebaseLineMode: true,
@@ -185,7 +179,6 @@ export const PROGRAM_INTERACTION_PROFILES = Object.freeze({
     id: 'sqlite3',
     title: 'SQLite',
     inputModel: 'line-repl',
-    warmTemplate: 'sqlite3',
     virtualHttp: false,
     stagedEditor: false,
     rebaseLineMode: true,
@@ -198,7 +191,6 @@ export const PROGRAM_INTERACTION_PROFILES = Object.freeze({
     id: 'bc',
     title: 'Calculator (bc)',
     inputModel: 'line-repl',
-    warmTemplate: null,
     virtualHttp: false,
     stagedEditor: false,
     rebaseLineMode: true,
@@ -219,7 +211,6 @@ export function describeOsProgram(name: unknown): Readonly<ProgramInteractionPro
     id: base || 'process',
     title: base || 'Process',
     inputModel: 'line-repl',
-    warmTemplate: null,
     virtualHttp: false,
     stagedEditor: false,
     rebaseLineMode: true,
@@ -372,7 +363,8 @@ export async function imageJobs(cas: import('./shapes.ts').Cas, { index, readFil
   return out
 }
 
-export interface ExecOnOsOptions {
+/** What a terminal launch names. */
+export interface LaunchOptions {
   name: string
   argv: readonly string[]
   pid: string
@@ -381,35 +373,34 @@ export interface ExecOnOsOptions {
   env?: Record<string, string> | null
   permissions?: Partial<import('./shapes.ts').ProcPermissions>
   writes?: readonly string[] | null
-  useTemplate?: boolean
   protectFile?: { path: string, digest: string }
   procs?: string
-  operationId?: string
 }
-/**
- * `useTemplate: true` requests a clean fork for eligible interactive jobs. A
- * changed profile or drive still boots normally. See procs.describe.templatePrograms.
- * Start `argv` as a foreground job of `os/<name>` on a terminal of `tty` ({ cols, rows }). Returns
- * the process. `permissions` says who else may type into it, step it, signal it or fork it
- * (`owner` by default; a shared terminal passes `writers`). `writes` are the topics it may write
- * (`["db"]` for `chronolog.execute`); what a step writes arrives there with that step.
- */
-export async function execOnOs(app: import('./shapes.ts').OsApp, {
-  name, argv, pid, tty, cwd = null, env = null, permissions, writes = null, useTemplate = false, protectFile, procs = 'procs',
-  operationId = `os.exec.${globalThis.crypto.randomUUID()}`,
-}: ExecOnOsOptions): Promise<import('./shapes.ts').ProcView | null> {
-  if (procs === PROCESS_TREE_PREFIX) procs = processTreeTopic(pid)
-  const topic = `os/${name}`
+/** The two updates that start `argv` as a foreground job of `os/<name>` (`execOnOs` says what each option is). */
+export function launchUpdates({ name, argv, pid, tty, cwd = null, env = null, permissions, writes = null, protectFile, procs = 'procs' }: LaunchOptions): import('./shapes.ts').LogTopicUpdate[] {
   const input = {
     command: { argv: argv.map(String), ...(cwd !== null ? { cwd } : {}), ...(env !== null ? { env } : {}) },
     pid, tty: { cols: tty.cols, rows: tty.rows }, ...(permissions ? { permissions } : {}), ...(writes ? { writes } : {}),
   }
-  const updates = [
-    { topic, command: 'exec', input },
-    { topic: procs, command: 'start', input: { command: 'start', arguments: { pid, ...(protectFile !== undefined && { protectFile }), ...(useTemplate ? { useTemplate: true } : {}) } } },
+  return [
+    { topic: `os/${name}`, command: 'exec', input },
+    { topic: launchTopic(procs, pid), command: 'start', input: { command: 'start', arguments: { pid, ...(protectFile !== undefined && { protectFile }) } } },
   ]
+}
+/** Where a launch's process lives: `procs` itself, or under the prefix of a tree for each process. */
+const launchTopic = (procs: string, pid: string) => procs === PROCESS_TREE_PREFIX ? processTreeTopic(pid) : procs
+
+/**
+ * Start `argv` as a foreground job of `os/<name>` on a terminal of `tty` ({ cols, rows }). Returns
+ * the process. `permissions` says who else may type into it, step it, signal it or fork it
+ * (`owner` by default; a shared terminal passes `writers`). `writes` are the topics it may write
+ * (`["db"]` for `chronolog.execute`); what a step writes arrives there with that step.
+ * `startAhead` (start-ahead.ts) makes the start of a likely launch before it is asked for.
+ */
+export async function execOnOs(app: import('./shapes.ts').OsApp, { operationId = `os.exec.${globalThis.crypto.randomUUID()}`, ...launch }: LaunchOptions & { operationId?: string }): Promise<import('./shapes.ts').ProcView | null> {
+  const { pid, procs = 'procs' } = launch, updates = launchUpdates(launch)
   const { observeOperation, write } = await import('./operation.ts')
   const { op, accepted, reason } = await write(app, { operationId, updates })
   if (!accepted) throw Object.assign(new Error(`OS_EXEC_REFUSED:${reason}`), { operationId, phase: 'materialized' })
-  return await observeOperation(op, 'readback', () => app.query(procs, { query: 'get', arguments: { pid } })) as import('./shapes.ts').ProcView | null
+  return await observeOperation(op, 'readback', () => app.query(launchTopic(procs, pid), { query: 'get', arguments: { pid } })) as import('./shapes.ts').ProcView | null
 }

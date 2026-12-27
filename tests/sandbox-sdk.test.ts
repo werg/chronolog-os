@@ -222,7 +222,7 @@ test('headless agents can distinguish failed reads from absence and inspect back
   const sb = await openSandbox(app as unknown as OsApp)
   const tools = new Map(sb.agentTools().map(t => [t.name, t]))
   for (const read of ([() => sb.fs.exists('/a'), () => sb.fs.list(), () => sb.leases.list(),
-    () => present(tools.get('sandbox_inspect')).execute(), () => sb.templates().warmDefaults()] as (() => Promise<unknown>)[])) {
+    () => present(tools.get('sandbox_inspect')).execute(), () => sb.kernel().startAhead()] as (() => Promise<unknown>)[])) {
     await assert.rejects(read, error => error === failure)
   }
   let resolve: (value: unknown) => void = () => {}
@@ -335,25 +335,6 @@ function stdinGuest() {
   module.dispose()
   return bytes
 }
-
-test('a forked sandbox warms a process template and forks from it, and the parent has neither', async () => {
-  const { app } = await createOsTestSession()
-  await createOs(app, { name: 'dev', packages: {} })
-  const { programs } = await bindProcTree(app, { programs: [{ name: 'repl', wasmBytes: stdinGuest(), maxMemoryBytes: 65536 }], maxMemoryBytes: 65536 })
-  const fork = await (await openSandbox(app, { name: 'dev' })).fork()
-  const templates = fork.templates()
-  const overrides = { descriptorRef: present(programs.repl).descriptorRef }
-  const warm = await templates.warm('repl', overrides)
-  assert.equal(warm.reused, false)
-  const child = await templates.forkOrSpawn('repl', { ...overrides, childPid: 'repl-1', policy: 'always' })
-  assert.ok(child.proc)
-  assert.equal(child.forkedFromTemplate, true)
-  assert.equal(child.proc.status, 'waiting')
-  for (const pid of [warm.pid, 'repl-1']) assert.equal(await app.query('procs', { query: 'get', arguments: { pid } }), null)
-  // A refused write on a fork says why, as on a session.
-  await assert.rejects(templates.forkOrSpawn('repl', { ...overrides, childPid: 'repl-1', policy: 'always' }), { code: 'template:refused' })
-  await fork.discard()
-})
 
 test('a file of megabytes is written in one call, and another device and the commands read it', async () => {
   const { host, identity, genesis, app } = await createOsTestSession()

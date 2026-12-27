@@ -15,7 +15,7 @@ fn resolve_path(p: &str) -> String {
     if p.starts_with('/') {
         return p.to_string();
     }
-    let cwd = chronolog_proc_sdk::directory();
+    let cwd = chronolog_proc_sdk::start_directory("/");
     if cwd == "/" { format!("/{p}") } else { format!("{cwd}/{p}") }
 }
 

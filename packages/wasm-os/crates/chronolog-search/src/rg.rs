@@ -11,7 +11,7 @@ static HEAP: chronolog_heap::Heap = chronolog_heap::Heap::new();
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
-    let cwd = chronolog_proc_sdk::directory();
+    let cwd = chronolog_proc_sdk::start_directory("/");
     let code = match search::run(&args, &cwd, &mut io::stdin(), false, &mut io::stdout().lock(), &mut io::stderr()) {
         Ok(code) => code,
         Err(search::Stop::Help) => {

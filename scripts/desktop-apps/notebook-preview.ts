@@ -31,7 +31,7 @@ export interface NotebookCellLike {
 }
 export interface NotebookDocLike {
   cells?: NotebookCellLike[]
-  kernel?: { pid?: string, step?: number, python?: string, implementation?: string, count?: number, forkedFrom?: { pid?: string, step?: number }, forkedFromTemplate?: boolean }
+  kernel?: { pid?: string, step?: number, python?: string, implementation?: string, count?: number, forkedFrom?: { pid?: string, step?: number } }
 }
 export type PreviewModel =
   | { kind: 'plot', count: number, mime: string, value: string }

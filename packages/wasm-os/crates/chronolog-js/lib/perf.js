@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 // The global performance object.
-const origin = internal.now()
 const entries = [], observers = new Set()
 class PerformanceEntry {
   constructor(name, entryType, startTime, duration, detail) { Object.assign(this, { name: String(name), entryType, startTime, duration, detail }) }
@@ -11,8 +10,8 @@ class PerformanceMeasure extends PerformanceEntry { constructor(name, startTime,
 const keep = entry => { entries.push(entry); for (const observer of observers) observer._take(entry); return entry }
 const drop = (type, name) => { for (let i = entries.length - 1; i >= 0; i--) if (entries[i].entryType === type && (name === undefined || entries[i].name === name)) entries.splice(i, 1) }
 const performance = {
-  timeOrigin: origin,
-  now: () => internal.now() - origin,
+  get timeOrigin() { return Date.now() - internal.now() },
+  now: () => internal.now(),
   mark(name, { startTime = performance.now(), detail = null } = {}) { return keep(new PerformanceMark(name, startTime, 0, detail)) },
   measure(name, from, to) {
     const at = (mark, fallback) => {

@@ -47,8 +47,7 @@
     return at[1] < n ? [at[0] - s - 1, at[1] - n + 1e9] : [at[0] - s, at[1] - n]
   }
   process.hrtime.bigint = () => BigInt(Math.round(now() * 1e6))
-  const started = Date.now()
-  process.uptime = () => (now() - started) / 1000
+  process.uptime = () => now() / 1000
   process.memoryUsage = () => ({ rss: 0, heapTotal: 0, heapUsed: 0, external: 0, arrayBuffers: 0 })
   process.memoryUsage.rss = () => 0
   process.emitWarning = (warning, options, code) => {
@@ -160,7 +159,8 @@
   }
   const queue = [] // timers and immediates, kept in the order they were made
   let skew = 0, sequence = 0, phase = 2, batch = [], exiting = false
-  const now = () => Date.now() + skew
+  /** Milliseconds since the start. The date isn't looked at for it: a start that looks at nothing is the same for everybody. */
+  const now = () => native.monotonic() + skew
   class Handle {
     constructor(fn, args, delay, repeat) {
       if (typeof fn !== 'function') throw new TypeError('The "callback" argument must be of type function')

@@ -127,63 +127,6 @@ test('the image digest reads the indexes, not the image, so an owner device chec
   assert.ok(elapsed < 1000, `the digest took ${elapsed} ms`)
 })
 
-test('template reuse requires the original protected boot and launch profile', { timeout: 120_000 }, async t => {
-  // A tiny waiting WASI guest for mutation coverage. The complete CPython
-  // equivalence test runs the committed interpreter in python-jobs.test.mjs.
-  const guest = async (cas: Cas, tag: string) => ({ python: { descriptor: await putJobProgram(cas, await echo(tag, true)),
-    argv: ['/pkg/python3/bin/python3.wasm'], env: { PYTHON_BASIC_REPL: '1', PYTHONUSERBASE: '/mnt/shared/.venv' } } })
-  const g = await openJobOs(t, cas => guest(cas, 'a:'))
-  const start = (pid: string, options: Record<string, unknown> = {}) => g.exec(['python'], pid, { useTemplate: true, ...options })
-  const cold = present(await start('cold'))
-  assert.ok(cold.children)
-  assert.equal(cold.children.length, 1, JSON.stringify(cold).slice(0, 1000))
-  const [pidRaw] = cold.children
-  const pid = present(pidRaw)
-  assert.equal(present((await start('warm'))).parentPid, pid)
-  assert.equal(present((await start('cwd', { cwd: '/mnt/other' }))).parentPid, null, 'changed cwd must cold boot')
-  await g.send(pid, 'changed\r')
-  assert.equal(present((await start('dirty'))).parentPid, null, 'dirty template must cold boot')
-  await g.writeFile('/changed.txt', 'new')
-  assert.equal(present((await start('changed'))).parentPid, null, 'changed drive must cold boot')
-  await upgradeOs(g.app, { name: 'dev', packages: {}, jobs: await guest(g.app.cas, 'b:') })
-  assert.equal(present((await start('new-image'))).parentPid, null, 'replacement job must cold boot')
-  assert.match(String((await g.send('new-image', 'line\r')).stdout), /b:line/u)
-  for (const derive of ([{ policy: { mode: 'execute' } },
-    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } }] as import('./helpers.ts').DeriveOptions[])) {
-    const replica = await g.open(derive)
-    try {
-      await replica.caughtUp()
-      for (const id of ['warm', pid, 'dirty', 'changed', 'new-image']) {
-        assert.deepEqual(await g.proc(id, replica), await g.proc(id), id)
-      }
-    } finally { await replica.close() }
-  }
-  await openGuestWrites(g.app)
-  await g.app.sync()
-  const other = await LogApplicationSession.open({ genesis: g.genesis, host: g.host, identity: createLogIdentity(),
-    store: new MemoryBytesStore(), syncIntervalMs: 0, derive: { policy: { mode: 'execute' } } })
-  t.after(() => other.close())
-  await other.caughtUp()
-  const launch = (pid: string) => execOnOs(other, { name: 'dev', argv: ['python'], pid, useTemplate: true, cwd: '/mnt',
-    tty: { cols: 80, rows: 24 }, permissions: { compute: 'anyone', deliver: 'anyone', fork: 'anyone', signal: 'owner' } })
-  const guestCold = present(await launch('guest-cold'))
-  assert.ok(guestCold.children)
-  assert.equal(guestCold.parentPid, null)
-  const guestWarm = present(await launch('guest-warm'))
-  assert.ok(guestWarm.permissions)
-  assert.equal(guestWarm.parentPid, present(guestCold.children[0]))
-  assert.equal(guestWarm.permissions.deliver, 'anyone')
-  const refused = await (await other.submit({ updates: [{ topic: 'procs', command: 'deliver',
-    input: { command: 'deliver', arguments: { pid: guestWarm.parentPid, kind: 'stdin', data: 'n=1\r', step: true } } }] })).materialized()
-  assert.equal(refused.rejectionCode, 'proc:deliver_denied', 'guest must not be able to type into its template')
-  await g.app.sync()
-  const made = await (await g.app.submit({ updates: ['/shared', '/shared/.venv'].map(path => ({
-    topic:'vfs', command:'mkdir', input:{command:'mkdir', arguments:{path}},
-  }))})).materialized()
-  assert.equal(made.outcome, 'accepted', made.rejectionCode ?? undefined)
-  assert.deepEqual(present((await start('user-site'))).children, [], 'custom user sites must never seed a template')
-})
-
 test('foreground exec routes to the root binding and rejects a different signed destination', { timeout: 120_000 }, async t => {
   const { deliverToProc } = await import('../packages/wasm-os/src/proc-tree.ts')
   const { processTreeTopic, PROCESS_TREE_PREFIX } = await import('../packages/wasm-os/src/jobs.ts')
@@ -207,32 +150,6 @@ test('foreground exec routes to the root binding and rejects a different signed 
   await launch('three')
   await deliverToProc(g.app, { topic: processTreeTopic('three'), pid: 'three', kind: 'stdin', data: 'hi\n', step: true })
   assert.match((await get('three')).stdout, /b:hi/)
-})
-
-test('a tree keeps seeding warm templates: an ended one leaves the list and the least recently used is forgotten', { timeout: 180_000 }, async t => {
-  const guest = async (cas: Cas) => ({ python: { descriptor: await putJobProgram(cas, await echo('a:', true)),
-    argv: ['/pkg/python3/bin/python3.wasm'], env: { PYTHON_BASIC_REPL: '1' } } })
-  const g = await openJobOs(t, guest)
-  const start = (pid: string) => g.exec(['python'], pid, { useTemplate: true })
-  // Each drive state is its own launch profile, so each seeds its own template: more than the 8 kept.
-  const templates: string[] = []
-  for (let i = 0; i < 10; i++) {
-    await g.writeFile('/profile.txt', String(i))
-    const cold = present(await start(`cold-${i}`))
-    assert.ok(cold.children)
-    assert.equal(cold.parentPid, null, `drive ${i} cold boots`)
-    assert.equal(cold.children.length, 1, `drive ${i} still seeds a template`)
-    templates.push(present(cold.children[0]))
-  }
-  assert.equal(present((await start('warm-9'))).parentPid, templates[9], 'the newest template is kept and used')
-  // Nearest refused case: an ended template is never forked; its profile boots cold and seeds anew.
-  const killed = await (await g.app.submit({ updates: [{ topic: 'procs', command: 'signal',
-    input: { command: 'signal', arguments: { pid: present(templates[9]), signal: 'SIGKILL' } } }] })).materialized()
-  assert.equal(killed.outcome, 'accepted', killed.rejectionCode ?? undefined)
-  const again = present(await start('again-9'))
-  assert.ok(again.children)
-  assert.equal(again.parentPid, null, 'an ended template must cold boot')
-  assert.equal(again.children.length, 1, 'an ended template frees its place')
 })
 
 test('upgradeOs grants new job descriptors on prefix-bound proc-tree family bindings', { timeout: 120_000 }, async t => {

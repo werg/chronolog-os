@@ -435,8 +435,26 @@ static JSValue js_watch(JSContext *ctx, JSValueConst this_val, int argc, JSValue
 
 static double clock_ms(void) {
     struct timespec t;
-    clock_gettime(CLOCK_REALTIME, &t);
+    clock_gettime(CLOCK_MONOTONIC, &t);
     return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
+}
+
+/* monotonic() -> milliseconds */
+static JSValue js_monotonic(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewFloat64(ctx, clock_ms());
+}
+
+/* random(view): fill it from the system */
+static JSValue js_random(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc;
+    size_t len = 0;
+    uint8_t *data = bytes_of(ctx, argv[0], &len);
+    if (!data && len) return JS_EXCEPTION;
+    for (size_t at = 0; at < len; at += 256) {
+        if (getentropy(data + at, len - at < 256 ? len - at : 256)) return JS_ThrowInternalError(ctx, "%s", strerror(errno));
+    }
+    return JS_UNDEFINED;
 }
 
 /* ready(ms): whether input is there within that time, or -errno. A job's wait goes on after each stop
@@ -1225,7 +1243,7 @@ static void install_globals(JSContext *ctx, int script_argc, char **script_argv)
     JSValue host = JS_NewObject(ctx);
     static const struct { const char *name; JSCFunction *fn; int length; } natives[] = {
         {"read", js_read, 2}, {"write", js_write, 3}, {"stat", js_stat, 2}, {"op", js_op, 3}, {"readdir", js_readdir, 1},
-        {"spawn", js_spawn, 5}, {"cwd", js_cwd, 0}, {"chdir", js_chdir, 1}, {"umask", js_umask, 1}, {"sleep", js_sleep, 1}, {"encode", js_utf8_encode, 1}, {"decode", js_utf8_decode, 1},
+        {"spawn", js_spawn, 5}, {"cwd", js_cwd, 0}, {"chdir", js_chdir, 1}, {"umask", js_umask, 1}, {"sleep", js_sleep, 1}, {"monotonic", js_monotonic, 0}, {"random", js_random, 1}, {"encode", js_utf8_encode, 1}, {"decode", js_utf8_decode, 1},
         {"sha256", js_sha256_bytes, 1}, {"promise", js_promise_state, 1}, {"lib", js_lib, 1},
         {"compile", js_compile, 2}, {"evaluate", js_evaluate, 4}, {"signals", js_signals, 0}, {"watch", js_watch, 2}, {"ready", js_ready, 1}, {"isatty", js_isatty, 1}, {"tty", js_tty, 1}, {"isModule", js_is_module, 1}, {"requireEsm", js_require_esm, 1}, {"runModule", js_run_module, 2}, {"exit", js_process_exit, 1},
         {"checkScript", js_check_script, 2}, {"wasm", js_wasm, 2}, {"at", js_at, 3}, {"digest", js_digest, 3}, {"derive", js_derive, 5}, {"scrypt", js_scrypt, 6},

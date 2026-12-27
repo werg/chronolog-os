@@ -89,9 +89,9 @@
       "types": "./dist/proc-tree.d.ts",
       "default": "./dist/proc-tree.js"
     },
-    "./proc-templates": {
-      "types": "./dist/proc-templates.d.ts",
-      "default": "./dist/proc-templates.js"
+    "./start-ahead": {
+      "types": "./dist/start-ahead.d.ts",
+      "default": "./dist/start-ahead.js"
     },
     "./proc-coprocessor": {
       "types": "./dist/proc-coprocessor.d.ts",

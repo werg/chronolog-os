@@ -466,6 +466,7 @@ pub fn parse_cfg_flag(spec: &str, cfgs: &mut BTreeMap<String, Option<String>>) {
 }
 
 fn main() -> ExitCode {
+    chronolog_proc_sdk::start_directory("/");
     let all_args: Vec<String> = std::env::args().collect();
     let argv0 = all_args.first().map(String::as_str).unwrap_or("rustc");
     let prog = Path::new(argv0)

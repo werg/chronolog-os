@@ -66,7 +66,7 @@ export {
 import { TOOL_JOBS } from './effect-jobs.ts'
 import { readContinuationFile } from './continuation-file.ts'
 import { toolJobFiles } from './optional-artifacts.ts'
-export * from './proc-templates.ts'
+export * from './start-ahead.ts'
 import { openSandbox } from './sandbox.ts'
 import { REDUCERS } from './reducers.generated.ts'
 import { applyEnv, ENV_PRESETS } from './env.ts'

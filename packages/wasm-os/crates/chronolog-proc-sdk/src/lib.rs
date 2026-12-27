@@ -801,6 +801,15 @@ pub fn directory() -> String {
     std::env::current_dir().map_or_else(|_| "/".into(), |dir| dir.to_string_lossy().into_owned())
 }
 
+/// The directory this program begins in. Every run begins in `/`, wherever its session is: its first program goes where `PWD` says, or to
+/// `otherwise`. Any other begins where the one is that started it.
+pub fn start_directory(otherwise: &str) -> String {
+    let own = directory();
+    if own != "/" || process_ids().is_some_and(|[_, parent]| parent != 0) { return own; }
+    let named = std::env::var("PWD").ok().filter(|path| path.starts_with('/'));
+    if change_directory(named.as_deref().unwrap_or(otherwise)).is_ok() { directory() } else { own }
+}
+
 /// Go to a directory: the errno where there is none.
 pub fn change_directory(path: &str) -> Result<(), i32> {
     #[cfg(target_arch = "wasm32")]

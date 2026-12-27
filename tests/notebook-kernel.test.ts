@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import {
-  KERNEL_ARGS, KERNEL_PROTOCOL, KERNEL_TEMPLATE_PID, createKernelCoprocessor, createKernelSession, isCleanKernelTemplate, kernelBasis,
+  KERNEL_ARGS, KERNEL_PROTOCOL, createKernelCoprocessor, createKernelSession, kernelBasis,
   kernelLiveStatus, kernelProgress, kernelUpdates, kernelReply, procTreeKernelTransport, summarizeProgress,
   type KernelError, type KernelFetches, type KernelName, type KernelProc, type KernelProcs, type KernelQuantum, type KernelReply,
   type KernelState, type KernelTransport, type KernelUpdate,
@@ -91,8 +91,6 @@ function stubTree() {
         descriptorRef: args.descriptorRef as string,
         argv: args.argv as string[],
         env: args.env as Record<string, string>,
-        // As the proc-tree reducer does for an administrator's root `tpl-*` spawn.
-        ...(pid.startsWith('tpl-') ? { sharedTemplate: true } : {}),
         incarnation: 1, step: -1, stdout: '', stdoutDelta: '', vars: {}, count: 0, history: [],
         halt: args.halt as StubProc['halt'],
       }
@@ -161,9 +159,8 @@ function stubTree() {
       const cur = present(proc)
       const from = cur.history.findLast((item: StubHistoryEntry) => item.step === args.fromStep && item.checkpointRoot === args.fromCheckpointRoot)
       if (!from) throw Error('proc:unknown_checkpoint')
-      const { sharedTemplate: _, ...inherited } = cur
       const childPid = args.childPid as string
-      const child: StubProc = { ...inherited, pid: childPid, vars: { ...from.vars }, count: from.count, step: from.step,
+      const child: StubProc = { ...cur, pid: childPid, vars: { ...from.vars }, count: from.count, step: from.step,
         checkpointRoot: from.checkpointRoot, history: [from], stdoutDelta: '',
         status: from.step === cur.step ? cur.status : 'yielded', waitReason: from.step === cur.step ? cur.waitReason : null }
       state.set(childPid, child)
@@ -578,88 +575,6 @@ test('a coprocessor sees another participant\'s lease over signals and does not 
   first.stop()
   release()
   await working
-})
-
-test('warm kernel ready-checkpoint template forks in O(1) and rejects mismatched or dirty templates', async () => {
-  const tree = stubTree()
-  const descA = root('program-a')
-  const descB = root('program-b')
-  let spawns = 0
-  let forks = 0
-  const countingTransport: KernelTransport = {
-    ...tree.transport,
-    apply(updates, opts) {
-      for (const u of updates) {
-        if (u.command === 'spawn') spawns += 1
-        if (u.command === 'fork') forks += 1
-      }
-      return tree.transport.apply(updates, opts)
-    },
-  }
-
-  // autoSeedTemplate spawns the clean ready template once, then forks O(1) for every notebook
-  let idCounter = 0
-  const s1 = createKernelSession({
-    transport: countingTransport, window: 'win-1', descriptorRef: descA,
-    templatePid: KERNEL_TEMPLATE_PID, autoSeedTemplate: true, newId: () => `id${++idCounter}`,
-  })
-  const first = await s1.execute({ cell: 'c1', source: 'x = 10\nx' })
-  assert.equal(spawns, 1, 'template booted exactly once')
-  assert.equal(forks, 1, 'first notebook forked from template in O(1)')
-  assert.equal(first.kernel.forkedFromTemplate, true)
-  assert.equal(present(tree.procs.get(KERNEL_TEMPLATE_PID)).permissions.deliver, 'admins', 'explicit template must stay protected')
-  assert.deepEqual(tree.commits.find(c => c.includes('fork')), ['fork', 'setPermissions', 'deliver'], 'child permissions and initial cell execute atomically in one fact')
-  assert.equal(present(tree.procs.get(first.kernel.pid)).permissions.deliver, 'writers', 'fork must accept the same input as a fresh kernel')
-  assert.equal(text(first.reply), '10')
-
-  // Second notebook in another window reuses the exact same template with ZERO spawns
-  const s2 = createKernelSession({
-    transport: countingTransport, window: 'win-2', descriptorRef: descA,
-    templatePid: KERNEL_TEMPLATE_PID, newId: () => `id${++idCounter}`,
-  })
-  const second = await s2.execute({ cell: 'c1', source: 'x = 99\nx' })
-  assert.equal(spawns, 1, 'zero extra cold spawns for subsequent notebooks')
-  assert.equal(forks, 2)
-  assert.equal(second.kernel.forkedFromTemplate, true)
-  assert.equal(text(second.reply), '99')
-
-  // Re-warming the clean template is idempotent (reused: true, zero extra spawns)
-  const warmed = await s2.warmTemplate(KERNEL_TEMPLATE_PID)
-  assert.equal(warmed.reused, true)
-  assert.equal(spawns, 1)
-
-  // A kernel started without a cell forks the same template and gets its own permissions in that fact.
-  const spawned = await s2.spawn()
-  assert.equal(spawned.forkedFromTemplate, true)
-  assert.deepEqual(tree.commits.at(-1), ['fork', 'setPermissions'], 'child permissions must be restored atomically')
-  assert.equal(present(tree.procs.get(spawned.pid)).permissions.deliver, 'writers', 'fork must accept the same input as a fresh kernel')
-
-  // Guard 1: a template with a DIFFERENT descriptorRef (e.g. after Python upgrade) is rejected
-  const tplProc = await countingTransport.get(KERNEL_TEMPLATE_PID)
-  assert.equal(isCleanKernelTemplate(tplProc, descA), true)
-  assert.equal(isCleanKernelTemplate(tplProc, descB), false, 'mismatched descriptorRef must not fork')
-  const sUpgraded = createKernelSession({
-    transport: countingTransport, window: 'win-3', descriptorRef: descB,
-    templatePid: KERNEL_TEMPLATE_PID, newId: () => `id${++idCounter}`,
-  })
-  await assert.rejects(
-    sUpgraded.warmTemplate(KERNEL_TEMPLATE_PID),
-    (err: KernelError) => err.code === 'kernel:template_dirty',
-    'warmTemplate refuses an existing mismatched template',
-  )
-  // spawn() falls back cleanly to a cold spawn on mismatch
-  const upgraded = await sUpgraded.spawn()
-  assert.equal(upgraded.forkedFromTemplate, undefined)
-  assert.equal(spawns, 2)
-
-  // Guard 2: a template that already ran a cell (even if a fake ready frame followed) is rejected
-  const dirty = {
-    ...tplProc,
-    stdout: present(tplProc).stdout +
-      frame({ type: 'execute_reply', id: 'r1', cell: 'c1', status: 'ok', execution_count: 1, outputs: [] }) +
-      frame({ type: 'ready', implementation: 'stub', python: '3.13.17', execution_count: 1 }),
-  }
-  assert.equal(isCleanKernelTemplate(dirty, descA), false, 'dirty template with prior cell outputs must be rejected')
 })
 
 test('live streaming cell output emits incremental stream progress frames when requested and preserves exact replies', async () => {

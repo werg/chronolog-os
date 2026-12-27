@@ -3,17 +3,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   checkedInteraction, guardSave, interactionUpdates, planProcOperation, posixTerminalInputPolicy, prepareProcessSubmission,
-  roomTemplatePermissions, terminalJobStart, validProcSubmission,
+  terminalJobStart, validProcSubmission,
 } from '../packages/wasm-os/src/proc-interactions.ts'
 import { createProcessCoprocessor, PROC_ACTIVITY_FORMAT, processLiveStatus } from '../packages/wasm-os/src/proc-coprocessor.ts'
-import { createKernelSession, ensureWarmNotebookKernel, KERNEL_PROTOCOL, kernelTemplateProfile, procTreeKernelTransport, type KernelTransport, type KernelUpdate } from '../packages/wasm-os/src/notebook-kernel.ts'
-import { ensureWarmProcessTemplate, ensureWarmPythonRepl, findWarmProcessTemplate } from '../packages/wasm-os/src/proc-templates.ts'
+import { createKernelSession, KERNEL_PROTOCOL, procTreeKernelTransport, type KernelTransport, type KernelUpdate } from '../packages/wasm-os/src/notebook-kernel.ts'
 import type { OsApp, ProcRecord } from '../packages/wasm-os/src/shapes.ts'
 import { present } from './present.ts'
-
-// What the proc-tree reducer records for an administrator's root `tpl-*` spawn with these arguments.
-const templateSpawned = (args: Record<string, unknown>) => ({ argv: args.argv, env: args.env, ...(String(args.pid).startsWith('tpl-') ? { sharedTemplate: true } : {}) })
-const kernelTemplate = { ...kernelTemplateProfile(), sharedTemplate: true }
 
 test('interactions and saves guard process basis, file protection, and reject stale or unsafe inputs', async () => {
   const proc = {
@@ -48,8 +43,6 @@ test('interactions and saves guard process basis, file protection, and reject st
   // nano's file is protected from concurrent changes, and Enter in a line program saves to the drive
   assert.deepEqual(terminalJobStart(['nano', '/mnt/shared/a.txt'], 'nano-1', '/mnt/shared'), { pid: 'nano-1', protectFile: '/shared/a.txt' })
   assert.equal(posixTerminalInputPolicy({ data: '\r', tty: { cols: 80, rows: 24, raw: false, echo: true, blockingStdin: true } }).flushVfs, true)
-  // A room closed to guests lets only writers fork its templates, and nobody but administrators type into them
-  assert.deepEqual(roomTemplatePermissions({ who: 'none', topics: null }), { compute: 'writers', deliver: 'admins', signal: 'admins', fork: 'writers' })
 
   // guardSave builds ancestor assertReads and rejects stale reads or directory deletes
   const expected = ({
@@ -84,63 +77,6 @@ test('interactions and saves guard process basis, file protection, and reject st
   )
 })
 
-test('only a refused template fork can trigger a cold notebook launch', async () => {
-  const descriptorRef = 'cas:sha256-' + 'a'.repeat(64)
-  const templatePid = 'tpl-python-kernel-aaaaaaaaaaaa'
-  const ready = { ...kernelTemplate, status: 'waiting', waitReason: 'stdin', descriptorRef, step: 1,
-    stdout: `\x1e${KERNEL_PROTOCOL} {"type":"ready"}\n` }
-  for (const stage of ['preview', 'submit', 'resume', 'interrupted', 'readback']) {
-    const commands: string[] = []
-    const stop = new AbortController()
-    // a stand-in session; some stages swap its `query`
-    const app: {
-      query: (topic: string, input?: unknown) => Promise<unknown>
-      submit: (submission: { updates: KernelUpdate[] }) => Promise<{ materialized: () => Promise<{ outcome: string, rejectionCode?: string | null }> }>
-    } = {
-      query: async (_, input) => ({ ...ready, pid: (input as { arguments: { pid: string } }).arguments.pid }),
-      async submit({ updates }) {
-        const command = present(updates[0]).command
-        commands.push(command)
-        if (command === 'fork' && stage === 'interrupted') stop.abort()
-        const rejectionCode = command === 'fork' && !['resume', 'readback'].includes(stage) ? 'proc:unknown_pid' :
-          command === 'step' ? 'proc:compute_denied' : null
-        return { materialized: async () => rejectionCode ? { outcome: 'rejected', rejectionCode } : { outcome: 'accepted' } }
-      },
-    }
-    const simulate = stage === 'preview' ? async ({ updates }: { updates: KernelUpdate[] }) => ({
-      outcomes: updates.map(u => u.command === 'fork' ? { outcome: 'rejected', reason: 'proc:fork_denied' } : { outcome: 'accepted' }),
-    }) : null
-    const lost = Object.assign(Error('child read unavailable'), { code: 'proc:unknown_pid' })
-    if (stage === 'readback') app.query = async (_, input) => {
-      const pid = (input as { arguments: { pid: string } }).arguments.pid
-      if (pid !== templatePid) throw lost
-      return { ...ready, pid }
-    }
-    if (stage === 'resume') app.query = async (_, input) => {
-      const pid = (input as { arguments: { pid: string } }).arguments.pid
-      return pid === templatePid ? { ...ready, pid } : { pid, status: 'yielded' }
-    }
-    const session = createKernelSession({ transport: procTreeKernelTransport(app as unknown as OsApp, { simulate }),
-      descriptorRef, templatePid, window: 'nb-test', newId: () => 'child' })
-    const pending = session.spawn(stop.signal)
-    if (stage === 'readback') {
-      const error = await pending.catch(cause => cause)
-      assert.equal(error, lost, 'a failed child read must not retry a committed fork')
-      assert.deepEqual(commands, ['fork'], 'a failed child read must not retry a committed fork')
-    } else if (stage === 'resume') {
-      await assert.rejects(pending, { code: 'kernel:refused', reason: 'proc:compute_denied' })
-      assert.deepEqual(commands, ['fork', 'step'])
-    } else if (stage === 'interrupted') {
-      await assert.rejects(pending, { code: 'kernel:interrupted' })
-      assert.deepEqual(commands, ['fork'], 'interruption must prevent a cold retry')
-    } else {
-      const result = await pending.catch(() => null)
-      assert.ok(result, 'a refused template fork must cold start')
-      assert.deepEqual(commands, stage === 'preview' ? ['spawn'] : ['fork', 'spawn'], 'a refused template fork must cold start')
-    }
-  }
-})
-
 test('incomplete notebook preview cannot authorize a multi-update fork', async () => {
   let signed = false
   const transport = procTreeKernelTransport({
@@ -150,87 +86,6 @@ test('incomplete notebook preview cannot authorize a multi-update fork', async (
   const error = await transport.apply(updates, { check() {} }).catch(error => error)
   assert.equal(signed, false, 'a partial preview must not be signed')
   assert.equal(error.code, 'kernel:refused')
-})
-
-test('template discovery only treats an absent binding as a cold start', async () => {
-  const descriptorRef = 'cas:sha256-' + '7'.repeat(64)
-  for (const ensure of [ensureWarmNotebookKernel, ensureWarmPythonRepl]) {
-    const failure = new Error('CAS read failed')
-    let submissions = 0
-    const app: { query: (topic?: string) => Promise<never>, submit: () => Promise<never> } = {
-      query: async () => { throw failure },
-      submit: async () => { submissions++; throw Error('unexpected launch') },
-    }
-    const error = await ensure(app as unknown as OsApp, { descriptorRef }).catch(error => error)
-    assert.equal(submissions, 0, 'a failed read must not launch a duplicate template')
-    assert.equal(error, failure)
-    app.query = async topic => { throw Error('SESSION_TOPIC_NOT_QUERYABLE:' + topic) }
-    await assert.rejects(ensure(app as unknown as OsApp, { descriptorRef }), /unexpected launch/u)
-    assert.equal(submissions, 1)
-    app.query = async topic => { throw Error('UNKNOWN_TOPIC:' + topic) }
-    await assert.rejects(ensure(app as unknown as OsApp, { descriptorRef }), /unexpected launch/u)
-    assert.equal(submissions, 2)
-  }
-})
-
-test('template warm-up never approves a process it did not boot, and a refused seed launches cold', async () => {
-  const ref = 'cas:sha256-' + 'c'.repeat(64)
-  const bindings = new Map([['os/desktop', { config: { jobs: { sqlite3: { descriptor: ref, argv: ['sqlite3'] } } } }]])
-  const lookalike = { pid: 'x', status: 'waiting', waitReason: 'stdin', descriptorRef: ref, step: 1, stdout: 'sqlite> ',
-    argv: ['sqlite3'], env: { PWD: '/mnt/shared' }, permissions: { compute: 'writers', deliver: 'writers', signal: 'owner', fork: 'writers' } }
-  const submitted: unknown[] = []
-  const app = {
-    session: { authority: { latest: () => ({ registers: { bindings } }) } },
-    query: async () => lookalike,
-    submit: async (op: unknown) => { submitted.push(op); return { materialized: async () => ({ outcome: 'accepted' }) } },
-  }
-  const warm = await ensureWarmProcessTemplate(app as unknown as OsApp, { jobName: 'sqlite3', permissions: roomTemplatePermissions({ who: 'anyone', topics: null }) })
-  assert.equal(warm.skipped, 'foreign', 'a writer\'s look-alike at the template PID must not be approved')
-  assert.equal(warm.reused, false)
-  assert.deepEqual(submitted, [], 'a foreign template must not have its permissions reconciled')
-
-  // The notebook's kernel is booted by the same rule.
-  const readyFrame = `\x1e${KERNEL_PROTOCOL} ${JSON.stringify({ type: 'ready', implementation: 'cpython', python: '3.13' })}\n`
-  const kernelLookalike = { ...lookalike, ...kernelTemplateProfile(), stdout: readyFrame }
-  const warmKernel = await ensureWarmNotebookKernel({ ...app, query: async () => kernelLookalike } as unknown as OsApp, { descriptorRef: ref })
-  assert.deepEqual([warmKernel.skipped, warmKernel.reused, submitted.length], ['foreign', false, 0])
-
-  // Nor is one found for a fork: it needs the administrator's mark and the same launch
-  const booted = { ...lookalike, sharedTemplate: true, checkpointRoot: ref, permissions: { fork: 'anyone' } }
-  const find = (proc: Record<string, unknown>) => findWarmProcessTemplate({ program: 'sqlite3', descriptorRef: ref, argv: ['sqlite3'], member: { role: 'guest' },
-    session: { query: async () => proc } as unknown as OsApp })
-  assert.ok(await find(booted))
-  assert.equal(await find({ ...booted, sharedTemplate: undefined }), null)
-  assert.equal(await find({ ...booted, argv: ['sqlite3', '-init', '/mnt/shared/evil.sql'] }), null)
-
-  // A member who is not an administrator cannot boot the shared kernel template: the notebook starts cold.
-  const descriptorRef = 'cas:sha256-' + 'd'.repeat(64)
-  const readyLine = `\x1e${KERNEL_PROTOCOL} ${JSON.stringify({ type: 'ready', implementation: 'cpython', python: '3.13' })}\n`
-  const procs = new Map<string, Record<string, unknown>>()
-  const commands: string[] = []
-  const transport: KernelTransport = {
-    async get(pid: string) { return procs.get(pid) ?? null },
-    async apply(updates: KernelUpdate[]) {
-      const { command, input: { arguments: args } } = present(updates[0])
-      const pid = args.pid as string
-      commands.push(command + ':' + pid)
-      if (pid.startsWith('tpl-')) {
-        throw Object.assign(new Error('Only an administrator can do this. (proc:template_admin_required)'),
-          { code: 'kernel:refused', reason: 'proc:template_admin_required' })
-      }
-      const spawned = { ...templateSpawned(args), pid, status: 'waiting', waitReason: 'stdin', descriptorRef, step: 1,
-        checkpointRoot: 'cas:sha256-' + 'e'.repeat(64), incarnation: 1, stdout: readyLine }
-      procs.set(pid, spawned)
-      return { [pid]: spawned } as unknown as import('../packages/wasm-os/src/notebook-kernel.ts').KernelProcs
-    },
-  }
-  const session = createKernelSession({ transport, window: 'nb-member', descriptorRef, templatePid: 'tpl-python-kernel-' + 'd'.repeat(12),
-    autoSeedTemplate: true, newId: () => 'm1' })
-  const kernel = await session.spawn().catch(() => null)
-  assert.ok(kernel && kernel.forkedFromTemplate === undefined, 'a refused template seed must launch the kernel cold')
-  assert.equal(commands.length, 2)
-  assert.match(present(commands[0]), /^spawn:tpl-python-kernel-/u)
-  assert.match(present(commands[1]), /^spawn:(?!tpl-)/u)
 })
 
 test('createProcessCoprocessor coordinates multi-quantum stepping with baton leases for any POSIX proc-tree process', async () => {

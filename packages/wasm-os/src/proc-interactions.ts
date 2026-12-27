@@ -3,7 +3,6 @@
 // process submission preparation, terminal foreground job updates, and room permission rules.
 // Presentation, window managers, and browser retry journals stay in the host application.
 import { operation } from './operation.ts'
-import { shouldUseTemplate } from './proc-templates.ts'
 
 import type { CommandUpdate, ExpectedProcess, LogTopicUpdate, ProcPermissions, ProcRecord, ProcStep, ProcTreeState, ProcView, SentCommands, StagedCommand, Tty, VfsEntry } from './shapes.ts'
 import type { StepExpectation } from './proc-tree-topic.ts'
@@ -332,20 +331,8 @@ export function roomProcessPermissions(guests: GuestPolicy | null | undefined, r
   return permissions
 }
 
-// Write-protected template permissions derived from the same room policy as interactive
-// processes: whoever may launch a process in the room may O(1) fork and finish booting the
-// shared template, while writers and guests can never deliver stdin or signals into it.
-export function roomTemplatePermissions(guests: GuestPolicy | null | undefined, rules: ProcPermissions = {
-  compute: 'writers', deliver: 'admins', signal: 'admins', fork: 'writers',
-}): ProcPermissions {
-  const permissions = roomProcessPermissions(guests, rules)
-  return { ...permissions, deliver: 'admins', signal: 'admins' }
-}
-
-// The OS validates template eligibility against the actual executable,
-// environment and drive. Launch needs no extra describe request.
 /** The arguments of the `start` that follows an `exec` of `argv`. */
-export function terminalJobStart(argv: readonly string[], pid: string, cwd?: string): { pid: string, protectFile?: string, useTemplate?: boolean } {
+export function terminalJobStart(argv: readonly string[], pid: string, cwd?: string): { pid: string, protectFile?: string } {
   const a0 = argv[0]
   const a1 = argv[1]
   if (argv.length === 2 && a0 !== undefined && a1 !== undefined && ['nano', 'rnano'].includes(a0.split('/').pop() ?? '') &&
@@ -359,9 +346,6 @@ export function terminalJobStart(argv: readonly string[], pid: string, cwd?: str
     if (parts[0] === 'mnt' && isCanonicalVfsPath(path) && parts.length <= 33 && path.length <= 1024) {
       return { pid, protectFile: path }
     }
-  }
-  if (argv.length === 1 && shouldUseTemplate(argv[0])) {
-    return { pid, useTemplate: true }
   }
   return { pid }
 }

@@ -42,7 +42,7 @@ const objects = await Promise.all(Object.entries(pinned).map(async ([name, { ver
   }))
 }))
 const tmp = resolve(cache, 'tree-sitter.wasm')
-execFileSync(zig, [...args, '-s', '-I', resolve(runtime, 'include'), resolve(crate, 'main.c'), ...objects.flat(), '-o', tmp], { stdio: 'inherit' })
+execFileSync(zig, [...args, '-s', '-I', resolve(runtime, 'include'), resolve(crate, 'main.c'), resolve(crate, '../../../nix-autoport/start-directory.c'), ...objects.flat(), '-o', tmp], { stdio: 'inherit' })
 const bytes = readFileSync(tmp)
 if (!WebAssembly.validate(bytes)) throw new Error('Invalid Wasm module')
 const dest = resolve(root, '../wasm-os-tools/artifacts/tree-sitter.wasm')

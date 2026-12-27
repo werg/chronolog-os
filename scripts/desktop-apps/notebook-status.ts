@@ -205,12 +205,8 @@ const pythonName = (kernel: KernelInfo | null | undefined) => ['Python', typeof 
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-/** Where a kernel came from, in plain words: the shared Python template, or another kernel it forked. */
-function kernelOrigin(kernel: KernelInfo | null | undefined) {
-  const from = kernel?.forkedFrom
-  if (!from && !kernel?.forkedFromTemplate) return ''
-  return kernel.forkedFromTemplate || String(from?.pid ?? '').startsWith('tpl-') ? 'started from the Python template' : 'forked from another kernel'
-}
+/** Where a kernel came from, in plain words. */
+const kernelOrigin = (kernel: KernelInfo | null | undefined) => kernel?.forkedFrom ? 'forked from another kernel' : ''
 
 /**
  * The kernel line: a compact `summary` ("Python 3.13 · idle"), the plain `details` its ⓘ shows
@@ -234,7 +230,7 @@ export function kernelLine(kernel: Parameters<typeof pythonName>[0], { running =
     summary = name + ' · ' + (rewound ? 'an earlier point: the next run restores it' : activity || notice || 'idle')
   }
   if ((running || !kernel || rewound) && activity) summary += ' · ' + activity
-  const details: (string | "started from the Python template" | "forked from another kernel")[] = [], debug: string[] = []
+  const details: string[] = [], debug: string[] = []
   if (kernel) {
     details.push([kernel.implementation === 'ipython' ? 'IPython' : 'Python', kernel.python].filter(Boolean).join(' '))
     if (typeof kernel.count === 'number' && Number.isSafeInteger(kernel.count) && kernel.count >= 0) details.push(kernel.count ? plural(kernel.count, 'run') : 'no runs yet')

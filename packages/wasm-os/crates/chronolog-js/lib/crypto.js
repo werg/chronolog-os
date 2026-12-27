@@ -66,8 +66,7 @@ function scryptSync(password, salt, length, options = {}) {
 /** The form with a callback of a function that answers at once. */
 const later = fn => (...args) => { const done = args.pop(); let out; try { out = fn(...args) } catch (error) { if (/^ERR_(INVALID_ARG|OUT_OF)/.test(error.code)) throw error; return void setImmediate(done, error) } setImmediate(done, null, out) }
 function getRandomValues(array) {
-  const view = new Uint8Array(array.buffer, array.byteOffset, array.byteLength)
-  for (let i = 0; i < view.length; i++) view[i] = Math.floor(Math.random() * 256)
+  native.random(new Uint8Array(array.buffer, array.byteOffset, array.byteLength))
   return array
 }
 const randomBytes = (n, done) => {
@@ -89,7 +88,7 @@ function timingSafeEqual(a, b) {
   for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i]
   return diff === 0
 }
-const randomInt = (a, b) => { const [min, max] = b === undefined ? [0, a] : [a, b]; return min + Math.floor(Math.random() * (max - min)) }
+const randomInt = (a, b) => { const [min, max] = b === undefined ? [0, a] : [a, b]; return min + Number(getRandomValues(new BigUint64Array(1))[0] % BigInt(max - min)) }
 const createSecretKey = (key, encoding) => new KeyObject('secret', Buffer.from(bytes(key, encoding)))
 const missing = what => () => { throw Object.assign(new Error(`This sandbox's node has no ${what}: use the package's JavaScript or WebAssembly build`), { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' }) }
 const absent = {}

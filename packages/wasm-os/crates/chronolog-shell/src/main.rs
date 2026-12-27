@@ -59,17 +59,11 @@ extern "C" fn raise(signal: i32) -> i32 {
     0
 }
 
-/// The directory this shell begins in, by the name in `PWD` where that is one of it. A run begins in `/` whatever its session was in, so
-/// its first program goes where `PWD` says.
+/// The directory this shell begins in, by the name in `PWD` where that is one of it.
 fn directory(named: Option<&str>) -> String {
-    use chronolog_proc_sdk as sdk;
-    let named = named.filter(|path| path.starts_with('/'));
-    if sdk::process_ids().is_none_or(|[_, parent]| parent == 0) && sdk::directory() == "/" {
-        let to = named.unwrap_or("/mnt");
-        if sdk::change_directory(to).is_ok() { return to.into(); }
-    }
-    let own = sdk::directory();
-    named.filter(|path| access::real_path(path).is_some_and(|real| real == own || real.is_empty() && own == "/")).map_or(own.clone(), String::from)
+    let own = chronolog_proc_sdk::start_directory("/mnt");
+    named.filter(|path| path.starts_with('/'))
+        .filter(|path| access::real_path(path).is_some_and(|real| real == own || real.is_empty() && own == "/")).map_or(own.clone(), String::from)
 }
 
 fn main() {
