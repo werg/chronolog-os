@@ -7,6 +7,7 @@ import { createOs, osImageRoot, runOnOs } from '../packages/wasm-os/src/os.ts'
 import { createOsTestSession } from './helpers.ts'
 import { present } from './present.ts'
 
+// As in bash, nothing is said of a job that SIGTERM ended, nor of what `timeout` ended.
 const CASES: [string, string, string, number, string?][] = [
   ['a program goes on beside the shell, and wait passes on its output', `python3 -c 'print("job")' & echo shell; wait; echo end`, 'shell\njob\nend\n', 0],
   ['each status is its own', `python3 -c 'exit(3)' & a=$!; python3 -c 'exit(4)' & b=$!; wait $b; echo $?; wait $a; echo $?`, '4\n3\n', 0],
@@ -18,22 +19,30 @@ const CASES: [string, string, string, number, string?][] = [
   ['errors and output together keep their place', `cd /mnt; python3 -c 'import sys; print("o"); sys.stdout.flush(); print("e", file=sys.stderr)' > both 2>&1 & wait; cat /mnt/both`, 'o\ne\n', 0],
   ['a command substitution waits for what it started', `x=$(python3 -c 'print("in")' &); echo "<$x>"`, '<in>\n', 0],
   ['a list runs to its end at once', `python3 -c 'exit(1)' || echo no & wait $!; echo $?`, 'no\n0\n', 0],
-  ['kill ends a program that computes for ever', `python3 -c 'while True: pass' & kill $!; wait $!; echo $?; kill -0 $! 2>&1`, '143\nsh: kill: (2) - No such process\n', 1, 'Terminated'],
+  ['kill ends a program that computes for ever', `python3 -c 'while True: pass' & kill $!; wait $!; echo $?; kill -0 $! 2>&1`, '143\nsh: kill: (2) - No such process\n', 1],
   ['kill lets a program with a handler clean up', `cd /mnt; python3 -c 'import signal, sys, time
 signal.signal(signal.SIGTERM, lambda *_: (print("bye"), sys.exit(7)))
 open("up", "w").close()
 while True: time.sleep(1)' & while [ ! -e up ]; do :; done; kill $!; wait %1; echo $?`, 'bye\n7\n', 0],
   ['$$, $PPID and $! are the numbers all programs know', `cd /mnt; sh -c 'echo $$ > n; echo $PPID > p; while :; do sleep 1; done' & while ! [ -s p ]; do sleep 1; done
-[ $(cat n) = $! ] && [ $(cat p) = $$ ] && echo same; python3 -c 'import os, sys; print(os.getppid() == int(sys.argv[1])); os.kill(int(open("n").read()), 15)' $$; wait $!; echo $?`, 'same\nTrue\n143\n', 0, 'Terminated'],
+[ $(cat n) = $! ] && [ $(cat p) = $$ ] && echo same; python3 -c 'import os, sys; print(os.getppid() == int(sys.argv[1])); os.kill(int(open("n").read()), 15)' $$; wait $!; echo $?`, 'same\nTrue\n143\n', 0],
   ['sleep passes beside a program that computes for ever', `python3 -c 'while True: pass' & sleep 1; echo up; kill -9 $!; wait $!; echo $?`, 'up\n137\n', 0, 'Killed'],
   ['timeout ends a program that computes for ever', `timeout 1 python3 -c 'print("on", flush=True)
-while True: pass'; echo $?; timeout 5 python3 -c 'print("in time"); exit(3)'; echo $?`, 'on\n124\nin time\n3\n', 0, 'Terminated'],
-  ['a script that is ended has written what it printed', `timeout 1 sh -c 'echo on; while :; do :; done'; echo $?`, 'on\n124\n', 0, 'Terminated'],
+while True: pass'; echo $?; timeout 5 python3 -c 'print("in time"); exit(3)'; echo $?`, 'on\n124\nin time\n3\n', 0],
+  ['a script that is ended has written what it printed', `timeout 1 sh -c 'echo on; while :; do :; done'; echo $?`, 'on\n124\n', 0],
   ['a program with a redirection writes after what came before it', `echo one; python3 -c 'print("two")' 2>/dev/null; echo three`, 'one\ntwo\nthree\n', 0],
   ['so do its errors, where its output goes to a file', `sh -c 'echo one; python3 -c "import sys; print(2, file=sys.stderr)" >/dev/null; echo three' 2>&1`, 'one\n2\nthree\n', 0],
   ['and a program after exec has put errors elsewhere', `exec 2>/dev/null; echo one; python3 -c 'print("two")'; echo three`, 'one\ntwo\nthree\n', 0],
   ['also in a block', `exec 2>/dev/null; { echo one; python3 -c 'print("two")'; echo three; }`, 'one\ntwo\nthree\n', 0],
   ['and in a block that has the redirection', `{ echo one; python3 -c 'print("two")'; nosuchprogram; } 2>/dev/null; echo three`, 'one\ntwo\nthree\n', 0],
+  ['a nested shell whose outputs are one keeps their order', `sh -c 'echo one; python3 -c "import sys; print(2, file=sys.stderr)"; echo three' 2>&1`, 'one\n2\nthree\n', 0],
+  ['so does a block', `{ echo one; python3 -c "import sys; print(2, file=sys.stderr)"; echo three >&2; python3 -c 'print(4)'; } 2>&1`, 'one\n2\nthree\n4\n', 0],
+  ['and output that goes to errors', `{ { echo one; python3 -c 'print(2)'; echo three; } >&2; } 2>&1`, 'one\n2\nthree\n', 0],
+  ['and outputs that change places', `{ { echo one; python3 -c 'print(2)'; echo three; } 3>&1 1>&2 2>&3 3>&-; } 2>/dev/null; { { echo a; python3 -c 'import sys; print("b", file=sys.stderr)'; } 3>&1 1>&2 2>&3 3>&-; } 2>/dev/null`, 'b\n', 0],
+  ['text kept for a file comes before what a program puts there', `{ echo one; python3 -c 'print("two")'; echo three; } > /mnt/f; cat /mnt/f`, 'one\ntwo\nthree\n', 0],
+  ['errors in a command substitution come after the text before it', `sh -c 'echo one; x=$(python3 -c "import sys; print(2, file=sys.stderr); print(3)"); echo $x' 2>&1`, 'one\n2\n3\n', 0],
+  ['a job in a block with one output keeps to it', `{ echo one; python3 -c 'import sys; print(3, file=sys.stderr)' & echo two; wait; echo four; } 2>&1`, 'one\ntwo\n3\nfour\n', 0],
+  ['a list in the background begins once the shell waits', `{ echo job; python3 -c 'print("more")'; } & echo shell; wait; echo end`, 'shell\njob\nmore\nend\n', 0],
   ['what is not there is refused', `nosuchprogram & wait $!; echo $?`, '127\n', 0, 'nosuchprogram'],
   ['xargs -P keeps the order', `seq 1 12 | xargs -P 4 -n 1 sh -c 'echo n$0'`, Array.from({ length: 12 }, (_, i) => `n${i + 1}\n`).join(''), 0],
   ['xargs -P tells that one failed', `seq 1 3 | xargs -P 0 -I N python3 -c 'print(N); exit(N == 2)'; echo $?`, '1\n2\n3\n123\n', 0],

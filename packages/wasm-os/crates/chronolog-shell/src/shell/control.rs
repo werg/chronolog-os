@@ -374,7 +374,7 @@ impl Shell {
         let (feeders, readers) = (&stages[..stages.len() - 1], &stages[1..]);
         self.ctl.direct.get() && !self.shopts.lastpipe
             // What a substitution collects comes at the end either way; who may stop early must be able to
-            && (self.shares(stdout, stderr)[0] || readers.iter().any(|stage| ends_early(stage)))
+            && (self.shares(stdout, stderr)[0].is_some() || readers.iter().any(|stage| ends_early(stage)))
             && feeders.iter().enumerate().any(|(at, stage)| self.starts_program(stage) || may_not_end(stage, at == 0 && stdin.live(), &|word| fs::metadata(crate::coreutils::resolve_path(&self.cwd, word)).is_ok_and(|m| m.is_file())))
     }
 
@@ -422,7 +422,6 @@ impl Shell {
         });
         child.monitor = false;
         child.captured = false;
-        child.buffered = false;
         child.apart = false;
         child.own_input = None;
         child.of = Some(self.ids());
@@ -432,7 +431,7 @@ impl Shell {
     /// Start a copy of this shell that does what `run` does, in the process group `group` (0: its own).
     /// `ends` are the pipes, of which `takes` become its descriptors.
     #[allow(clippy::too_many_arguments)]
-    fn fork_member(&mut self, group: i32, foreground: bool, shares: [bool; 2], takes: &[(i32, i32)], ends: &mut Vec<fs::File>,
+    fn fork_member(&mut self, group: i32, foreground: bool, shares: [Option<i32>; 2], takes: &[(i32, i32)], ends: &mut Vec<fs::File>,
         stdin: &Rc<Input>, run: impl FnOnce(&mut Shell, &mut Vec<u8>, &mut Vec<u8>) -> i32) -> Result<Member, String> {
         let grouped = self.controls();
         let Some(running) = sdk::fork(shares)? else {
@@ -445,6 +444,8 @@ impl Shell {
             let (mut out, mut err) = (Vec::new(), Vec::new());
             let mut child = self.job_shell();
             child.owns(&out, &err);
+            // The shell goes on first
+            if !foreground { std::thread::yield_now(); }
             let status = run(&mut child, &mut out, &mut err);
             let status = child.finish(status, stdin, &mut out, &mut err);
             child.write_out(&mut out, &mut err);
@@ -455,8 +456,13 @@ impl Shell {
         Ok(Member::new(running))
     }
 
-    pub(super) fn shares(&self, stdout: &Vec<u8>, stderr: &Vec<u8>) -> [bool; 2] {
-        [self.is_own_output(stdout) && self.to[0].id == self.streams[0], self.is_own_errors(stderr) && self.to[1].id == self.streams[1]]
+    /// The descriptors of this process that a copy of it writes to as its 1 and 2.
+    pub(super) fn shares(&self, stdout: &Vec<u8>, stderr: &Vec<u8>) -> [Option<i32>; 2] {
+        let lead = |index: usize, buffer: &Vec<u8>| self.own_descriptor(buffer).filter(|_| self.to[index].id == self.streams[index]);
+        let out = lead(0, stdout);
+        let err = lead(1, stderr).or(out.filter(|_| self.to[0].id == self.to[1].id));
+        // One in the place of the other takes a third
+        if (out, err) == (Some(2), Some(1)) { [None, None] } else { [out, err] }
     }
 
     /// The processes of a pipeline, or the one of a command, as a job.
@@ -488,7 +494,7 @@ impl Shell {
             }
             let stage: Vec<Token> = stage.iter().filter(|t| last || **t != Token::ErrToOut).cloned().collect();
             let read = if index == 0 { Rc::clone(stdin) } else { Input::own() };
-            let mut member = self.fork_member(job.group, foreground, [shares[0] || !last, shares[1]], &takes, &mut ends, &read, |child, out, err| {
+            let mut member = self.fork_member(job.group, foreground, [if last { shares[0] } else { Some(1) }, shares[1]], &takes, &mut ends, &read, |child, out, err| {
                 child.piped |= !last;
                 child.exec_simple(&stage, &read, out, err)
             })?;
@@ -579,7 +585,7 @@ impl Shell {
         let job = if one && stages.len() > 1 {
             self.fork_job(&stages, false, stdin, stdout, stderr)
         } else if one && self.program_alone(tokens) {
-            let slot = super::beside::Slot::default();
+            let slot = super::beside::Slot::job();
             let mut child = self.child();
             child.beside = Some(slot.clone());
             child.apart = true;
@@ -624,20 +630,14 @@ impl Shell {
             && self.find_program(name).is_some_and(|at| !at.starts_with("builtin:"))
     }
 
-    /// The descriptors of this process that a program's 1 and 2 are, and the files that were opened for them.
-    pub(super) fn own_descriptors(&self) -> (sdk::Io, Vec<fs::File>) {
+    /// The descriptors of this process that a program's 1 and 2 are, whose output else goes to the buffers `out`, and the
+    /// files that were opened for them. A buffer that is not written out first gets the program's too: what it holds comes before.
+    pub(super) fn descriptors_of(&self, out: [&Vec<u8>; 2]) -> (sdk::Io, Vec<fs::File>) {
         let mut files = Vec::new();
-        let own = self.ctl.ids.get();
-        // Text that a block holds back would come after what a program writes itself
-        let plain = !self.buffered;
         let mut open = |index: usize| -> Option<i32> {
-            let target = &self.to[index];
-            if plain {
-                if target.id == own[0] { return Some(1); }
-                if target.id == own[1] { return Some(2); }
-            }
+            if let Some(own) = self.own_descriptor(out[index]) { return Some(own); }
             if !self.lone_redirect { return None; }
-            let path = target.plain_file()?;
+            let path = self.to[index].plain_file()?;
             let file = fs::OpenOptions::new().append(true).open(path).ok()?;
             let fd = raw(&file);
             files.push(file);
@@ -645,14 +645,14 @@ impl Shell {
         };
         let out = open(0);
         let err = if self.to[1].id == self.to[0].id { out } else { open(1) };
-        (sdk::Io { out, err, group: None }, files)
+        (sdk::Io { out, err, ..sdk::Io::default() }, files)
     }
 
     /// Run a program with this process's own descriptors, and wait for it.
     pub(super) fn run_direct(&mut self, path: &str, argv: &[String], env: &BTreeMap<String, String>, stdin: &Rc<Input>, out: [&mut Vec<u8>; 2]) -> Result<i32, String> {
         let [stdout, stderr] = out;
         self.write_out(stdout, stderr);
-        let (mut io, files) = self.own_descriptors();
+        let (mut io, files) = self.descriptors_of([&*stdout, &*stderr]);
         let job = self.foreground_jobs();
         if job { io.group = Some(0); }
         let mut running = sdk::start_with(path, argv, env, &self.cwd, stdin.for_program(), io)?;
