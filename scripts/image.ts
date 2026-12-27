@@ -28,6 +28,8 @@ export const IMAGE_FORMAT = 'chronolog-os-image/v2'
 export const IMAGE_INDEXES = ['preinstalled.json', 'jobs.json', 'python.json', 'clang.json', 'rust.json', 'node.json', 'tool-builds.json']
 /** Which image is in a folder, and the digest of each of its files. */
 export const IMAGE_STAMP = '.image-fetched'
+/** The packages that `nix shell` finds, which are those of the image and a few more: scripts/build-nix-catalogue.ts makes it. */
+const CATALOGUE = 'nix-catalogue.json'
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const fail = (code: string, cause?: unknown): never => { throw new Error(code, cause === undefined ? undefined : { cause }) }
 
@@ -182,14 +184,17 @@ export async function packImage(dir: string, out: string, repository = 'werg/chr
   return { format: IMAGE_FORMAT, name, url: `https://github.com/${repository}/releases/download/${tag}/${name}`, sha256: digest, bytes: statSync(join(out, name)).size }
 }
 
-/** Takes another image: a release of this repository, or the folder that `nix build .#image` made. */
+/** Takes another image: a release of this repository, with its package catalogue, or the folder that `nix build .#image` made. */
 async function use(from: string) {
-  const release = /^os-image-[0-9a-f]{12}$/u.test(from) ? `https://github.com/werg/chronolog-os/releases/download/${from}/image.json` : null
-  const text = release === null ? readFileSync(join(from, 'image.json'), 'utf8') : await new Response(await open(release)).text()
-  const pin = checkedPin(JSON.parse(text) as ImagePin, from)
+  const release = /^os-image-[0-9a-f]{12}$/u.test(from) ? `https://github.com/werg/chronolog-os/releases/download/${from}` : null
+  const read = async (name: string) => release === null ? readFileSync(join(from, name), 'utf8') : await new Response(await open(`${release}/${name}`)).text()
+  const text = await read('image.json'), pin = checkedPin(JSON.parse(text) as ImagePin, from)
+  const catalogue = release !== null || existsSync(join(from, CATALOGUE)) ? await read(CATALOGUE) : null
   await fetchImage({ pin, ...release === null && { archive: join(from, pin.name) }, force: true })
   writeFileSync(IMAGE_PIN, text)
-  console.log(`os image ${pin.sha256.slice(0, 12)} is here. Commit packages/image/image.json` + (release === null ? '; the workflow "OS image" publishes the archive' : ''))
+  if (catalogue !== null) writeFileSync(join(repo, 'packages/wasm-os/src', CATALOGUE), catalogue)
+  console.log(`os image ${pin.sha256.slice(0, 12)} is here. ` + (release !== null ? `Commit packages/image/image.json and packages/wasm-os/src/${CATALOGUE}`
+    : 'Before you commit packages/image/image.json, publish the archive: the workflow "OS image" does, with the package catalogue that belongs to it'))
 }
 
 if (process.argv[1] === import.meta.filename) {

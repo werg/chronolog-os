@@ -79,7 +79,7 @@ jobs:
     timeout-minutes: 350
     outputs:
       name: ${{ steps.build.outputs.name }}
-      same: ${{ steps.build.outputs.same }}
+      same: ${{ steps.use.outputs.same }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -93,8 +93,6 @@ jobs:
           nix build -L .#image --out-link image
           archive=$(jq -er .name image/image.json)
           echo "name=${archive%.tar.zst}" >> "$GITHUB_OUTPUT"
-          cmp -s image/image.json packages/image/image.json && same=true || same=false
-          echo "same=$same" >> "$GITHUB_OUTPUT"
       - name: Every package does in an OS what it is there for
         run: nix build -L --no-link .#image.tested
       - uses: actions/setup-node@v7
@@ -102,8 +100,17 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
-      # Of the image just made, whichever this commit names
-      - run: node scripts/image.ts use image
+      # From here on the image just made, whichever this commit names, and the package catalogue that has its builds
+      - id: use
+        name: Take the image and make its catalogue
+        run: |
+          before=$(cat packages/image/image.json; jq .root packages/wasm-os/src/nix-catalogue.json)
+          mkdir release && cp image/* release/ && node scripts/image.ts use release
+          node scripts/build-nix-catalogue.ts --out catalogue
+          cp packages/wasm-os/src/nix-catalogue.json release/
+          after=$(cat packages/image/image.json; jq .root packages/wasm-os/src/nix-catalogue.json)
+          [ "$before" = "$after" ] && same=true || same=false
+          echo "same=$same" >> "$GITHUB_OUTPUT"
       - run: npm run check:consistency
       - name: C extensions, the wheelhouse and pip
         run: |
@@ -120,7 +127,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: os-image
-          path: image/*
+          path: |
+            release/*
+            catalogue/*.bin
           compression-level: 0
           retention-days: 14
 
@@ -138,9 +147,16 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: os-image
-          path: image
-      - run: gh release view "$IMAGE" --json assets --jq .assets[].digest || gh release create "$IMAGE" image/* --target "$GITHUB_SHA" --latest=false --title "OS image ${IMAGE#os-image-}" --notes "What packages/image/image.json names, made by \`nix build .#image\` from this commit."
+      - name: Publish what is not there yet
+        run: |
+          file=$(jq -er .archive.name release/nix-catalogue.json) digest=$(jq -er .archive.sha256 release/nix-catalogue.json)
+          catalogue=nix-catalogue-${digest:0:12}
+          gh release view "$catalogue" --json tagName || gh release create "$catalogue" "catalogue/$file" --target "$GITHUB_SHA" --latest=false \
+            --title "Nix catalogue ${digest:0:12}" --notes "Converted nixpkgs packages for Chronolog OS (sha256 $digest)"
+          if gh release view "$IMAGE" --json tagName; then gh release upload "$IMAGE" release/nix-catalogue.json --clobber
+          else gh release create "$IMAGE" release/* --target "$GITHUB_SHA" --latest=false --title "OS image ${IMAGE#os-image-}" \
+            --notes "What packages/image/image.json names, made by \`nix build .#image\` from this commit."; fi
       - if: needs.image.outputs.same != 'true'
         run: |
-          echo "This commit makes another image than packages/image/image.json names. To take it: \`node scripts/image.ts use $IMAGE\`, then commit packages/image/image.json." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "This commit makes another image than packages/image/image.json names. To take it: \`node scripts/image.ts use $IMAGE\`, then commit what it changed." | tee -a "$GITHUB_STEP_SUMMARY"
           echo "::notice::another image than packages/image/image.json names: node scripts/image.ts use $IMAGE"

@@ -18,10 +18,12 @@ The image is what an OS has below `/pkg`: the packages converted from nixpkgs, C
 |---|---|
 | `npm run image` | Fetches the image that `image.json` names. Files changed here are not replaced without `-- --force` |
 | `npm run image build` | Makes the image with Nix, puts it in place and writes `image.json` |
-| `npm run image use os-image-…` | Takes the image of that release and writes `image.json` |
+| `npm run image use os-image-…` | Takes the image of that release and writes `image.json` and the package catalogue |
 | `npm run image use <folder>` | Takes what `nix build .#image` made elsewhere |
 
 `packages/image/default.nix` is the whole recipe. Each converted package, each prepared program, the interpreter, each wheel's extension modules, Node.js, Clang and Rust are derivations of their own, so a change makes anew only what depends on it. `nix build .#image.tested` runs each package's real uses in an OS. What was built before comes from `https://chronolog-os.cachix.org`; `flake.nix` names it with its key, and Nix asks once whether to trust it.
+
+The package catalogue, `packages/wasm-os/src/nix-catalogue.json`, lists what `nix shell` and `pkg add` find. It has the image's builds and a few more packages, so a new image needs a new one: the workflow makes both, and `node scripts/build-nix-catalogue.ts` makes it by hand.
 
 ### Changing it
 
@@ -29,7 +31,7 @@ Without Nix here, let GitHub build it:
 
 1. Push the change to a branch and start the workflow "OS image" on it: `gh workflow run image.yml --ref <branch>`.
 2. It builds and tests the image, publishes the archive, and its summary names the release.
-3. `npm run image use os-image-…`, then commit `packages/image/image.json` with the change.
+3. `npm run image use os-image-…`, then commit `packages/image/image.json` and `packages/wasm-os/src/nix-catalogue.json` with the change.
 
 With Nix, `npm run image build` does it in place. The archive must be published before the commit that names it reaches `main`: the workflow publishes it when it runs on the branch.
 
