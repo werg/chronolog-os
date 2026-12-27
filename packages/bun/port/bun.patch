@@ -14,13 +14,62 @@ index b720f8cc8..d0500868a 100644
  [[package]]
  name = "log"
 diff --git a/Cargo.toml b/Cargo.toml
-index dbb1120d8..f25de0346 100644
+index dbb1120d8..48305e21b 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -594,3 +594,6 @@ opt-level = "z"
+@@ -594,3 +594,55 @@ opt-level = "z"
  
  [profile.release.package.bun_lint_conformance]
  opt-level = "z"
++
++# Chronolog OS: a module that the host engine prepares whole. What no script waits on is built small.
++[profile.release.package.bun_aot]
++opt-level = "s"
++
++[profile.release.package.bun_aot_builtins]
++opt-level = "s"
++
++[profile.release.package.bun_sema]
++opt-level = "s"
++
++[profile.release.package.bun_sema_driver]
++opt-level = "s"
++
++[profile.release.package.bun_sema_parser]
++opt-level = "s"
++
++[profile.release.package.bun_format]
++opt-level = "s"
++
++[profile.release.package.bun_lint]
++opt-level = "s"
++
++[profile.release.package.bun_lint_driver]
++opt-level = "s"
++
++[profile.release.package.bun_lint_eslint]
++opt-level = "s"
++
++[profile.release.package.bun_lint_typescript]
++opt-level = "s"
++
++[profile.release.package.bun_lint_react]
++opt-level = "s"
++
++[profile.release.package.bun_lint_plugins]
++opt-level = "s"
++
++[profile.release.package.bun_lint_unicorn]
++opt-level = "s"
++
++[profile.release.package.bun_install]
++opt-level = "s"
++
++[profile.release.package.bun_bundler]
++opt-level = "s"
++
++[profile.release.package.bun_css]
++opt-level = "s"
 +
 +[patch.crates-io]
 +libc = { path = "../rs/libc" }
@@ -7400,6 +7449,29 @@ index 20fd9b01e..011caa0ab 100644
          // there will be a compiler error if the passed in type doesn't exist in the enum
          Self {
              repr: TaggedPtr::init(ptr, Type::TAG),
+diff --git a/src/runtime/api/bun/Terminal.rs b/src/runtime/api/bun/Terminal.rs
+index bb4a8e05c..a86c8e83d 100644
+--- a/src/runtime/api/bun/Terminal.rs
++++ b/src/runtime/api/bun/Terminal.rs
+@@ -702,7 +702,7 @@ fn get_open_pty_fn() -> Option<OpenPtyFn> {
+     bun_removable_features::removable_definition!(Terminal, get_open_pty_fn);
+     // openpty is linked directly on macOS (libc) and FreeBSD (libutil, see
+     // scripts/build/bun.ts).
+-    #[cfg(any(target_os = "macos", target_os = "freebsd"))]
++    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "wasi"))]
+     {
+         // Declared locally (not via the `libc` crate) so the `OpenPtyFn`
+         // type unifies with the Linux dlsym path.
+@@ -732,7 +732,8 @@ fn get_open_pty_fn() -> Option<OpenPtyFn> {
+         target_os = "macos",
+         target_os = "linux",
+         target_os = "android",
+-        target_os = "freebsd"
++        target_os = "freebsd",
++        target_os = "wasi"
+     )))]
+     None
+ }
 diff --git a/src/runtime/api/bun/js_bun_spawn_bindings.rs b/src/runtime/api/bun/js_bun_spawn_bindings.rs
 index bee6100ad..797095697 100644
 --- a/src/runtime/api/bun/js_bun_spawn_bindings.rs
@@ -8500,6 +8572,54 @@ index edf20c8ab..27d89a953 100644
  pub struct ByteRangeMapping {
      /// A bit for each code unit of the text JSC compiled, which is what JSC's offsets and the
      /// source map's generated columns count. Set if the unit can make its line executable:
+diff --git a/src/spawn/process.rs b/src/spawn/process.rs
+index 7bb0f9758..98152a58d 100644
+--- a/src/spawn/process.rs
++++ b/src/spawn/process.rs
+@@ -339,7 +339,7 @@ impl Process {
+     ///
+     /// A blocking `wait4` here can deadlock. The session leader of a pty drains its controlling terminal while it
+     /// exits (`ttywait` in xnu's `proc_exit`), before it can be reaped, and this loop is what reads the pty's master.
+-    #[cfg(target_os = "macos")]
++    #[cfg(any(target_os = "macos", target_os = "wasi"))]
+     fn reap_on_thread(self: &RefPtr<Self>) -> Result<(), std::io::Error> {
+         if self.is_on_waiter_thread() {
+             return Ok(());
+@@ -398,6 +398,12 @@ impl Process {
+                 return Ok(());
+             }
+ 
++        // No pidfd and no kqueue: a thread of its own blocks in wait4
++        #[cfg(target_os = "wasi")]
++        return self.reap_on_thread().map_err(|err| {
++            bun_sys::Error::from_code_int(err.raw_os_error().unwrap_or(libc::EAGAIN), bun_sys::Tag::pthread_create)
++        });
++
+             #[cfg(any(target_os = "linux", target_os = "android"))]
+             let Some(watchfd) = self
+                 .pidfd
+@@ -460,6 +466,12 @@ impl Process {
+             WaiterThread::append(self.clone());
+             return Ok(());
+         }
++        // No pidfd and no kqueue: a thread of its own blocks in wait4
++        #[cfg(target_os = "wasi")]
++        return self.reap_on_thread().map_err(|err| {
++            bun_sys::Error::from_code_int(err.raw_os_error().unwrap_or(libc::EAGAIN), bun_sys::Tag::pthread_create)
++        });
++
+         // A `reap_on_thread` thread is waiting for this pid already, and its result will arrive.
+         #[cfg(target_os = "macos")]
+         if self.is_on_waiter_thread() {
+@@ -1049,7 +1061,7 @@ pub mod waiter_thread_posix {
+     }
+ 
+     /// Blocks in `wait4(pid, 0)` on a detached thread and posts the result to the owning loop.
+-    #[cfg(target_os = "macos")]
++    #[cfg(any(target_os = "macos", target_os = "wasi"))]
+     pub(crate) fn reap_on_thread(process: RefPtr<Process>) -> Result<(), std::io::Error> {
+         let pid = process.pid;
+         let process = SendPtr(process);
 diff --git a/src/spawn_sys/Cargo.toml b/src/spawn_sys/Cargo.toml
 index 7aa47f502..9563d3ea3 100644
 --- a/src/spawn_sys/Cargo.toml
@@ -9174,8 +9294,22 @@ index a126a15c1..b11caabe8 100644
  core::arch::global_asm!(
      ".section .bun_features,\"a\",@progbits",
      ".globl Bun__removableFeatureState",
+diff --git a/src/uws_sys/InternalLoopData.rs b/src/uws_sys/InternalLoopData.rs
+index 468944c28..b46517a0d 100644
+--- a/src/uws_sys/InternalLoopData.rs
++++ b/src/uws_sys/InternalLoopData.rs
+@@ -58,7 +58,8 @@ pub struct InternalLoopData {
+     mutex: Cell<LoopDataMutex>,
+     parent_ptr: Cell<*mut c_void>,
+     parent_tag: Cell<c_char>,
+-    pub(crate) iteration_nr: Cell<u64>,
++    /// `size_t` in C: every field after it moves where that is not 64 bits.
++    pub(crate) iteration_nr: Cell<usize>,
+     // SAFETY: erased `Option<&'static jsc::VM>` — tier-0 crate cannot name jsc types.
+     // Higher tier (`bun_runtime`) casts this back when reading.
+     pub jsc_vm: Cell<*const c_void>,
 diff --git a/src/uws_sys/Loop.rs b/src/uws_sys/Loop.rs
-index fecd5fa0d..791e33d35 100644
+index fecd5fa0d..916e0e7af 100644
 --- a/src/uws_sys/Loop.rs
 +++ b/src/uws_sys/Loop.rs
 @@ -107,7 +107,7 @@ const _: () = {
@@ -9187,6 +9321,15 @@ index fecd5fa0d..791e33d35 100644
  pub type EventType = libc::epoll_event;
  #[cfg(target_os = "macos")]
  pub type EventType = libc::kevent64_s;
+@@ -125,7 +125,7 @@ impl Loop {
+     }
+ 
+     pub fn iteration_number(&self) -> u64 {
+-        self.internal_loop_data.iteration_nr.get()
++        self.internal_loop_data.iteration_nr.get() as u64
+     }
+ 
+     /// Copy out the ready-poll event at `current_ready_poll`.
 diff --git a/src/uws_sys/Response.rs b/src/uws_sys/Response.rs
 index 4c1c26f2d..ff4297f38 100644
 --- a/src/uws_sys/Response.rs

@@ -75,13 +75,6 @@ int recvmmsg(int fd, struct mmsghdr *messages, unsigned count, unsigned flags, s
     return i || !count ? (int)i : -1;
 }
 
-// Bun starts processes with its own call into Linux; ours has posix_spawn, and nothing joins the two yet
-ssize_t posix_spawn_bun(int *pid, const char *path, const void *request, const void *pending, char *const argv[], char *const envp[])
-{
-    (void)pid; (void)path; (void)request; (void)pending; (void)argv; (void)envp;
-    return ENOSYS;
-}
-
 // no debugger to tell
 void BunDebugger__willHotReload(void) { }
 

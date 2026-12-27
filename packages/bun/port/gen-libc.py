@@ -48,6 +48,22 @@ typed = {t: n.split() for t, n in {
 text = open(out).read()
 for t, constants in typed.items():
     text = re.sub(rf'\bpub const ({"|".join(constants)}): [\w:]+ =', rf'pub const \1: {t} =', text)
+# bindgen takes a macro's first definition, and our headers define again what wasi-libc numbers differently (SOCK_STREAM,
+# AF_UNIX): every constant that is a macro gets the value the compiler has
+constant = re.compile(r'\bpub const (\w+): ([\w:]+) = (-?\d+);')
+numbers = [m[1] for m in constant.finditer(text) if m[1] in macros]
+open('consts.h', 'w').write('#include "wrapper.h"\n' + ''.join(f'static const __typeof__(({w}) + 0) __cv_{w} = ({w});\n' for w in numbers))
+c = subprocess.run([cmd[0], 'consts.h', '--use-core', '--ctypes-prefix', 'crate', '--no-layout-tests', '--no-doc-comments', '--allowlist-var', '__cv_.*', '--', *clang, '-I.'], capture_output=True, text=True, env=dict(os.environ, LIBCLANG_PATH=f'{sdk}/lib'), check=True)
+compiled = {m[1][5:]: int(m[3]) for m in constant.finditer(c.stdout)}
+if set(numbers) - set(compiled): sys.exit(f'no value from the compiler for {sorted(set(numbers) - set(compiled))}')
+changed = []
+def as_compiled(m):
+    name, kind, value = m[1], m[2], int(m[3])
+    if name not in compiled or (compiled[name] - value) % (1 << (64 if max(abs(value), abs(compiled[name])) >> 32 else 32)) == 0: return m[0]
+    changed.append(f'{name} {value} -> {compiled[name]}')
+    return f'pub const {name}: {kind} = {compiled[name]};'
+text = constant.sub(as_compiled, text)
+print('defined again:', ', '.join(changed))
 open(out, 'w').write(text)
 got = set(re.findall(r'\b(?:fn|const|type|struct|union|static)\s+([A-Za-z_]\w*)', r.stdout))
 print('generated', len(got), 'items;', len([w for w in wanted if w not in got]), 'of', len(wanted), 'wanted names are in no header')

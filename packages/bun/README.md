@@ -20,10 +20,11 @@ collector and parallel marking. JavaScriptCore's own allocator, not bmalloc/libp
 ## The stack
 
 JSC's collector is conservative: it scans the stack for pointers. In WebAssembly a function's locals and operand stack
-are not in memory, so no code of the program can scan them. `spill.py` rewrites the linked module: around every call it
-stores what the caller still holds into a frame in linear memory. Binaryen's `--spill-pointers` was not used, as it
-covers neither pointers held in `i64` nor the operand stack without `--flatten`, which does not do exceptions.
-Without the pass, a collection at every allocation traps; with it, it passes.
+are not in memory, so no code of the program can scan them. `spill.py` rewrites the linked module. A function that can
+reach a collection (through `call_indirect` or an import) stores into a frame in linear memory, before such a call, what
+it holds and may be a pointer; a local is stored only where its slot may not have it already. Binaryen's
+`--spill-pointers` was not used, as it covers neither pointers held in `i64` nor the operand stack without `--flatten`,
+which does not do exceptions. Without the pass, a collection at every allocation traps; with it, it passes.
 
 The same frames bound recursion: `StackCheck` sees linear memory only, so a calling function takes linear stack by its
 number of locals, and deep recursion throws a `RangeError` before the host engine's own stack ends.
@@ -41,12 +42,27 @@ image ships done: run with `-n 2` and quote the second run (a benchmark loop 1.8
 - `bind` on a bound function keeps a name as long as the chain: heap grows with the square of its length (native JSC too).
 - The kernel loses a process's output when it traps.
 
-## Bun (`port/`): first scripts run
+## Bun (`port/`): scripts and child processes run
 
-2026-12-27, on the dgx, on the kernel: `bun --version` prints `1.5.0`; `bun -e 'console.log(1)'` prints `1`; a
-TypeScript file with a `setTimeout`, `readFileSync` and `Bun.file().text()` prints what it should. That is all that
-was run: none of Bun's tests, no stress of the collector under Bun. A run takes 30-50 s, most of it the host engine
-preparing 208 MB of WebAssembly, every time.
+2026-12-27, on the dgx, on the kernel: `bun --version` prints `1.5.0`; a TypeScript file with a `setTimeout`,
+`readFileSync` and `Bun.file().text()` prints what it should; `port/test/processes.ts` (child processes) as below. None
+of Bun's own tests, and no stress of the collector under Bun. The module is 143 MB. The first run pays about 45 s for
+the host engine to prepare it; a second run of `console.log(1)` takes under 0.1 s. `link/bun.map` says where the bytes
+are. The cold crates (type checker, linter, formatter, AOT, installer, bundler, CSS) are built for size
+(`port/Cargo.toml` in `bun.patch`).
+
+### Child processes
+
+`Bun.spawn`, `spawnSync`, `Bun.$` and `node:child_process` are Bun's own code over `link/spawn.c`: the C library's
+`posix_spawn`, or `fork` for a child with a terminal (`posix_spawn` cannot give the child its terminal: an open in its
+file actions is the parent's). There is no pidfd, so a thread for each child blocks in `wait4`. Refused with `ENOTSUP`:
+`uid`/`gid` (`EPERM`), a parent-death signal, cgroups.
+
+A terminal child is a copy of the program's memory, which costs more than a spawn: 2026-12-27, a child that runs
+`true` took about 180 ms with a terminal and 100 ms without, on a loaded dgx (20 of each). Measure with
+`port/test/fork-cost.ts`, from outside the program: its clock is the kernel's.
+
+`[ -t 1 ]` in the OS's shell needs `chronolog-shell` from this change on.
 
     bash port/port.sh <work dir> src deps codegen libc check staticlib     # BUN_SRC WEBKIT SDK POSIX_INCLUDE
     python3 port/build-c.py <work dir> boringssl highway sqlite bun       # also JSC_BUILD ICU
@@ -64,8 +80,7 @@ compiled", "nothing debugs"). Not there:
 - compiled programs (AOT, `bun build --compile --aot`), the debugger and inspector, CPU and sampling profilers
 - web views, `Bun.secrets`, `bun:internal-for-testing`, HTTP/3 and `node:quic`, TinyCC and FFI
 - native addons and the V8 C++ API: `process.dlopen` throws `ERR_DLOPEN_DISABLED`
-- starting processes: `posix_spawn_bun` answers `ENOSYS`
-- shared libraries (`dlopen` answers that there are none), signals of children
+- shared libraries (`dlopen` answers that there are none)
 - the CPU time of one thread
 
 ### Target
@@ -140,7 +155,7 @@ Known differences from Linux (also at the top of `epoll.c`):
 ### Still to do
 
 1. N-API: `napi_value` as a pointer to a slot of the open handle scope, which the collector visits (decided, not begun).
-2. `child_process`, then Bun's own tests; the functions of `absent.txt` that ordinary programs can reach.
+2. Bun's own tests; the functions of `absent.txt` that ordinary programs can reach.
 3. `epoll`: stays a shim over `poll`; a registration that needs an edge on top of unread bytes becomes level-triggered
    (none found yet).
-4. Startup time.
+4. Startup time: the host engine's preparation, which an OS image ships done.
