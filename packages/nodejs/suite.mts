@@ -68,7 +68,7 @@ async function worker(fuel: number, mem: number): Promise<void> {
     const t0 = performance.now()
     let result: Result
     try {
-      const env = { UID: '0', HOME: '/tmp', PATH: '/usr/bin', EDGE_EXEC_PATH: '/pkg/node', EDGEJS_LIB_DIR: '/pkg/node/lib/node-lib', EDGE_ICU_DATA: '/pkg/node/lib/icu', NODE_TEST_DIR: '/tmp', ...job.env }
+      const env = { UID: '0', HOME: '/tmp', PATH: '/usr/bin', EDGEJS_LIB_DIR: '/pkg/node/lib/node-lib', EDGE_ICU_DATA: '/pkg/node/lib/icu', NODE_TEST_DIR: '/tmp', ...job.env }
       const { output } = await executeWasiProcV3({ cas: cas as never, partition: 'public', context: {}, inputs: { args: ['node', ...job.flags, `/pkg/nodetest/lib/test/${job.name}`], cwd: '/pkg/nodetest/lib', env, timeMs: Date.now() },
         descriptor: { format: 'chronolog-wasi-process-descriptor/v4', profile: 'wasi-proc-v3', program, packages, maxMemoryBytes: mem * 1048576, maxFuel: fuel, processes: 'posix-processes-v1' } as never })
       const o = output as Record<string, unknown>

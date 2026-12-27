@@ -50,4 +50,3 @@ sub('deps/libuv-wasix/src/unix/process.c',("""#if defined(__wasi__)
 sub('src/node_version.h',('#define NODE_VERSION_IS_RELEASE 0','#define NODE_VERSION_IS_RELEASE 1'))
 # The prompt's first line, and the help, are Node's; process.versions.edge says what this Node.js is
 sub('lib/internal/main/repl.js',('Welcome to Edge.js ${process.versions.edge} (Node.js ${process.version}).','Welcome to Node.js ${process.version}.'))
-sub('src/edge_cli.cc',('print Edge.js / Node.js version','print Node.js version'))

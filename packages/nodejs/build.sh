@@ -21,7 +21,7 @@ src() {
   local arch; arch=$(uname -m); [ "$arch" = aarch64 ] && arch=arm64
   [ -d sdk ] || { mkdir sdk; curl -fsSL "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$WASI_SDK/wasi-sdk-$WASI_SDK.0-$arch-linux.tar.gz" | tar xz -C sdk --strip-components 1; }
   [ -d edgejs ] || { git init -q edgejs; git -C edgejs fetch -q --depth 1 https://github.com/wasmerio/edgejs "$EDGE"; git -C edgejs checkout -q FETCH_HEAD; git -C edgejs submodule update -q --init --depth 1 deps/libuv-wasix napi ssl-certs test; git -C edgejs/napi submodule update -q --init --depth 1; }
-  [ -d node ] || { git init -q node; git -C node sparse-checkout set --no-cone /deps/uvwasi /src/node_wasi.cc /deps/amaro/dist/index.js /deps/amaro/package.json; git -C node fetch -q --depth 1 --filter=blob:none https://github.com/nodejs/node "$NODE"; git -C node checkout -q FETCH_HEAD; }
+  [ -d node ] || { git init -q node; git -C node sparse-checkout set --no-cone /deps/uvwasi /src/node_wasi.cc /src/node_options.cc /src/node_options.h /deps/amaro/dist/index.js /deps/amaro/package.json; git -C node fetch -q --depth 1 --filter=blob:none https://github.com/nodejs/node "$NODE"; git -C node checkout -q FETCH_HEAD; }
 }
 posix() {
   mkdir -p posix/build; rsync -a --delete "$HERE/../wasi-posix/src" "$HERE/../wasi-posix/include" posix/; rm -f posix/build/*
