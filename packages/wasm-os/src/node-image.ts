@@ -62,7 +62,7 @@ export async function nodeImagePackages(cas: ContentAddressedStore, { index, rea
     const bytes = await read(NODE_PROGRAM), wasmRef = casRef((await putBlobDag(store, bytes, 'public')).hash)
     const builds = await pinnedWasiToolBuilds(toolBuilds, bytes, { maxMemoryBytes: limits.maxMemoryBytes ?? NODE_LIMITS.maxMemoryBytes })
     const { ref } = await putWasiToolPackage(store, {
-      name: 'node', version: node, wasmRef, binName: 'node', commands: NODE_COMMANDS, libRoot, limits, builds, continuation,
+      name: 'node', version: node, wasmRef, binName: 'node', commands: NODE_COMMANDS, libRoot, startOf: 'node', limits, builds, continuation,
       description: `Node.js ${node} with npm ${index.npm}`,
     })
     return Object.fromEntries(NODE_COMMANDS.map(command => [command, ref]))

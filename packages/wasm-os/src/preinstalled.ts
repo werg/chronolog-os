@@ -7,7 +7,7 @@
 import { casRef, encodeTreeNode, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { withCasBatch } from './internal/util.ts'
 import { PYTHON_LIMITS, pythonEnv } from './jobs.ts'
-import { pinnedWasiToolBuilds, putWasiToolPackage, toolLimits, wasmImportNames } from './wasi-package.ts'
+import { pinnedWasiToolBuilds, putWasiToolPackage, startFiles, toolLimits, wasmImportNames } from './wasi-package.ts'
 
 import type { ContentAddressedStore } from '@chronolog/peer-session/kernel'
 import type { ProgramLimits, ToolBuildsIndex } from './wasi-package.ts'
@@ -91,7 +91,7 @@ export async function putConvertedPackage(cas: ContentAddressedStore, pkg: Prein
       ? await pinnedWasiToolBuilds(toolBuilds, bytes, { maxMemoryBytes: finalLimits.maxMemoryBytes })
       : null
     commands[command.name] = (await putWasiToolPackage(cas, {
-      name: command.name, version: pkg.version, wasmRef: ref, binName: command.name, libRoot,
+      name: command.name, version: pkg.version, wasmRef: ref, binName: command.name, libRoot, startOf: pkg.attr,
       description: `${pkg.pname} ${pkg.version} (nixpkgs ${pkg.attr})`,
       limits: finalLimits,
       builds,
@@ -158,7 +158,7 @@ export async function pythonImagePackages(cas: ContentAddressedStore, { index, r
     for (const lib of index.libraries) {
       map[lib.name] = (await putPackageDag(store, {
         name: lib.name, version: lib.version, runtime: 'wasi-proc-v3',
-        files: { 'manifest.json': JSON.stringify({ format: 'chronolog-lib-tree/v1', name: lib.name, version: lib.version }) },
+        files: { 'manifest.json': JSON.stringify({ format: 'chronolog-lib-tree/v1', name: lib.name, version: lib.version }), ...startFiles(lib.name) },
         tool: { libRoot: await libTree(lib), description: `Python library ${lib.name} ${lib.version} mounted at /pkg/${lib.name}/lib` },
       }, 'public')).ref
     }
@@ -206,7 +206,7 @@ export async function pythonInterpreterPackage(cas: ContentAddressedStore, { ind
   const builds = { ...await pythonImageBuilds(cas, { index, readFile, maxMemoryBytes: limits.maxMemoryBytes }), ...pythonJobPins(index) }
   return (await putPackageDag(cas, {
     name, version, runtime: 'wasi-proc-v3',
-    files: { [entry]: await read(entry), ...(python.files.LICENSE && { LICENSE: await read('LICENSE') }),
+    files: { [entry]: await read(entry), ...startFiles('python3'), ...(python.files.LICENSE && { LICENSE: await read('LICENSE') }),
       // C headers (a dynamic image's), at /pkg/python3/include where sysconfig looks for them.
       ...Object.fromEntries(await Promise.all(Object.keys(python.files).filter(path => path.startsWith('include/')).sort()
         .map(async path => [path, await read(path)]))) },

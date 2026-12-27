@@ -164,7 +164,7 @@ export function computeImageCacheKey({ dir, shellWasmPath, osTopicPath, accounts
   const srcExt = osTopicPath.endsWith('.ts') ? '.ts' : osTopicPath.endsWith('.mjs') ? '.mjs' : '.js'
   for (const name of [
     'os-browser.mjs', 'os.mjs', 'jobs.mjs', 'preinstalled.mjs', 'wasi-package.mjs', 'clang-image.mjs', 'effect-jobs.mjs',
-    'cpython.mjs', 'starter-packages.mjs', 'nix-catalogue.mjs', 'nix-catalogue.json',
+    'cpython.mjs', 'starter-packages.mjs', 'nix-catalogue.mjs', 'nix-catalogue.json', 'start-files.generated.mjs',
     'chronolog.py', 'chronolog_ipython.py', 'chronolog_kernel.py', 'chronolog_pip.py',
     'sitecustomize.py', 'chronolog_pytest.py', 'chronolog_hot.py', 'chronolog_jit.py', 'chronolog_kernels.py', 'chronolog_adapt.py',
   ]) {

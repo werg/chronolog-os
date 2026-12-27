@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
+import { decodePackageNode, decodeTreeNode } from '@chronolog/peer-session/kernel'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { createOs, PREINSTALLED_DIR, preinstalledPython, runOnOs } from '../packages/wasm-os/src/os.ts'
 import { ENV_PRESETS, importLibraryTreeToCas, lockEnv, applyEnv, pythonLibraryDirs } from '../packages/wasm-os/src/env.ts'
@@ -55,6 +56,18 @@ test('the image\'s Python puts the libraries its environment names on its path, 
   // A mounted library the environment does not name is not on the path: Python never looks
   const unnamed = await run({})
   assert.match(unnamed.output.stderr ?? '', /ModuleNotFoundError: No module named 'demo'/u)
+})
+
+test('the image\'s Python names the few files of its library that a start reads, so a device brings those and not the library', async () => {
+  const cas = newCas(), { packages } = await preinstalledPython(cas)
+  const at = async (ref: string) => present(await cas.get(ref.slice('cas:sha256-'.length), 'public')).bytes
+  const { files, tool } = decodePackageNode(await at(present(packages.python3)))
+  const library = decodeTreeNode(await at(present(tool?.libRoot))).entries
+  const named = new TextDecoder().decode(await at(present(files['start-files']))).trim().split('\n')
+  // (A name that is not there does no harm: this says that the list was made from this image: scripts/note-start-files.ts)
+  const there = named.filter(path => library[path] !== undefined)
+  assert.ok(there.length > 0.9 * named.length, `${there.length} of ${named.length}`)
+  assert.ok(there.length > 100 && there.length < Object.keys(library).length / 3, `${there.length} of ${Object.keys(library).length}`)
 })
 
 /** A log with an OS `dev` and its drive. */
