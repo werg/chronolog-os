@@ -90,6 +90,20 @@ await test('promises', async () => {
   const response = new Response(bytes, { headers: { 'content-type': 'application/wasm' } }); assert.equal((await WebAssembly.instantiateStreaming(response, { env })).instance.exports.add1(1), 2)
   await assert.rejects(WebAssembly.compileStreaming(new Response(bytes)), TypeError)
 })
+await test('streamed chunks', async () => {
+  const wasm = { headers: { 'content-type': 'application/wasm' } }
+  const streamed = (pull, cancel) => new Response(new ReadableStream({ pull, cancel }), wasm)
+  let at = 0
+  const pieces = streamed((c) => { c.enqueue(bytes.subarray(at, at += 7)); if (at >= bytes.length) c.close() })
+  assert.deepEqual(WebAssembly.Module.exports(await WebAssembly.compileStreaming(pieces)), WebAssembly.Module.exports(module))
+  let pulls = 0, cancelled = false
+  const text = streamed((c) => { c.enqueue(++pulls === 1 ? bytes.slice(0, 7) : 'text') }, () => { cancelled = true })
+  await assert.rejects(WebAssembly.compileStreaming(text), { code: 'ERR_INVALID_ARG_TYPE' }); assert.ok(cancelled); assert.ok(pulls < 10)
+  // Node on Linux reads a detached buffer as no bytes and fails at the end of the stream; here it fails at once
+  let sent = 0
+  const gone = streamed((c) => { const b = new Uint8Array(8); b.buffer.transfer(); c.enqueue(b); if (++sent === 100) c.close() })
+  await assert.rejects(WebAssembly.compileStreaming(gone))
+})
 await test('instances of one module are apart', () => {
   const a = make().exports, b = make().exports; a.count.value = 1n; assert.equal(b.count.value, 5n); new Uint8Array(a.memory.buffer)[0] = 1; assert.equal(b.load(0), 0); assert.notEqual(a.add1, b.add1); a.table.set(3, b.add1); assert.equal(a.call(3, 1), 2)
 })
