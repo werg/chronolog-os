@@ -1,7 +1,7 @@
 # JavaScriptCore for Chronolog OS
 
 The first step of a port of Bun: Bun's JavaScript engine (oven-sh/WebKit, at Bun 1.5.0's commit) as a program of the
-process kernel. The `jsc` shell runs; Bun itself is not ported.
+process kernel. The `jsc` shell runs. Bun itself does not yet: its port is under way (below).
 
     BUN_BUILD=<folder> bash build-jsc.sh      # → $BUN_BUILD/jsc.wasm
 
@@ -29,8 +29,69 @@ number of locals, and deep recursion throws a `RangeError` before the host engin
 
 Threads cannot be stopped by a signal. A collector scans the whole stack of a thread that is stopped at a safepoint.
 
+## Speed, and how to measure it
+
+About 2x raw WebAssembly speed. The first run of the 48 MB module pays about 11 s of one-time preparation, which an OS
+image ships done: run with `-n 2` and quote the second run (a benchmark loop 1.8 s, an empty script 23 ms).
+
 ## Known gaps
 
 - `Intl` has the data of English and root only; `res_index` still names the removed locales.
 - `bind` on a bound function keeps a name as long as the chain: heap grows with the square of its length (native JSC too).
 - The kernel loses a process's output when it traps.
+
+## Bun (`port/`): Rust type-checks in part, nothing is linked or run
+
+    BUN_SRC=… WEBKIT=… SDK=… POSIX_INCLUDE=… bash port/port.sh <work dir> src codegen libc check
+
+From clean sources (2026-12-27): 145 workspace crates, **130 check, 1 fails (`bun_jsc`, 24 errors), 14 wait for it**
+(`bun_runtime` among them). `cargo check --lib` only: no tests, no C or C++, no link.
+
+### Target
+
+Stock `wasm32-wasip1-threads` with the unchanged standard library; only Bun's own crates are told `unix` (`wrap.sh`).
+Measured against the other options, first layer of `std`:
+
+| Target | Result |
+| --- | --- |
+| own spec, `os = "linux"`, musl | compiles clean and is silently wrong: our C library has wasi-libc's numbers (`O_CREAT`, `ENOENT`, `struct stat`, `sigaction`) |
+| own spec, `os = "linux"`, `libc` patched to wasi | 18 errors: `std` wants `statx`, futex, `cpu_set_t`, `sockaddr_ll` |
+| own spec, `os = "wasi"`, family `unix` | 15 errors: `std`'s Unix layer lacks the wasi platform modules |
+| stock target, `cfg(unix)` for Bun's crates | taken: no `std` fork to maintain |
+
+Bun takes little from `std::os::unix` (5 uses) and calls `libc` directly (~690 names), so the work is in `libc` either
+way. Costs: rustc does not support setting a built-in cfg (the toolchain is pinned), and `target_os` stays `"wasi"`, so
+Linux-only arms of Bun need `wasi` added one by one.
+
+### The patches and generators, and why
+
+- `libc.patch`: hand-declared things that disagree with our C library — `rusage` had 2 of its 16 fields (the C library
+  writes them all: memory corruption), `O_CLOEXEC` and `O_NOCTTY` were 0, `sigset_t` was one byte; Linux's names for
+  the times in `stat`.
+- `gen-libc.py`, `used.txt`, `wrapper.h`: the rest of what Bun asks `libc` for, generated from our headers.
+  `hand.rs`: what is a macro or a function's address in C (`SIG_IGN` is one), and `epoll`/`eventfd`.
+- `gen-verify.py`: 366 struct sizes and constants of `libc` checked against C at compile time.
+- `gen-errno.py`: `bun_errno`'s table with our numbers (the result is in `bun.patch`).
+- `gen-aot.ts`: the AOT compiler's generated tables without configuring a native build (which wants clang 23).
+- `bun.patch`:
+  - `malloc/system.rs`: mimalloc's interface over the system allocator (no page purging, no memory domains; settings
+    do nothing).
+  - 32-bit layouts: each size assertion has a 32-bit twin with the measured value. Strings carry their tag bits in a
+    word of their own, as a 32-bit pointer has none to spare. `sockaddr_in6` gets the padding wasi-libc's alignment adds.
+  - `errno`, `sys`, `io`, `watcher`, `analytics`, `install_types`: `wasi` arms (to `bun install` the os is `linux`, the cpu `wasm32`).
+  - `highway`, `trim`, `windows_sys`, `crash_handler`: no inline assembly or SIMD; the scalar paths Miri uses.
+
+### Switched off
+
+- Crash reports: no symbols, no registers, and bun.report refuses them (no platform letter).
+- Extended attributes (none), hardware addresses of interfaces, `getifaddrs` (the C library returns none), telling
+  file systems apart. Path resolution beneath a folder goes component by component.
+
+### Still to do
+
+1. `bun_jsc`: `JSValue` is a `usize` and must be 64 bits; then the crates behind it.
+2. The C++ side of the 32-bit layouts above: `EncodedSlice`'s flags word, the offsets `JSONRowsToJS.cpp` reads, socket
+   options, datagrams, the plugin ABI. The bindgen generator asserts 64-bit sizes and needs a 32-bit mode.
+   `EnsureStillAlive` uses `asm!`: `black_box`, which `spill.py` then covers.
+3. `epoll_create1`/`epoll_ctl`/`epoll_wait` and `eventfd` over `poll`: **declared only**, nothing implements them yet.
+4. BoringSSL without assembly, uSockets/uWS, SQLite, the JSC bindings; link; `spill.py`; run.
