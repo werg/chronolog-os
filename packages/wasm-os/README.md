@@ -490,6 +490,7 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/timeline` | The machine's moments (`machineMoments`), the machine at one of them (`openPast`), restoring a file or folder from it (`restoreFromPast`) and the difference between two machines (`diffMachines`) |
 | `@chronolog/wasm-os/procs` | Cohesive process-tree entrypoint re-exporting `proc-tree`, `proc-templates`, `proc-coprocessor`, `slice-fuel`, `proc-interactions`, `jobs`, `effect-jobs`, `typed-input`, `continuation-file`, `run-output`, `stopped`, `step-refusals`, `http`, `interaction`, `control-surface`, and `persistent-surface` |
 | `@chronolog/wasm-os/live-session` | A page's side of a process that runs live: `openLiveSession`, seats (`takeSeat`, `leaveSeat`), `openLiveProcessIn`, `liveTree` |
+| `@chronolog/wasm-os/live-lines` | The lines by which a game or a simulation is told its ticks and answers with pictures, events and digests: `liveLines` and what reads the answers |
 | `@chronolog/wasm-os/live-process` | The worker's side: `serveLiveProcesses()` runs the process between two commands of the log, with nothing signed or stored |
 | `@chronolog/wasm-os/proc-tree` | Sleep-at-zero-cost resident daemons and process-tree driver (`createProcTreeDriver`). It sizes the steps of a job that runs on by this device's clock, at most about 4 s each ([`slice-fuel.ts`](src/slice-fuel.ts)) |
 | `@chronolog/wasm-os/proc-templates` | Browser-safe zygote / fork template pool helpers for fast interactive launches |
