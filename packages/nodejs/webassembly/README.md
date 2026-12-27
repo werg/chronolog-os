@@ -1,12 +1,13 @@
 # WebAssembly for programs that are WebAssembly
 
 A program of the process kernel cannot make an instance of a module, but it can `dlopen` a library that shares its memory and function table. This turns any
-module into such a library and gives the program the C interface of `wasm.h`. Node's `WebAssembly` object (`edge/`) stands on that.
+module into such a library and gives the program the C interface of `wasm.h`. Node's `WebAssembly` object (`js/`, under it one file for each engine) stands on that.
 
 - `parse.cc`, `translate.cc`, `translate.h`: reads and checks a module and writes the library, in one pass over the code. The same bytes in give the same bytes out,
   so the kernel's kept builds are found again. Knows nothing of the kernel; `test/translate-main.cc` runs it on any machine.
 - `runtime.cc`, `wasm.h`, `cwasm.h`: stores, instances, memories, tables, traps, exceptions. `wasm.h` is the standard interface, `cwasm.h` what it lacks.
-- `edge/webassembly.js`, `edge/webassembly.cc`: the JavaScript interface for Edge.js, in place of its `edge_wasm.cc`. `edge-patch.py` puts it there.
+- `js/`: the JavaScript interface, `webassembly.js` and over Node-API `webassembly.cc`; `engine.h` is what it asks of an engine beyond that.
+- `edge/engine.cc`: that for the QuickJS of Edge.js, in place of its `edge_wasm.cc`. `edge-patch.py` puts it all there.
 
 ## The library of a module
 

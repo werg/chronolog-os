@@ -1,11 +1,11 @@
 # edge-patch.py: the global `WebAssembly` of Edge.js, with this library in place of Wasmer's. ../patch.py runs it as it does patches/*.py, with `sub` and HERE
 # (packages/nodejs), in the root of Edge.js. Configure with -DEDGE_QUICKJS_WEBASSEMBLY=ON. The program needs what native addons need of it: dlopen, its
 # table exported and free to grow, __stack_pointer, aligned_alloc and __cpp_exception exported (names.ts).
-for name in ('parse.cc', 'translate.cc', 'translate.h', 'runtime.cc', 'cwasm.h', 'wasm.h', 'edge/webassembly.cc', 'edge/webassembly.js'):
-    to = os.path.join('src/webassembly', name if name.startswith('edge/') else 'library/' + name)
+for name in ('parse.cc', 'translate.cc', 'translate.h', 'runtime.cc', 'cwasm.h', 'wasm.h', 'js/webassembly.cc', 'js/webassembly.js', 'js/engine.h', 'edge/engine.cc'):
+    to = os.path.join('src/webassembly', name if '/' in name else 'library/' + name)
     os.makedirs(os.path.dirname(to), exist_ok=True)
     text = open(os.path.join(HERE, 'webassembly', name)).read()
-    if name == 'edge/webassembly.cc': text = text.replace('#include "../cwasm.h"', '#include "../library/cwasm.h"')
+    if name == 'js/engine.h': text = text.replace('#include "../cwasm.h"', '#include "../library/cwasm.h"')
     if not os.path.exists(to) or open(to).read() != text: open(to, 'w').write(text)
 sub('cmake/EdgeWasmer.cmake', ('''  set(_edge_wasmer_version "${EDGE_QUICKJS_WASMER_VERSION}")
 ''', '''  set(EDGE_QUICKJS_WEBASSEMBLY_ENABLED ON PARENT_SCOPE)
@@ -21,12 +21,13 @@ sub('cmake/EdgeNapiProvider.cmake', ('''  elseif(EDGE_IS_WASIX_TARGET AND
 sub('CMakeLists.txt', ('''    src/webassembly/edge_wasm.cc
   )
   target_link_libraries(edge_runtime PRIVATE edge_quickjs_wasmer_c_api)
-''', '''    src/webassembly/edge/webassembly.cc
+''', '''    src/webassembly/edge/engine.cc
+    src/webassembly/js/webassembly.cc
     src/webassembly/library/parse.cc
     src/webassembly/library/translate.cc
     src/webassembly/library/runtime.cc
   )
-  set_source_files_properties(src/webassembly/edge/webassembly.cc PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/webassembly/edge/webassembly.js")
+  set_source_files_properties(src/webassembly/js/webassembly.cc PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/webassembly/js/webassembly.js")
 '''), ('''if(EDGE_QUICKJS_WEBASSEMBLY_ENABLED)
   target_sources(edge_runtime PRIVATE
 ''', '''if(EDGE_QUICKJS_WEBASSEMBLY_ENABLED)

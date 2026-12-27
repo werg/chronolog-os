@@ -1,28 +1,14 @@
 // SPDX-License-Identifier: MIT
-// `WebAssembly` for the JavaScript engine of Edge.js, which has none of its own: Node's interface to native code over wasm.h. The rules of the
-// JavaScript interface are in webassembly.js; here are values, calls in both directions, exceptions, and the buffers of memories.
-#include "../cwasm.h"
-#include "edge_environment.h"
-#include "webassembly/edge_wasm.h"
-#include "internal/napi_env.h"
-#include "internal/napi_util.h"
-#include "internal/napi_value.h"
-#include <quickjs.h>
-#include <mutex>
+// `WebAssembly` for a JavaScript engine that has none of its own, over wasm.h. The rules of the JavaScript interface are
+// in webassembly.js; here, through Node-API, are values, calls in both directions, exceptions and the buffers of
+// memories. What Node-API does not give is one file for each engine (engine.h).
+#include "engine.h"
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <memory>
-#include <string>
-#include <vector>
 
 extern "C" napi_status node_api_create_sharedarraybuffer(napi_env, size_t, void **, napi_value *);
-// Another SharedArrayBuffer over the bytes of one, which stay as long as one of them does; and the bytes alone (edge-patch.py adds these to Edge.js' Node-API)
-extern "C" napi_status unofficial_napi_create_sharedarraybuffer_over(napi_env, void *data, size_t, napi_value *);
-extern "C" void *unofficial_napi_shared_data_new(size_t);
-extern "C" void unofficial_napi_shared_data_keep(void *);
-extern "C" void unofficial_napi_shared_data_release(void *);
-extern "C" size_t unofficial_napi_shared_data_room(void *);
 
 namespace {
 const char kSource[] = {
@@ -31,10 +17,13 @@ const char kSource[] = {
 
 // What the store has of the engine's: all of it is given back before the engine ends, whatever is still in use then
 struct Linked { Linked *before = this, *after = this; ~Linked() { before->after = after; after->before = before; } void join(Linked &l) { before = &l; after = l.after; after->before = this; l.after = this; } };
-struct Buffer; struct State {
-  napi_env env; wasm_store_t *store; JSClassID owner = 0; uint32_t growths = 0; std::vector<Buffer *> buffers; Linked values, imports;
+struct Buffer;
+}
+struct State {
+  napi_env env; wasm_store_t *store; uint32_t growths = 0; std::vector<Buffer *> buffers; Linked values, imports;
   napi_ref functionFor = nullptr, functionHandle = nullptr, error = nullptr, thrown = nullptr, list = nullptr, int64 = nullptr, exnOf = nullptr, toMessage = nullptr, fromMessage = nullptr, memoryHandle = nullptr;
 };
+namespace {
 struct Buffer { State *s; wasm_memory_t *memory; napi_ref view; void *at; size_t size; }; // of a memory: its ArrayBuffer, as long as someone has it
 struct Held : Linked {
   State *s; napi_ref value = nullptr;
@@ -136,7 +125,7 @@ napi_value memory_buffer(State *s, wasm_memory_t *m) {
   if (b->view) { napi_get_reference_value(s->env, b->view, &v); if (v && wasm_memory_data_size(m) == b->size) return v; // another thread may have made a shared one larger
     napi_delete_reference(s->env, b->view); b->view = nullptr; }
   b->at = wasm_memory_data(m); b->size = wasm_memory_data_size(m);
-  if (cwasm_memory_is_shared(m)) unofficial_napi_create_sharedarraybuffer_over(s->env, b->at, b->size, &v);
+  if (cwasm_memory_is_shared(m)) engine_shared_buffer(s->env, b->at, b->size, &v);
   else napi_create_external_arraybuffer(s->env, b->at, b->size, [](napi_env, void *, void *m) { wasm_memory_delete(static_cast<wasm_memory_t *>(m)); }, wasm_memory_copy(m), &v);
   if (v) napi_create_reference(s->env, v, 0, &b->view);
   return v;
@@ -161,7 +150,7 @@ void raise(State *s, wasm_trap_t *t) {
 // What an import threw, on its way through a module
 wasm_trap_t *caught(State *s, napi_value v) { // null: Node's interface has it
   napi_env env = s->env;
-  if (env->termination_requested()) { wasm_message_t m; wasm_name_new_from_string_nt(&m, "terminated"); wasm_trap_t *trap = wasm_trap_new(s->store, &m); wasm_byte_vec_delete(&m); return trap; }
+  if (engine_terminating(env)) { wasm_message_t m; wasm_name_new_from_string_nt(&m, "terminated"); wasm_trap_t *trap = wasm_trap_new(s->store, &m); wasm_byte_vec_delete(&m); return trap; }
   if (!v) napi_get_and_clear_last_exception(env, &v);
   if (!v) v = undefined(env);
   const napi_value what = call(s, s->thrown, {v});
@@ -180,7 +169,6 @@ wasm_trap_t *caught(State *s, napi_value v) { // null: Node's interface has it
 }
 
 // ---- calls ----
-struct Signature { std::vector<wasm_valkind_t> params, results; bool odd = false, numbers = true; }; // odd: with a type that has no value in JavaScript; numbers: of i32, i64, f32 and f64 only
 Signature signature(const wasm_func_t *f) {
   wasm_functype_t *t = wasm_func_type(f); Signature g; const wasm_valtype_vec_t *p = wasm_functype_params(t), *r = wasm_functype_results(t);
   for (size_t i = 0; i < p->size; i++) g.params.push_back(wasm_valtype_kind(p->data[i]));
@@ -190,12 +178,11 @@ Signature signature(const wasm_func_t *f) {
   for (const auto *l : {&g.params, &g.results}) for (auto k : *l) g.numbers &= k < WASM_V128;
   wasm_functype_delete(t); return g;
 }
-struct Exported { State *s; wasm_func_t *f; Signature g; };
 struct Imported : Linked {
-  State *s; JSValue f; Signature g;
-  Imported(State *s, JSValueConst f) : s(s), f(JS_DupValue(s->env->context(), f)) { join(s->imports); }
+  State *s; KeptFunction *f; Signature g;
+  Imported(State *s, napi_value f) : s(s), f(engine_function_keep(s->env, f)) { join(s->imports); }
   ~Imported() { drop(); }
-  void drop() { if (!JS_IsUndefined(f)) JS_FreeValue(s->env->context(), f); f = JS_UNDEFINED; }
+  void drop() { if (f) engine_function_drop(s->env, f); f = nullptr; }
 };
 constexpr size_t kFew = 12;
 template <class T> struct Room { // for a call's values; most have few
@@ -206,82 +193,27 @@ void drop(wasm_val_t *v, size_t n) { for (size_t i = 0; i < n; i++) wasm_val_del
 
 struct Scope { napi_env env; napi_handle_scope scope; explicit Scope(napi_env env) : env(env) { napi_open_handle_scope(env, &scope); } ~Scope() { napi_close_handle_scope(env, scope); } };
 
-// These two talk to the engine itself: through Node's interface a call costs ten times as much
-bool number_to_wasm(JSContext *ctx, wasm_valkind_t k, JSValueConst v, uint8_t *to) {
-  switch (k) {
-    case WASM_I32: { int32_t n; if (JS_ToInt32(ctx, &n, v)) return false; memcpy(to, &n, 4); return true; }
-    case WASM_I64: { int64_t n; if (JS_ToBigInt64(ctx, &n, v)) return false; memcpy(to, &n, 8); return true; }
-    default: { double n; if (JS_ToFloat64(ctx, &n, v)) return false; if (k == WASM_F64) memcpy(to, &n, 8); else { const float f = float(n); memcpy(to, &f, 4); } return true; }
-  }
-}
-JSValue number_to_js(JSContext *ctx, wasm_valkind_t k, const void *from) {
-  int32_t i; int64_t l; float f; double d;
-  switch (k) {
-    case WASM_I32: memcpy(&i, from, 4); return JS_NewInt32(ctx, i);
-    case WASM_I64: memcpy(&l, from, 8); return JS_NewBigInt64(ctx, l);
-    case WASM_F32: memcpy(&f, from, 4); return JS_NewNumber(ctx, f);
-    default: memcpy(&d, from, 8); return JS_NewNumber(ctx, d);
-  }
-}
-JSValue rethrow(State *s) {
-  JSContext *ctx = s->env->context();
-  if (s->env->termination_requested()) { napi_util__::clear_last_exception(s->env); return napi_util__::throw_termination(ctx); }
-  return napi_util__::rethrow_last_exception(s->env, ctx) ? JS_EXCEPTION : JS_UNDEFINED;
-}
-JSValue call_export(JSContext *, JSValueConst, int argc, JSValueConst *argv, int, JSValue *data) {
-  JSClassID any; auto *x = static_cast<Exported *>(JS_GetAnyOpaque(data[0], &any)); State *const s = x->s; const Signature &g = x->g; napi_env env = s->env; JSContext *ctx = env->context();
-  const size_t np = g.params.size(), nr = g.results.size();
-  if (g.numbers && np <= 32 && nr <= 1) {
-    uint64_t v[33];
-    for (size_t i = 0; i < np; i++) if (!number_to_wasm(ctx, g.params[i], int(i) < argc ? argv[i] : JS_UNDEFINED, reinterpret_cast<uint8_t *>(&v[i]))) return JS_EXCEPTION;
-    wasm_trap_t *const trap = cwasm_func_call_raw(x->f, v);
-    if (trap || cwasm_growths(s->store) != s->growths) { Scope scope(env); refresh(s); if (trap) { raise(s, trap); return rethrow(s); } }
-    return nr ? number_to_js(ctx, g.results[0], v) : JS_UNDEFINED;
-  }
-  if (g.odd) return JS_ThrowTypeError(ctx, "type incompatibility when transforming from/to JS");
-  Scope scope(env);
-  Room<wasm_val_t> v(np + nr);
-  for (size_t i = 0; i < np; i++) if (!to_wasm(s, g.params[i], env->wrap_value_in_current_scope(int(i) < argc ? argv[i] : JS_UNDEFINED, false), &v.at[i])) { drop(v.at, i); return rethrow(s); }
-  const wasm_val_vec_t args{np, v.at}; wasm_val_vec_t results{nr, v.at + np};
-  wasm_trap_t *const trap = wasm_func_call(x->f, &args, &results);
-  drop(v.at, np); refresh(s);
-  if (trap) { raise(s, trap); return rethrow(s); }
-  if (nr == 0) return JS_UNDEFINED;
-  napi_value r;
-  if (nr == 1) r = to_js(s, results.data[0]);
-  else { napi_create_array_with_length(env, nr, &r); for (size_t i = 0; i < nr; i++) napi_set_element(env, r, uint32_t(i), to_js(s, results.data[i])); }
-  drop(results.data, nr);
-  if (pending(env)) return rethrow(s);
-  return JS_DupValue(ctx, napi_quickjs_value_inner(env, r));
-}
-
 wasm_trap_t *call_import(void *data, const wasm_val_vec_t *args, wasm_val_vec_t *results) {
   auto *x = static_cast<Imported *>(data); State *const s = x->s; napi_env env = s->env; const size_t n = args->size, nr = results->size;
   if (cwasm_growths(s->store) != s->growths) { Scope scope(env); refresh(s); }
-  JSContext *ctx = env->context(); const Signature &g = x->g;
+  const Signature &g = x->g;
   if (g.numbers && nr <= 1) {
-    Room<JSValue> in(n); for (size_t i = 0; i < n; i++) in.at[i] = number_to_js(ctx, g.params[i], &args->data[i].of);
-    const JSValue r = JS_Call(ctx, x->f, JS_UNDEFINED, int(n), in.at);
-    for (size_t i = 0; i < n; i++) JS_FreeValue(ctx, in.at[i]);
-    if (!JS_IsException(r)) {
-      const bool ok = nr == 0 || number_to_wasm(ctx, g.results[0], r, reinterpret_cast<uint8_t *>(&results->data[0].of));
-      JS_FreeValue(ctx, r); if (ok) return nullptr;
-    }
-    Scope scope(env); return caught(s, env->wrap_value_in_current_scope(JS_GetException(ctx), true));
+    if (engine_call_numbers(env, x->f, g, args->data, nr ? &results->data[0] : nullptr)) return nullptr;
+    Scope scope(env); return caught(s, engine_thrown(env));
   }
   Scope scope(env);
   do {
     if (g.odd) { napi_throw_type_error(env, nullptr, "type incompatibility when transforming from/to JS"); break; }
     Room<napi_value> in(n); for (size_t i = 0; i < n; i++) in.at[i] = to_js(s, args->data[i]);
     napi_value r = nullptr;
-    if (napi_call_function(env, undefined(env), env->wrap_value_in_current_scope(x->f, false), n, in.at, &r) != napi_ok || !r) { if (!pending(env)) napi_throw_error(env, nullptr, "the call of an import failed"); break; }
+    if (napi_call_function(env, undefined(env), engine_function_value(env, x->f), n, in.at, &r) != napi_ok || !r) { if (!pending(env)) napi_throw_error(env, nullptr, "the call of an import failed"); break; }
     if (nr == 1) to_wasm(s, g.results[0], r, &results->data[0]);
     else if (nr > 1) {
       const napi_value a = call(s, s->list, {r, number(env, double(nr))}); if (pending(env)) break;
       for (size_t i = 0; i < nr; i++) { napi_value e; napi_get_element(env, a, uint32_t(i), &e); if (!to_wasm(s, g.results[i], e, &results->data[i])) break; }
     }
   } while (false);
-  return pending(env) || env->termination_requested() ? caught(s, nullptr) : nullptr;
+  return pending(env) || engine_terminating(env) ? caught(s, nullptr) : nullptr;
 }
 
 // ---- the functions of `native` ----
@@ -334,7 +266,7 @@ napi_value id(napi_env env, napi_callback_info info) { Args<1> a(env, info); ret
 
 napi_value import_new(napi_env env, napi_callback_info info) { // (module, which import, function)
   Args<3> a(env, info); wasm_importtype_vec_t t; wasm_module_imports(wasm_ref_as_module(ref(env, a.v[0])), &t);
-  auto *x = new Imported(a.s, napi_quickjs_value_inner(env, a.v[2]));
+  auto *x = new Imported(a.s, a.v[2]);
   wasm_func_t *f = wasm_func_new_with_env(a.s->store, wasm_externtype_as_functype_const(wasm_importtype_type(t.data[size_t(number(env, a.v[1]))])), call_import, x,
     [](void *p) { delete static_cast<Imported *>(p); });
   x->g = signature(f); wasm_importtype_vec_delete(&t);
@@ -355,11 +287,8 @@ napi_value instantiate(napi_env env, napi_callback_info info) { // (module, hand
   return r;
 }
 napi_value function_new(napi_env env, napi_callback_info info) {
-  Args<1> a(env, info); wasm_func_t *f = wasm_ref_as_func(ref(env, a.v[0])); auto *x = new Exported{a.s, wasm_func_copy(f), signature(f)}; napi_value fn;
-  JSContext *ctx = env->context(); JSValue owner = JS_NewObjectClass(ctx, a.s->owner); JS_SetOpaque(owner, x); // the function has it, and it has `x`
-  fn = env->wrap_value_in_current_scope(JS_NewCFunctionData(ctx, call_export, int(x->g.params.size()), 0, 1, &owner), true); JS_FreeValue(ctx, owner);
-  JS_DefinePropertyValueStr(ctx, napi_quickjs_value_inner(env, fn), "name", JS_NewString(ctx, std::to_string(cwasm_func_index(f)).c_str()), JS_PROP_CONFIGURABLE);
-  return fn;
+  Args<1> a(env, info); wasm_func_t *f = wasm_ref_as_func(ref(env, a.v[0]));
+  return engine_export(env, new Exported{a.s, wasm_func_copy(f), signature(f), env, a.s->store, &a.s->growths}, std::to_string(cwasm_func_index(f)).c_str());
 }
 
 napi_value memory_new(napi_env env, napi_callback_info info) { // (min, max or -1, shared)
@@ -458,18 +387,42 @@ napi_value exn_values(napi_env env, napi_callback_info info) {
   for (size_t i = 0; i < v.size; i++) if (v.data[i].kind != wasm_valkind_t(WASM_V128) && v.data[i].kind != wasm_valkind_t(WASM_EXNREF)) napi_set_element(env, r, uint32_t(i), to_js(a.s, v.data[i]));
   wasm_val_vec_delete(&v); return r;
 }
+// A call of an export with any signature: null with an exception pending, or what it gave
+napi_value general_call(Exported *x, size_t argc, const napi_value *argv) {
+  State *const s = x->s; const Signature &g = x->g; napi_env env = s->env;
+  const size_t np = g.params.size(), nr = g.results.size();
+  if (g.odd) { napi_throw_type_error(env, nullptr, "type incompatibility when transforming from/to JS"); return nullptr; }
+  Room<wasm_val_t> v(np + nr);
+  for (size_t i = 0; i < np; i++) if (!to_wasm(s, g.params[i], i < argc ? argv[i] : undefined(env), &v.at[i])) { drop(v.at, i); return nullptr; }
+  const wasm_val_vec_t args{np, v.at}; wasm_val_vec_t results{nr, v.at + np};
+  wasm_trap_t *const trap = wasm_func_call(x->f, &args, &results);
+  drop(v.at, np); refresh(s);
+  if (trap) { raise(s, trap); return nullptr; }
+  if (nr == 0) return undefined(env);
+  napi_value r;
+  if (nr == 1) r = to_js(s, results.data[0]);
+  else { napi_create_array_with_length(env, nr, &r); for (size_t i = 0; i < nr; i++) napi_set_element(env, r, uint32_t(i), to_js(s, results.data[i])); }
+  drop(results.data, nr);
+  return pending(env) ? nullptr : r;
+}
+
 } // namespace
 
-bool EdgeInstallQuickJsWebAssembly(napi_env env, std::string *error) {
+
+// ---- what engine.h promises ----
+napi_env wasm_env(State *s) { return s->env; }
+bool wasm_after_raw(State *s, wasm_trap_t *trap) {
+  if (!trap && cwasm_growths(s->store) == s->growths) return true;
+  Scope scope(s->env); refresh(s); if (trap) raise(s, trap);
+  return !trap;
+}
+napi_value wasm_call(Exported *x, size_t argc, const napi_value *argv) { return general_call(x, argc, argv); }
+void wasm_exported_delete(Exported *x) { wasm_func_delete(x->f); delete x; }
+
+State *wasm_install(napi_env env, std::string *error) {
+  if (!engine_setup(env, error)) return nullptr;
   auto *s = new State{env, wasm_store_new(wasm_engine_new())};
-  static const JSClassDef owner{"WebAssembly function", [](JSRuntime *rt, JSValue v) { (void)rt; JSClassID any; if (auto *x = static_cast<Exported *>(JS_GetAnyOpaque(v, &any))) { wasm_func_delete(x->f); delete x; } }, nullptr, nullptr, nullptr};
-  JSRuntime *rt = JS_GetRuntime(env->context());
-  { // One number in every thread's engine, as Edge.js has it for its own classes: an engine that is given a number does not count it, and would give it out again
-    static std::mutex lock; static JSClassID id = 0; const std::lock_guard<std::mutex> hold(lock); s->owner = JS_NewClassID(rt, &id);
-  }
-  if (JS_NewClass(rt, s->owner, &owner) != 0) { if (error) *error = "the class of WebAssembly functions is taken"; return false; }
-  static const cwasm_bytes_t bytes{unofficial_napi_shared_data_new, unofficial_napi_shared_data_keep, unofficial_napi_shared_data_release, unofficial_napi_shared_data_room};
-  cwasm_shared_bytes(&bytes);
+  cwasm_shared_bytes(engine_shared_bytes());
   static const struct { const char *name; napi_callback f; } functions[] = {
     {"compile", compile}, {"validate", validate}, {"imports", imports}, {"exports", exports}, {"customSections", custom_sections}, {"id", id}, {"importNew", import_new}, {"instantiate", instantiate}, {"functionNew", function_new},
     {"memoryNew", memory_new}, {"memoryGrow", memory_grow}, {"memoryBuffer", memory_buffer}, {"moduleBytes", module_bytes}, {"memoryMost", memory_most}, {"memoryOver", memory_over},
@@ -483,40 +436,27 @@ bool EdgeInstallQuickJsWebAssembly(napi_env env, std::string *error) {
   if (!namespace_ || pending(env)) {
     napi_value e = nullptr, t = nullptr; napi_get_and_clear_last_exception(env, &e); char b[300] = ""; size_t n; if (e && napi_coerce_to_string(env, e, &t) == napi_ok) napi_get_value_string_utf8(env, t, b, sizeof b, &n);
     if (error) *error = std::string("WebAssembly could not be set up: ") + b;
-    return false;
+    return nullptr;
   }
   const struct { const char *name; napi_ref *to; } wanted[] = {{"functionFor", &s->functionFor}, {"functionHandle", &s->functionHandle}, {"error", &s->error}, {"thrown", &s->thrown}, {"list", &s->list}, {"int64", &s->int64}, {"exnOf", &s->exnOf}, {"toMessage", &s->toMessage}, {"fromMessage", &s->fromMessage}, {"memoryHandle", &s->memoryHandle}};
   for (const auto &w : wanted) { napi_value v; napi_get_named_property(env, js, w.name, &v); napi_create_reference(env, v, 1, w.to); }
-  EdgeEnvironmentSetOpaqueSlot(env, kEdgeEnvironmentSlotQuickJsWebAssemblyState, s);
   napi_get_global(env, &global);
   napi_property_descriptor d{}; d.utf8name = "WebAssembly"; d.value = namespace_; d.attributes = napi_property_attributes(napi_writable | napi_configurable);
   napi_define_properties(env, global, 1, &d);
-  napi_add_env_cleanup_hook(env, [](void *p) {
-    auto *s = static_cast<State *>(p); EdgeEnvironmentClearOpaqueSlot(s->env, kEdgeEnvironmentSlotQuickJsWebAssemblyState);
-    for (Linked *l = s->values.after; l != &s->values; l = l->after) static_cast<Held *>(l)->drop();
-    for (Linked *l = s->imports.after; l != &s->imports; l = l->after) static_cast<Imported *>(l)->drop();
-    for (Buffer *b : s->buffers) if (b->view) { napi_delete_reference(s->env, b->view); b->view = nullptr; }
-    wasm_store_delete(s->store); // the last handle ends it
-  }, s);
-  return true;
+  return s;
 }
-
-// For messages between threads, binding_messaging.cc asks: what stands for a module or a shared memory (null: it is neither), and what that stood for
-napi_value EdgeWebAssemblyToMessage(napi_env env, napi_value v) {
-  auto *s = EdgeEnvironmentGetSlotData<State>(env, kEdgeEnvironmentSlotQuickJsWebAssemblyState); if (!s) return nullptr;
-  const napi_value r = call(s, s->toMessage, {v}); if (pending(env)) return nullptr;
-  napi_valuetype t; return r && napi_typeof(env, r, &t) == napi_ok && t == napi_object ? r : nullptr;
+void wasm_uninstall(State *s) {
+  for (Linked *l = s->values.after; l != &s->values; l = l->after) static_cast<Held *>(l)->drop();
+  for (Linked *l = s->imports.after; l != &s->imports; l = l->after) static_cast<Imported *>(l)->drop();
+  for (Buffer *b : s->buffers) if (b->view) { napi_delete_reference(s->env, b->view); b->view = nullptr; }
+  wasm_store_delete(s->store); // the last handle ends it
 }
-napi_value EdgeWebAssemblyFromMessage(napi_env env, napi_value data) {
-  auto *s = EdgeEnvironmentGetSlotData<State>(env, kEdgeEnvironmentSlotQuickJsWebAssemblyState); return s ? call(s, s->fromMessage, {data}) : nullptr;
+napi_value wasm_to_message(State *s, napi_value v) {
+  const napi_value r = call(s, s->toMessage, {v}); if (pending(s->env)) return nullptr;
+  napi_valuetype t; return r && napi_typeof(s->env, r, &t) == napi_ok && t == napi_object ? r : nullptr;
 }
-
-// For node:wasi (binding_wasi.cc): the memory that a WebAssembly.Memory stands for (null: it is none), and where its bytes are now
-void *EdgeWebAssemblyMemory(napi_env env, napi_value v) {
-  auto *s = EdgeEnvironmentGetSlotData<State>(env, kEdgeEnvironmentSlotQuickJsWebAssemblyState); if (!s) return nullptr;
+napi_value wasm_from_message(State *s, napi_value data) { return call(s, s->fromMessage, {data}); }
+wasm_memory_t *wasm_memory_of(State *s, napi_value v) {
   const napi_value h = call(s, s->memoryHandle, {v}); napi_valuetype t;
-  return h && napi_typeof(env, h, &t) == napi_ok && t == napi_external ? wasm_ref_as_memory(ref(env, h)) : nullptr;
-}
-void EdgeWebAssemblyMemoryBytes(void *memory, char **data, size_t *size) {
-  auto *m = static_cast<wasm_memory_t *>(memory); *data = wasm_memory_data(m); *size = wasm_memory_data_size(m);
+  return h && napi_typeof(s->env, h, &t) == napi_ok && t == napi_external ? wasm_ref_as_memory(ref(s->env, h)) : nullptr;
 }
