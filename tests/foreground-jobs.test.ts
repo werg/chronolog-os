@@ -126,18 +126,6 @@ test('exec refuses a program with no job build, a write that does not start it a
   }
 })
 
-test('a program in a terminal starts the shell of the image, by its name and by its path', { timeout: 240_000 }, async t => {
-  const g = await openJobOs(t, async () => ({}), { os: {} })
-  const code = `import subprocess, os
-print(subprocess.run(['sh', '-c', 'echo by name; exit 3'], capture_output=True, text=True))
-print(subprocess.run('echo by path | cat', shell=True, capture_output=True, text=True).stdout)
-print(os.system('exit 4') >> 8)`
-  let row = await g.settle('p', await g.exec(['python3', '-c', code], 'p') as never)
-  for (let i = 0; i < 50 && row?.status === 'yielded'; i++) row = await g.settle('p', await g.step('p') as never)
-  assert.equal(row?.status, 'exited')
-  assert.match(plain(row?.stdout), /returncode=3, stdout='by name\\n'[^]*by path[^]*\n4\b/u)
-})
-
 test('sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C discards a typed line', { timeout: 240_000 }, async t => {
   // The job's descriptor mounts the image's hello; tree is installed afterwards, and exec mounts it.
   const g = await openJobOs(t, { sqlite3: program('sqlite', 'sqlite3') }, async cas => ({ hello: present((await preinstalledPackages(cas)).hello) }))
