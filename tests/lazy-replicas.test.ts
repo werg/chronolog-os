@@ -22,18 +22,18 @@ import { quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
 
 const TTY = Object.freeze({ cols: 80, rows: 24 })
-// The Desktop's derive policy (Tendriller `derive: 'submitters'`): take any signer's claim
-// what this device runs itself.
+// The Desktop's derive policy (Tendriller `derive: 'submitters'`): take any signer's claim.
 const DESKTOP = Object.freeze({ policy: { mode: ('trust' as const), trustedSigners: ('*' as const), threshold: 1 } })
 const MARK = '\x1echronolog-kernel/1 '
-const FILLER = { from: 4 * 65536, to: 20 * 65536 }
+// Little enough that a claim of a step is worth sending: this kernel computes next to nothing
+const FILLER = { from: 4 * 65536, to: 4 * 65536 + 16384 }
 
 const hex = (bytes: Uint8Array) => [...bytes].map(b => '\\' + b.toString(16).padStart(2, '0')).join('')
 const utf8 = (text: string) => new TextEncoder().encode(text)
 
 /**
  * A kernel with chronolog_kernel's protocol and none of Python: it prints its ready frame, fills a
- * megabyte of memory no cell reads again, then answers each request line with an execute_reply
+ * few pages of memory that no cell reads again, then answers each request line with an execute_reply
  * that carries the request's own fields (id, cell, source) and a running execution count.
  */
 function stubKernelWasm() {
