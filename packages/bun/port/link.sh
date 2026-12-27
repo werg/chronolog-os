@@ -50,7 +50,8 @@ link -Wl,--allow-undefined -o "$W/link/probe.wasm"
 python3 "$HERE/link/absent.py" "$W/link/probe.wasm" "$W/link/stubs.s" "$W/link/absent.txt"
 "$SDK/bin/clang" $TARGET -c "$W/link/stubs.s" -o "$W/link/stubs.o"
 link "$W/link/stubs.o" -Wl,-Map="$W/link/bun.map" -o "$W/link/bun.linked.wasm"
-python3 "$HERE/../spill.py" "$W/link/bun.linked.wasm" "$W/bun.names.wasm"
+python3 "$HERE/link/crates.py" "$W/port" "$W/link/crates.txt"
+python3 "$HERE/../spill.py" "$W/link/bun.linked.wasm" "$W/bun.names.wasm" "$W/link/crates.txt"
 python3 "$HERE/link/abi.py" "$W/bun.names.wasm" "$W"/obj/bun/*.o "$W"/obj/wasm/*.o "$W"/obj/boringssl/*.o "$W"/obj/highway/*.o \
   "$W"/obj/sqlite/*.o "$W"/link/*.o "$RUST_LIB" "$JSC_BUILD"/lib/libJavaScriptCore.a "$JSC_BUILD"/lib/libWTF.a
 "$SDK/bin/llvm-strip" "$W/bun.names.wasm" -o "$W/bun.wasm"

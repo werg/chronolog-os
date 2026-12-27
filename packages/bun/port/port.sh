@@ -15,44 +15,35 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 W=$(mkdir -p "$1" && cd "$1" && pwd); shift
 : "${BUN_SRC:?}" "${WEBKIT:?}" "${SDK:?}" "${POSIX_INCLUDE:?}"
 export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-11-14}
-LIBC=0.2.191
 CODEGEN=$W/port/build/release-codegen/codegen
 
 src() {
   rm -rf "$W/port" "$W/rs/libc"; mkdir -p "$W/port" "$W/rs/libc"   # bun.patch points at ../rs/libc
-  vendor lolhtml oven-sh/lol-html 725ce499aa9b71e38b7a2d0a9fbb6d7294a4079e afd83edbe1a2d4accb72e869cd4218bb8665fda2b7cb2c5106fc4be80001a748
-  vendor rust-argon2 sru-systems/rust-argon2 ed81866f163f0c7026aa6fd8388adf37242eb32a e77c797444f191faf488d49c76c4f45c10b3d9275e0364ee10b6d05cfbe57baf
+  vendor lolhtml; vendor rust-argon2
   # --anchored: Bun has directories of these names further down, which belong to it. The code generators read docs/, test/ and bench/.
   tar -C "$BUN_SRC" --anchored --exclude=./node_modules --exclude=./build -cf - . | tar -C "$W/port" -xf -
   ln -s "$BUN_SRC/node_modules" "$W/port/node_modules"
   patch -d "$W/port" -p1 -s < "$HERE/bun.patch"
-  fetch "https://static.crates.io/crates/libc/libc-$LIBC.crate" 65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a "$W/libc.crate"
-  tar -C "$W/rs/libc" --strip-components=1 -xzf "$W/libc.crate"
+  fetch libc; tar -C "$W/rs/libc" --strip-components=1 -xzf "$W/libc.tar.gz"
   patch -d "$W/rs/libc" -p1 -s < "$HERE/libc.patch"
 }
-fetch() {  # url sha256 file
-  curl -sSfL -o "$3" "$1"
-  echo "$2  $3" | sha256sum -c --quiet - >&2 || { echo "port.sh: $1 is not the file that was pinned" >&2; rm -f "$3"; exit 1; }
+fetch() {  # name in ../sources.json: <work dir>/<name>.tar.gz, unless it is there
+  local url hash
+  { read -r url; read -r hash; } < <(python3 -Ic 'import base64, json, sys; s = json.load(open(sys.argv[1]))["archives"][sys.argv[2]]; print(s["url"], base64.b64decode(s["hash"][7:]).hex(), sep="\n")' "$HERE/../sources.json" "$1")
+  [ -f "$W/$1.tar.gz" ] || curl -sSfL -o "$W/$1.tar.gz" "$url"
+  echo "$hash  $W/$1.tar.gz" | sha256sum -c --quiet - >&2 || { echo "port.sh: $url is not the file that was pinned" >&2; rm -f "$W/$1.tar.gz"; exit 1; }
+  HASH=$hash
 }
-vendor() {  # name repository commit sha256: what Bun's build fetches and patches, and its Cargo workspace names
+vendor() {  # name in ../sources.json: what Bun's build fetches and patches
   local d=$BUN_SRC/vendor/$1 p
-  [ -e "$d/.port-$4" ] && return
-  fetch "https://github.com/$2/archive/$3.tar.gz" "$4" "$W/$1.tar.gz"
+  fetch "$1"
+  [ -e "$d/.port-$HASH" ] && return
   rm -rf "$d"; mkdir -p "$d"
   tar -C "$d" --strip-components=1 -xzf "$W/$1.tar.gz"
   for p in "$BUN_SRC/patches/$1"/*.patch; do [ ! -e "$p" ] || patch -d "$d" -p1 -s < "$p"; done
-  touch "$d/.port-$4"
+  touch "$d/.port-$HASH"
 }
-deps() {  # the C and C++ that Bun's build fetches: BoringSSL, highway and Node's headers, into BUN_SRC/vendor
-  vendor boringssl oven-sh/boringssl 3b0ec9f1c48faf732ff266a876053a503da3cb2d f46eb2ffbe23795d11b811ec870c0d440a9bd220f478359426a2f71d378b264d
-  vendor highway google/highway 2607d3b5b0113992fe84d3848859eae13b3b52c1 741d705781e0b3e406beda8f1f994fbae01321237ce8023a1ad90fbaf7940c25
-  local d=$BUN_SRC/vendor/nodejs
-  [ -e "$d/.port-26.12.1" ] && return
-  fetch "https://nodejs.org/dist/v26.12.1/node-v26.12.1-headers.tar.gz" a983cdcea96e85d137b9b807cc776bb5564fc9e3e1c9185d59bbfaa781efd08f "$W/nodejs.tar.gz"
-  rm -rf "$d"; mkdir -p "$d"
-  tar -C "$d" --strip-components=1 -xzf "$W/nodejs.tar.gz"
-  touch "$d/.port-26.12.1"
-}
+deps() { vendor boringssl; vendor highway; vendor nodejs; }  # the C and C++ that Bun's build fetches, and Node's headers
 codegen() {  # in the patched copy: the bindings generator has to lay out for 32-bit pointers
   (cd "$W/port" && BUN_CODEGEN_POINTER_SIZE=4 BUN_WEBKIT_PATH=$WEBKIT bun scripts/build.ts --profile=release --mode=codegen)
   # The AOT compiler's tables: otherwise only a configured native build (clang 23) makes them

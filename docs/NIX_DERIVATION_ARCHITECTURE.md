@@ -295,25 +295,25 @@ Each package in `preinstalled.json` records its own `overlaySha256` from its con
 
 54 packages, 104 commands, 70.1 MiB. `*` uses Wasm exceptions (setjmp/longjmp). An OS names its image by one root, and a run fetches the program it starts, so a larger image costs a page nothing; it does cost the npm package and the archive a checkout fetches.
 
-### The programs that proofs are checked by
+### The roots that proofs are checked by
 
-A device that checks a Wasm-native proof of a run with files has to know the hash of each program, as Chronolog's lowering makes it (Chronolog's `docs/WASM_NATIVE_PROOFS.md`, "Runs with files"). `packages/program-files/default.nix` makes the list. It takes any programs, each as the path of its file in what holds it:
+A device that checks a Wasm-native proof of a run with files knows each program and library of the run by its root (Chronolog's `docs/WASM_NATIVE_PROOFS.md`, "By what a check knows a module"). It makes the root of a small one itself, and has to be told that of a shell, Node.js or CPython: that is Chronolog's option `moduleRoots`. `packages/module-roots/default.nix` makes the list. It takes any modules, each as the path of its file in what holds it:
 
 ```nix
-programFiles.list [ "${bc}/bin/bc" "${node}/bin/node.wasm" ]
+moduleRoots.list [ "${bc}/bin/bc" "${node}/bin/node.wasm" ]
 ```
 
-What puts an image together gives it the same programs that it puts in, so none can be left out. Each program's line is a derivation of its own (`programFiles.line`) and is made again only when that program or the lowering changes. The list has the same bytes for the same programs in any order. A file that is no program ends the build with the reason. LLVM is too large to be proved: it has a line, so that a run which may start it can have a proof, and the build's log names it.
-Prepared forms (`*.continuation.wasm`) and libraries don't belong in it, since no proof is about those.
+What puts an image together gives it the same files that it puts in, libraries included, so none can be left out. Each module's lines are a derivation of their own (`moduleRoots.line`) and are made again only when that module or the lowering changes. The list has the same bytes for the same modules in any order. A module that can't have a proof has no line, and the build's log names it with the reason.
+Prepared forms (`*.continuation.wasm`) don't belong in it, since no proof is about those.
 
-The lowering is built from the source of the pinned Chronolog: `package-lock.json` names the npm package, and that says which commit it was built from. For a checkout:
+Whoever writes such a list is trusted like the checker, so a device takes it from its OS package and never from a log.
+
+The lowering is built from the source of the pinned Chronolog: `package-lock.json` names the npm package, and that says which commit it was built from. That has to be a version after 0.11.0. For a checkout:
 
 ```sh
 nix build --impure --expr 'let f = builtins.getFlake "git+file://'$PWD'"; in
-  (f.legacyPackages.x86_64-linux.programFiles.override { chronolog = /path/to/chronolog; }).line "${./packages/wasm-os-tools/artifacts/jq.wasm}"'
+  (f.legacyPackages.x86_64-linux.moduleRoots.override { chronolog = /path/to/chronolog; }).line "${./packages/wasm-os-tools/artifacts/jq.wasm}"'
 ```
-
-LLVM takes 8 GB, Python 1 GB, and the other commands of the image less than that.
 
 ### Measured coverage
 

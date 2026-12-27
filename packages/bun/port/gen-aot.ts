@@ -28,4 +28,4 @@ run("index.ts", [...common, ...schema, `--codegen-path=${out}`, "--target=Linux"
 const { generateDepVersionsHeader } = (await import(`${bunRoot}/scripts/build/depVersionsHeader.ts`)) as { generateDepVersionsHeader(graph: object, config: object): string };
 const { WEBKIT_VERSION } = (await import(`${bunRoot}/scripts/build/deps/webkit.ts`)) as { WEBKIT_VERSION: string };
 const head = spawnSync("git", ["-C", bunRoot, "rev-parse", "HEAD"], { encoding: "utf8" });
-generateDepVersionsHeader({ file: writeFileSync }, { buildDir: out, revision: head.status === 0 ? head.stdout.trim() : "unknown", webkitVersion: WEBKIT_VERSION });
+generateDepVersionsHeader({ file: writeFileSync }, { buildDir: out, revision: process.env.GIT_SHA ?? (head.status === 0 ? head.stdout.trim() : "unknown"), webkitVersion: WEBKIT_VERSION });

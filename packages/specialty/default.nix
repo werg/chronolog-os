@@ -14,7 +14,6 @@ in pkgs.stdenv.mkDerivation {
     root = ../..;
     fileset = lib.fileset.unions [
       ../../rust-toolchain.toml
-      ../../flake.lock
       ../../scripts/build-specialty.ts
       ./Cargo.toml
       ./Cargo.lock
@@ -57,7 +56,7 @@ in pkgs.stdenv.mkDerivation {
     mkdir -p "$out/share/chronolog"
     cp packages/specialty/artifacts/*.wasm "$out/"
     cp -R packages/specialty/artifacts/typst-lib "$out/"
-    cp packages/specialty/Cargo.lock flake.lock rust-toolchain.toml "$out/share/chronolog/"
+    cp packages/specialty/Cargo.lock rust-toolchain.toml "$out/share/chronolog/"
     cd "$out"
     python3 - <<'PYTHON'
     import pathlib, zipfile

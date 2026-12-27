@@ -14,4 +14,4 @@ runs:
         authToken: ${{ github.ref == 'refs/heads/main' && inputs.cachix-token || '' }}
         skipPush: ${{ github.ref != 'refs/heads/main' || inputs.cachix-token == '' }}
         # Sources are fetched again as fast as they'd come from here
-        pushFilter: '(-source$|\.tar\.[a-z0-9]+$|\.tgz$|\.crate$|\.drv$)'
+        pushFilter: '(-source$|-vendor$|\.tar\.[a-z0-9]+$|\.tgz$|\.crate$|\.drv$)'

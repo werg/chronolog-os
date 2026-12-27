@@ -11,9 +11,14 @@
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Bun's nightly compiler is newer than the lists above, and other lists would make the image anew
+    rust-nightly = {
+      url = "github:oxalica/rust-overlay/5b87ee0513c29127a01ad06e9cb362ea5ce91e78";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
-  outputs = { self, nixpkgs, rust-overlay }:
+  outputs = { self, nixpkgs, rust-overlay, rust-nightly }:
     let
       lib = nixpkgs.lib;
       systems = [ "x86_64-linux" "aarch64-linux" ];
@@ -40,7 +45,6 @@
             root = ./.;
             fileset = lib.fileset.unions [
               ./rust-toolchain.toml
-              ./flake.lock
               ./scripts/build-wasm-tools.ts
               ./packages/wasm-os/Cargo.toml
               ./packages/wasm-os/Cargo.lock
@@ -82,7 +86,7 @@
             mkdir -p "$out/share/chronolog" "$out/interactive"
             cp packages/wasm-os/target/wasm32-wasip1/release/pi.wasm "$out/interactive/"
             cp packages/wasm-os/artifacts/*.wasm packages/wasm-os-tools/artifacts/*.wasm "$out/"
-            cp packages/wasm-os/Cargo.lock flake.lock rust-toolchain.toml "$out/share/chronolog/"
+            cp packages/wasm-os/Cargo.lock rust-toolchain.toml "$out/share/chronolog/"
             for crate in chronolog-shell chronolog-wat; do
               cp "packages/wasm-os/crates/$crate/THIRD_PARTY_NOTICES.md" "$out/share/chronolog/$crate.md"
             done
@@ -102,8 +106,10 @@
           inherit nixpkgs system rustWasi;
           nixpkgsRev = nixpkgs.rev;
         };
-        # The list of programs that proofs are checked by: packages/program-files/default.nix.
-        programFiles = lib.makeOverridable (import ./packages/program-files) { pkgs = forSystem system; };
+        # The roots of programs and libraries that proofs are checked by: packages/module-roots/default.nix.
+        moduleRoots = lib.makeOverridable (import ./packages/module-roots) { pkgs = forSystem system; };
+        # Bun and its JavaScriptCore, as far as they are built here: packages/bun/default.nix.
+        bun = import ./packages/bun { pkgs = forSystem system; nightly = (rust-nightly.lib.mkRustBin { } (forSystem system)).nightly; inherit (self.packages.${system}) nodejs; };
         # The OS image and the steps it is made in: packages/image/default.nix.
         image = import ./packages/image { pkgs = forSystem system; inherit (self.legacyPackages.${system}) autoport; commands = self.packages.${system}.default; inherit (self.packages.${system}) c-tools nodejs; };
       });
