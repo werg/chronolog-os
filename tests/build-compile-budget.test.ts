@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // The image has no program that Chronolog would refuse to compile (`wasi:module_too_complex`): one with a function whose locals
-// times blocks pass WASM_COMPILE_BUDGET. What a run compiles is checked, which may pass the budget where the program does not.
+// times blocks pass WASM_COMPILE_BUDGET. What a run compiles is checked, not the program as it was built.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { WASM_CONTINUATION_COMPILER } from '@chronolog/materializer'
 import { WASM_COMPILE_BUDGET, wasmCompileCost } from '@chronolog/peer-session/kernel'
@@ -33,8 +33,21 @@ const builtOver = module(half(2), { loops: true }), builtOverSide = module(half(
 const builtUnder = module(half(4)), builtUnderSide = module(half(4), { side: true })
 
 test('a program over the budget is not made a job, and one under it is', async () => {
-  await assert.rejects(jobProgram(over, { what: 'bin/x' }), /^Error: PROGRAM_TOO_COMPLEX: bin\/x: function 0 has 5000 locals in /u)
+  await assert.rejects(async () => { await jobProgram(over) }, /compile_cost: function \d+ has 500\d locals/u)
   assert.doesNotThrow(() => { withinBudget(under, 'bin/x') })
+})
+
+test('a program with atomic instructions becomes a job and a tool: they are gone in what a run compiles', async t => {
+  // (memory 1 1 shared) (func (drop (i32.atomic.rmw.add (i32.const 0) (i32.const 1))) (atomic.fence)), with locals and blocks enough to be counted
+  const body = [1, ...leb(LOCALS), 0x7f, 0x41, 0, 0x41, 1, 0xfe, 0x1e, 2, 0, 0x1a, 0xfe, 3, 0, ...Array.from({ length: half(4) }, () => [0x02, 0x40, 0x0b]).flat(), ...Array.from({ length: half(1) }, () => [0x01, 0x01]).flat(), 0x0b]
+  const atomic = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, ...section(1, [1, 0x60, 0, 0]), ...section(3, [1, 0]), ...section(5, [1, 3, 1, 1]),
+    ...section(10, [1, ...leb(body.length), ...body])])
+  assert.ok(WebAssembly.validate(atomic))
+  assert.equal(wasmCompileCost((await jobProgram(atomic)).bytes), null)
+  const dir = tempDir(t, 'compile-budget-')
+  writeFileSync(join(dir, 'atomic.wasm'), atomic)
+  await forms.tool(join(dir, 'atomic.wasm'), 'command', join(dir, 'tool'))
+  assert.equal(wasmCompileCost(readFileSync(join(dir, 'tool/wasm'))), null)
 })
 
 test('nor does the image take a program, or an extension module, whose build is over it', async t => {

@@ -25,7 +25,7 @@ const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
 const json = (value: unknown) => JSON.stringify(value, null, 2) + '\n'
 
 async function job(bytes: Uint8Array, maxMemoryBytes: number, path: string, out: string) {
-  const { wasm, manifest } = continuationFile(await jobProgram(bytes, { maxMemoryBytes, what: path }))
+  const { wasm, manifest } = continuationFile(await jobProgram(bytes, { maxMemoryBytes }))
   writeFileSync(`${out}wasm`, wasm)
   writeFileSync(`${out}json`, json(manifest))
 }
@@ -55,7 +55,6 @@ export const forms = {
   },
   async tool(path: string, limits: string, out: string) {
     const bytes = new Uint8Array(readFileSync(path)), maxMemoryBytes = LIMITS[limits]!
-    withinBudget(bytes, path)
     const built = wasiProcV3Build(bytes, { maxMemoryBytes, lowering: toolLowering(bytes) })
     withinBudget(built, `${path} as a run makes it`)
     const { hash: root } = await putBlobDag(store(), built, 'public')
