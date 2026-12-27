@@ -4,7 +4,7 @@ use super::diff::{self, Change, Format};
 use super::repo::{self, clean_message, config_key, norm_abs, same, signature, Context, Entry, Paths, Repo, RepoMeta, Tree};
 use super::{history, note, out, parse, Fail, Io, Res};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
+use crate::files as fs;
 use std::io::Write;
 use std::path::Path;
 

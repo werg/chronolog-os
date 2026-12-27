@@ -6,7 +6,7 @@ use super::{history, note, out, parse, work, Fail, Io, Res};
 use chronolog_proc_sdk as sdk;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs;
+use crate::files as fs;
 use std::io::Write;
 use std::path::Path;
 

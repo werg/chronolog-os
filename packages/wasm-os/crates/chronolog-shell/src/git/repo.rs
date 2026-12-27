@@ -8,7 +8,7 @@ use chronolog_proc_sdk::{self as sdk, content_list};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs;
+use crate::files as fs;
 use std::io::Write;
 use std::path::Path;
 use std::rc::Rc;
@@ -975,8 +975,10 @@ impl Repo {
         if let Some(parent) = Path::new(&full).parent() {
             let _ = fs::create_dir_all(parent);
         }
+        let runs = access::access(&full) & access::EXECUTE != 0;
         fs::write(&full, bytes).map_err(|e| Fail::fatal(format!("unable to write file {rel}: {e}")))?;
-        if mode == "100755" { let _ = access::set_mode(&full, 0o755); }
+        // Git makes the file anew: one that was executable is so no longer
+        if (mode == "100755") != runs { let _ = access::set_mode(&full, fs::masked(if runs { 0o666 } else { 0o777 })); }
         Ok(())
     }
 

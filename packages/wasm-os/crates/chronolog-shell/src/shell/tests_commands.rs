@@ -433,3 +433,11 @@ fn modes_of_what_commands_make() {
         (r##"umask 022; (umask 077; touch in); touch out; f() { umask 027; }; f; touch after; stat -c '%a %n' in out after"##, 0, "600 in\n644 out\n640 after\n"),
     ]);
 }
+
+/// Git makes the files of a commit anew: `umask` says their mode, and one is executable only if the commit says so.
+#[test]
+fn modes_of_what_git_makes() {
+    table(&[
+        (r##"export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@b GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@b; umask 022; git init -q -b main r; cd r; printf '#!/bin/sh\necho x\n' > s; chmod 755 s; mkdir d; echo 1 > d/f; git add .; git commit -qm one; git checkout -qb two; chmod 644 s; git add s; git commit -qm two; git checkout -q main; stat -c '%a' s; git checkout -q two; stat -c '%a' s; git status --short; cd ..; (umask 077; git clone -q r c); stat -c '%a %n' c c/d c/d/f c/s; cd c; umask 077; git checkout -q main; stat -c '%a %n' s"##, 0, "755\n644\n700 c\n700 c/d\n600 c/d/f\n600 c/s\n700 s\n"),
+    ]);
+}
