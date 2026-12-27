@@ -20,6 +20,7 @@ if (!existsSync(zip)) execFileSync('curl', ['-fsSL', '--retry', '2', 'https://ww
 if (createHash('sha3-256').update(readFileSync(zip)).digest('hex') !== digest) throw new Error('SQLite archive checksum mismatch')
 execFileSync('unzip', ['-qo', zip, family + '/sqlite3.c', family + '/sqlite3.h', '-d', cache])
 const src = resolve(cache, family)
+execFileSync('patch', ['-d', src, '-p1', '-i', resolve(root, '../nix-autoport/patches/sqlite-fts5-locale.patch')], { stdio: 'inherit' })
 const defines = [
   'SQLITE_OS_OTHER=1', 'SQLITE_THREADSAFE=0', 'SQLITE_TEMP_STORE=3',
   'SQLITE_OMIT_LOAD_EXTENSION', 'SQLITE_OMIT_WAL', 'SQLITE_OMIT_SHARED_CACHE',

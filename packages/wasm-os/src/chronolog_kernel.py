@@ -319,7 +319,6 @@ class IPythonKernel:
                 pass
 
         config = Config()
-        config.HistoryManager.enabled = False
         config.InteractiveShell.autocall = 0
         colors = 'nocolor' if os.environ.get('NO_COLOR') else 'linux'
         self.shell = Shell.instance(config=config, colors=colors, displayhook_class=Hook, display_pub_class=Publisher)

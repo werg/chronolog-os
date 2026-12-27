@@ -1,0 +1,105 @@
+--- a/Lib/logging/__init__.py
++++ b/Lib/logging/__init__.py
+@@ -56,7 +56,8 @@
+ #
+ #_startTime is used as the base when calculating the relative time of events
+ #
+-_startTime = time.time_ns()
++# As a reading of the monotonic clock: a program that logs nothing never looks at the date
++_startTime = time.monotonic_ns()
+ 
+ #
+ #raiseExceptions is used to see if exceptions during handling should be
+@@ -349,7 +350,7 @@
+             # 1_677_903_920_999_999_900 ns --> 1_677_903_921.0 sec
+             self.msecs = 0.0
+ 
+-        self.relativeCreated = (ct - _startTime) / 1e6
++        self.relativeCreated = (ct - time.time_ns() + time.monotonic_ns() - _startTime) / 1e6
+         if logThreads:
+             self.thread = threading.get_ident()
+             self.threadName = threading.current_thread().name
+--- a/Modules/_randommodule.c
++++ b/Modules/_randommodule.c
+@@ -129,6 +129,11 @@
+ /* Random methods */
+ 
+ 
++/* The index of a state that has no seed yet: Random() and seed(None) draw theirs with the first number,
++   so that a program that only imports `random` has drawn nothing. */
++#define UNSEEDED (N+1)
++static void random_seed_now(RandomObject *self);
++
+ /* generates a random number on [0,0xffffffff]-interval */
+ static uint32_t
+ genrand_uint32(RandomObject *self)
+@@ -142,6 +147,8 @@
+     if (self->index >= N) { /* generate N words at one time */
+         int kk;
+ 
++        if (self->index == UNSEEDED)
++            random_seed_now(self);
+         for (kk=0;kk<N-M;kk++) {
+             y = (mt[kk]&UPPER_MASK)|(mt[kk+1]&LOWER_MASK);
+             mt[kk] = mt[kk+M] ^ (y >> 1) ^ mag01[y & 0x1U];
+@@ -289,6 +296,21 @@
+     return 0;
+ }
+ 
++static void
++random_seed_now(RandomObject *self)
++{
++    if (random_seed_urandom(self) < 0) {
++        PyErr_Clear();
++
++        /* Reading system entropy failed, fall back on the worst entropy:
++           use the current time and process identifier. */
++        if (random_seed_time_pid(self) < 0) {
++            PyErr_Clear();
++            init_genrand(self, 0U);
++        }
++    }
++}
++
+ static int
+ random_seed(RandomObject *self, PyObject *arg)
+ {
+@@ -299,15 +321,7 @@
+     int res;
+ 
+     if (arg == NULL || arg == Py_None) {
+-       if (random_seed_urandom(self) < 0) {
+-            PyErr_Clear();
+-
+-            /* Reading system entropy failed, fall back on the worst entropy:
+-               use the current time and process identifier. */
+-            if (random_seed_time_pid(self) < 0) {
+-                return -1;
+-            }
+-        }
++        self->index = UNSEEDED;
+         return 0;
+     }
+ 
+@@ -417,6 +431,8 @@
+     PyObject *element;
+     int i;
+ 
++    if (self->index == UNSEEDED)
++        random_seed_now(self);
+     state = PyTuple_New(N+1);
+     if (state == NULL)
+         return NULL;
+--- a/Modules/timemodule.c
++++ b/Modules/timemodule.c
+@@ -1860,7 +1860,9 @@
+     struct tm p;
+     time_t janzone_t, julyzone_t;
+     char janname[10], julyname[10];
+-    t = (time((time_t *)0) / YEAR) * YEAR;
++    /* Without TZ the zone is UTC in every year (libchronolog-posix), and `import time` needs no date */
++    const char *tz = getenv("TZ");
++    t = tz != NULL && *tz != '\0' ? (time((time_t *)0) / YEAR) * YEAR : 0;
+     _PyTime_localtime(t, &p);
+     get_zone(janname, 9, &p);
+     janzone_t = -get_gmtoff(t, &p);

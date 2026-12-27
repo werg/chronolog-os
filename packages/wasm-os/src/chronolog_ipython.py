@@ -5,6 +5,9 @@ whatever input is available, runs every complete cell and returns. It never
 blocks: an empty non-blocking read ends the step, so a host can suspend the
 process between steps and resume or fork it later. Time and randomness come
 from the WASI clock and random source, which the OS derives from the operation.
+
+Up to the first prompt nothing here looks at the date, draws a random number or makes a
+file: such a start is the same for everybody, so whoever has run it shares it.
 """
 import os
 import sys
@@ -13,12 +16,57 @@ _session = None
 
 
 def _shell_class():
+    from IPython.core.history import HistoryManager
     from IPython.core.interactiveshell import InteractiveShell
+    from IPython.core.profiledir import ProfileDir
+    from traitlets import observe
+
+    class Profile(ProfileDir):
+        """IPython's directory, which is made with the first file that is written there."""
+
+        @observe('location')
+        def _location_changed(self, change):
+            for name in ('security', 'log', 'startup', 'pid', 'static'):
+                setattr(self, name + '_dir', os.path.join(change['new'], getattr(self, name + '_dir_name')))
+
+        def _mkdir(self, path, mode=None):
+            return False
 
     class ChronologShell(InteractiveShell):
         """The core shell, plus the exit request a terminal shell answers, %pip in this process
         (IPython's own starts `python -m pip`), and `!cmd` through subprocess (IPython's own
         uses pexpect, which needs a pty and fork)."""
+
+        @observe('ipython_dir')
+        def _ipython_dir_changed(self, change):
+            pass
+
+        def init_ipython_dir(self, ipython_dir):
+            self.ipython_dir = ipython_dir or os.environ.get('IPYTHONDIR') or os.path.expanduser('~/.ipython')
+
+        def init_profile_dir(self, profile_dir):
+            self.profile_dir = profile_dir or Profile(location=os.path.join(self.ipython_dir, 'profile_default'))
+
+        def init_history(self):
+            self.history_manager = HistoryManager(shell=self, parent=self, enabled=False)
+            self.configurables.append(self.history_manager)
+
+        def open_history(self):
+            """Lines are kept in IPython's directory from the first one on (`%history -g`), if this Python has sqlite3."""
+            manager = self.history_manager
+            if manager.enabled:
+                return
+            try:
+                import sqlite3
+            except ImportError:
+                return
+            manager.enabled = True
+            try:
+                os.makedirs(self.profile_dir.location, exist_ok=True)
+                manager.init_db()
+                manager.new_session()
+            except (OSError, sqlite3.Error):
+                manager._switch_to_memory_history()
 
         def init_magics(self):
             super().init_magics()
@@ -56,7 +104,6 @@ class Session:
     def __init__(self, colors=None, cell_input=True):
         if colors is None:
             colors = 'nocolor' if os.environ.get('NO_COLOR') else 'linux'
-        # IPython keeps history in memory when this Python has no sqlite3.
         self.shell = _shell_class().instance(colors=colors)
         # A cell's input() takes the next line, typed ahead or not, as in any
         # terminal IPython; on a terminal the process waits inside the cell. A cell
@@ -108,7 +155,9 @@ class Session:
                 continue
             self.lines = []
             if source.strip():
+                self.shell.open_history()
                 self.shell.run_cell(source, store_history=True)
+                self.shell.history_manager.writeout_cache()
             if self.shell.exit_now:
                 self.exit_code = 0
                 return False

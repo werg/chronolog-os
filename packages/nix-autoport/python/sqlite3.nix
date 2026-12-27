@@ -24,6 +24,7 @@ in native.stdenv.mkDerivation {
     runHook preBuild
     py=$(echo Python-*)
     sqlite=$(dirname $(find . -maxdepth 2 -name sqlite3.c | head -n 1))
+    patch -d $sqlite -p1 < ${../patches/sqlite-fts5-locale.patch}
     # SQLite itself is compiled without libchronolog-posix's headers, which rename open and openat
     # to names a side module may not import; it needs of them only that errno is the interpreter's, and the numbers of
     # fcntl's locks. By default it locks nothing but by a directory beside the database on WASI, and then a file has

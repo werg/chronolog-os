@@ -1,0 +1,54 @@
+--- a/sqlite3.c
++++ b/sqlite3.c
+@@ -267283,7 +267283,25 @@
+ ** containing a copy of the header from an Fts5Config pointer.
+ */
+ #define FTS5_LOCALE_HDR_SIZE ((int)sizeof( ((Fts5Global*)0)->aLocaleHdr ))
+-#define FTS5_LOCALE_HDR(pConfig) ((const u8*)(pConfig->pGlobal->aLocaleHdr))
++#define FTS5_LOCALE_HDR(pConfig) fts5LocaleHdr(pConfig->pGlobal)
++
++/*
++** The header is a 128-bit pseudo-random vector, drawn when it is first asked
++** for: a program that only opens a database has drawn nothing. The constants
++** below were generated randomly.
++*/
++static const u8 *fts5LocaleHdr(Fts5Global *pGlobal){
++  u32 *a = pGlobal->aLocaleHdr;
++  if( (a[0]|a[1]|a[2]|a[3])==0 ){
++    sqlite3_randomness(sizeof(pGlobal->aLocaleHdr), a);
++    a[0] ^= 0xF924976D;
++    a[1] ^= 0x16596E13;
++    a[2] ^= 0x7C80BEAA;
++    a[3] ^= 0x9B03A67F;
++    assert( sizeof(pGlobal->aLocaleHdr)==16 );
++  }
++  return (const u8*)a;
++}
+ 
+ #define FTS5_INSTTOKEN_SUBTYPE 73
+ 
+@@ -270927,7 +270945,7 @@
+     }
+ 
+     pCsr = pBlob;
+-    memcpy(pCsr, (const u8*)p->aLocaleHdr, FTS5_LOCALE_HDR_SIZE);
++    memcpy(pCsr, fts5LocaleHdr(p), FTS5_LOCALE_HDR_SIZE);
+     pCsr += FTS5_LOCALE_HDR_SIZE;
+     memcpy(pCsr, zLocale, nLocale);
+     pCsr += nLocale;
+@@ -271053,15 +271071,6 @@
+     pGlobal->api.xCreateTokenizer_v2 = fts5CreateTokenizer_v2;
+     pGlobal->api.xFindTokenizer_v2 = fts5FindTokenizer_v2;
+ 
+-    /* Initialize pGlobal->aLocaleHdr[] to a 128-bit pseudo-random vector.
+-    ** The constants below were generated randomly.  */
+-    sqlite3_randomness(sizeof(pGlobal->aLocaleHdr), pGlobal->aLocaleHdr);
+-    pGlobal->aLocaleHdr[0] ^= 0xF924976D;
+-    pGlobal->aLocaleHdr[1] ^= 0x16596E13;
+-    pGlobal->aLocaleHdr[2] ^= 0x7C80BEAA;
+-    pGlobal->aLocaleHdr[3] ^= 0x9B03A67F;
+-    assert( sizeof(pGlobal->aLocaleHdr)==16 );
+-
+     rc = sqlite3_create_module_v2(db, "fts5", &fts5Mod, p, fts5ModuleDestroy);
+     if( rc==SQLITE_OK ) rc = sqlite3Fts5IndexInit(db);
+     if( rc==SQLITE_OK ) rc = sqlite3Fts5ExprInit(pGlobal, db);
