@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Type-check Bun's Rust for Chronolog OS (nothing is linked yet).
+# Bun's Rust for Chronolog OS (nothing is linked yet). C and C++: build-c.py.
 #
-#   port.sh <work dir> <step...>      steps: src codegen libc check      (in that order)
+#   port.sh <work dir> <step...>      steps: src deps codegen libc check staticlib      (in that order)
 #
 # Wants in the environment:
 #   BUN_SRC        Bun v1.5.0 sources, `bun install --frozen-lockfile` done; its vendor/ is filled in
@@ -16,7 +16,7 @@ W=$(mkdir -p "$1" && cd "$1" && pwd); shift
 : "${BUN_SRC:?}" "${WEBKIT:?}" "${SDK:?}" "${POSIX_INCLUDE:?}"
 export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-11-14}
 LIBC=0.2.191
-CODEGEN=$W/port/build/debug-codegen/codegen
+CODEGEN=$W/port/build/release-codegen/codegen
 
 src() {
   rm -rf "$W/port" "$W/rs/libc"; mkdir -p "$W/port" "$W/rs/libc"   # bun.patch points at ../rs/libc
@@ -43,8 +43,18 @@ vendor() {  # name repository commit sha256: what Bun's build fetches and patche
   for p in "$BUN_SRC/patches/$1"/*.patch; do [ ! -e "$p" ] || patch -d "$d" -p1 -s < "$p"; done
   touch "$d/.port-$4"
 }
+deps() {  # the C and C++ that Bun's build fetches: BoringSSL, highway and Node's headers, into BUN_SRC/vendor
+  vendor boringssl oven-sh/boringssl 3b0ec9f1c48faf732ff266a876053a503da3cb2d f46eb2ffbe23795d11b811ec870c0d440a9bd220f478359426a2f71d378b264d
+  vendor highway google/highway 2607d3b5b0113992fe84d3848859eae13b3b52c1 741d705781e0b3e406beda8f1f994fbae01321237ce8023a1ad90fbaf7940c25
+  local d=$BUN_SRC/vendor/nodejs
+  [ -e "$d/.port-26.12.1" ] && return
+  fetch "https://nodejs.org/dist/v26.12.1/node-v26.12.1-headers.tar.gz" a983cdcea96e85d137b9b807cc776bb5564fc9e3e1c9185d59bbfaa781efd08f "$W/nodejs.tar.gz"
+  rm -rf "$d"; mkdir -p "$d"
+  tar -C "$d" --strip-components=1 -xzf "$W/nodejs.tar.gz"
+  touch "$d/.port-26.12.1"
+}
 codegen() {  # in the patched copy: the bindings generator has to lay out for 32-bit pointers
-  (cd "$W/port" && BUN_CODEGEN_POINTER_SIZE=4 BUN_WEBKIT_PATH=$WEBKIT bun scripts/build.ts --mode=codegen)
+  (cd "$W/port" && BUN_CODEGEN_POINTER_SIZE=4 BUN_WEBKIT_PATH=$WEBKIT bun scripts/build.ts --profile=release --mode=codegen)
   # The AOT compiler's tables: otherwise only a configured native build (clang 23) makes them
   BUN_CODEGEN_POINTER_SIZE=4 bun "$HERE/gen-aot.ts" "$W/port" "$WEBKIT" "$CODEGEN"
 }
@@ -61,9 +71,18 @@ libc() {  # what `libc` does not declare, from the headers the program will be l
 }
 check() {
   (cd "$W/port" && BUN_PORT=$W/port BUN_CODEGEN_DIR=$CODEGEN CARGO_TARGET_DIR=$W/target RUSTC_WRAPPER=$HERE/wrap.sh RUSTFLAGS=--cap-lints=warn \
-    cargo check --workspace --lib --keep-going --target wasm32-wasip1-threads -Zbuild-std=std,panic_abort \
+    cargo check --release --workspace --lib --keep-going --target wasm32-wasip1-threads -Zbuild-std=std,panic_abort \
     --message-format=json > "$W/check.json" 2> "$W/check.err") || true
   (cd "$W/port" && cargo metadata --format-version=1 > "$W/meta.json")
   python3 -I "$HERE/err.py" "$W/meta.json" "$W/check.json" "$W/check.err"
 }
-for step in "$@"; do case "$step" in src|codegen|libc|check) "$step" ;; *) echo "no step $step" >&2; exit 2 ;; esac; done
+staticlib() {  # all of Bun's Rust as one archive: <work dir>/target/wasm32-wasip1-threads/release/libbun_executable.a
+  # `check` does not see what only fails when code is generated (assertions in generic code): this does.
+  # Two jobs: with four, the compiler did not stay within 8 GB.
+  (cd "$W/port" && BUN_PORT=$W/port BUN_CODEGEN_DIR=$CODEGEN CARGO_TARGET_DIR=$W/target RUSTC_WRAPPER=$HERE/wrap.sh RUSTFLAGS=--cap-lints=warn \
+    CARGO_BUILD_JOBS=2 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_DEBUG=0 \
+    CC_wasm32_wasip1_threads=$SDK/bin/clang CXX_wasm32_wasip1_threads=$SDK/bin/clang++ AR_wasm32_wasip1_threads=$SDK/bin/llvm-ar \
+    CFLAGS_wasm32_wasip1_threads="--sysroot=$SDK/share/wasi-sysroot -pthread -isystem $POSIX_INCLUDE" \
+    cargo rustc -p bun_executable --lib --release --keep-going --crate-type staticlib --target wasm32-wasip1-threads -Zbuild-std=std,panic_abort)
+}
+for step in "$@"; do case "$step" in src|deps|codegen|libc|check|staticlib) "$step" ;; *) echo "no step $step" >&2; exit 2 ;; esac; done
