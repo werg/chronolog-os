@@ -2795,6 +2795,18 @@ index 028b8a676..544692025 100644
      let event = file_poll.on_epoll_event(&ev);
  
      // SAFETY: the contract of `OwnedFilePoll::new` and `FilePoll::set_owner`.
+diff --git a/src/js/builtins/BunBuiltinNames.h b/src/js/builtins/BunBuiltinNames.h
+index cb1b92bfc..c72c35fbc 100644
+--- a/src/js/builtins/BunBuiltinNames.h
++++ b/src/js/builtins/BunBuiltinNames.h
+@@ -113,6 +113,7 @@ using namespace JSC;
+     macro(isOpen) \
+     macro(isPrepared) \
+     macro(isUncloneable) \
++    macro(isWebAssemblyPrototype) \
+     macro(isUntransferable) \
+     macro(join) \
+     macro(json) \
 diff --git a/src/js_parser/p.rs b/src/js_parser/p.rs
 index d8d2dd8b9..bef163547 100644
 --- a/src/js_parser/p.rs
@@ -4014,7 +4026,7 @@ index d3ff2a4a9..87c4c3cf5 100644
      pub fn bytes_per_element(&self) -> Option<u8> {
          match self.typed_array_type {
 diff --git a/src/jsc/bindgen/cells.rs b/src/jsc/bindgen/cells.rs
-index 5972fa2af..fe81ecb6f 100644
+index 5972fa2af..de92cb60e 100644
 --- a/src/jsc/bindgen/cells.rs
 +++ b/src/jsc/bindgen/cells.rs
 @@ -102,7 +102,8 @@ impl<'a, T> JsLocal<'a, T> {
@@ -4043,6 +4055,23 @@ index 5972fa2af..fe81ecb6f 100644
 +    #[cfg_attr(target_pointer_width = "32", link_name = "JSC__JSCellButterfly__set__words")]
      fn JSC__JSCellButterfly__set(slots: JSValue, heap: &JsHeap<'_>, index: u32, value: JSValue);
  }
+ 
+@@ -451,7 +456,15 @@ unsafe impl<T> JsHandle for JsLocal<'_, T> {}
+ // SAFETY: as above.
+ unsafe impl<T> JsHandle for JsHidden<'_, T> {}
+ // SAFETY: as above. A cell value is its pointer.
+-unsafe impl<T> JsHandle for JsWrapper<'_, T> {}
++unsafe impl<T> JsHandle for JsWrapper<'_, T> {
++    // With 32 bits the pointer is half of the value: the trait's copy of 8 bytes read past it, and what came after was
++    // taken to be unreachable.
++    #[cfg(target_pointer_width = "32")]
++    #[inline]
++    unsafe fn into_raw(self) -> JSValue {
++        self.to_js()
++    }
++}
+ // SAFETY: as above.
+ unsafe impl JsHandle for DirectValue<'_> {}
  
 diff --git a/src/jsc/bindgen/extern_types.rs b/src/jsc/bindgen/extern_types.rs
 index 056f6c1ad..c70cbb07f 100644
@@ -4110,10 +4139,10 @@ index c8951f7e1..2e9699a06 100644
          pattern: JsLocal<'a, JSString>,
 diff --git a/src/jsc/bindings/AOTAbsent.cpp b/src/jsc/bindings/AOTAbsent.cpp
 new file mode 100644
-index 000000000..c83c7e788
+index 000000000..038cf3680
 --- /dev/null
 +++ b/src/jsc/bindings/AOTAbsent.cpp
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,67 @@
 +// Built in place of what runs compiled code and the debugger (BunCompiledModules.cpp, BunAOTRuntime.cpp,
 +// BunDebugger.cpp), for the functions that a program run from its source calls: each answers as it does when nothing is
 +// compiled and nothing debugs. What is not here or in an answer of `AOTAbsent.h` fails and says its name.
@@ -4155,6 +4184,7 @@ index 000000000..c83c7e788
 +bool appendNewChildrenOfCompiledModule(JSC::JSGlobalObject*, JSCommonJSModule*) { return false; }
 +JSC::JSValue parentSeenBy(Zig::GlobalObject*, JSC::JSString*, JSC::JSValue parent) { return parent; }
 +bool resumeDelegatedRequire(Zig::GlobalObject*, JSCommonJSModule*, const WTF::String&) { return false; }
++JSC::JSValue loadCompiledModuleNamespace(Zig::GlobalObject*, const WTF::String&) { return {}; }
 +JSC::JSValue errorIfBuildSawNoPlugin(JSC::JSGlobalObject*) { return {}; }
 +JSC::JSValue errorIfUnseenCodeIsRefused(JSC::JSGlobalObject*, ASCIILiteral) { return {}; }
 +JSC::JSValue errorIfDebuggerIsRefused(JSC::JSGlobalObject*, ASCIILiteral) { return {}; }
@@ -4168,6 +4198,11 @@ index 000000000..c83c7e788
 +extern "C" void Bun__AOT__willRunPreloads(JSC::JSGlobalObject*) { }
 +extern "C" void Bun__AOT__didRunPreloads(JSC::JSGlobalObject*) { }
 +extern "C" void Bun__AOT__didStartThread() { }
++// A thread needs no address space of its own for tables of compiled code
++extern "C" bool Bun__AOT__tryReservePagesForNewThread(void**, bool) { return true; }
++extern "C" void Bun__AOT__releasePagesForNewThread(void*) { }
++extern "C" void Bun__AOT__adoptPagesForNewThread(void*) { }
++extern "C" void Bun__AOT__releaseUnusedPagesOfThread() { }
 +extern "C" bool Bun__AOT__tryThrowWithoutError(JSC::JSGlobalObject*) { return false; }
 +// JavaScript cannot listen for a signal of a child that no call here starts
 +extern "C" void Bun__registerSignalsForForwarding() { }
@@ -5486,10 +5521,23 @@ index b3515f59e..6aa313da5 100644
 +#endif
  }
 diff --git a/src/jsc/bindings/ObjectBindings.cpp b/src/jsc/bindings/ObjectBindings.cpp
-index d7de0b1ad..d17b7fc88 100644
+index d7de0b1ad..cb60b405d 100644
 --- a/src/jsc/bindings/ObjectBindings.cpp
 +++ b/src/jsc/bindings/ObjectBindings.cpp
-@@ -574,3 +574,55 @@ extern "C" bool JSC__JSWrapperObject__isInstance(EncodedJSValue encodedValue)
+@@ -131,6 +131,12 @@ extern "C" void JSC__JSObject__markAsUntransferable(JSObject* object, JSGlobalOb
+ extern "C" bool JSC__JSObject__isMarkedAsUncloneable(JSObject* object, JSGlobalObject* globalObject)
+ {
+     VM& vm = globalObject->vm();
++#if OS(WASI)
++    // A WebAssembly.Module or Memory keeps what it is in private fields, which a clone leaves behind: it is an error until
++    // they can be sent (the prototypes are marked by port/wasm/webassembly-jsc.cpp)
++    if (auto* prototype = object->getPrototypeDirect().getObject(); prototype && prototype->getDirect(vm, WebCore::builtinNames(vm).isWebAssemblyPrototypePrivateName()))
++        return true;
++#endif
+     return object->structure()->hasNonEnumerableProperties() && object->getDirect(vm, WebCore::builtinNames(vm).isUncloneablePrivateName());
+ }
+ 
+@@ -574,3 +580,55 @@ extern "C" bool JSC__JSWrapperObject__isInstance(EncodedJSValue encodedValue)
  extern "C" EncodedJSValue JSC__JSWrapperObject__internalValue(JSWrapperObject* object) { return JSValue::encode(object->internalValue()); }
  
  }
@@ -5749,7 +5797,7 @@ index 5caedee6f..fcfc3ba41 100644
 +extern "C" uint32_t JSC__JSWebAssemblyModule__module__words(uint64_t a0) { return Bun::CellWords::call<uint32_t>(Bun::JSC__JSWebAssemblyModule__module, a0); }
 +#endif
 diff --git a/src/jsc/bindings/ZigGlobalObject.cpp b/src/jsc/bindings/ZigGlobalObject.cpp
-index cedbd9ee5..58250a568 100644
+index cedbd9ee5..6f267fc32 100644
 --- a/src/jsc/bindings/ZigGlobalObject.cpp
 +++ b/src/jsc/bindings/ZigGlobalObject.cpp
 @@ -344,8 +344,12 @@ extern "C" void JSCInitialize(const char* envp[], size_t envc, void (*onCrash)(F
@@ -5901,7 +5949,54 @@ index cedbd9ee5..58250a568 100644
  }
  
  // `console.Console` or `import { Console } from 'console';`
-@@ -4236,7 +4268,7 @@ extern "C" void JSC__JSGlobalObject__queueMicrotaskCallback(Zig::GlobalObject* g
+@@ -3703,6 +3735,36 @@ JSC_DEFINE_CUSTOM_GETTER(getPrivateRequireMap, (JSC::JSGlobalObject * globalObje
+     return materializePrivateGlobal(globalObject, name, uncheckedDowncast<Zig::GlobalObject>(globalObject)->requireMap());
+ }
+ 
++#if OS(WASI)
++// `WebAssembly` is Chronolog OS's (port/wasm/webassembly-jsc.cpp), made when a program first names it
++extern "C" bool Bun__installWebAssembly(Zig::GlobalObject*, std::string*);
++
++JSC_DEFINE_CUSTOM_GETTER(globalWebAssembly, (JSGlobalObject * lexicalGlobalObject, EncodedJSValue, PropertyName name))
++{
++    auto* globalObject = defaultGlobalObject(lexicalGlobalObject);
++    auto& vm = JSC::getVM(globalObject);
++    auto scope = DECLARE_THROW_SCOPE(vm);
++    DeletePropertySlot slot;
++    JSObject::deleteProperty(globalObject, globalObject, name, slot);
++    RETURN_IF_EXCEPTION(scope, {});
++    std::string error;
++    const bool made = Bun__installWebAssembly(globalObject, &error);
++    RETURN_IF_EXCEPTION(scope, {});
++    if (!made)
++        return JSValue::encode(throwTypeError(globalObject, scope, WTF::String::fromUTF8(error.c_str())));
++    RELEASE_AND_RETURN(scope, JSValue::encode(globalObject->get(globalObject, name)));
++}
++
++JSC_DEFINE_CUSTOM_SETTER(setGlobalWebAssembly, (JSGlobalObject * globalObject, EncodedJSValue thisValue, EncodedJSValue value, PropertyName name))
++{
++    auto* object = JSValue::decode(thisValue).getObject();
++    if (!object)
++        return false;
++    object->putDirect(JSC::getVM(globalObject), name, JSValue::decode(value), static_cast<unsigned>(PropertyAttribute::DontEnum));
++    return true;
++}
++#endif
++
+ void GlobalObject::addBuiltinGlobals(JSC::VM& vm)
+ {
+     auto scope = DECLARE_TOP_EXCEPTION_SCOPE(vm);
+@@ -3784,6 +3846,9 @@ void GlobalObject::addBuiltinGlobals(JSC::VM& vm)
+         PropertyAttribute::Accessor | 0);
+ 
+     // TODO: this should be usable on the lookup table. it crashed las time i tried it
++#if OS(WASI)
++    putDirectCustomAccessor(vm, JSC::Identifier::fromString(vm, "WebAssembly"_s), JSC::CustomGetterSetter::create(vm, globalWebAssembly, setGlobalWebAssembly), static_cast<unsigned>(PropertyAttribute::DontEnum));
++#endif
+     putDirectCustomAccessor(vm, JSC::Identifier::fromString(vm, "onmessage"_s), JSC::CustomGetterSetter::create(vm, globalOnMessage, setGlobalOnMessage), 0);
+     putDirectCustomAccessor(vm, JSC::Identifier::fromString(vm, "onerror"_s), JSC::CustomGetterSetter::create(vm, globalOnError, setGlobalOnError), 0);
+ 
+@@ -4236,7 +4301,7 @@ extern "C" void JSC__JSGlobalObject__queueMicrotaskCallback(Zig::GlobalObject* g
  
      // Do not use JSCell* here because the GC will try to visit it.
      // Use BunInvokeJobWithArguments to pass the two arguments (ptr and callback) to the trampoline function
@@ -5910,7 +6005,7 @@ index cedbd9ee5..58250a568 100644
      globalObject->vm().queueMicrotask(WTF::move(task));
  }
  
-@@ -5376,6 +5408,9 @@ JSFunction* GlobalObject::thenable(Zig::FFIFunction handler)
+@@ -5376,6 +5441,9 @@ JSFunction* GlobalObject::thenable(Zig::FFIFunction handler)
  
  Ref<NapiEnv> GlobalObject::makeNapiEnv(const napi_module& mod)
  {
@@ -5920,7 +6015,7 @@ index cedbd9ee5..58250a568 100644
      m_napiEnvs.append(NapiEnv::create(this, mod));
      return m_napiEnvs.last();
  }
-@@ -5667,3 +5702,9 @@ JSC::Structure* structureForNewTarget(JSC::JSGlobalObject* lexicalGlobalObject,
+@@ -5667,3 +5735,9 @@ JSC::Structure* structureForNewTarget(JSC::JSGlobalObject* lexicalGlobalObject,
      RETURN_IF_EXCEPTION(scope, nullptr);
      RELEASE_AND_RETURN(scope, JSC::InternalFunction::createSubclassStructure(lexicalGlobalObject, newTarget.getObject(), (newTargetGlobalObject->*classStructure).get(newTargetGlobalObject)));
  }
@@ -7151,10 +7246,10 @@ index 88a0e2cee..9b7671e89 100644
 +pub use system::patient;
 diff --git a/src/malloc/system.rs b/src/malloc/system.rs
 new file mode 100644
-index 000000000..17115c40a
+index 000000000..65668b8fb
 --- /dev/null
 +++ b/src/malloc/system.rs
-@@ -0,0 +1,454 @@
+@@ -0,0 +1,456 @@
 +//! `bun_malloc` for WebAssembly: its interface (mimalloc's) over the C library's allocator. Bun's own allocator reserves
 +//! terabytes of address space and lays it out by 64-bit arithmetic; a linear memory has neither.
 +//!
@@ -7534,9 +7629,11 @@ index 000000000..17115c40a
 +        *out = 0;
 +    }
 +}
++#[unsafe(no_mangle)]
 +pub extern "C" fn mi_stats_json() -> *mut c_char {
 +    unsafe { mi_strdup(c"{}".as_ptr()) }
 +}
++#[unsafe(no_mangle)]
 +pub extern "C" fn mi_heap_dump_json(_with_blocks: bool, _hide_addresses: bool) -> *mut c_char {
 +    unsafe { mi_strdup(c"{}".as_ptr()) }
 +}

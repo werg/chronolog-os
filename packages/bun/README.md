@@ -65,7 +65,7 @@ A terminal child is a copy of the program's memory, which costs more than a spaw
 `[ -t 1 ]` in the OS's shell needs `chronolog-shell` from this change on.
 
     bash port/port.sh <work dir> src deps codegen libc check staticlib     # BUN_SRC WEBKIT SDK POSIX_INCLUDE
-    python3 port/build-c.py <work dir> boringssl highway sqlite bun       # also JSC_BUILD ICU
+    python3 port/build-c.py <work dir> boringssl highway sqlite bun wasm  # also JSC_BUILD ICU
     bash port/link.sh <work dir>                                          # SDK POSIX JSC_BUILD ICU RUST_LIB → bun.wasm
 
 JavaScriptCore is the CMake build of `build-jsc.sh` with `USE_BUN_EVENT_LOOP`.
@@ -144,6 +144,18 @@ all, apart from the slot that holds a JavaScript `null`. A side module's frames 
 references, a load that fails, and work on another thread. Build the addon in the OS
 (`cc -shared -O2 -I<the folder of node_api.h> addon.c -o addon.node`) and run `addon.ts` beside it.
 
+### `WebAssembly` (`port/wasm/`)
+
+The object Node has in the OS, on [`packages/nodejs/webassembly`](../nodejs/webassembly/): a module is translated into a
+library that the kernel loads (that README says how, and what is refused). `port/wasm/webassembly-jsc.cpp` is what its
+`engine.h` asks of an engine; JavaScriptCore's own WebAssembly stays off. The global is made when a program first names
+it. A call of numbers goes between the two without Node-API. A shared memory's bytes are counted, so that its
+`SharedArrayBuffer` keeps them.
+
+**Not there:** `postMessage` of a `WebAssembly.Module` or `Memory` is a `DataCloneError`.
+
+`test/wrappers.ts` checks it, and three objects that Bun's Rust hands to JavaScript (each trapped before).
+
 ### The path of a descriptor
 
 `bun build`, `bun install` and others ask which file a descriptor is open on. Bun asks as on Linux,
@@ -178,7 +190,7 @@ Known differences from Linux (also at the top of `epoll.c`):
 
 ### Still to do
 
-1. WebAssembly.
+1. Messages between threads with a `Module` or a `Memory`.
 2. Bun's own tests; the functions of `absent.txt` that ordinary programs can reach.
 3. `epoll`: stays a shim over `poll`; a registration that needs an edge on top of unread bytes becomes level-triggered
    (none found yet).

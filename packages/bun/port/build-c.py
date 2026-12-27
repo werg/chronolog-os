@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """build-c.py <work dir> <group>...: compile Bun's C and C++ for Chronolog OS into <work dir>/obj (nothing is linked).
 
-Groups: bun (the bindings and the generated files), boringssl, highway, sqlite. Wants BUN_SRC, SDK, POSIX_INCLUDE, JSC_BUILD (a
+Groups: bun (the bindings and the generated files), wasm (`WebAssembly`), boringssl, highway, sqlite. Wants BUN_SRC, SDK, POSIX_INCLUDE, JSC_BUILD (a
 CMake build of JavaScriptCore with USE_BUN_EVENT_LOOP), ICU (include/ of it) and bun on PATH. Run `port.sh ... src deps
 codegen` first, and all of it under a memory limit. Failures are listed in <work dir>/cc-errors.txt."""
 import concurrent.futures as cf, json, os, re, subprocess, sys
@@ -61,6 +61,15 @@ def sources(group):
         manifest = json.load(open(f'{root}/gen/sources.json'))
         flags = common + ['-fno-rtti', '-DOPENSSL_NO_ASM', f'-I{root}/include'] + system
         return [(f'{root}/{f}', flags) for part in ('bcm', 'crypto', 'ssl', 'decrepit') for f in manifest[part]['srcs']]
+    if group == 'wasm':
+        # packages/nodejs' WebAssembly, with JavaScriptCore as its engine. Traps and exceptions of a module are C++
+        # exceptions of its runtime.
+        root = os.path.normpath(f'{here}/../../nodejs/webassembly')
+        runtime = [f for f in common if f != '-fno-exceptions'] + ['-fexceptions'] + system
+        interface = runtime + [f'-I{port}/src/runtime/napi', f'-I{vendor}/nodejs/include/node']
+        engine = bun_flags + [f'-I{root}/js']
+        return ([(f'{root}/{f}', runtime) for f in ('parse.cc', 'translate.cc', 'runtime.cc')]
+                + [(f'{root}/js/webassembly.cc', interface), (f'{here}/wasm/webassembly-jsc.cpp', engine)])
     if group == 'highway':
         root = f'{vendor}/highway'
         flags = common + ['-fno-rtti', '-DHWY_STATIC_DEFINE', f'-I{root}'] + system
@@ -76,30 +85,47 @@ def sources(group):
     sys.exit(f'no group {group}')
 
 
-def up_to_date(out):
-    """Whether `out` is newer than every file that the compiler read for it (its `-MF` list)."""
+def stamps(out, *also):
+    """The time and size of `out`, of every file the compiler read for it (its `-MF` list) and of those in `also`."""
+    with open(f'{out}.d') as f:
+        read = f.read().split(':', 1)[1].replace('\\\n', ' ').split()
+    return [[name, s.st_mtime_ns, s.st_size] for name, s in ((name, os.stat(name)) for name in [out, *read, *also])]
+
+
+def up_to_date(out, *also):
+    """Whether what `out` was made of is as it was then. A changed file need not be a newer one (a copy keeps its time),
+    and Clang refuses a precompiled header over any change, so this compares for equality."""
     try:
-        built = os.path.getmtime(out)
-        with open(f'{out}.d') as f:
-            read = f.read().split(':', 1)[1].replace('\\\n', ' ').split()
-        return all(os.path.getmtime(name) <= built for name in read)
-    except OSError:
+        with open(f'{out}.stamp') as f:
+            return json.load(f) == stamps(out, *also)
+    except (OSError, ValueError):
         return False
+
+
+def made(out, *also):
+    with open(f'{out}.stamp', 'w') as f:
+        json.dump(stamps(out, *also), f)
 
 
 def compile_one(item):
     group, source, flags = item
     name = re.sub(r'[^A-Za-z0-9_.]', '_', os.path.relpath(source, work if source.startswith(work) else env['BUN_SRC']))
+    if group == 'wasm':
+        name = os.path.basename(source)
     out = f'{work}/obj/{group}/{name}.o'
-    if up_to_date(out):
-        return None
     cxx = not source.endswith('.c')
-    if cxx and group == 'bun':
+    also = []
+    if cxx and (group == 'bun' or source.endswith('webassembly-jsc.cpp')):
         flags = flags + pch
+        also = pch[1:]  # the -MF list of an object does not name the precompiled header
+    if up_to_date(out, *also):
+        return None
     cmd = [f"{sdk}/bin/clang++" if cxx else f"{sdk}/bin/clang", f"-std={'gnu++23' if cxx else 'gnu17'}",
            *[f for f in flags if cxx or f != '-fno-rtti'], '-MD', '-MF', f'{out}.d', '-c', source, '-o', out]
     r = subprocess.run(cmd, capture_output=True, text=True)
-    return None if r.returncode == 0 else (group, source, r.stderr)
+    if r.returncode:
+        return (group, source, r.stderr)
+    made(out, *also)
 
 
 def precompiled_header():
@@ -111,6 +137,7 @@ def precompiled_header():
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode:
             sys.exit('root-pch.h:\n' + r.stderr[:6000])
+        made(out)
     return ['-include-pch', out]
 
 
@@ -118,7 +145,7 @@ todo = []
 for group in groups:
     os.makedirs(f'{work}/obj/{group}', exist_ok=True)
     todo += [(group, s, f) for s, f in sources(group)]
-pch = precompiled_header() if 'bun' in groups else []
+pch = precompiled_header() if 'bun' in groups or 'wasm' in groups else []
 with cf.ThreadPoolExecutor(jobs) as pool:
     failed = [r for r in pool.map(compile_one, todo) if r]
 with open(f'{work}/cc-errors.txt', 'w') as log:

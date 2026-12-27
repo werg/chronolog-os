@@ -34,7 +34,7 @@ link() {
   "$SDK/bin/clang++" $TARGET $EH \
     -Wl,--import-memory,--export-memory,--max-memory=4294967296,--export=__stack_pointer,-z,stack-size=8388608,--stack-first$WRAP \
     -Wl,--error-limit=0,--allow-undefined-file="$W/link/dl.txt",@"$W/link/names.txt" \
-    "$W"/obj/bun/*.o "$W"/link/epoll.o "$W"/link/absent.o "$W"/link/spawn.o "$W"/link/data.o \
+    "$W"/obj/bun/*.o "$W"/obj/wasm/*.o "$W"/link/epoll.o "$W"/link/absent.o "$W"/link/spawn.o "$W"/link/data.o \
     "$RUST_LIB" "$W"/obj/boringssl/*.o "$W"/obj/highway/*.o "$W"/obj/sqlite/*.o \
     "$JSC_BUILD"/lib/libJavaScriptCore.a "$JSC_BUILD"/lib/libWTF.a "$JSC_BUILD"/lib/libbmalloc.a \
     "$ICU"/lib/libicui18n.a "$ICU"/lib/libicuuc.a "$ICU"/lib/libicudata.a \
