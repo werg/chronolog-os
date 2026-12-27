@@ -277,7 +277,9 @@ export function openProcessInput({ app, pid, topic = 'procs', proc, shown = proc
     seen() { refused = null; onChange() },
     /** The program doesn't read: so many characters wait. */
     get waiting() { return waiting },
-    get busy() { return open !== null || later.length > 0 || typed.busy },
+    get busy() { return open !== null || ending !== null || later.length > 0 || typed.busy },
+    /** Something is on its way to the log, and isn't only held here. */
+    get sending() { return ending !== null || typed.busy },
   }
 }
 export type ProcessInput = ReturnType<typeof openProcessInput>

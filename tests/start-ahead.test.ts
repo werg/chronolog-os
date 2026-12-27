@@ -40,6 +40,16 @@ test('a program started ahead is there at its launch, which runs nothing, and ea
   assert.ok(uuids[0] && uuids[1] && uuids[0] !== uuids[1], String(uuids))
 })
 
+test('a launch while its start ahead still computes is sent at once, and both compute once', { timeout: 120_000 }, async t => {
+  const g = await openNodeOs(t), before = g.app.session.costs().instantiations
+  const ahead = startAhead(g.app, { name: 'dev', argv: ['node'], tty: TTY, cwd: '/mnt' })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  const [proc, taken] = await Promise.all([g.exec(['node'], 'one'), ahead])
+  assert.equal(present(proc).status, 'waiting')
+  assert.equal(taken, true)
+  assert.equal(g.app.session.costs().instantiations - before, 1)
+})
+
 test('a launch the log would refuse is no start ahead either', async t => {
   const g = await openNodeOs(t)
   assert.equal(await startAhead(g.app, { name: 'dev', argv: ['no-such-program'], tty: TTY }), false)

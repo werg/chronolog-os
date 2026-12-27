@@ -53,6 +53,8 @@ in pkgs.stdenvNoCC.mkDerivation {
       ../../scripts/build-quickjs-wasi.ts
       ../../scripts/build-sqlite-wasi.ts
       ../../scripts/build-tree-sitter.ts
+      ../nix-autoport/patches/sqlite-fts5-locale.patch
+      ../nix-autoport/start-directory.c
       ./crates/chronolog-js
       ./crates/chronolog-sqlite
       ./crates/chronolog-tree-sitter
