@@ -272,6 +272,8 @@ test('bash, dash and sh are the installed package of that name by every spelling
   await install('sh')
   await check('dash', true)
   await check('sh', true)
+  // An installed program runs beside the shell as any other
+  assert.equal((await run(app, 'bash s a & echo first; wait')).stdout, 'first\npackage:bash\0s\0a\0')
   // The terminal's own command line stays this shell's
   assert.deepEqual(await run(app, 'x=1; echo "$x"'), { exitCode: 0, stdout: '1\n', stderr: '' })
 })
@@ -333,7 +335,7 @@ test('a builtin leaves what it does not support to the installed program, and sa
   for (const cmd of [`diff ${args}`, `/bin/diff ${args}`, `sh -c 'diff ${args}'`]) assert.deepEqual(await run(app, cmd), { exitCode: 2, stdout: '', stderr: hint }, cmd)
   // No package has it: only the message. What the option would have changed did not happen
   assert.deepEqual(await run(app, 'mv --backup a b; cat b'), { exitCode: 0, stdout: 'b\nc\n', stderr: 'mv: unsupported option --backup\n' })
-  assert.deepEqual((await run(app, 'cat a | sort -R')).stdout, '')
+  assert.deepEqual((await run(app, 'cat a | sort --debug')).stdout, '')
 
   // With it, only what the builtin lacks goes there, with its input; a path always does
   await install('diff')
@@ -346,7 +348,7 @@ test('a builtin leaves what it does not support to the installed program, and sa
     assert.deepEqual(await run(app, `${cmd} ${args}`), passed(present(name)))
     assert.equal((await run(app, `${cmd} a b`)).stdout, `package:${name}\0a\0b\0`)
   }
-  assert.deepEqual(await run(app, 'cat a | sort -R'), { exitCode: 0, stdout: 'package:sort\0-R\0b\na\n', stderr: '' })
+  assert.deepEqual(await run(app, 'cat a | sort --debug'), { exitCode: 0, stdout: 'package:sort\0--debug\0b\na\n', stderr: '' })
   // A function of that name is neither
   assert.equal((await run(app, 'sort() { echo "mine $1"; }; sort -R')).stdout, 'mine -R\n')
 })

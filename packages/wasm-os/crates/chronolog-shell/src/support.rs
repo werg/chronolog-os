@@ -63,7 +63,18 @@ pub fn version(cmd: &str) -> String {
 /// Whether `/pkg/<name>` is this shell under a command's name, as the OS image has `/pkg/ls` for
 /// programs that start `ls` themselves. To start it from here would be this program once more.
 pub fn is_shell_name(name: &str) -> bool {
-    std::path::Path::new("/pkg").join(name).join("bin/sh.wasm").exists()
+    std::path::Path::new("/pkg").join(name).join("bin/sh.wasm").exists() && (name != "sh" || is_this_shell())
+}
+
+/// Whether `/pkg/sh` is this shell: another one that is installed has its program under the same name. What a program
+/// calls stands at its beginning, and no other shell calls the database.
+fn is_this_shell() -> bool {
+    thread_local! { static OWN: std::cell::OnceCell<bool> = const { std::cell::OnceCell::new() }; }
+    OWN.with(|own| *own.get_or_init(|| {
+        let mut head = Vec::new();
+        let read = std::fs::File::open("/pkg/sh/bin/sh.wasm").and_then(|file| std::io::Read::read_to_end(&mut std::io::Read::take(file, 16 << 10), &mut head));
+        read.is_ok() && head.windows(8).any(|bytes| bytes == b"sql_exec")
+    }))
 }
 
 /// `args` with the long options of `cmd` as the short ones that its builtin reads; one that stands

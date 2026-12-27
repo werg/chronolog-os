@@ -179,8 +179,6 @@ pub struct Shell {
     ctl: Rc<control::Control>,
     /// What this shell writes is read by the shell around it: it has no job control.
     captured: bool,
-    /// A block around the command holds its output back.
-    buffered: bool,
     /// The command that runs has redirections of its own.
     lone_redirect: bool,
     /// The command that runs as it is written, for `jobs`.
@@ -303,7 +301,6 @@ impl Shell {
             dynamic_packages_raw,
             ctl: Rc::default(),
             captured: false,
-            buffered: false,
             lone_redirect: false,
             job_text: String::new(),
             exit_requested: None,
@@ -385,7 +382,6 @@ impl Shell {
             dynamic_packages_raw: self.dynamic_packages_raw.clone(),
             ctl: Rc::new(self.ctl.for_script()),
             captured: self.captured,
-            buffered: self.buffered,
             lone_redirect: false,
             job_text: String::new(),
             exit_requested: None,
@@ -397,8 +393,9 @@ impl Shell {
     fn run_shell(&mut self, name: &str, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         // Beside this one it is a process of its own, which has only what a process is given
         if let Some(slot) = self.beside.take().filter(|_| self.exported_functions.is_empty() && self.descriptors.is_empty()) {
+            self.write_out(stdout, stderr);
             let argv: Vec<String> = std::iter::once(name.to_string()).chain(args.iter().cloned()).collect();
-            if self.go_beside(&slot, name, "/pkg/sh", &argv, self.spawn_env(), stdin).is_ok() { return 0; }
+            if self.go_beside(&slot, name, "/pkg/sh", &argv, self.spawn_env(), stdin, [&*stdout, &*stderr]).is_ok() { return 0; }
         }
         let mut shell = self.subshell(Vec::new(), name.into());
         // While it runs the signals are its own
@@ -489,7 +486,7 @@ impl Shell {
                 let stdin = none.as_ref().unwrap_or(stdin);
                 if self.goes_apart(&tokens[start..end]) || self.meets_fifo(&tokens[start..end], stdin) {
                     self.make_room(stdout, stderr);
-                    let shares = [self.is_own_output(stdout) && self.to[0].id == self.streams[0], self.is_own_errors(stderr) && self.to[1].id == self.streams[1]];
+                    let shares = self.shares(stdout, stderr);
                     self.write_out(stdout, stderr);
                     if let Some(beside) = self.split(&tokens[start..end], shares, stdin) {
                         self.started(&[], 0, Some(beside), stdin, stderr);
@@ -498,7 +495,7 @@ impl Shell {
                         continue;
                     }
                 }
-                let slot = beside::lone_command(&tokens[start..end]).then(beside::Slot::default);
+                let slot = beside::lone_command(&tokens[start..end]).then(beside::Slot::job);
                 if slot.is_some() { self.make_room(stdout, stderr); }
                 let status = {
                     let mut child = self.child();
@@ -948,9 +945,8 @@ impl Shell {
             self.streams = ids;
             self.write_out(stdout, stderr);
             let (mut out, mut err) = (Vec::new(), Vec::new());
-            // One that still leads where it did is written to as before: a program writes there itself, after what is there already
-            let rc = self.exec_one(block, tail, input.as_ref().unwrap_or(stdin),
-                if ids[0] == outside[0] { &mut *stdout } else { &mut out }, if ids[1] == outside[1] { &mut *stderr } else { &mut err });
+            let [to_out, to_err] = leading(ids, outside, [&mut *stdout, &mut *stderr], [&mut out, &mut err]);
+            let rc = self.exec_one(block, tail, input.as_ref().unwrap_or(stdin), to_out, to_err);
             self.streams = outside;
             self.around.truncate(self.around.len() - 2);
             if self.own_input.is_none() { self.own_input = input; }
@@ -958,6 +954,7 @@ impl Shell {
             self.said(rc, written, stderr)
         };
         self.release(stdout, stderr);
+        if self.merged() { stdout.append(stderr); }
         if let Some(descriptors) = descriptors {
             if rc != 0 || !fds::lone_exec(stage) { self.descriptors = descriptors; }
         }
@@ -967,11 +964,9 @@ impl Shell {
     /// Tell what writes into `buffer` that it is for `to`: what was told before, to restore it. None
     /// where nothing is written before the command ends.
     #[inline(never)]
-    fn lead(&self, to: &fds::OpenFile, outside: [u32; 2], stdout: &Vec<u8>, stderr: &Vec<u8>, buffer: &Vec<u8>) -> Option<crate::stream::Led> {
+    fn lead(&self, to: &fds::OpenFile, buffer: &Vec<u8>) -> Option<crate::stream::Led> {
         use crate::stream::To;
-        let to = if to.id == outside[0] && self.is_own_output(stdout) { To::Stdout }
-            else if to.id == outside[1] && self.is_own_errors(stderr) { To::Stderr }
-            else if let Some(pipe) = to.pipe() { To::Pipe(pipe) }
+        let to = if let Some(pipe) = to.pipe() { To::Pipe(pipe) }
             else { match to.plain_file()? { "/dev/null" => To::Null, path => To::File(path.to_string()) } };
         Some(crate::stream::redirected(buffer, to))
     }
@@ -1052,6 +1047,8 @@ impl Shell {
             self.to = io.to;
             return 0;
         }
+        // Errors of what `$(...)` runs come after what was written before
+        if !stdout.is_empty() && self.is_own_output(stdout) && raw_words.iter().any(|word| word.contains("$(") || word.contains('`')) { self.write_out(stdout, stderr); }
         let mut cmd_start = 0;
         while let Some(rc) = raw_words.get(cmd_start).and_then(|w| self.array_assign(w, stdin, stderr)) {
             if rc != 0 { return rc; }
@@ -1117,6 +1114,8 @@ impl Shell {
             self.trace(&line.join(" "), stdout, stderr);
         }
 
+        // What the words had to say comes before what the command does
+        if self.merged() { stdout.append(stderr); }
         // Prepare input/output buffers according to redirections
         let redirected = io.input.is_some();
         // What a group or a function runs may put another file in its place
@@ -1151,12 +1150,10 @@ impl Shell {
         }
         // Who writes while it runs has to know where a redirection leads
         let streams_out = !direct && !grouped && (effective_in.fd().is_some() || argv.first().is_some_and(|cmd| cmd == "tail"));
-        let led = streams_out.then(|| self.lead(&io.to[0], outside, stdout, stderr, &local_out));
-        let out = if direct { &mut *stdout } else { &mut local_out };
-        let err = if direct { &mut *stderr } else { &mut local_err };
-        let (buffered, lone_redirect) = (self.buffered, self.lone_redirect);
+        let led = (streams_out && !outside.contains(&ids[0])).then(|| self.lead(&io.to[0], &local_out));
+        let [out, err] = leading(ids, outside, [&mut *stdout, &mut *stderr], [&mut local_out, &mut local_err]);
+        let lone_redirect = self.lone_redirect;
         let lone = !grouped && !self.functions.contains_key(argv.first().map_or("", String::as_str));
-        self.buffered |= !direct && !lone;
         self.lone_redirect = !direct && lone;
         let rc = if let Some(code) = self.exit_requested {
             code
@@ -1189,7 +1186,7 @@ impl Shell {
             self.last_word = argv.pop().unwrap_or_default();
             rc
         };
-        (self.buffered, self.lone_redirect) = (buffered, lone_redirect);
+        self.lone_redirect = lone_redirect;
         if let Some(before) = led.flatten() { crate::stream::restore(before); }
         if redirected { self.own_input = own_input; }
         if !direct {
@@ -1200,15 +1197,10 @@ impl Shell {
 
         self.give_back(saved_env);
 
-        if direct {
-            if self.merged() { stdout.append(stderr); }
-            return rc;
-        }
+        if direct { return rc; }
 
         let written = self.deliver(&io.to[0], &local_out, stdout, stderr).and(self.deliver(&io.to[1], &local_err, stdout, stderr));
-        let rc = self.said(rc, written, stderr);
-        if self.merged() { stdout.append(stderr); }
-        rc
+        self.said(rc, written, stderr)
     }
 
     /// Whether a package has a program for `name`; the image's names for this shell's commands are none.
@@ -1275,11 +1267,14 @@ impl Shell {
         let argv: Vec<String> = std::iter::once(name.to_string()).chain(args.iter().cloned()).collect();
         let env = self.spawn_env();
         self.write_out(stdout, stderr);
-        if installed.is_none() {
+        // `/pkg/sh` is the program that this run began with, whatever is mounted there
+        let path = if name == "sh" { "/pkg/sh/bin/sh.wasm".into() } else { format!("/pkg/{name}") };
+        // An installed one too: the run has that mounted as well
+        if installed.is_none() || self.ctl.direct.get() {
             if let Some(slot) = self.beside.take() {
-                match self.go_beside(&slot, name, &format!("/pkg/{name}"), &argv, env.clone(), stdin) {
+                match self.go_beside(&slot, name, &path, &argv, env.clone(), stdin, [&*stdout, &*stderr]) {
                     Ok(()) => return Some(0),
-                    Err(code) if code == format!("errno:{}", sdk::ERRNO_NOENT) => return None,
+                    Err(code) if code == format!("errno:{}", sdk::ERRNO_NOENT) && installed.is_none() => return None,
                     // Run as any other, which says what is wrong
                     Err(_) => {}
                 }
@@ -1288,9 +1283,8 @@ impl Shell {
         // Started in a terminal, a program may end with a code that asks for a job (src/os-topic.ts, NEEDS_TERMINAL)
         // This program's own may be that terminal: then the program has it too
         let answers = installed.is_none() && self.env.contains_key("CHRONOLOG_TERMINAL") && !(stdin.is_own() && std::io::IsTerminal::is_terminal(&std::io::stdin()));
-        // An installed one too: the run has that mounted as well
         if self.ctl.direct.get() && !answers {
-            match self.run_direct(&format!("/pkg/{name}"), &argv, &env, stdin, [&mut *stdout, &mut *stderr]) {
+            match self.run_direct(&path, &argv, &env, stdin, [&mut *stdout, &mut *stderr]) {
                 Ok(rc) => return Some(rc),
                 Err(code) if code == format!("errno:{}", sdk::ERRNO_NOENT) => {
                     installed.as_ref()?;
@@ -1803,7 +1797,7 @@ impl Shell {
         let mut env = self.spawn_env();
         env.insert(STARTED_AS.into(), started_as);
         let slot = self.beside.take();
-        if slot.is_some_and(|slot| self.go_beside(&slot, cmd, path, &argv, env.clone(), stdin).is_ok()) { return 0; }
+        if slot.is_some_and(|slot| self.go_beside(&slot, cmd, path, &argv, env.clone(), stdin, [&*stdout, &*stderr]).is_ok()) { return 0; }
         let ran = if self.ctl.direct.get() {
             self.run_direct(path, &argv, &env, stdin, [&mut *stdout, &mut *stderr])
         } else {
@@ -2109,6 +2103,25 @@ fn xargs_words(text: &str) -> Option<Vec<String>> {
 /// A child's output and status. A child a signal ended is reported as bash reports it, with the
 /// signal's description (`sh: cc: CPU time limit exceeded` when it used its own fuel budget) and
 /// the status 128 plus the signal; its output so far is kept.
+/// The buffers of a command whose outputs are `ids`: one that leads where an output of the shell does, which `outside`
+/// numbers, is the shell's own buffer, so that all who write there do so in turn. Of two that lead to one place the second
+/// is put behind the first after each command.
+fn leading<'a>(ids: [u32; 2], outside: [u32; 2], shell: [&'a mut Vec<u8>; 2], new: [&'a mut Vec<u8>; 2]) -> [&'a mut Vec<u8>; 2] {
+    if ids == outside { return shell; }
+    let [stdout, stderr] = shell;
+    let [out, err] = new;
+    let place = |id: u32| outside.iter().position(|at| *at == id);
+    match (place(ids[0]), place(ids[1]).filter(|_| ids[1] != ids[0])) {
+        (Some(0), Some(_)) => [stdout, stderr],
+        (Some(_), Some(_)) => [stderr, stdout],
+        (Some(0), None) => [stdout, err],
+        (Some(_), None) => [stderr, err],
+        (None, Some(0)) => [out, stdout],
+        (None, Some(_)) => [out, stderr],
+        (None, None) => [out, err],
+    }
+}
+
 fn finished(cmd: &str, res: sdk::SpawnResult, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     stdin.read_by_program(res.read);
     stdout.extend_from_slice(&res.stdout);

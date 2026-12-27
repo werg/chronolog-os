@@ -77,6 +77,8 @@ extern "C" {
     fn ext_pipe(fds: i32) -> i32;
     #[link_name = "posix_spawn"]
     fn ext_posix_spawn(path: i32, path_len: i32, argv: i32, argv_len: i32, actions: i32, count: i32, pid_out: i32) -> i32;
+    #[link_name = "proc_exec"]
+    fn ext_proc_exec(path: i32, path_len: i32, argv: i32, argv_len: i32, actions: i32, count: i32) -> i32;
     #[link_name = "waitpid"]
     fn ext_waitpid(pid: i32, status_out: i32, options: i32) -> i32;
     #[link_name = "proc_kill"]
@@ -127,6 +129,8 @@ unsafe fn ext_fork(_flags: i32, _out: i32) -> i32 { 52 }
 unsafe fn ext_pipe(_fds: i32) -> i32 { 52 }
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn ext_posix_spawn(_p: i32, _pl: i32, _a: i32, _al: i32, _ac: i32, _c: i32, _o: i32) -> i32 { 52 }
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn ext_proc_exec(_p: i32, _pl: i32, _a: i32, _al: i32, _ac: i32, _c: i32) -> i32 { 52 }
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn ext_waitpid(_pid: i32, _out: i32, _options: i32) -> i32 { 52 }
 #[cfg(not(target_arch = "wasm32"))]
@@ -851,6 +855,8 @@ pub struct Io {
     pub err: Option<i32>,
     /// A group that is there, or 0 for one of its own.
     pub group: Option<i32>,
+    /// It begins once this program waits. Else a program that is started runs before the one that starts it.
+    pub behind: bool,
 }
 
 /// A program that was started and runs beside this one.
@@ -995,8 +1001,26 @@ pub fn start_with(
     ]);
     for fd in [io.out, io.err].into_iter().flatten().filter(|fd| *fd > 2) { actions.extend([2, fd, 0]); }
     if io.out.is_some() && io.out == io.err && io.out.is_some_and(|fd| fd > 2) { actions.truncate(actions.len() - 3); }
-    if let Some(group) = io.group { actions.extend([6, group, 0]); }
     let mut pid = 0i32;
+    if io.behind && unsafe { ext_fork(0, &mut pid as *mut i32 as i32) } == 0 {
+        if pid != 0 { return Ok(Running { pid, status: None, out, err, given }) }
+        // What comes for it meanwhile is not this program's to take
+        take_signals(0, 0);
+        if let Some(group) = io.group { set_process_group(0, group); }
+        std::thread::yield_now();
+        let rc = unsafe {
+            ext_proc_exec(path.as_ptr() as i32, path.len() as i32, argv.as_ptr() as i32, argv.len() as i32, actions.as_ptr() as i32, (actions.len() / 3) as i32)
+        };
+        unsafe { ext_dup2(io.err.unwrap_or_else(|| raw(&err.file)), 2) };
+        let (why, status) = match rc {
+            ERRNO_NOENT => ("No such file or directory".into(), 127),
+            ERRNO_NOEXEC | ERRNO_ACCES => ("cannot execute: not a Wasm program".into(), 126),
+            rc => (format!("errno:{rc}"), 126),
+        };
+        let _ = writeln!(std::io::stderr(), "sh: {}: {why}", args.first().map_or(path, String::as_str));
+        std::process::exit(status);
+    }
+    if let Some(group) = io.group { actions.extend([6, group, 0]); }
     let rc = unsafe {
         ext_posix_spawn(path.as_ptr() as i32, path.len() as i32, argv.as_ptr() as i32, argv.len() as i32,
             actions.as_ptr() as i32, (actions.len() / 3) as i32, &mut pid as *mut i32 as i32)
@@ -1005,9 +1029,9 @@ pub fn start_with(
     Ok(Running { pid, status: None, out, err, given })
 }
 
-/// Go on as two processes: the copy gets None. Of its two outputs, those that `shares` does not say are this program's own
-/// are files that the other one's `Running::wait` reads.
-pub fn fork(shares: [bool; 2]) -> Result<Option<Running>, String> {
+/// Go on as two processes: the copy gets None. Its two outputs are the descriptors of this program that `shares` tells, or
+/// else files that the other one's `Running::wait` reads.
+pub fn fork(shares: [Option<i32>; 2]) -> Result<Option<Running>, String> {
     let failed = |e: std::io::Error| format!("fork:{e}");
     let (out, err) = (Spool::new().map_err(failed)?, Spool::new().map_err(failed)?);
     let mut pid = 0i32;
@@ -1015,8 +1039,11 @@ pub fn fork(shares: [bool; 2]) -> Result<Option<Running>, String> {
     if rc != 0 { return Err(format!("errno:{rc}")) }
     if pid != 0 { return Ok(Some(Running { pid, status: None, out, err, given: Given::Own })) }
     CAME.store(0, Relaxed);
-    for (spool, fd, shared) in [(out, 1, shares[0]), (err, 2, shares[1])] {
-        if !shared { unsafe { ext_dup2(raw(&spool.file), fd) }; }
+    let mut leads = [(shares[0].unwrap_or(raw(&out.file)), 1), (shares[1].unwrap_or(raw(&err.file)), 2)];
+    // What is 1 now goes to 2 before 1 is another
+    if leads[1].0 == 1 { leads.swap(0, 1); }
+    for (from, to) in leads { if from != to { unsafe { ext_dup2(from, to) }; } }
+    for spool in [out, err] {
         drop(fd_file(raw(&spool.file)));
         // Its path is the other process's to remove
         std::mem::forget(spool);

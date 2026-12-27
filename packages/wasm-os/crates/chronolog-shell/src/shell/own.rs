@@ -31,8 +31,9 @@ impl Shell {
     pub(super) fn statement_done(&mut self, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
         if self.own.buffers.is_none() { return; }
         self.own.commands += 1;
-        // Who is at a terminal sees it at once
-        if self.ctl.seen.get() || self.own.commands >= COMMANDS || stdout.len() + stderr.len() >= BYTES { self.write_out(stdout, stderr); }
+        // Who is at a terminal sees it at once, and what runs beside the shell writes after it
+        let seen = self.ctl.seen.get() || self.has_programs() || !self.ctl.jobs.borrow().list.is_empty();
+        if seen || self.own.commands >= COMMANDS || stdout.len() + stderr.len() >= BYTES { self.write_out(stdout, stderr); }
     }
 
     /// Whether `buffer` is for this program's own output.
@@ -44,12 +45,18 @@ impl Shell {
         self.own.buffers.is_some_and(|[_, err]| std::ptr::eq(err, buffer))
     }
 
-    /// Write what there is of this program's own output.
+    /// This program's own descriptor that `buffer` is for, if it is.
+    pub(super) fn own_descriptor(&self, buffer: &Vec<u8>) -> Option<i32> {
+        if self.is_own_output(buffer) { Some(1) } else if self.is_own_errors(buffer) { Some(2) } else { None }
+    }
+
+    /// Write what there is of this program's own output. After `1>&2` a command's output is in the buffer for errors.
     pub(super) fn write_out(&mut self, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
         let Some([out, err]) = self.own.buffers else { return };
         self.own.commands = 0;
-        let written = pass(out, stdout, &mut std::io::stdout());
-        let _ = pass(err, stderr, &mut std::io::stderr());
+        if self.merged() { stdout.append(stderr); }
+        let written = pass(out, stdout, &mut std::io::stdout()).and(pass(out, stderr, &mut std::io::stdout()));
+        for buffer in [stdout, stderr] { let _ = pass(err, buffer, &mut std::io::stderr()); }
         if written.is_err_and(|e| e.kind() == ErrorKind::BrokenPipe) { sdk::die(SIGPIPE); }
     }
 }

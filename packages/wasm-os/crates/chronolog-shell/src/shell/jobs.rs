@@ -95,6 +95,9 @@ impl Shell {
         !job.waited && (job.ends > self.now() || job.beside.as_ref().is_some_and(|beside| beside.runs()))
     }
 
+    /// Whether a job of this shell is a program that was not waited for.
+    pub(super) fn has_programs(&self) -> bool { self.background.iter().any(|job| job.beside.is_some()) }
+
     /// Wait until the program of the job at `index` has ended, and pass on what it wrote.
     fn settle(&mut self, index: usize, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
         if let Some(beside) = self.background[index].beside.take() { self.background[index].status = self.ended(&beside, stdout, stderr); }

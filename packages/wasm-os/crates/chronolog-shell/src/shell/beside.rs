@@ -23,10 +23,14 @@ pub(super) struct Slot {
     left: Rc<RefCell<Option<Rc<Beside>>>>,
     /// The shell waits for it, so what it reads is the shell's own input.
     waited: bool,
+    /// It is a job: the shell goes on first, and what it says comes before what the job writes.
+    behind: bool,
 }
 
 impl Slot {
     pub(super) fn waited() -> Self { Self { waited: true, ..Self::default() } }
+
+    pub(super) fn job() -> Self { Self { behind: true, ..Self::default() } }
 
     pub(super) fn take(&self) -> Option<Rc<Beside>> {
         self.left.borrow_mut().take()
@@ -98,17 +102,19 @@ impl Shell {
     }
 
     /// Run the list `tokens` as a process of its own, beside this one. None where there can be none.
-    pub(super) fn split(&self, tokens: &[Token], shares: [bool; 2], stdin: &Rc<Input>) -> Option<Rc<Beside>> {
+    pub(super) fn split(&self, tokens: &[Token], shares: [Option<i32>; 2], stdin: &Rc<Input>) -> Option<Rc<Beside>> {
         let words: Vec<&str> = tokens.iter().filter_map(|token| if let Token::Word(word) = token { Some(word.as_str()) } else { None }).collect();
         let sole = matches!(tokens.first(), Some(Token::Group(_))) && !tokens.iter().any(|token| matches!(token, Token::Pipe | Token::AndIf | Token::OrIf));
         self.as_process(&words, shares, stdin, |child, out, err| {
             child.sole = sole;
+            // The shell goes on first
+            std::thread::yield_now();
             child.exec_list(tokens, &mut 0, &[], stdin, out, err)
         })
     }
 
     /// The same for what `run` does, which `words` tell of.
-    pub(super) fn as_process(&self, words: &[&str], shares: [bool; 2], stdin: &Rc<Input>, run: impl FnOnce(&mut Self, &mut Vec<u8>, &mut Vec<u8>) -> i32) -> Option<Rc<Beside>> {
+    pub(super) fn as_process(&self, words: &[&str], shares: [Option<i32>; 2], stdin: &Rc<Input>, run: impl FnOnce(&mut Self, &mut Vec<u8>, &mut Vec<u8>) -> i32) -> Option<Rc<Beside>> {
         let ids = self.ids();
         let Some(running) = sdk::fork(shares).ok()? else {
             let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -133,8 +139,10 @@ impl Shell {
     }
 
     /// Start the program at `path` and leave it in `slot`. It has no terminal to ask anything of.
-    pub(super) fn go_beside(&self, slot: &Slot, name: &str, path: &str, argv: &[String], mut env: BTreeMap<String, String>, stdin: &Rc<Input>) -> Result<(), String> {
-        let (mut io, files) = if self.ctl.direct.get() { self.own_descriptors() } else { Default::default() };
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn go_beside(&self, slot: &Slot, name: &str, path: &str, argv: &[String], mut env: BTreeMap<String, String>, stdin: &Rc<Input>, out: [&Vec<u8>; 2]) -> Result<(), String> {
+        let (mut io, files) = if self.ctl.direct.get() { self.descriptors_of(out) } else { Default::default() };
+        io.behind = slot.behind;
         if self.controls() && !slot.waited { io.group = Some(0); }
         if io.out.is_none() { env.remove("CHRONOLOG_TERMINAL"); }
         let running = sdk::start_with(path, argv, &env, &self.cwd, stdin.for_program(), io)?;
