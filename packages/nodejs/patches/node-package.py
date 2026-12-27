@@ -46,3 +46,5 @@ sub('deps/libuv-wasix/src/unix/process.c',("""#if defined(__wasi__)
 #endif
 
 """,""))
+# `node --version` says what process.version does: the source is that of the release, which this header denies ("-pre")
+sub('src/node_version.h',('#define NODE_VERSION_IS_RELEASE 0','#define NODE_VERSION_IS_RELEASE 1'))

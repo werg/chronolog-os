@@ -4,6 +4,7 @@ const run = (command, args, options) => { const r = spawnSync(command, args, { e
 
 assert(fs.statSync(process.execPath).isFile());
 assert.strictEqual(run(process.execPath, ['-p', '1+1']), '2');
+assert.strictEqual(run(process.execPath, ['--version']), process.version);
 const home = fs.mkdtempSync('/tmp/home-'), env = { ...process.env, HOME: home, PATH: `${home}/.local/bin:${path.dirname(process.execPath)}:/usr/bin:/bin` };
 assert.match(run('npm', ['--version'], { env }), /^11\.\d+\.\d+$/);
 assert.strictEqual(run('npx', ['--version'], { env }), run('npm', ['--version'], { env }));
