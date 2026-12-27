@@ -193,6 +193,10 @@
       "types": "./dist/outside.d.ts",
       "default": "./dist/outside.js"
     },
+    "./drive-watch": {
+      "types": "./dist/drive-watch.d.ts",
+      "default": "./dist/drive-watch.js"
+    },
     "./notebook-kernel": {
       "types": "./dist/notebook-kernel.d.ts",
       "default": "./dist/notebook-kernel.js"

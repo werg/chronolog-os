@@ -11,6 +11,7 @@ import { createOutside } from '../packages/wasm-os/src/outside.ts'
 import type { Exchange, OutsideOptions, OutsideQuestion } from '../packages/wasm-os/src/outside.ts'
 import { keepSecret, memoryVault } from '../packages/wasm-os/src/vault.ts'
 
+const PIECE = 4 * 1024 * 1024
 const sha = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex')
 type Asked = { url: string, method?: string, headers?: [string, string][], body?: string }
 type Got = { head: string, body: Buffer, end: string | null, parts: number, approval?: string, via?: string }
@@ -21,7 +22,7 @@ function fakeLog(asked: readonly Asked[], { reads = true, refuse = (_: number): 
   const put = (bytes: Uint8Array) => { const hash = sha(bytes); blobs.set(hash, bytes); return { hash } }
   const got: Got[] = asked.map(() => ({ head: '', body: Buffer.alloc(0), end: null, parts: 0 }))
   let list: Exchange[] = asked.map(({ url, method = 'GET', headers = [], body }, at) => ({ id: at + 1, digest: sha(`${at}${url}`), method, url, headers, n: 0, got: 0, taken: 0,
-    body: body === undefined ? null : { ref: `cas:sha256-${put(Buffer.from(body)).hash}`, sha256: sha(body), size: body.length } }))
+    body: body === undefined ? null : { refs: Array.from({ length: Math.ceil(body.length / PIECE) }, (_, i) => `cas:sha256-${put(Buffer.from(body).subarray(i * PIECE, (i + 1) * PIECE)).hash}`), bytes: Buffer.byteLength(body) } }))
   let writes = 0
   const changed = () => { for (const listener of listeners) listener({ changedTopics: ['procs'] }) }
   const app = {
@@ -118,6 +119,22 @@ test('a large body goes as blobs, and waits while the program does not read', as
   assert.ok(log.got[0]!.body.length <= 17 * 1024 * 1024 && log.got[0]!.end === null)
   await until(() => { log.read(); return log.got[0]!.end === 'end' })
   assert.ok(log.got[0]!.body.equals(large))
+})
+
+test('a large request body is sent whole, or not at all', async t => {
+  const bodies: Buffer[] = []
+  const base = await setUp(t, async (request, response) => { const parts: Buffer[] = []; for await (const part of request) parts.push(part as Buffer); bodies.push(Buffer.concat(parts)); response.end('got it') })
+  const body = Array.from({ length: 1_300_000 }, (_, i) => i).join(' ')
+  const log = fakeLog([{ url: base, method: 'POST', body }]), it = outside(t, log)
+  await until(() => log.got[0]!.end === 'end')
+  assert.ok(body.length > 2 * PIECE && bodies.length === 1 && String(bodies[0]) === body)
+  assert.deepEqual(it.errors, [])
+
+  const lost = fakeLog([{ url: base, method: 'POST', body }])
+  lost.blobs.delete(sha(Buffer.from(body).subarray(PIECE, 2 * PIECE)))
+  outside(t, lost)
+  await until(() => lost.got[0]!.end !== null)
+  assert.deepEqual([lost.got[0]!.end, bodies.length], ['network', 1])
 })
 
 test('denied, blocked and broken answers say so', async t => {

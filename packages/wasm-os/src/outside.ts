@@ -26,7 +26,7 @@ export interface Exchange {
   method: string
   url: string
   headers: HeaderList | { ref: CasRef, size: number }
-  body: { ref: CasRef, sha256: string, size: number } | null
+  body: { refs: readonly CasRef[], bytes: number } | null // the blobs one after the other
   n: number // parts of the answer that have come
   got: number // bytes of its body in them
   taken: number // and what the program has read of these
@@ -89,7 +89,9 @@ const FIRST_MS = 20, NEXT_MS = 150, LATER_MS = 500, LATER_AFTER_MS = 10_000
 const PROMPT_BYTES = 64 * 1024
 const HEAD_BYTES = 12 * 1024
 const ISSUED_BYTES = 1024 * 1024
-const REQUEST_BYTES = 16 * 1024 * 1024 // of one blob
+const BODY_BLOB_BYTES = 4 * 1024 * 1024
+/** Blobs of a request's body that are read at a time. */
+const BLOBS_AT_ONCE = 4
 /** Refused deliveries before a program gets an error in place of the answer. */
 const DELIVERY_ATTEMPTS = 6
 const FORGET_MS = 600_000
@@ -254,7 +256,7 @@ export function createOutside(app: GatewayApp, {
       if (url.protocol === 'http:' && !allowHttp(url)) throw new OutsideFailure('blocked', 'only https: goes out')
       const headers = Array.isArray(exchange.headers) ? exchange.headers as HeaderList
         : JSON.parse(new TextDecoder().decode(await blob((exchange.headers as { ref: CasRef }).ref, 1024 * 1024, signal))) as HeaderList
-      const body = exchange.body === null ? null : await blob(exchange.body.ref, REQUEST_BYTES, signal)
+      const body = exchange.body === null ? null : await wholeBody(exchange.body, signal)
       const secrets = secretsIn(await vault.all(), headers, body)
       const elsewhere = secrets.filter(secret => !secret.origins.includes(url.origin))
       const program = programOf(proc)
@@ -283,6 +285,15 @@ export function createOutside(app: GatewayApp, {
     const bytes = await app.content.get(ref.slice('cas:sha256-'.length), { maxBytes, signal })
     if (!bytes) throw new OutsideFailure('network', 'the request is not on this device yet')
     return bytes
+  }
+
+  async function wholeBody({ refs, bytes }: NonNullable<Exchange['body']>, signal: AbortSignal): Promise<Uint8Array> {
+    const whole = new Uint8Array(bytes)
+    const next = refs.entries()
+    await Promise.all(Array.from({ length: Math.min(BLOBS_AT_ONCE, refs.length) }, async () => {
+      for (const [index, ref] of next) whole.set(await blob(ref, BODY_BLOB_BYTES, signal), index * BODY_BLOB_BYTES)
+    }))
+    return whole
   }
 
   /** Questions that wait, one at a time; those that ask the same of one site are one question. */
@@ -478,7 +489,7 @@ export function createOutside(app: GatewayApp, {
       }
     } catch (error) {
       if (closing.signal.aborted) return
-      const reason = String((error as { reason?: unknown }).reason ?? '')
+      const { reason = '' } = error as { reason?: string }
       // The log knows more than this device did: look again, and go on from there
       if (/^proc:(?:http_gap|http_window|terminated|already_terminated|unknown_pid)$/u.test(reason)) { await wait(50, closing.signal); return }
       report(error, job)
