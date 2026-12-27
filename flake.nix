@@ -102,8 +102,8 @@
           inherit nixpkgs system rustWasi;
           nixpkgsRev = nixpkgs.rev;
         };
-        # The list of programs that proofs are checked by: packages/program-files/default.nix.
-        programFiles = lib.makeOverridable (import ./packages/program-files) { pkgs = forSystem system; };
+        # The roots of programs and libraries that proofs are checked by: packages/module-roots/default.nix.
+        moduleRoots = lib.makeOverridable (import ./packages/module-roots) { pkgs = forSystem system; };
         # The OS image and the steps it is made in: packages/image/default.nix.
         image = import ./packages/image { pkgs = forSystem system; inherit (self.legacyPackages.${system}) autoport; commands = self.packages.${system}.default; inherit (self.packages.${system}) c-tools nodejs; };
       });
