@@ -1,6 +1,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 // Objects that Bun's Rust hands to JavaScript, and `WebAssembly`. Each of the first three once trapped: a wrapper's
 // pointer is 4 bytes and was copied as 8. The last line counts.
+/** What this file uses of Bun's own global; the types of `bun` would take the place of Node's in the whole checkout. */
+declare const Bun: { FileSystemRouter: new (options: { dir: string, style: 'nextjs', fileExtensions?: string[] }) => { match(path: string): { name: string } | null } }
 let failed = 0, passed = 0;
 const check = (name: string, got: unknown, want: unknown) => {
   if (got === want) { passed++; console.log(`ok ${name}`); }
