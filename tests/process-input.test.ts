@@ -7,7 +7,6 @@ import { actUpdates, openProcessInput, withAct, writtenAtOnce, type ProcessAct }
 import type { ProcRecord } from '../packages/wasm-os/src/shapes.ts'
 import { connectLogApplication, serveLogApplication } from '@chronolog/peer-session/log-service'
 import { openJobOs, signalProgram, TTY } from './job-helpers.ts'
-import { present } from './present.ts'
 
 const get = (pid: string) => ({ query: 'get', arguments: { pid } })
 
@@ -161,4 +160,38 @@ test('input that nobody else sees is written at once, and what was typed while a
   refuses.act({ kind: 'signal', signal: 'SIGINT' }, { now: true })
   await new Promise(resolve => setTimeout(resolve, 10))
   assert.deepEqual(refuses.refused, { acts: [{ kind: 'signal', signal: 'SIGINT' }], code: 'proc:not_running' })
+})
+
+test('a shape that is being drawn is a write of its own, and only with its last act', async () => {
+  const said: string[] = []
+  const input = openProcessInput({
+    pid: 'p', proc: () => ({}),
+    app: {
+      draft({ updates, untilEnd = false }) {
+        let settle!: (write: { operationId: string, commandIds: string[], materialized: () => Promise<object>, finalized: () => Promise<object> } | null) => void
+        const ended = new Promise<Parameters<typeof settle>[0]>(resolve => { settle = resolve }), done = () => Promise.resolve({ outcome: 'accepted' })
+        const say = (what: string, now: typeof updates) => said.push(`${what}${untilEnd ? ' until its end' : ''}: ${now.map(u => (u.input as { arguments: { data: string } }).arguments.data).join(' ')}`)
+        let now = updates
+        say('opens', now)
+        return {
+          operationId: 'o', ended,
+          amend: next => { now = next.updates; say('says', now); return Promise.resolve(true) },
+          end: async () => { say('ends', now); settle({ operationId: 'o', commandIds: ['c'], materialized: done, finalized: done }); return (await ended)! },
+          drop: () => { say('drops', now); settle(null) },
+        }
+      },
+    },
+  })
+  const written = () => new Promise(resolve => setTimeout(resolve, 5))
+  const draw = (id: number, data: string, now = false) => input.act({ kind: 'message', data, replaces: `stroke:${id}` }, { whole: true, now })
+  input.act({ kind: 'message', data: 'sort' })
+  draw(1, '-')
+  await written()
+  draw(1, '--')
+  draw(1, '---', true)
+  await written()
+  draw(2, '|')
+  input.discard()
+  assert.deepEqual(said, ['opens: sort', 'ends: sort', 'opens until its end: -', 'says until its end: --', 'says until its end: ---', 'ends until its end: ---',
+    'opens until its end: |', 'drops until its end: |'])
 })

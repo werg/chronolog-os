@@ -28,7 +28,7 @@ interface OpenDraft {
   readonly ended: Promise<Written | null>
 }
 /** What it needs of an open log (`LogApplicationSession`). */
-export interface InputApp { draft(text: { readonly updates: readonly CommandUpdate[] }): OpenDraft }
+export interface InputApp { draft(text: { readonly updates: readonly CommandUpdate[], readonly untilEnd?: boolean }): OpenDraft }
 
 /**
  * The input to a process that nobody else sees, as on a private branch: each act is written as soon as the one before is, and what was done meanwhile goes together.
@@ -106,12 +106,13 @@ const takesLines = (proc: ProcView | null | undefined) => isCookedLineTty(proc?.
 /** Whether the terminal shows what is typed: a passphrase is never shown to others before it is sent. */
 const showsText = (proc: ProcView | null | undefined) => proc?.tty == null || proc.tty.raw === true || proc.tty.echo !== false
 
-type Done = readonly [act: ProcessAct, now: boolean, hold: boolean]
+type Done = readonly [act: ProcessAct, now: boolean, hold: boolean, whole: boolean]
 /** What isn't written yet: a draft that others see, or acts that wait here. */
 interface Open {
   acts: readonly ProcessAct[]
   draft: OpenDraft | null
   readonly after: string | null | undefined
+  readonly whole: boolean
   /** What was added to the draft and what it said before. It may have ended a moment earlier, where the log is: then this isn't in it. */
   readonly unsure: { readonly done: Done, readonly before: readonly ProcessAct[], readonly took: Promise<boolean> }[]
 }
@@ -166,7 +167,7 @@ export function openProcessInput({ app, pid, topic = 'procs', proc, shown = proc
   }
 
   function begin(it: Open) {
-    const draft = it.draft = app.draft({ updates: actUpdates(pid, it.acts, topic, it.after) })
+    const draft = it.draft = app.draft({ updates: actUpdates(pid, it.acts, topic, it.after), ...(it.whole && { untilEnd: true }) })
     void (async () => {
       let write: Written | null
       try {
@@ -198,7 +199,7 @@ export function openProcessInput({ app, pid, topic = 'procs', proc, shown = proc
   function over(it: Open, missed: readonly Done[] = []) {
     if (open === it) open = null
     if (ending === it) ending = null
-    for (const [act, now, hold] of [...missed, ...later.splice(0)]) take(act, now, hold)
+    for (const done of [...missed, ...later.splice(0)]) take(...done)
     onChange()
   }
 
@@ -225,8 +226,11 @@ export function openProcessInput({ app, pid, topic = 'procs', proc, shown = proc
     onStop: (error, unsent) => { if (unsent !== '') { refused = { acts: [{ kind: 'text', data: unsent }], code: (error as Error).message }; onChange() } },
   })
 
-  function take(act: ProcessAct, now: boolean, hold: boolean) {
-    if (ending !== null) { later.push([act, now, hold]); return }
+  function take(...done: Done) {
+    const [act, now, hold, whole] = done
+    // A shape that is being drawn is a write of its own
+    if (open !== null && open.whole !== whole) finish()
+    if (ending !== null) { later.push(done); return }
     const last = open?.acts.at(-1)
     if (act.kind === 'text' && !hold && (typed.busy || isLongInput((last?.kind === 'text' ? last.data : '') + act.data))) {
       // It follows what was typed before it
@@ -235,9 +239,9 @@ export function openProcessInput({ app, pid, topic = 'procs', proc, shown = proc
       return
     }
     const seen = shown(), plain = act.kind === 'text' && !now && (takesLines(seen) || !showsText(seen))
-    const it = open ??= { acts: [], draft: null, unsure: [], after: act.kind === 'text' && !takesLines(seen) && !together() ? lastInput() : undefined }, before = it.acts
+    const it = open ??= { acts: [], draft: null, unsure: [], whole, after: act.kind === 'text' && !takesLines(seen) && !together() ? lastInput() : undefined }, before = it.acts
     it.acts = withAct(before, act)
-    if (it.draft !== null || !hold && !plain) show(it, [act, now, hold], before)
+    if (it.draft !== null || !hold && !plain) show(it, done, before)
     if (now) finish()
     onChange()
   }
@@ -245,12 +249,13 @@ export function openProcessInput({ app, pid, topic = 'procs', proc, shown = proc
   return {
     /**
      * Somebody did this. `now`: it is finished (Enter, a control key, a signal). `hold`: it stays here until somebody finishes it. So does by itself what
-     * the terminal doesn't show, and a line that isn't complete.
+     * the terminal doesn't show, and a line that isn't complete. `whole`: half of it means nothing, like a shape that is being dragged. The others see it
+     * grow, and it is written with the act that comes with `now`, never before.
      */
-    act(act: ProcessAct, { now = false, hold = false }: { readonly now?: boolean, readonly hold?: boolean } = {}) {
+    act(act: ProcessAct, { now = false, hold = false, whole = false }: { readonly now?: boolean, readonly hold?: boolean, readonly whole?: boolean } = {}) {
       if (refused !== null && act.kind !== 'resize') { refused = null; onChange() }
       if (typed.busy && (act.kind === 'signal' ? act.signal === 'SIGINT' : act.kind === 'text' && act.data === '\x03')) typed.drop()
-      take(act, now, hold)
+      take(act, now, hold, whole)
     },
     finish,
     /** Takes back what isn't finished. */

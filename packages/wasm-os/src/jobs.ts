@@ -116,7 +116,6 @@ const NODE_PROFILE = Object.freeze({
   virtualHttp: false,
   stagedEditor: false,
   rebaseLineMode: true,
-  holdForBarrier: false,
   frameLayout: 'stream',
   predictMinCol: 0,
 })
@@ -134,7 +133,6 @@ export interface ProgramInteractionProfile {
   virtualHttp: boolean
   stagedEditor: boolean
   rebaseLineMode: boolean
-  holdForBarrier: boolean
   frameLayout: 'transcript' | 'stream'
   predictMinCol: number
 }
@@ -147,7 +145,6 @@ export const PROGRAM_INTERACTION_PROFILES = Object.freeze({
     virtualHttp: true,
     stagedEditor: false,
     rebaseLineMode: false,
-    holdForBarrier: true,
     frameLayout: 'transcript',
     predictMinCol: 4,
   }),
@@ -159,7 +156,6 @@ export const PROGRAM_INTERACTION_PROFILES = Object.freeze({
     virtualHttp: false,
     stagedEditor: true,
     rebaseLineMode: false,
-    holdForBarrier: false,
     frameLayout: 'stream',
     predictMinCol: 0,
   }),
@@ -171,7 +167,6 @@ export const PROGRAM_INTERACTION_PROFILES = Object.freeze({
     virtualHttp: false,
     stagedEditor: false,
     rebaseLineMode: true,
-    holdForBarrier: false,
     frameLayout: 'stream',
     predictMinCol: 0,
   }),
@@ -183,7 +178,6 @@ export const PROGRAM_INTERACTION_PROFILES = Object.freeze({
     virtualHttp: false,
     stagedEditor: false,
     rebaseLineMode: true,
-    holdForBarrier: false,
     frameLayout: 'stream',
     predictMinCol: 0,
   }),
@@ -195,7 +189,6 @@ export const PROGRAM_INTERACTION_PROFILES = Object.freeze({
     virtualHttp: false,
     stagedEditor: false,
     rebaseLineMode: true,
-    holdForBarrier: false,
     frameLayout: 'stream',
     predictMinCol: 0,
   }),
@@ -209,7 +202,6 @@ export const PROGRAM_INTERACTION_PROFILES = Object.freeze({
     virtualHttp: false,
     stagedEditor: false,
     rebaseLineMode: true,
-    holdForBarrier: false,
     frameLayout: 'stream',
     predictMinCol: 0,
   }),
@@ -231,7 +223,6 @@ export function describeOsProgram(name: unknown): Readonly<ProgramInteractionPro
     virtualHttp: false,
     stagedEditor: false,
     rebaseLineMode: true,
-    holdForBarrier: false,
     frameLayout: 'stream',
     predictMinCol: 0,
   })
