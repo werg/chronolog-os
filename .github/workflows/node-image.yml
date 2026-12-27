@@ -40,7 +40,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: echo "NODE_BUILD=$RUNNER_TEMP/node" >> "$GITHUB_ENV"
       - name: Build
-        run: RUN="node $PWD/packages/nodejs/run.mts $NODE_BUILD/build/edge -m 2048 -f 300000000000 -p node=$NODE_BUILD/data --" J=4 packages/nodejs/build.sh src posix ssl patch cfg mk data npm headers library
+        run: RUN="node $PWD/packages/nodejs/run.mts $NODE_BUILD/build/edge -m 2048 -f 300000000000 -p node=$NODE_BUILD/data --" J=4 packages/nodejs/build.sh src posix ssl patch cfg mk data npm headers library compiled
       - name: Keep the build
         run: mkdir -p out/build && cp "$NODE_BUILD/build/edge" out/build/ && cp -r "$NODE_BUILD/data" out/ && tar -c --zstd -f node-build.tar.zst -C out build data
       - uses: actions/upload-artifact@v7
