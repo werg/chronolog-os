@@ -1,7 +1,8 @@
 # JavaScriptCore for Chronolog OS
 
 The first step of a port of Bun: Bun's JavaScript engine (oven-sh/WebKit, at Bun 1.5.0's commit) as a program of the
-process kernel. The `jsc` shell runs. Bun itself does not yet: its port is under way (below).
+process kernel. The `jsc` shell runs. Bun itself links and runs first scripts (below): an early state, not tested
+beyond them.
 
     BUN_BUILD=<folder> bash build-jsc.sh      # → $BUN_BUILD/jsc.wasm
 
@@ -40,12 +41,32 @@ image ships done: run with `-n 2` and quote the second run (a benchmark loop 1.8
 - `bind` on a bound function keeps a name as long as the chain: heap grows with the square of its length (native JSC too).
 - The kernel loses a process's output when it traps.
 
-## Bun (`port/`): the Rust type-checks, nothing of Bun is linked or run
+## Bun (`port/`): first scripts run
 
-    BUN_SRC=… WEBKIT=… SDK=… POSIX_INCLUDE=… bash port/port.sh <work dir> src codegen libc check
+2026-12-27, on the dgx, on the kernel: `bun --version` prints `1.5.0`; `bun -e 'console.log(1)'` prints `1`; a
+TypeScript file with a `setTimeout`, `readFileSync` and `Bun.file().text()` prints what it should. That is all that
+was run: none of Bun's tests, no stress of the collector under Bun. A run takes 30-50 s, most of it the host engine
+preparing 208 MB of WebAssembly, every time.
 
-From clean sources (2026-12-27): 145 workspace crates, **144 check, none fails**; the one left is `bun_shim_impl`, a
-program for Windows. `cargo check --lib` only: no tests, no C or C++, no link. Nothing is known about behaviour.
+    bash port/port.sh <work dir> src deps codegen libc check staticlib     # BUN_SRC WEBKIT SDK POSIX_INCLUDE
+    python3 port/build-c.py <work dir> boringssl highway sqlite bun       # also JSC_BUILD ICU
+    bash port/link.sh <work dir>                                          # SDK POSIX JSC_BUILD ICU RUST_LIB → bun.wasm
+
+JavaScriptCore is the CMake build of `build-jsc.sh` with `USE_BUN_EVENT_LOOP`.
+
+### What is missing fails when it is reached
+
+`link.sh` puts a function for every name no library has (`<work dir>/link/absent.txt`, 326 names) that prints
+`bun: <mangled name> is not part of Bun for Chronolog OS` and aborts. `link/absent.c` and
+`src/jsc/bindings/AOTAbsent.{h,cpp}` (in `bun.patch`) instead answer what a run from source asks ("nothing is
+compiled", "nothing debugs"). Not there:
+
+- compiled programs (AOT, `bun build --compile --aot`), the debugger and inspector, CPU and sampling profilers
+- web views, `Bun.secrets`, `bun:internal-for-testing`, HTTP/3 and `node:quic`, TinyCC and FFI
+- native addons and the V8 C++ API: `process.dlopen` throws `ERR_DLOPEN_DISABLED`
+- starting processes: `posix_spawn_bun` answers `ENOSYS`
+- shared libraries (`dlopen` answers that there are none), signals of children
+- the CPU time of one thread
 
 ### Target
 
@@ -108,9 +129,18 @@ Known differences from Linux (also at the top of `epoll.c`):
 - `EPOLLRDHUP` comes with `EPOLLHUP` only; `EPOLLEXCLUSIVE` does nothing.
 - Sets and counters are one process's memory: nothing across `fork` or `exec`.
 
+### 32-bit pointers, 64-bit values
+
+- A cell is a pointer of 32 bits in C++ and the 64 bits of a `JSValue` in Rust. A WebAssembly call checks its
+  signature, so where the two met the C++ file ends in `name__words` thunks (`CellWords.h`, which only narrows
+  pointers and says so at compile time), and the Rust declaration links to those.
+- The linker only warns of a signature mismatch and makes the call trap: read its warnings.
+- `StrongRootBlock` is never a `PreciseAllocation`: a handle is a bare address and its block is found from it.
+
 ### Still to do
 
-1. The C++ side of the 32-bit layouts: `EncodedSlice`'s flags word, the offsets `JSONRowsToJS.cpp` reads, socket
-   options, datagrams, the plugin ABI, `ResolvedSource` and `Errorable`; a `static_assert` for every size Rust asserts.
-2. JavaScriptCore with `USE_BUN_EVENT_LOOP`, BoringSSL without assembly, uSockets/uWS, SQLite, the JSC bindings; link
-   (with `epoll.c`); `spill.py`; run.
+1. N-API: `napi_value` as a pointer to a slot of the open handle scope, which the collector visits (decided, not begun).
+2. `child_process`, then Bun's own tests; the functions of `absent.txt` that ordinary programs can reach.
+3. `epoll`: stays a shim over `poll`; a registration that needs an edge on top of unread bytes becomes level-triggered
+   (none found yet).
+4. Startup time.

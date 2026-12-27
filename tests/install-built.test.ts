@@ -63,7 +63,8 @@ test('install exactly the reviewed /mnt bytes as a public WASI package in one fa
   const ids = await stage(guest('wasi_ext', 'proc_ids'), 'ids.wasm')
   await installOsPackageFromVfs(app, { ...ids, pkgName: 'ids' })
   const own = await runOnOs(app, { name, cmd: 'ids' })
-  assert.equal(own.result?.exitCode, 41, 'the shell runs the command as process 1')
+  // As one of the image's: the shell is process 1 and stays, for it still says in which folder it ended
+  assert.equal(own.result?.exitCode, 42, 'a process that the shell starts')
 })
 
 test('install a module larger than a run records inline, which the drive keeps by reference', async t => {

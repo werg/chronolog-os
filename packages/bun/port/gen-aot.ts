@@ -1,6 +1,7 @@
 // The generated files of the AOT compiler that the Rust crates include, without configuring a native build:
 // the steps of Bun's scripts/build/aot.ts, run directly. `bun gen-aot.ts <bun> <webkit> <codegen dir>`
 import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 const [bunRoot, webkit, out] = process.argv.slice(2).map((p) => resolve(p)) as [string, string, string];
 // Bun's own modules, which are not here to be typed
@@ -23,3 +24,8 @@ if (schemaRun.status !== 0) process.exit(schemaRun.status ?? 1);
 run("collect-declarations.ts", [...common, ...schema, `--output=${out}/aot_host_declarations.json`]);
 run("collect-syntax-uses.ts", [...common, `--output=${out}/aot_syntax_uses.json`]);
 run("index.ts", [...common, ...schema, `--codegen-path=${out}`, "--target=Linux", `--engine-out=${resolve(out, "../aot-engine-generated")}`, `--declarations=${out}/aot_host_declarations.json`, `--syntax-uses=${out}/aot_syntax_uses.json`]);
+// `bun_dependency_versions.h`, for `process.versions`: a configured build writes it
+const { generateDepVersionsHeader } = (await import(`${bunRoot}/scripts/build/depVersionsHeader.ts`)) as { generateDepVersionsHeader(graph: object, config: object): string };
+const { WEBKIT_VERSION } = (await import(`${bunRoot}/scripts/build/deps/webkit.ts`)) as { WEBKIT_VERSION: string };
+const head = spawnSync("git", ["-C", bunRoot, "rev-parse", "HEAD"], { encoding: "utf8" });
+generateDepVersionsHeader({ file: writeFileSync }, { buildDir: out, revision: head.status === 0 ? head.stdout.trim() : "unknown", webkitVersion: WEBKIT_VERSION });
