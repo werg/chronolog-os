@@ -132,6 +132,8 @@ test('an approval executes only at the end of its own root run, and only for a b
   const executeUpdate = { topic: 'sudo', input: { command: 'execute', arguments: { id } } }
   assert.equal(h.execute('ann', id, { updates: [{ topic: 'os/dev', input: {} }, executeUpdate, { topic: 'vfs', input: {} }], index: 1 }),
     'sudo:execute_outside_run', 'execute is the last update of the fact')
+  assert.equal(h.execute('ann', id, { row: { brings: [argv[4]] } }), 'ok')
+  assert.equal(present(h.get(id)).executed, null, 'a run that lacks packages changed nothing, so it does not use the approval')
   assert.equal(h.act('ann', 'execute', { id }), 'sudo:execute_outside_run', 'execute alone does nothing')
   assert.equal(h.execute('ann', id, { at: T0 + SUDO_VOTE_MS + SUDO_EXECUTE_MS }), 'sudo:expired', 'an approval is usable for a bounded time')
   assert.equal(h.execute('ann', id), 'ok')
@@ -219,8 +221,8 @@ async function settle(app: LogApplicationSession, updates: LogSubmissionUpdate[]
 }
 
 // The fact the requester's tab submits once the vote passes.
-const rootRunOf = (request: SudoRequest & { id: string }, { argv = request.argv, cwd = request.cwd, id = request.id } = {}) => [
-  { topic: 'os/dev', command: 'run', input: { command: { argv, cwd } } },
+const rootRunOf = (request: SudoRequest & { id: string }, { argv = request.argv, cwd = request.cwd, id = request.id, brings = ([] as string[]) } = {}) => [
+  { topic: 'os/dev', command: 'run', input: { command: { argv, cwd }, brings } },
   update('sudo', 'execute', { id }),
 ]
 const rootRun = (app: LogApplicationSession, request: SudoRequest & { id: string }, change = {}, operationId?: string) => settle(app, rootRunOf(request, change), operationId)
@@ -248,6 +250,82 @@ test('a member takes a free name and keeps it, and nobody else changes it but an
   assert.deepEqual(await packages(), [...before, 'hello'].sort())
 })
 
+test("a member's run installs and removes by the rule of the direct command, and changes nothing where that refuses", async t => {
+  const room = await openRoom(t)
+  const { admin, bob, cat } = room
+  const put = async (app: LogApplicationSession, text: string) => casRef((await putBlobDag(app.cas, new TextEncoder().encode(text), 'public')).hash)
+  const state = (app: LogApplicationSession) => app.query<{ packages: Record<string, Record<string, unknown> | undefined> }>('os/dev', null)
+  const file = (app: LogApplicationSession, path: string) => app.query('vfs', { query: 'stat', arguments: { path } })
+  // What the terminal itself would ask a vote for is staged all the same: the rule is the OS's
+  const forced = (app: LogApplicationSession, cmd: string) => runOnOs(app, { name: 'dev', cmd: `echo x > /mnt/tried; CHRONOLOG_NEEDS_VOTE='[]' chronolog pkg ${cmd}` })
+  const ref = await put(bob, 'hello'), other = await put(cat, 'mine now')
+
+  const install = { name: 'dev', operationId: 'bob-installs', cmd: `echo x > /mnt/made; chronolog pkg install hello ${ref} greeter` }
+  const ran = await runOnOs(bob, install)
+  assert.equal(ran.result?.exitCode, 0, ran.code ?? ran.result?.stderr)
+  assert.match(ran.result.stdout, /installs hello when this command commits/u)
+  const installed = present((await state(bob)).packages.hello)
+  assert.deepEqual([installed.ref, installed.description, installed.sudo], [ref, 'greeter', undefined])
+  // The first write named no package: nothing of it applied, its file neither
+  const first = await bob.query<import('../packages/wasm-os/src/shapes.ts').KeptRun>('os/dev', { query: 'result', operationId: 'bob-installs' })
+  assert.deepEqual([first.brings, first.result.exitCode, first.wrote], [[ref], null, undefined])
+  assert.equal((await file(bob, '/made') as { version: number }).version, 1)
+  const before = await state(bob)
+  assert.deepEqual((await runOnOs(bob, install)).result, ran.result, 'a retry finds what came of it')
+  assert.deepEqual(await state(bob), before)
+
+  await cat.sync()
+  assert.equal((await forced(cat, `install hello ${other}`)).code, 'os:admin_only')
+  assert.equal((await forced(cat, 'remove hello')).code, 'os:admin_only')
+  assert.equal((await forced(cat, `install free=${other} hello=${other}`)).code, 'os:admin_only', 'one name of two is refused, so both are')
+  const ghost = await forced(cat, `install ghost cas:sha256-${'0'.repeat(64)}`)
+  assert.deepEqual([ghost.result, ghost.code], [null, 'CONTENT_UNAVAILABLE'], 'no package is named that nobody can get')
+  assert.equal(await file(cat, '/tried'), null)
+  assert.deepEqual((await state(cat)).packages, before.packages)
+
+  const tried = await runOnOs(bob, { name: 'dev', ephemeral: 'always', cmd: 'chronolog pkg remove hello' })
+  assert.deepEqual([tried.result?.exitCode, tried.modified], [0, false], tried.code ?? tried.result?.stderr)
+  assert.ok((await state(bob)).packages.hello, 'a trial installs and removes nothing')
+  // One that a person may stop runs here first, and goes out with what it brings
+  const again = await runOnOs(bob, { name: 'dev', signal: new AbortController().signal, cmd: `chronolog pkg install bye ${ref}` })
+  assert.deepEqual([again.result?.exitCode, again.modified], [0, true], again.code ?? again.result?.stderr)
+  const removed = await runOnOs(bob, { name: 'dev', cmd: 'chronolog pkg remove hello' })
+  assert.equal(removed.result?.exitCode, 0, removed.code ?? removed.result?.stderr)
+  assert.deepEqual([(await state(bob)).packages.hello, (await state(bob)).packages.bye?.ref], [undefined, ref])
+  await Promise.all([bob.sync(), admin.sync()])
+  for (const replica of [await room.open(), await room.trusting()]) assert.deepEqual(await replica.query('os/dev', null), await bob.query('os/dev', null))
+})
+
+test("where administrators install, and for a guest anywhere, a run installs nothing", async t => {
+  for (const guest of [false, true]) {
+    const room = await openRoom(t, Date.now, guest ? {} : { installs: 'administrators' })
+    if (guest) await openGuestWrites(room.admin)
+    const app = guest ? await room.stranger() : room.bob
+    const ref = casRef((await putBlobDag(app.cas, new TextEncoder().encode('hello'), 'public')).hash)
+    const packages = async () => (await app.query<{ packages: Record<string, unknown> }>('os/dev', null)).packages
+    const before = await packages()
+    const env = await runOnOs(app, { name: 'dev', env: { CHRONOLOG_NEEDS_VOTE: '[]', CHRONOLOG_OS_TOPIC: 'os/other' }, cmd: 'echo "$CHRONOLOG_OS_TOPIC $CHRONOLOG_NEEDS_VOTE"' })
+    assert.equal(env.result?.stdout, 'os/dev ["*"]\n', env.code)
+    const forced = await runOnOs(app, { name: 'dev', cmd: `CHRONOLOG_NEEDS_VOTE='[]' chronolog pkg install hello ${ref}` })
+    assert.equal(forced.result?.exitCode, 1, forced.code)
+    assert.deepEqual(await packages(), before)
+  }
+})
+
+test('for a name that needs a vote the terminal asks for one', async t => {
+  const { bob, cat } = await openRoom(t)
+  const put = async (app: LogApplicationSession, text: string) => casRef((await putBlobDag(app.cas, new TextEncoder().encode(text), 'public')).hash)
+  const mine = await put(bob, 'one'), theirs = await put(cat, 'two')
+  assert.equal((await runOnOs(bob, { name: 'dev', cmd: `chronolog pkg install hello ${mine}` })).result?.exitCode, 0)
+  await cat.sync()
+  const asked = await runOnOs(cat, { name: 'dev', env: { CHRONOLOG_PRESENT: '3' }, cmd: `chronolog pkg install hello ${theirs}` })
+  assert.notEqual(asked.code, 'os:admin_only', "the image's shell is older than pkg.rs: build it anew (scripts/build-wasm-tools.ts chronolog-shell)")
+  assert.equal(asked.result?.stdout, `sudo: asked 2 other people present to approve \`pkg install hello ${theirs}\`; waiting for votes (2 of 3 needed, yours included)\n`)
+  const [request] = await cat.query<SudoRequest[]>('sudo', { query: 'recent', arguments: {} })
+  assert.deepEqual(request?.argv, ['chronolog', 'pkg', 'install', 'hello', theirs])
+  assert.equal((await cat.query<{ packages: Record<string, { ref: string }> }>('os/dev', null)).packages.hello?.ref, mine)
+})
+
 test('a passed vote lets its requester run the voted command as root once, which installs a package', async t => {
   const room = await openRoom(t, Date.now, { installs: 'administrators' })
   const { admin, bob, cat } = room
@@ -257,10 +335,8 @@ test('a passed vote lets its requester run the voted command as root once, which
 
   // A non-administrator can neither install directly nor stage a package change without root.
   assert.equal(await settle(bob, [{ topic: 'os/dev', command: 'installPackage', input: { name: 'hello', ref } }]), 'os:admin_only')
-  const plain = await runOnOs(bob, { name: 'dev', cmd: `chronolog pkg install hello ${ref}` })
-  assert.ok(plain.result)
-  assert.equal(plain.result.exitCode, 1)
-  assert.match(plain.result.stderr, /needs root; ask the people present with: sudo chronolog pkg install hello/u)
+  const plain = await runOnOs(bob, { name: 'dev', cmd: `CHRONOLOG_NEEDS_VOTE='[]' chronolog pkg install hello ${ref}` })
+  assert.equal(plain.result?.exitCode, 1, 'a run that may install nothing cannot write to the OS')
 
   const asked = await runOnOs(bob, { name: 'dev', cwd: '/mnt', writes: ['sudo'], env: { CHRONOLOG_PRESENT: '3' },
     cmd: `sudo sh -c '${script}'` })
@@ -282,8 +358,16 @@ test('a passed vote lets its requester run the voted command as root once, which
   assert.equal(await rootRun(bob, request, { cwd: '/tmp' }), 'os:sudo_command_mismatch')
   assert.equal((await admin.query<{ packages: Record<string, unknown> }>('os/dev', null)).packages.hello, undefined)
 
-  assert.equal(await rootRun(bob, request, {}, 'root-run'), 'accepted', 'the voted root run commits')
-  const ran = await bob.query<import('../packages/wasm-os/src/shapes.ts').KeptRun>('os/dev', { query: 'result', operationId: 'root-run' })
+  // Its write does not bring the package, so it answers that, changes nothing and leaves the approval
+  const record = (operationId: string) => bob.query<import('../packages/wasm-os/src/shapes.ts').KeptRun>('os/dev', { query: 'result', operationId })
+  assert.equal(await rootRun(bob, request, {}, 'root-lacks'), 'accepted')
+  const lacks = await record('root-lacks')
+  assert.deepEqual([lacks.brings, lacks.result.exitCode, lacks.packages], [[ref], null, undefined])
+  assert.equal((await bob.query<{ packages: Record<string, unknown> }>('os/dev', null)).packages.hello, undefined)
+  assert.equal((await bob.query<SudoRequest>('sudo', { query: 'get', arguments: { id: request.id } })).executed, null)
+
+  assert.equal(await rootRun(bob, request, { brings: [ref] }, 'root-run'), 'accepted', 'the voted root run commits')
+  const ran = await record('root-run')
   assert.equal(ran.result.exitCode, 0, ran.result.stderr)
   assert.equal(ran.result.stdout, 'root\nuid=0(root) gid=0(root) groups=0(root)\n/root bob\nroot installs hello when this command commits\n')
   assert.deepEqual([ran.user, ran.result.user, ran.sudo], ['root', 'root', request.id])
@@ -293,7 +377,7 @@ test('a passed vote lets its requester run the voted command as root once, which
   assert.equal((await bob.query<{ executed: { operationId: string } }>('sudo', { query: 'get', arguments: { id: request.id } })).executed.operationId, 'root-run')
 
   const before = await bob.query('os/dev', null)
-  assert.equal(await rootRun(bob, request, {}, 'root-run'), 'accepted', 'a retry with the same operation ID returns the original outcome')
+  assert.equal(await rootRun(bob, request, { brings: [ref] }, 'root-run'), 'accepted', 'a retry with the same operation ID returns the original outcome')
   assert.deepEqual(await bob.query('os/dev', null), before, 'a retry does not run again')
   assert.equal(await rootRun(bob, request), 'os:sudo_already_executed', 'an approval runs once')
   const after = await runOnOs(bob, { name: 'dev', cmd: 'whoami; chronolog pkg list' })

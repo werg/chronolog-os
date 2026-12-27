@@ -196,12 +196,46 @@ test('a host that holds the catalogue gets refs alone; any other host gets the p
   assert.equal((await runOnOs(app, { name: 'dev', cmd: "echo 'a b' | /pkg/gawk '{ print $2 }'" })).result?.stdout, 'b\n')
 })
 
-test('`pkg add` in the terminal asks the room, and the approved run installs exactly the refs it asked for', { timeout: 120_000 }, async t => {
+test("a member's `pkg add` installs at once, for everybody, and only what the log has or is given", { timeout: 120_000 }, async t => {
+  const { source } = await catalogueFiles(t)
+  const shared = new MemoryBytesStore()
+  const { whole } = await storeNixCatalogue(new ContentAddressedStore({ store: shared }), { source, cacheDir: null })
+  const figlet = present(source.catalogue.packages.flatMap(p => p.commands).find(c => c.name === 'figlet')).ref
+  for (const holds of [true, false]) {
+    const [annRaw, bobRaw] = await openRoom(t, ['ann', 'bob'], holds ? [contentInStore({ store: shared, whole })] : [])
+    const ann = present(annRaw), bob = present(bobRaw)
+    await createOs(ann, { name: 'dev', sudoTopic: 'sudo', packages: { catalogue: await putNixCatalogueMount(ann.cas, source.catalogue) } })
+    await bindOsServices(ann, { name: 'dev', mail: null })
+    await claimOsAccount(ann, { name: 'dev', accountName: 'ann' })
+    await bob.sync()
+    await claimOsAccount(bob, { name: 'dev', accountName: 'bob' })
+    const packages = async (app: OsApp) => (await app.query('os/dev', null) as { packages: Record<string, { ref: string, description?: string }> }).packages
+
+    const add = { name: 'dev', cmd: 'pkg add test-figlet' }
+    if (!holds) {
+      const refused = await runOnOs(bob, add)
+      assert.deepEqual([refused.result, refused.code], [null, 'CONTENT_UNAVAILABLE'])
+      assert.deepEqual(await packages(bob), {}, 'no package is named that nobody can get')
+    }
+    const added = await runOnOs(bob, { ...add, provide: holds ? null : refs => provideNixPackages(bob.cas, source, refs) })
+    assert.equal(added.result?.exitCode, 0, added.code ?? added.result?.stderr)
+    assert.deepEqual([(await packages(bob)).figlet?.ref, (await packages(bob)).figlet?.description], [figlet, 'The figlet of the test'])
+    assert.deepEqual(await bob.query('sudo', { query: 'recent', arguments: {} }), [], 'nobody was asked')
+    if (holds) assert.equal(await bob.cas.get(parseCasRef(figlet), 'public'), null, 'its device never had it')
+    await bob.close()
+    await ann.sync()
+    const drawn = await runOnOs(ann, { name: 'dev', cmd: 'figlet Hi' })
+    assert.equal(drawn.result?.exitCode, 0, drawn.code ?? drawn.result?.stderr)
+    assert.ok(drawn.result.stdout.split('\n').length > 4)
+  }
+})
+
+test('where administrators install, `pkg add` in the terminal asks the room, and the approved run installs exactly the refs it asked for', { timeout: 120_000 }, async t => {
   const { source } = await catalogueFiles(t)
   const [annRaw, bobRaw] = await openRoom(t, ['ann', 'bob'])
   const ann = present(annRaw), bob = present(bobRaw)
   const catalogue = await putNixCatalogueMount(ann.cas, source.catalogue)
-  await createOs(ann, { name: 'dev', sudoTopic: 'sudo', packages: { catalogue } })
+  await createOs(ann, { name: 'dev', sudoTopic: 'sudo', installs: 'administrators', packages: { catalogue } })
   await bindOsServices(ann, { name: 'dev', mail: null })
   await claimOsAccount(ann, { name: 'dev', accountName: 'ann' })
   await bob.sync()
@@ -217,7 +251,7 @@ test('`pkg add` in the terminal asks the room, and the approved run installs exa
   const missing = await sh('re2go scanner.re')
   assert.deepEqual([missing.exitCode, missing.stderr], [127, 'sh: re2go: command not found\nre2go: use re2c --lang go\n'])
   const asked = await sh('pkg add test-figlet')
-  assert.equal(asked.exitCode, 0, asked.stderr)
+  assert.equal(asked.exitCode, 0, asked.stderr + "\n(the image's shell may be older than pkg.rs: scripts/build-wasm-tools.ts chronolog-shell)")
   assert.equal((await bob.query<{ packages: Record<string, unknown> }>('os/dev', null)).packages.figlet, undefined, 'asking installs nothing')
 
   const { id, argv } = present((await bob.query<{ id: string, argv: string[] }[]>('sudo', { query: 'recent', arguments: {} }))[0])
@@ -251,7 +285,7 @@ test('an approved run without the packages is refused by a host that lacks them,
     await createOs(app, { name: 'dev', sudoTopic: 'sudo', packages: { catalogue: await putNixCatalogueMount(app.cas, source.catalogue) } })
     await bindOsServices(app, { name: 'dev', mail: null })
     await claimOsAccount(app, { name: 'dev', accountName: 'ann' })
-    assert.equal((await runOnOs(app, { name: 'dev', cmd: 'pkg add test-figlet', writes: ['sudo'] })).result?.exitCode, 0)
+    assert.equal((await runOnOs(app, { name: 'dev', cmd: 'sudo pkg add test-figlet', writes: ['sudo'] })).result?.exitCode, 0)
     const { id } = present((await app.query<{ id: string }[]>('sudo', { query: 'recent', arguments: {} }))[0])
     assert.deepEqual(await runApproved(app, { id }), content.length > 0 ? { outcome: 'accepted', code: null } : { outcome: 'rejected', code: 'CONTENT_UNAVAILABLE' })
     assert.deepEqual(Object.keys((await app.query<{ packages: Record<string, unknown> }>('os/dev', null)).packages), content.length > 0 ? ['chkfont', 'figlet'] : [])
@@ -259,10 +293,10 @@ test('an approved run without the packages is refused by a host that lacks them,
   }
 })
 
-test('`pkg remove` asks the room to remove also what came only with a package', { timeout: 120_000 }, async t => {
+test('`pkg remove` removes also what came only with a package, by a vote or without', { timeout: 120_000 }, async t => {
   const { source } = await catalogueFiles(t, ['figlet'])
-  const [annRaw] = await openRoom(t, ['ann'])
-  const ann = present(annRaw)
+  const [annRaw, bobRaw] = await openRoom(t, ['ann', 'bob'])
+  const ann = present(annRaw), bob = present(bobRaw)
   await createOs(ann, { name: 'dev', sudoTopic: 'sudo', packages: {} })
   await bindOsServices(ann, { name: 'dev', mail: null })
   await claimOsAccount(ann, { name: 'dev', accountName: 'ann' })
@@ -278,17 +312,28 @@ test('`pkg remove` asks the room to remove also what came only with a package', 
   assert.equal((await applyLock(ann, { lock: lock({ mdurl: undefined }) })).changed, true)
   assert.deepEqual((await ann.query<{ packages: { mdurl: { requiredBy?: string[] } } }>('os/dev', null)).packages.mdurl.requiredBy, ['*', 'markdown-it-py'])
 
-  const sh = async (cmd: string) => {
-    const run = await runOnOs(ann, { name: 'dev', cmd, writes: ['sudo'] })
+  const sh = async (cmd: string, app = ann) => {
+    const run = await runOnOs(app, { name: 'dev', cmd, writes: ['sudo'] })
     assert.ok(run.result, run.code)
     return run.result
   }
-  assert.match((await sh('pkg remove mdurl')).stderr, /mdurl stays: markdown-it-py needs it/u)
-  const asked = await sh('pkg remove rich')
+  const oldShell = "the image's shell is older than pkg.rs: build it anew (scripts/build-wasm-tools.ts chronolog-shell)"
+  assert.match((await sh('pkg remove mdurl')).stderr, /mdurl stays: markdown-it-py needs it/u, oldShell)
+  assert.match((await sh('pkg remove rich')).stdout, /^markdown-it-py goes with rich: nothing else needs it$/mu, oldShell)
+  assert.deepEqual(await installed(), ['mdurl'], 'an administrator needs no vote')
+  await applyLock(ann, { lock: lock({ ...rich, mdurl: ['*', 'markdown-it-py'] }) })
+  await ann.sync()
+  await bob.sync()
+  await claimOsAccount(bob, { name: 'dev', accountName: 'bob' })
+
+  // What an administrator put there is not bob's to remove, so bob asks (and is the only one here)
+  const asked = await sh('pkg remove rich', bob)
   assert.match(asked.stdout, /^markdown-it-py goes with rich: nothing else needs it$/mu)
-  const { id, argv } = present((await ann.query<{ id: string, argv: string[] }[]>('sudo', { query: 'recent', arguments: {} }))[0])
+  const { id, argv } = present((await bob.query<{ id: string, argv: string[] }[]>('sudo', { query: 'recent', arguments: {} }))[0])
   assert.deepEqual(argv, ['chronolog', 'pkg', 'remove', 'markdown-it-py', 'rich'], 'the room votes on every name')
-  assert.deepEqual(await runApproved(ann, { id }), { outcome: 'accepted', code: null })
+  assert.deepEqual(await runApproved(bob, { id }), { outcome: 'accepted', code: null })
+  await bob.sync()
+  await ann.sync()
   assert.deepEqual(await installed(), ['mdurl'])
 })
 
@@ -354,5 +399,6 @@ test('a package that needs a newer runtime is refused where it is locked, applie
   assert.equal(asked.result?.exitCode, 0, asked.result?.stderr)
   const { id } = present((await app.query<{ id: string }[]>('sudo', { query: 'recent', arguments: {} }))[0])
   await assert.rejects(runApproved(app, { id }), lacks)
+  await assert.rejects(sh(`chronolog pkg install sed=${sedPkg.ref}`), lacks)
   assert.deepEqual((await app.query('os/dev', null)).packages, {})
 })

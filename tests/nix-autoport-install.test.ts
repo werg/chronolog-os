@@ -111,7 +111,7 @@ test('a converted nixpkgs package publishes with its recipe and installs by an a
   const vote = present((await admin.query<{ id: string, argv: string[], cwd: string, status: string }[]>('sudo', { query: 'recent', arguments: {} }))[0])
   assert.deepEqual([vote.argv, vote.status], [request.argv, 'voting'], 'the room votes on exactly the install argv')
   const rootRun = (operationId?: string) => settle(bob, [
-    { topic: 'os/dev', command: 'run', input: { command: { argv: vote.argv, cwd: vote.cwd } } },
+    { topic: 'os/dev', command: 'run', input: { command: { argv: vote.argv, cwd: vote.cwd }, brings: [release.pkgRef] } },
     update('sudo', 'execute', { id: vote.id }),
   ], operationId)
   assert.equal(await rootRun(), 'os:sudo_not_approved', 'no install before the vote passes')

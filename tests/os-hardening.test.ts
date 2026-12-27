@@ -273,7 +273,7 @@ test('native OS VFS policy checks direct and staged home/system writes', async t
   assert.equal(good.result?.exitCode, 0, good.code ?? good.result?.stderr)
 })
 
-test('caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES', async t => {
+test('caller env cannot spoof USER, UID, HOME, policy.env, CHRONOLOG_PACKAGES or what the OS says of itself', async t => {
   const { app } = await openSession(t, { topics: ['os/dev', 'vfs', 'db', 'source', 'mail', 'sudo'] })
   const std = await seedStandardModules(app.cas)
   assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
@@ -316,13 +316,16 @@ test('caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES'
       PATH: '/mnt/evil',
       PROJECT: 'spoofed',
       CHRONOLOG_PACKAGES: '{"evil":"cas:sha256-' + '0'.repeat(64) + '"}',
+      CHRONOLOG_OS_TOPIC: 'os/evil',
+      CHRONOLOG_NEEDS_VOTE: '["evil"]',
       SAFE_CALLER_VAR: 'preserved',
     },
-    cmd: 'printf "%s|%s|%s|%s|%s|%s\n" "$USER" "$UID" "$HOME" "$PATH" "$PROJECT" "$SAFE_CALLER_VAR"; echo "$CHRONOLOG_PACKAGES"',
+    cmd: 'printf "%s|%s|%s|%s|%s|%s\n" "$USER" "$UID" "$HOME" "$PATH" "$PROJECT" "$SAFE_CALLER_VAR"; echo "$CHRONOLOG_PACKAGES"; echo "$CHRONOLOG_OS_TOPIC $CHRONOLOG_NEEDS_VOTE"',
   })
   assert.ok(res.result)
   assert.equal(res.result.exitCode, 0, res.result.stderr)
-  const [line1, line2] = res.result.stdout.trim().split('\n')
+  const [line1, line2, line3] = res.result.stdout.trim().split('\n')
+  assert.equal(line3, 'os/dev []', 'an administrator needs no vote, whatever the caller says')
   assert.equal(line1, 'alice|1001|/mnt/home/alice|/pkg:/bin|trusted-dev|preserved', 'reserved and policy env must not be spoofed')
   assert.ok(!present(line2).includes('"evil"'), 'caller must not inject CHRONOLOG_PACKAGES')
   assert.ok(present(line2).includes('"jq"'), 'installed jq package preserved')

@@ -271,7 +271,6 @@ export interface OsState {
   policy?: OsPolicy
   envRevision?: number
   migration?: string
-  root?: { opId: string, sudo: string, user: string, command: RanCommand }
 }
 /** The configuration an OS topic is bound with (`osTopicConfig`). */
 export interface OsConfig {
@@ -284,6 +283,7 @@ export interface OsConfig {
   sudo?: string
   installs?: OsInstalls // absent: writers
   jobs?: JobMap
+  programs?: readonly string[] // the names the image has under /pkg
   procs?: string
   image?: string
   osImage?: CasRef
@@ -331,6 +331,8 @@ export interface RunRecord {
   user: string
   command: RanCommand
   sudo?: string
+  packages?: Readonly<Record<string, CasRef | null>> // what it installed, by name; null: removed
+  brings?: readonly CasRef[] // the packages it would install and its write didn't bring: nothing it did applies (run-write.ts)
   wrote?: readonly string[] // the drive paths it wrote
   unsaved?: readonly StagedCommand[] // with `applyDrive: false`: the drive commands it left out
   result: RunResult

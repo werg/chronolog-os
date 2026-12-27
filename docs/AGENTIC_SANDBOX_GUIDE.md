@@ -91,10 +91,12 @@ pkg list
 pkg remove figlet
 ```
 
-Installing changes the OS for everyone, so `pkg add` and `pkg remove` file a
-`sudo` request that names the exact packages. The people present vote on it.
-`pkg remove` also names what came only with the package. `pkg search` marks
-what `needs a newer page version`, and `pkg add` refuses it before anyone votes.
+`pkg add` installs for everyone in the OS, at once, under names that nobody has
+yet. A member can remove or replace what they installed, and an administrator
+anything. For other names, and in an OS bound with `installs: 'administrators'`,
+`pkg` files a `sudo` request that names the exact packages, and the people
+present vote on it. `pkg remove` also removes what came only with the package.
+`pkg search` marks what `needs a newer page version`, and `pkg add` refuses it.
 Python and npm packages for one project install with `pip` and `npm`.
 
 `pkg add nix`, or `chronolog env add nix`, adds a `nix` command that evaluates

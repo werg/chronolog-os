@@ -533,7 +533,7 @@ export function osImageRoot(cas: Cas, { dir = PREINSTALLED_DIR, imageCache: useD
     const shellBytes = new Uint8Array(readFileSync(SHELL_WASM_PATH))
     const shellBuilds = await pinnedShellBuilds(installedToolBuilds(dir), shellBytes)
     const [host] = await Promise.all([installOsHostFromBytes(cas, { shellWasmBytes: shellBytes, shellBuilds, image }), storeShellBuild(cas, shellBuilds, dir)])
-    const root = { image, shell: host.shell, descriptor: host.descriptor, jobs }
+    const root = { image, shell: host.shell, descriptor: host.descriptor, jobs, programs: Object.keys(await readWasiImage(cas, image, 'public')).sort() }
     const built = { ...root, ref: await putOsImageRoot(cas, root), builds: await pinnedBuildRoots(cas, image, host.shell) }
     if (cacheKey) await saveImageCasPack(cas, cacheKey, built, ...(cacheDir !== undefined ? [{ cacheDir }] : []))
     return built
@@ -602,7 +602,7 @@ export interface InstallOsHostOptions {
   maxFuel?: number
   maxMemoryBytes?: number
 }
-export type OsHost = import('./os-browser.ts').InstalledOsHost & { jobs: JobMap, osImage?: CasRef, packagesImage?: CasRef }
+export type OsHost = import('./os-browser.ts').InstalledOsHost & { jobs: JobMap, programs: readonly string[], osImage?: CasRef, packagesImage?: CasRef }
 // A descriptor pins at most 256 packages, `sh` among them. The preinstalled image alone has as many,
 // so a map with that and more goes into an image of its own, which the descriptor names. It doesn't
 // link it: the binding names it too (`config.packagesImage`), or no other device would get the packages.
@@ -627,7 +627,7 @@ export async function installOsHost(cas: Cas, { packages, shellWasmBytes = null,
     const root = packages === undefined ? await osImageRoot(cas) : null
     if (root !== null && shellWasmBytes === null && maxFuel === undefined && maxMemoryBytes === undefined) {
       const host = await installOsHostFromBytes(cas, { shell: root.shell, image: root.image })
-      return { ...host, jobs: root.jobs, osImage: root.ref }
+      return { ...host, jobs: root.jobs, programs: root.programs, osImage: root.ref }
     }
     const bytes = shellWasmBytes ?? new Uint8Array(readFileSync(SHELL_WASM_PATH))
     const shellBuilds = await pinnedShellBuilds(installedToolBuilds(PREINSTALLED_DIR), bytes)
@@ -638,8 +638,8 @@ export async function installOsHost(cas: Cas, { packages, shellWasmBytes = null,
       ...(root !== null ? { image: root.image } : own),
       maxFuel, maxMemoryBytes,
     }), storeShellBuild(cas, shellBuilds, PREINSTALLED_DIR)])
-    return root !== null ? { ...host, jobs: root.jobs, osImage: root.ref }
-      : { ...host, jobs: {}, ...(own.image !== undefined ? { packagesImage: own.image } : {}) }
+    return root !== null ? { ...host, jobs: root.jobs, programs: root.programs, osImage: root.ref }
+      : { ...host, jobs: {}, programs: Object.keys(packages ?? {}), ...(own.image !== undefined ? { packagesImage: own.image } : {}) }
   })()
   if (useCache) installed.set(cas, promise)
   return promise
@@ -696,15 +696,14 @@ export async function createOs(app: OsBindApp, {
   }
   const host = await installOsHost(app.cas, { packages, shellWasmBytes, maxFuel, maxMemoryBytes })
   const allJobs = (Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null)) as JobMap)
-  const config = osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, installs, jobs: allJobs, procs })
+  const config = osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, installs, jobs: allJobs, programs: host.programs, procs })
   const digest = osImageDigest({ packages, shellWasmBytes, maxFuel, maxMemoryBytes, jobs })
   return bindInstalledOs(app, { ...host, topic, drive, domain: resolvedDomain, drivePolicy, alsoBind,
     config: { ...config, ...namedImages(host), image: digest } })
 }
 
 // The parts of an OS binding that come from its image (the reducer, its descriptors, the job
-// builds and the image root, `osImage`; `programs`, the per-command descriptors of older images, which packages' own limits
-// replaced, so an upgrade drops it); every other config key is a setting of the log (owners,
+// builds, the names of its programs and the image root, `osImage`); every other config key is a setting of the log (owners,
 // accounts, anonymous names, sudo, who installs, process tree, fuel ceiling) that an upgrade keeps.
 const IMAGE_KEYS = Object.freeze(['derive', 'programs', 'jobs', 'image', 'osImage', 'packagesImage', 'results'])
 
@@ -819,7 +818,7 @@ export async function upgradeOs(app: OsBindApp, {
       ? await installOsHostFromImage(app.cas, { image: root, fetchNode: fetchNodeAlone(app), maxFuel, maxMemoryBytes })
       : await installOsHost(app.cas, { packages, shellWasmBytes, maxFuel, maxMemoryBytes })
     const allJobs = (Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null)) as JobMap)
-    const fresh = { ...osTopicConfig(host.descriptor, { jobs: allJobs, maxFuel }), ...namedImages(host) }
+    const fresh = { ...osTopicConfig(host.descriptor, { jobs: allJobs, programs: host.programs, maxFuel }), ...namedImages(host) }
     config = Object.fromEntries(Object.entries({
       ...Object.fromEntries(Object.entries(boundConfig ?? {}).filter(([k]) => !IMAGE_KEYS.includes(k))),
       ...Object.fromEntries(Object.entries(fresh).filter(([k]) => IMAGE_KEYS.includes(k))),

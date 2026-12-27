@@ -517,6 +517,9 @@ export const LIVE_IDLE_MS = 10 * 60_000
 
 const MAX_TICKS = 100_000
 
+
+const SEEN = { draw: 0, digest: true }
+
 const refuse = (code ) => ({ ok: false , code: 'proc:' + code })
 const natural = (v ) => Number.isSafeInteger(v) && (v ) >= 0
 const principal = (tx ) => tx.account || tx.author
@@ -556,14 +559,15 @@ export function liveAction(state , tx , ctx , tools ) {
 const input = tx.payload, { action } = input, nowMs = Number(tx.clockMs) || 0
 const live = state?.live
 if (action === 'openLive') {
-const { pid, seats } = input
-if (typeof pid !== 'string' || !natural(seats) || seats < 1 || seats > MAX_LIVE_SEATS) return refuse('invalid_live')
+
+const { pid, seats, tick = 0 } = input
+if (typeof pid !== 'string' || !natural(tick) || !natural(seats) || seats < 1 || seats > MAX_LIVE_SEATS) return refuse('invalid_live')
 if (live !== undefined) return refuse('live_already')
 if (!tools.may(state, pid, 'owner')) return refuse('live_denied')
 if (state.procs[pid]?.waitReason !== 'stdin') return refuse('live_not_ready')
-const out = go(state, pid, liveLines(0, [], seats, { digest: true }), 0, tools)
+const out = go(state, pid, liveLines(tick, [], seats, SEEN), tick, tools)
 if ('ok' in out) return out
-return { ...out.ran, state: { ...out.ran.state, live: { pid, tick: 0, digest: out.digest, seats: Array (seats).fill(null) } } }
+return { ...out.ran, state: { ...out.ran.state, live: { pid, tick, digest: out.digest, seats: Array (seats).fill(null) } } }
 }
 if (live === undefined) return refuse('not_live')
 const { pid, seats } = live
@@ -595,7 +599,7 @@ if (rows === null || rows.length === 0 || typeof digest !== 'string') return ref
 if (!seats.some(sits)) return refuse('live_denied')
 if (from !== live.tick) return refuse('live_tick')
 const tick = rows.reduce((sum, [count]) => sum + count, live.tick)
-const out = go(state, pid, liveLines(live.tick, rows, seats.length, { digest: true }), tick, tools)
+const out = go(state, pid, liveLines(live.tick, rows, seats.length, SEEN), tick, tools)
 if ('ok' in out) return out
 if (liveDigest(out.digest, seats.map(seat => seat?.key ?? null)) !== digest) return refuse('live_digest')
 const played = seats.map((seat, i) => seat !== null && rows.some(([, row]) => typeof row[i] === 'string' && row[i] !== '-') ? { ...seat, atMs: nowMs } : seat)
@@ -732,6 +736,8 @@ const row = (ctx.resultOf(0) )
 if (row?.sudo !== request.id || row.user !== 'root') return fail('sudo', 'execute_outside_run')
 const code = sudoGrantCode(request, signerPrincipal(tx, sha256), row.command, ctx.before)
 if (code !== null) return fail('sudo', code.slice('sudo_'.length))
+
+if (row.brings !== undefined) return { ok: true, state }
 const executed = { opId: tx.opId, operationId: tx.operationId, timeMs: tx.authorTimestampMs }
 return { ok: true, state: { ...state, requests: { ...state.requests, [request.id]: { ...request, executed } } } }
 }
@@ -952,6 +958,14 @@ apply: (state, action, input, tx, ctx, index) => action === 'request' ? openRequ
 
 
 
+
+
+
+
+
+
+
+
 import { derive } from 'chronolog:derive'
 import { sha256 } from 'chronolog:crypto'
 import {
@@ -1018,7 +1032,7 @@ const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/u
 
 const NEEDS_TERMINAL = 65536
 const RESERVED_ENV = new Set(['USER', 'UID', 'HOME', 'PWD', 'PATH', 'CHRONOLOG_PACKAGES', 'CHRONOLOG_PACKAGE_NEEDS', 'CHRONOLOG_ACCOUNTS', 'CHRONOLOG_PRINCIPAL',
-'CHRONOLOG_IDENTITY', 'CHRONOLOG_OS_TOPIC', 'CHRONOLOG_TERMINAL', 'CHRONOLOG_SHOWN', 'SUDO_USER', 'SUDO_UID'])
+'CHRONOLOG_IDENTITY', 'CHRONOLOG_OS_TOPIC', 'CHRONOLOG_NEEDS_VOTE', 'CHRONOLOG_TERMINAL', 'CHRONOLOG_SHOWN', 'SUDO_USER', 'SUDO_UID'])
 
 const SHOWN_TOPIC = 'chronolog/shown'
 
@@ -1027,6 +1041,10 @@ const MAX_WANTED = 64
 const isMount = (name ) => typeof name === 'string' && PKG_NAME_RE.test(name) &&
 name !== '.' && name !== '..' && !Object.prototype.hasOwnProperty.call(Object.prototype, name)
 const isObject = (v ) => !!v && typeof v === 'object' && !Array.isArray(v)
+
+const EVERY_NAME = '*'
+
+const MAX_BROUGHT = 128
 
 const ASKED = '*'
 const MAX_REQUIRED_BY = 512
@@ -1135,16 +1153,27 @@ return true
 }
 
 
+const installs = (tx , ctx ) => isAdmin(tx, ctx) ||
+(ctx.config?.installs !== 'administrators' && tx.guest === undefined && ctx.can?.('writer', tx.author) === true)
+
+
 
 
 
 function mayInstall(state , name , tx , ctx ) {
 if (isAdmin(tx, ctx)) return true
-if (ctx.config?.installs === 'administrators' || tx.guest !== undefined || !ctx.can?.('writer', tx.author)) return false
+if (!installs(tx, ctx)) return false
 const held = state.packages && Object.hasOwn(state.packages, name) ? state.packages[name] : undefined
 if (held !== undefined) return held.addedBy === signerPrincipal(tx)
-const jobs = ctx.config?.jobs
-return !(isObject(jobs) && Object.hasOwn(jobs, name))
+const { jobs, programs } = ctx.config ?? {}
+return !(isObject(jobs) && Object.hasOwn(jobs, name)) && !(Array.isArray(programs) && programs.includes(name))
+}
+
+
+function needVote(state , tx , ctx ) {
+if (!installs(tx, ctx)) return [EVERY_NAME]
+const names = new Set([...Object.keys(state.packages ?? {}), ...Object.keys(isObject(ctx.config?.jobs) ? ctx.config.jobs : {})])
+return [...names].filter(name => !mayInstall(state, name, tx, ctx)).sort()
 }
 
 
@@ -1162,24 +1191,49 @@ addedAtMs: tx.authorTimestampMs,
 }
 
 
-function applyRootPackages(packages , writes , tx , sudo ) {
-const next = { ...packages }
-for (const write of writes) {
-const args = write?.arguments
-if (!write || !isObject(args) || !isMount(args.name)) return { ok: false, code: 'os:invalid_package_name' }
-if (write.command === 'installPackage') {
-if (Object.keys(args).some(k => !['name', 'ref', 'description'].includes(k)) ||
-typeof args.ref !== 'string' || !CAS_REF_RE.test(args.ref) ||
-(args.description !== undefined && typeof args.description !== 'string')) return { ok: false, code: 'os:invalid_package_ref' }
-next[args.name] = packageEntry({ ...args, ref: args.ref }, next[args.name], tx, { sudo })
-} else if (write.command === 'removePackage') {
-if (Object.keys(args).length !== 1 || !Object.hasOwn(next, args.name)) return { ok: false, code: 'os:unknown_package' }
-delete next[args.name]
+function changePackage(state , command , input , tx , ctx , sudo = null) {
+const { name, ref, job } = input
+if (!isMount(name)) return { ok: false, code: 'os:invalid_package_name' }
+if (sudo === null && !mayInstall(state, name, tx, ctx)) return { ok: false, code: 'os:admin_only' }
+const packages = { ...state.packages }
+if (command === 'installPackage') {
+if (typeof ref !== 'string' || !CAS_REF_RE.test(ref)) return { ok: false, code: 'os:invalid_package_ref' }
+
+if (job !== undefined && (typeof job !== 'string' || !CAS_REF_RE.test(job))) return { ok: false, code: 'os:invalid_job' }
+packages[name] = packageEntry({ ...input, ref }, Object.hasOwn(packages, name) ? packages[name] : undefined, tx, sudo !== null ? { sudo } : {})
 } else {
-return { ok: false, code: 'os:invalid_package_write' }
+if (!Object.hasOwn(packages, name)) return { ok: false, code: 'os:unknown_package' }
+delete packages[name]
 }
+return { ok: true, state: { ...state, packages } }
 }
-return { ok: true, packages: next }
+
+
+function broughtBy(brings ) {
+if (brings === undefined) return new Set()
+return Array.isArray(brings) && brings.length <= MAX_BROUGHT && brings.every(ref => typeof ref === 'string' && CAS_REF_RE.test(ref)) ? new Set(brings) : null
+}
+
+
+
+
+
+function applyStagedPackages(state , staged , brought , tx , ctx , sudo ) {
+let next = state
+const changes = {}, lacks = new Set ()
+for (const write of Array.isArray(staged) ? staged : [null]) {
+const args = write?.arguments
+if (!write || !isObject(args) || (write.command !== 'installPackage' && write.command !== 'removePackage') ||
+Object.keys(args).some(k => !(write.command === 'installPackage' ? ['name', 'ref', 'description'] : ['name']).includes(k)) ||
+(args.description !== undefined && typeof args.description !== 'string')) return { ok: false, code: 'os:invalid_package_write' }
+const changed = changePackage(next, write.command, args, tx, ctx, sudo)
+if (!changed.ok) return changed
+next = changed.state
+const ref = write.command === 'installPackage' ? (args.ref ) : null
+changes[(args.name )] = ref
+if (ref !== null && !brought.has(ref)) lacks.add(ref)
+}
+return { ok: true, state: next, changes, lacks: [...lacks].sort() }
 }
 
 
@@ -1239,6 +1293,7 @@ return { ok: true, state: {
 
 
 
+
 function shownEnv(tx ) {
 if (!tx.shown || tx.shown.length === 0) return {}
 const text = JSON.stringify(tx.shown)
@@ -1259,7 +1314,7 @@ rows.set(JSON.stringify(wanted), wanted)
 return rows.size > MAX_WANTED ? null : [...rows.values()]
 }
 
-function commandEnv(state , { command, cwd, pkgRefs, account, principal, tx, sudo, self, pure } ) {
+function commandEnv(state , { command, cwd, pkgRefs, account, principal, tx, sudo, self, needsVote, pure } ) {
 const hasDynamicPkgs = Object.keys(pkgRefs).length > 0
 
 const needs = Object.fromEntries(Object.entries(state.packages ?? {}).filter(([, p]) => p?.requiredBy).map(([name, p]) => [name, p.requiredBy]))
@@ -1275,9 +1330,11 @@ PATH: OS_PATH,
 ...sanitizeCallerEnv(command.env),
 ...state.policy?.env,
 ...(sudo !== null
-? { USER: 'root', UID: '0', HOME: '/root', SUDO_USER: account.user, SUDO_UID: String(account.uid), CHRONOLOG_OS_TOPIC: (self ) }
+? { USER: 'root', UID: '0', HOME: '/root', SUDO_USER: account.user, SUDO_UID: String(account.uid) }
 : { USER: account.user, UID: String(account.uid), HOME: \`/mnt/home/\${account.user}\` }),
 ...(Object.keys(needs).length ? { CHRONOLOG_PACKAGE_NEEDS: JSON.stringify(needs) } : {}),
+...(self !== null ? { CHRONOLOG_OS_TOPIC: self } : {}),
+CHRONOLOG_NEEDS_VOTE: JSON.stringify(needsVote),
 CHRONOLOG_PRINCIPAL: principal,
 CHRONOLOG_IDENTITY: identityKind(tx),
 PWD: cwd,
@@ -1286,6 +1343,12 @@ PATH: OS_PATH,
 }
 delete env.CHRONOLOG_ACCOUNTS
 return env
+}
+
+
+function selfTopic(tx ) {
+const topic = tx.updates?.[tx.updateIndex]?.topic
+return typeof topic === 'string' && topic.startsWith('os/') ? topic : null
 }
 
 function packageRefs(state ) {
@@ -1375,7 +1438,8 @@ const pkgRefs = packageRefs(state)
 
 const shown = shownEnv(tx)
 if (shown === null) return { ok: false, code: 'os:shown_too_large' }
-const env = { ...job.env, ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: null, self: null, pure: false }), ...shown }
+const env = { ...job.env, ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: null, self: selfTopic(tx), needsVote: [EVERY_NAME], pure: false }), ...shown }
+
 
 
 
@@ -1404,6 +1468,8 @@ result: { exitCode: null, stdout: '', stderr: '', cwd, user: account.user, usage
 }
 }
 
+const ranCommand = ({ argv, cmd, cwd } ) => ({ ...(argv !== undefined ? { argv } : { cmd }), ...(cwd !== undefined ? { cwd } : {}) })
+
 function runCommand(state , input , tx , ctx ) {
 const fn = descriptorOf(ctx)
 if (fn === null) return { ok: false, code: 'os:no_descriptor' }
@@ -1416,6 +1482,8 @@ const allowCustomWrites = Array.isArray(state.policy?.writes)
 const writes = writesOf(input.writes, allowCustomWrites ? customWriteTopic : standardWriteTopic)
 if (writes === null) return { ok: false, code: 'os:invalid_writes' }
 if (allowCustomWrites && writes.some(t => !state.policy?.writes?.includes(t))) return { ok: false, code: 'os:write_denied' }
+const brought = broughtBy(input.brings)
+if (brought === null) return { ok: false, code: 'os:invalid_brings' }
 
 const resolved = resolveAccountForRun(state, tx, ctx, command.name, { systemNames: SYSTEM_NAMES, codePrefix: 'os', sha256 })
 if (!resolved.ok) return { ok: false, code: (resolved.code ) }
@@ -1424,9 +1492,9 @@ const { principal, accounts, nextUid, account } = (resolved )
 
 
 const sudo = sudoExecution(tx, ctx.config?.sudo)
-const self = sudo === null ? null : tx.updates[tx.updateIndex]?.topic
+const self = selfTopic(tx)
 if (sudo !== null) {
-if (input.pure === true || tx.updateIndex !== 0 || typeof self !== 'string' || !self.startsWith('os/')) {
+if (input.pure === true || tx.updateIndex !== 0 || self === null) {
 return { ok: false, code: 'os:sudo_execute_outside_run' }
 }
 const requests = (ctx.topic((ctx.config?.sudo )) )?.requests
@@ -1443,7 +1511,8 @@ const pureMode = input.pure === true
 const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
 const shown = shownEnv(tx)
 if (shown === null) return { ok: false, code: 'os:shown_too_large' }
-const env = { ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: sudo ?? null, self: self ?? null, pure: pureMode }), ...shown }
+const needsVote = sudo !== null ? [] : needVote(state, tx, ctx)
+const env = { ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo, self, needsVote, pure: pureMode }), ...shown }
 if (terminal) env.CHRONOLOG_TERMINAL = '1'
 const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cmd]
 const ceiling = fuelCeiling(state, ctx, tx)
@@ -1458,7 +1527,7 @@ args,
 env,
 cwd,
 ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
-writes: [...writes, ...(sudo !== null ? [self] : []), ...(input.asks === true ? [SHOWN_TOPIC] : [])],
+writes: [...writes, ...(self !== null && !pureMode && !needsVote.includes(EVERY_NAME) ? [self] : []), ...(input.asks === true ? [SHOWN_TOPIC] : [])],
 ...(hasDynamicPkgs ? { packages: pkgRefs } : {}),
 ...(ctx.config && typeof ctx.config.chronologFs === 'object' && ctx.config.chronologFs !== null ? { chronologFs: ctx.config.chronologFs } : {}),
 
@@ -1482,18 +1551,23 @@ if (wanted !== undefined && !writes.includes(SHOWN_TOPIC)) {
 const wants = wantedRows(wanted)
 return wants === null ? { ok: false, code: 'os:invalid_want' } : { ok: true, keep: true, result: { opId: tx.opId, principal, user: account.user, wants, result: null } }
 }
-let packages = state.packages
-if (sudo !== null && self && Object.hasOwn(staged, self)) {
-const changed = applyRootPackages(state.packages ?? {}, Array.isArray(staged[self]) ? staged[self] : [null], tx, sudo)
+const user = sudo !== null ? 'root' : account.user
+let next = state
+let changes = null
+if (self !== null && !writes.includes(self) && Object.hasOwn(staged, self)) {
+const changed = applyStagedPackages(state, staged[self], brought, tx, ctx, sudo)
 if (!changed.ok) return changed
-packages = changed.packages
+
+if (changed.lacks.length > 0) return { ok: true, keep: true, result: {
+opId: tx.opId, principal, user, command: ranCommand(command), ...(sudo !== null ? { sudo } : {}), brings: changed.lacks,
+result: { exitCode: null, stdout: '', stderr: '', cwd, user, usage: out.usage ?? null } } }
+next = changed.state
+changes = changed.changes
 delete staged[self]
 }
 const undeclared = Object.keys(staged).find(t => !writes.includes(t))
 if (undeclared !== undefined) return { ok: false, code: 'os:undeclared_write', detail: undeclared }
-const user = sudo !== null ? 'root' : account.user
 
-const ran = command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }
 const driveCommands = Array.isArray(out.commands) ? out.commands : []
 
 
@@ -1512,22 +1586,18 @@ usage: out.usage ?? null,
 }
 
 
-const changes = accounts !== state.accounts || nextUid !== state.nextUid || packages !== state.packages
+const modifies = accounts !== state.accounts || nextUid !== state.nextUid || next !== state
 return {
 ok: true,
-...(changes ? { state: {
-...state,
-accounts,
-nextUid,
-...(packages !== state.packages ? { packages } : {}),
-} } : { keep: true }),
+...(modifies ? { state: { ...next, accounts, nextUid } } : { keep: true }),
 result: {
 
 opId: tx.opId,
 principal,
 user,
-command: { ...ran, ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) },
+command: ranCommand(command),
 ...(sudo !== null ? { sudo } : {}),
+...(changes !== null ? { packages: changes } : {}),
 
 wrote: wrotePaths(driveCommands),
 ...(!saves && driveCommands.length > 0 ? { unsaved: driveCommands } : {}),
@@ -1557,23 +1627,7 @@ return { ok: true, state: { ...state, accounts, nextUid },
 ...sending(state.drive, [{ command: 'mkdir', arguments: { path: \`/home/\${user}\`, recursive: true } }]) }
 }
 
-if (tx.intent === 'installPackage') {
-if (!isMount(input.name)) return { ok: false, code: 'os:invalid_package_name' }
-if (!mayInstall(state, input.name, tx, ctx)) return { ok: false, code: 'os:admin_only' }
-if (typeof input.ref !== 'string' || !CAS_REF_RE.test(input.ref)) return { ok: false, code: 'os:invalid_package_ref' }
-
-if (input.job !== undefined && (typeof input.job !== 'string' || !CAS_REF_RE.test(input.job))) return { ok: false, code: 'os:invalid_job' }
-const packages = { ...(state.packages || {}), [input.name]: packageEntry({ ...input, ref: input.ref }, state.packages?.[input.name], tx) }
-return { ok: true, state: { ...state, packages } }
-}
-
-if (tx.intent === 'removePackage') {
-if (typeof input.name !== 'string' || !mayInstall(state, input.name, tx, ctx)) return { ok: false, code: 'os:admin_only' }
-if (!state.packages || state.packages[input.name] === undefined) return { ok: false, code: 'os:unknown_package' }
-const packages = { ...state.packages }
-delete packages[input.name]
-return { ok: true, state: { ...state, packages } }
-}
+if (tx.intent === 'installPackage' || tx.intent === 'removePackage') return changePackage(state, tx.intent, input, tx, ctx)
 
 return { ok: false, code: 'os:unknown_command' }
 },
@@ -2194,7 +2248,7 @@ return { ...desc, commands: [...desc.commands,
 { name: 'claimVirtualHttp', description: 'Claim one active virtual HTTP request before an external call', input: anyObj },
 { name: 'completeVirtualHttp', description: 'Resume one active virtual HTTP request with its claimed response', input: anyObj },
 { name: 'openLive', description: 'Let a process that speaks the live protocol run by ticks, with so many seats',
-input: { type: 'object', properties: { pid: { type: 'string' }, seats: { type: 'integer', minimum: 1, maximum: 16 } }, required: ['pid', 'seats'], additionalProperties: false } },
+input: { type: 'object', properties: { pid: { type: 'string' }, seats: { type: 'integer', minimum: 1, maximum: 16 }, tick: { type: 'integer', minimum: 0 } }, required: ['pid', 'seats'], additionalProperties: false } },
 { name: 'seat', description: 'Take a seat of the live process, the first free one unless it is named, or leave it',
 input: { type: 'object', properties: { slot: { type: 'integer', minimum: 0 }, leave: { type: 'boolean' } }, additionalProperties: false } },
 { name: 'live', description: 'Run a stretch of ticks that was played live: refused if the program comes to another digest',

@@ -382,9 +382,8 @@ Set either service topic to `null` to omit it. The CLI accepts
   and `id` show root, and its result's `user` is `root`. `execute` must be
   the fact's last update; it checks the same rules and the run's result again,
   then records `executed {opId, operationId, timeMs}`. A second execution is
-  rejected, so is the whole fact. A root run may change the package map with
-  `chronolog pkg install <name> <cas-ref> [description]` and
-  `chronolog pkg remove <name>`, which an ordinary run cannot do.
+  rejected, so is the whole fact. A root run may install and remove under any
+  name in `/pkg`. `runApproved` (`@chronolog/wasm-os/root-run`) submits all this.
   Root does **not** bypass anything else: drive writes go through
   `chronolog/vfs` and staged topic writes apply as the signer, so `/system` and
   other users' homes stay administrator-only, and `applyEnv` stays
@@ -395,9 +394,23 @@ Set either service topic to `null` to omit it. The CLI accepts
   write installs under a name that neither a package nor one of the image's
   programs has, and only they or an administrator can change or remove it then.
   Guests never install. Bind the OS with `installs: 'administrators'` to leave
-  all of it to administrators and approved votes. `chronolog pkg install` inside
-  a run still needs a root run. Running a program of your own needs no installed
-  name: start it in a process tree of its own.
+  all of it to administrators and approved votes. In a run, `pkg add`,
+  `pkg remove`, `chronolog pkg install <name> <cas-ref> [description]` and
+  `chronolog pkg remove <name>` follow the same rule: what its user may change
+  changes when the command commits, and for the rest the command files a `sudo`
+  request and says so. A run reads its OS's topic in `CHRONOLOG_OS_TOPIC`, and
+  in `CHRONOLOG_NEEDS_VOTE` a JSON list of the installed names and jobs it needs a vote for
+  (`"*"` is every name); what the image has under `/pkg` needs one too, and the OS
+  knows those names from its image (`config.programs`). `UID=0` alone is root. No caller can set these.
+  A run installs only packages that its write brings (`run.brings`, also the
+  write's `content`), so the log takes no name for a package that nobody can get.
+  One that lacks some changes nothing and answers a record with `brings` and
+  `exitCode: null`. `runOnOs` and `runApproved` then write it again with them,
+  under an operation id made from the first. Pass
+  `provide: refs => provideNixPackages(app.cas, source, refs)` where the log's
+  host doesn't hold the catalogue. An app that submits runs itself uses
+  `submitRun`, or `lackingPackages`, `preparePackages` and `bringing`. Running a
+  program of your own needs no installed name: start it in a process tree of its own.
 - **A process tree of your own:** `bindProcTree(app, { rootPid, ... })` gives
   `proc-tree/<rootPid>` its reducer, in that topic's own branch (`setReducer`).
   Whoever may write can do it, with programs nobody else has allowed, and the
@@ -476,6 +489,8 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/fork` | O(1) `forkComputer` (VFS + SQL + Git + suspended `proc-tree`) |
 | `@chronolog/wasm-os/timeline` | The machine's moments (`machineMoments`), the machine at one of them (`openPast`), restoring a file or folder from it (`restoreFromPast`) and the difference between two machines (`diffMachines`) |
 | `@chronolog/wasm-os/procs` | Cohesive process-tree entrypoint re-exporting `proc-tree`, `proc-templates`, `proc-coprocessor`, `proc-interactions`, `jobs`, `effect-jobs`, `typed-input`, `continuation-file`, `run-output`, `stopped`, `step-refusals`, `http`, `interaction`, `control-surface`, and `persistent-surface` |
+| `@chronolog/wasm-os/live-session` | A page's side of a process that runs live: `openLiveSession`, seats (`takeSeat`, `leaveSeat`), `openLiveProcessIn`, `liveTree` |
+| `@chronolog/wasm-os/live-process` | The worker's side: `serveLiveProcesses()` runs the process between two commands of the log, with nothing signed or stored |
 | `@chronolog/wasm-os/proc-tree` | Sleep-at-zero-cost resident daemons and process-tree driver (`createProcTreeDriver`) |
 | `@chronolog/wasm-os/proc-templates` | Browser-safe zygote / fork template pool helpers for fast interactive launches |
 | `@chronolog/wasm-os/proc-coprocessor` | Browser-safe cross-peer coprocessor & live process activity tracking (`createProcessCoprocessor`) |

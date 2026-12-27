@@ -23,6 +23,7 @@ import {
 import { FIRST_UID, MEMBER_MAX_FUEL, normalizeAnonymousNamesConfig, normalizeOwnersConfig, RESULTS_KEPT } from './accounts.ts'
 import { COMMAND_SENDERS, RUN_CLOCK } from './jobs.ts'
 import { binaryOutputNote, isSealed, readRunOutput } from './run-output.ts'
+import { BRING_ROUNDS, bringing, lackingPackages, preparePackages, submitRun, type ProvidePackages } from './run-write.ts'
 import { notRecorded } from './stopped.ts'
 import { putWasiToolPackage } from './wasi-package.ts'
 import { admitWasmProgram } from './wasm-admit.ts'
@@ -36,6 +37,7 @@ export type OsBindApp = Pick<Session, 'cas' | 'sync' | 'caughtUp' | 'query'> & {
 export { base64ToBytes, READ_ONLY_COMMANDS }
 export { stoppedCommands, takeBackCommand, whenFolded } from './stopped.ts'
 export { binaryOutputNote, readRunOutput }
+export { BRING_ROUNDS, bringing, lackingPackages, preparePackages, submitRun }
 export { openSandbox, normalizeDrivePath, toGuestPath } from './sandbox.ts'
 export {
   classifyEffectCommand,
@@ -171,8 +173,9 @@ export function osTopicConfig(descriptor: CasRef, {
   sudoTopic = null,
   installs = 'writers',
   jobs = {},
+  programs = [],
   procs = 'procs',
-}: { owners?: readonly OsOwner[] | null, claimedAccounts?: boolean, anonymousNames?: string, maxFuel?: number, sudoTopic?: string | null, installs?: OsInstalls, jobs?: JobMap, procs?: string } = {}): OsConfig {
+}: { owners?: readonly OsOwner[] | null, claimedAccounts?: boolean, anonymousNames?: string, maxFuel?: number, sudoTopic?: string | null, installs?: OsInstalls, jobs?: JobMap, programs?: readonly string[], procs?: string } = {}): OsConfig {
   if (sudoTopic !== null && (typeof sudoTopic !== 'string' || sudoTopic === '')) throw new Error('OS_SUDO_TOPIC_INVALID')
   if (!jobs || typeof jobs !== 'object' || Array.isArray(jobs) || typeof procs !== 'string' || !procs) throw new Error('OS_JOBS_INVALID')
   if (installs !== 'administrators' && installs !== 'writers') throw new Error('OS_INSTALLS_INVALID')
@@ -190,6 +193,7 @@ export function osTopicConfig(descriptor: CasRef, {
     ...(installs === 'administrators' ? { installs } : {}),
     ...RUN_CLOCK,
     ...(Object.keys(jobs).length > 0 ? { jobs } : {}),
+    ...(programs.length > 0 ? { programs: [...programs].sort() } : {}),
     ...(procs !== 'procs' ? { procs } : {}),
   }
 }
@@ -285,11 +289,11 @@ export async function installOsHostFromBytes(cas: Cas, { shellWasmBytes = null, 
 // An OS image root: one node naming everything an OS takes from its image, so a host holds and
 // shares one root and a page pins one reference (`config.osImage`). It links the packages' image
 // (Chronolog `chronolog-wasi-image/v1`), the shell package, the OS descriptor with the default
-// limits and the job descriptors (each names the image). A device that creates an OS from a root
+// limits, the job descriptors (each names the image) and the names of its programs (`/pkg/<name>`), which are nobody's to take. A device that creates an OS from a root
 // reads this node alone: no package, job build or shell byte.
 export const OS_IMAGE_ROOT_FORMAT = 'chronolog-os-image-root/v1'
 const CAS_REF = /^cas:sha256-([0-9a-f]{64})$/u
-export type OsImageRoot = { format: string, image: CasRef, shell: CasRef, descriptor: CasRef, jobs: JobMap }
+export type OsImageRoot = { format: string, image: CasRef, shell: CasRef, descriptor: CasRef, jobs: JobMap, programs: readonly string[] }
 const sortedJson = (value: unknown) => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v)
 const jobRefs = (jobs: JobMap) => Object.values(jobs).map(job => typeof job === 'string' ? job : job?.descriptor)
@@ -299,8 +303,9 @@ function validOsImageRoot(input: unknown): OsImageRoot {
   const ref = (v: unknown) => typeof v === 'string' && CAS_REF.test(v)
   if (!value || typeof value !== 'object' || value.format !== OS_IMAGE_ROOT_FORMAT || !ref(value.image) || !ref(value.shell) ||
       !ref(value.descriptor) || !value.jobs || typeof value.jobs !== 'object' || Array.isArray(value.jobs) ||
-      !jobRefs(value.jobs).every(ref) ||
-      Object.keys(value).some(k => !['format', 'image', 'shell', 'descriptor', 'jobs'].includes(k))) {
+      !jobRefs(value.jobs).every(ref) || !Array.isArray(value.programs) ||
+      !value.programs.every((name: unknown, i) => typeof name === 'string' && (i === 0 || value.programs[i - 1]! < name)) ||
+      Object.keys(value).some(k => !['format', 'image', 'shell', 'descriptor', 'jobs', 'programs'].includes(k))) {
     throw new Error('OS_IMAGE_ROOT_INVALID')
   }
   return value
@@ -308,8 +313,8 @@ function validOsImageRoot(input: unknown): OsImageRoot {
 const rootLinks = (root: OsImageRoot) => [...new Set([root.image, root.shell, root.descriptor, ...jobRefs(root.jobs)].map(r => (CAS_REF.exec(r) as RegExpExecArray)[1]!))].sort()
 
 /** Store an OS image root (`OS_IMAGE_ROOT_FORMAT`); returns its ref. */
-export async function putOsImageRoot(cas: Cas, { image, shell, descriptor, jobs = {} }: Omit<OsImageRoot, 'format' | 'jobs'> & { jobs?: JobMap }): Promise<CasRef> {
-  const root = validOsImageRoot({ format: OS_IMAGE_ROOT_FORMAT, image, shell, descriptor, jobs })
+export async function putOsImageRoot(cas: Cas, { image, shell, descriptor, jobs = {}, programs = [] }: Omit<OsImageRoot, 'format' | 'jobs' | 'programs'> & { jobs?: JobMap, programs?: readonly string[] }): Promise<CasRef> {
+  const root = validOsImageRoot({ format: OS_IMAGE_ROOT_FORMAT, image, shell, descriptor, jobs, programs: [...programs].sort() })
   return casRef(await cas.put(TEXT_ENCODER.encode(sortedJson(root)), rootLinks(root), 'public'))
 }
 
@@ -614,7 +619,7 @@ export async function createOsFromBytes(app: OsBindApp, {
     shellWasmBytes, packages, maxFuel, maxMemoryBytes,
   })
   return bindInstalledOs(app, { ...host, topic, drive, domain: resolvedDomain, drivePolicy,
-    config: osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, installs }) })
+    config: osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, installs, programs: Object.keys(packages ?? {}) }) })
 }
 
 /** a null in `jobs` drops the image's job */
@@ -649,7 +654,7 @@ export async function createOsFromImage(app: OsBindApp, {
   const resolvedDomain = resolveTopicDomain(app, topic, domain)
   const host = await installOsHostFromImage(app.cas, { image, fetchNode: fetchNodeAlone(app), maxFuel, maxMemoryBytes })
   const allJobs = (Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null)) as JobMap)
-  const config = osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, installs, jobs: allJobs, procs })
+  const config = osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, installs, jobs: allJobs, programs: host.programs, procs })
   return bindInstalledOs(app, { ...host, topic, drive, domain: resolvedDomain, drivePolicy, alsoBind,
     config: { ...config, osImage: image, ...(imageDigest !== null ? { image: imageDigest } : {}) } })
 }
@@ -665,10 +670,10 @@ export type InstallOsHostFromImageOptions = Pick<InstallOsHostFromBytesOptions, 
  * `installOsHostFromBytes` from an OS image root: the root's shell and image,
  * and its job builds (`jobs`). With the root's limits the descriptor is the root's own.
  */
-export async function installOsHostFromImage(cas: Cas, { image, fetchNode = null, maxFuel, maxMemoryBytes }: InstallOsHostFromImageOptions): Promise<InstalledOsHost & { jobs: JobMap, osImage: CasRef }> {
+export async function installOsHostFromImage(cas: Cas, { image, fetchNode = null, maxFuel, maxMemoryBytes }: InstallOsHostFromImageOptions): Promise<InstalledOsHost & { jobs: JobMap, programs: readonly string[], osImage: CasRef }> {
   const root = await readOsImageRoot(cas, image, { fetchNode })
   const host = await installOsHostFromBytes(cas, { shell: root.shell, image: root.image, maxFuel, maxMemoryBytes })
-  return { ...host, jobs: root.jobs, osImage: image }
+  return { ...host, jobs: root.jobs, programs: root.programs, osImage: image }
 }
 
 const COMMITTED_ACCOUNTS: WeakMap<object, Set<string>> = new WeakMap()
@@ -1020,14 +1025,14 @@ export async function claimOsAccount(app: OsApp, { name, accountName, operationI
 
 /**
  * Return `true` iff a simulated `os/<name>` run sent anything to the drive or another topic, made an
- * account, or ran as root.
+ * account, changed the packages, or ran as root.
  */
 export type RanOutcome = { result?: Partial<RunRecord> | null, applies?: readonly import('./shapes.ts').SentCommands[] }
 export function isOsRunModifying(simState: Partial<OsState> | null | undefined, outcome: RanOutcome | null | undefined, beforeState: { count?: number, accounts?: OsAccounts | null } | null = null) {
   if (!simState || typeof simState !== 'object') return false
   if ((outcome?.applies?.length ?? 0) > 0) return true
   // A root run always commits: it consumes its sudo approval even when it changes nothing else.
-  if (typeof outcome?.result?.sudo === 'string') return true
+  if (typeof outcome?.result?.sudo === 'string' || outcome?.result?.packages !== undefined) return true
   const beforeAccounts = typeof beforeState?.count === 'number'
     ? beforeState.count
     : beforeState && typeof beforeState.accounts === 'object' && beforeState.accounts !== null
@@ -1069,8 +1074,9 @@ export interface RunOnOsOptions {
   operationId?: string | null
   ephemeral?: 'auto' | 'always' | 'never'
   attest?: boolean // claim what the command came to, in an entry that follows it, so that others need not run it (the default)
-  wait?: boolean
+  wait?: boolean // false: answer once it is written. One that installs packages then changes nothing, and whoever waits for it sends it again (`bringing`)
   shows?: ShowsOption | null // rows of other domains that the program may be shown when it asks for them (shown-rows.ts); it runs before it is recorded then
+  provide?: ProvidePackages | null // brings packages that the command installs (`pkg add`), where the log's host doesn't hold the catalogue
   signal?: AbortSignal // stops a command before it is recorded. With `ephemeral: 'auto'` the command is tried here first then, in a worker where the session has a run lane, and goes out if it wrote. With `never` it goes out at once, and the signal counts until it is stored.
 }
 async function runCommand(app: OsApp, {
@@ -1096,6 +1102,7 @@ async function runCommand(app: OsApp, {
   attest = true,
   wait = true,
   shows = null,
+  provide = null,
   signal,
 }: RunOnOsOptions = ({} as RunOnOsOptions)): Promise<OsRun> {
   if (!['auto', 'always', 'never'].includes(ephemeral)) throw new Error(`OS_EPHEMERAL_INVALID:${String(ephemeral)}`)
@@ -1130,27 +1137,48 @@ async function runCommand(app: OsApp, {
   }
   // The run is the write's one signed part: the OS applies the drive and every topic the run
   // writes to right after it (derived applies), so its signed write set is exact.
-  const updates = [{ topic, command: 'run', input: runInput }]
+  let write: Pick<OsSubmission, 'updates' | 'content'> = { updates: [{ topic, command: 'run', input: runInput }] }
   const stoppable = signal === undefined ? {} : { signal }
   let tried: Partial<Pick<OsSubmission, 'operationId' | 'from'>> = {}
   let shown: Pick<OsSubmission, 'shown'> = {}
   if (isBranch) {
-    const preview = await submitOperation(app, { operationId: id, updates, ...stoppable })
-    if (!preview.accepted) {
-      return { operationId: id, result: null, code: refusalReason(preview) ?? 'os:refused', ephemeral: true, modified: false }
+    // Its writes are said again when it is published, and the log asks for the packages then
+    for (let round = 0, next = { ...write, operationId: id }; ; round++) {
+      const preview = await submitOperation(app, { ...next, ...stoppable })
+      if (!preview.accepted) {
+        return { operationId: next.operationId, result: null, code: refusalReason(preview) ?? 'os:refused', ephemeral: true, modified: false }
+      }
+      const run = (preview.outcomes?.[0]?.result as RunRecord | undefined), refs = lackingPackages(run)
+      if (refs.length > 0) {
+        if (round === BRING_ROUNDS) return { operationId: next.operationId, result: null, code: 'os:lacks_packages', ephemeral: true, modified: false }
+        next = bringing(next, refs)
+        continue
+      }
+      const st = (((preview as LogBranchSubmitResult).states?.[topic] ?? await app.query(topic, null)) as Partial<OsState>)
+      return { operationId: next.operationId, result: run?.result ?? null, wrote: run?.wrote, ephemeral: true, modified: isOsRunModifying(st, (preview.outcomes?.[0] as RanOutcome | undefined)) }
     }
-    const st = (((preview as LogBranchSubmitResult).states?.[topic] ?? await app.query(topic, null)) as Partial<OsState>)
-    const run = (preview.outcomes?.[0]?.result as RunRecord | undefined)
-    return { operationId: id, result: run?.result ?? null, wrote: run?.wrote, ephemeral: true, modified: isOsRunModifying(st, (preview.outcomes?.[0] as RanOutcome | undefined)) }
   }
   if (simulateFirst && app.simulate) {
     const simulate = app.simulate.bind(app)
-    const attempt = () => simulate({ updates, operationId: id, ...shown, ...stoppable }).catch(async error => { throw await notRecorded(app, error, id) })
+    const attempt = () => simulate({ ...write, operationId: id, ...shown, ...stoppable }).catch(async error => { throw await notRecorded(app, error, id) })
     let sim = await attempt()
     const rows = new Map<string, import('./shapes.ts').WantedRow>()
-    for (let round = 0; shows !== null; round++) {
-      const wants = (sim.outcomes[0]?.result as Partial<import('./shapes.ts').WantsRows> | null | undefined)?.wants
-      if (wants === undefined) break
+    for (let round = 0; ; round++) {
+      const answer = sim.outcomes[0]?.result, refs = lackingPackages(answer)
+      if (refs.length > 0) {
+        if (round >= BRING_ROUNDS) return { operationId: id, result: null, code: 'os:lacks_packages', ephemeral: true, modified: false }
+        const next = bringing(write, refs)
+        // A trial for its own sake installs nothing, so it needs none of them
+        if (ephemeral === 'always') write = { updates: next.updates }
+        else {
+          await preparePackages(app, topic, refs, provide)
+          write = next
+        }
+        sim = await attempt()
+        continue
+      }
+      const wants = shows === null ? undefined : (answer as Partial<import('./shapes.ts').WantsRows> | null | undefined)?.wants
+      if (shows === null || wants === undefined) break
       const known = rows.size
       for (const row of wants) rows.set(JSON.stringify(row), row)
       // Asked again for what it has: it would go on so for ever
@@ -1172,30 +1200,19 @@ async function runCommand(app: OsApp, {
     // It wrote after all: submitted as the same request
     if (typeof sim.operationId === 'string' && typeof sim.authorTimeMs === 'number') tried = afterTrial({ ...sim, operationId: sim.operationId, authorTimeMs: sim.authorTimeMs })
   }
-  const op = await submitOperation(app, { domain: resolvedDomain, operationId: id, ...tried, attest, updates, ...shown, ...stoppable })
-  if (!wait) return { operationId: id, operation: op, queued: true, ephemeral: false, modified: true }
-  let rejectionCode = 'os:not_settled'
-  // The local fold can answer while catch-up goes on sending the claim of the run.
-  // Surface delivery errors if they arrive before the result without leaking unhandled rejections.
-  const result = observeOperation(op)
-  const caught = observeOperation(op, 'caughtUp', () => app.caughtUp?.()).then(() => result)
-  caught.catch(() => {})
-  const done = await Promise.race([result, caught])
-  if (done.outcome !== 'accepted') rejectionCode = refusalReason(done) ?? 'os:refused'
-  // A native attachment submits a local ID. Only the stored receipt uses the binding scope.
-  const found = await observeOperation(op, 'output', async () => {
-    const receiptId = app.scopeOperationId?.(id) ?? id
-    const receipt = (await app.query(topic, { query: 'result', operationId: receiptId }) as KeptRun | null)
-    if (receipt && (receipt.operationId !== undefined || receiptId !== id) && receipt.operationId !== receiptId) {
-      throw Object.assign(Error('OS_RECEIPT_MISMATCH'), { code: 'OS_RECEIPT_MISMATCH' })
-    }
-    return receipt
-  })
-  if (found !== null) {
-    if (accountName === null) markCommittedAccount(app, topic)
-    return { operationId: id, result: found.result, wrote: found.wrote, ephemeral: false, modified: true }
-  }
-  return { operationId: id, result: null, code: rejectionCode, ephemeral: false, modified: false }
+  const submission = { domain: resolvedDomain, operationId: id, ...tried, attest, ...write, ...shown, ...stoppable }
+  if (!wait) return { operationId: id, operation: await submitOperation(app, submission), queued: true, ephemeral: false, modified: true }
+  const { operationId: ranId, done, record } = await submitRun(app, submission, { provide, settled: async op => {
+    // The local fold can answer while catch-up goes on sending the claim of the run.
+    // Surface delivery errors if they arrive before the result without leaking unhandled rejections.
+    const result = observeOperation(op)
+    const caught = observeOperation(op, 'caughtUp', () => app.caughtUp?.()).then(() => result)
+    caught.catch(() => {})
+    return Promise.race([result, caught])
+  } })
+  if (record === null) return { operationId: ranId, result: null, code: done.outcome === 'accepted' ? 'os:not_settled' : refusalReason(done) ?? 'os:refused', ephemeral: false, modified: false }
+  if (accountName === null) markCommittedAccount(app, topic)
+  return { operationId: ranId, result: record.result, wrote: record.wrote, ephemeral: false, modified: true }
 }
 
 const HEX_CAS_RE = /^(?:cas:sha256-)?([0-9a-f]{64})$/u

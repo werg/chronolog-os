@@ -72,6 +72,7 @@ test('a device without the image creates an OS from the root alone, uploading on
   const shared = new MemoryBytesStore()
   const hostCas = new ContentAddressedStore({ store: shared })
   const root = await osImageRoot(hostCas)
+  assert.deepEqual(root.programs, Object.keys(await preinstalledPackages(hostCas)).sort(), 'the names no member may take')
   const imageNodes = await hostCas.reachable([hashOf(root.ref)])
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(),
     content: [contentInStore({ store: shared, whole: async hashes => hashes.map(hash => imageNodes.has(hash)) })] })
@@ -97,6 +98,7 @@ test('a device without the image creates an OS from the root alone, uploading on
     assert.equal(created.descriptor, root.descriptor, `${name}: the default limits give the root's own descriptor`)
     const boundConfig = present(page.app.session.authority.latest().registers.bindings.get('os/dev')).config as OsConfig
     assert.equal(boundConfig.osImage, root.ref, `${name}: the binding names the image root`)
+    assert.deepEqual(boundConfig.programs, root.programs, `${name}: the OS knows the image's names`)
     assert.deepEqual(JSON.parse(JSON.stringify(boundConfig.jobs)), root.jobs)
     // It builds the descriptor itself and holds nothing below it, so Chronolog sends so small a graph
     // without asking what the host holds: that one node, and no other of the image.

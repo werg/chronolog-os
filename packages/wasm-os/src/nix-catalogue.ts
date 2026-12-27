@@ -195,7 +195,7 @@ export function unavailable(imports: readonly string[] | undefined): { unavailab
 /**
  * The list the terminal's `pkg` and `nix` read, as a tree mounted at /pkg/catalogue: what each package is, the
  * derivation it was converted from, its commands and their refs, and the catalogue's root, which the log's host
- * must hold for `pkg add` (else whoever performs the approved run provides the packages: root-run.ts). A package
+ * must hold for `pkg add` (else whoever submits the run provides the packages: run-write.ts). A package
  * this runtime, the one the image is made for, cannot start says so in `unavailable`: the shell cannot ask it.
  */
 export async function putNixCatalogueMount(cas: Cas, catalogue: NixCatalogue, { image = {} }: { image?: Readonly<Record<string, CasRef>> } = {}): Promise<CasRef> {

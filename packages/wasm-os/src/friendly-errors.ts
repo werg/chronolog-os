@@ -185,6 +185,8 @@ export const ERROR_MESSAGES = Object.freeze(({
   'os:wants_rows': invalid('This program asks again and again for data from another part of this page.', 'Let it ask for all it needs at once.'),
   'os:shown_too_large': invalid('This program was given more data from another part of this page than it can take.', 'Ask for fewer or smaller rows.'),
   'os:invalid_want': invalid('This program asked for data in a way that is not understood.', 'Check what the program asks for.'),
+  'os:lacks_packages': invalid('This program installs something else each time it runs.', 'Install one package at a time with pkg add.'),
+  'os:invalid_brings': internal('The app sent a list of packages in a way that is not understood.'),
   'os:needs_terminal': invalid('This program asks for input.', 'Run it in a terminal, or give it its input.'),
   'os:uninitialized': unavailable('This OS is still starting.', 'Wait a moment and try again.'),
   OS_NOT_BOUND: unavailable('This OS is still starting.', 'Wait a moment and try again.'),

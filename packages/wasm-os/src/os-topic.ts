@@ -11,7 +11,7 @@
 //! - `removePackage { name }`
 //! - `applyEnv { packages, remove, expected, policy?, seeds?, migration? }`: each package is
 //!   `{ ref, description?, schema?, requiredBy? }`, the last why it is there (package-needs.ts)
-//! - `run { command: { cmd | argv, stdin?, stdinBase64?, cwd?, env?, name? }, writes?, maxFuel?, applyDrive?, terminal?, asks? }`
+//! - `run { command: { cmd | argv, stdin?, stdinBase64?, cwd?, env?, name? }, writes?, brings?, maxFuel?, applyDrive?, terminal?, asks? }`
 //! - `exec { command: { argv, cwd?, env?, name? }, pid, tty: { cols, rows }, permissions?, writes? }`
 //!
 //! `exec` starts a terminal program as a foreground job: a resumable process in the OS's process
@@ -51,8 +51,16 @@
 //! Root by consensus: with `config.sudo` naming the sudo vote topic, a `run` whose fact ends with
 //! `<sudo> execute {id}` runs as root (`USER=root`, `UID=0`, `HOME=/root`) when that request
 //! passed, belongs to the signer, is unused and names this run's exact argv and cwd. A root run
-//! may stage `installPackage {name, ref, description?}` and `removePackage {name}` to this topic
-//! (`chronolog pkg install|remove`). Its drive and other staged writes still apply as the signer.
+//! may install and remove any package. Its drive and other staged writes still apply as the signer.
+//!
+//! Packages from a run (`pkg add|remove`, `chronolog pkg install|remove`): it stages `installPackage {name, ref,
+//! description?}` and `removePackage {name}` to this topic, and each counts as the signer's own command of that
+//! name does, so a member needs nobody's vote for a free name. The environment names this topic
+//! (`CHRONOLOG_OS_TOPIC`) and the names for which this run would need one (`CHRONOLOG_NEEDS_VOTE`).
+//! A run goes out before anybody knows what it installs, and no package may be named here that nobody can get. So
+//! the write that installs one names it in `brings`, which declares it as the write's content: the log takes it only
+//! with that content. A run that installs what its write doesn't bring changes nothing and answers what is lacking
+//! (`brings` of its record). Whoever sent it sends it again with these (run-write.ts).
 //!
 //! Queries:
 //! - `null` / `{ query: 'state' }` — topic summary
@@ -134,7 +142,7 @@ const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/u
 /** Beyond the 8 bits of an exit code (packages/wasm-os/crates/chronolog-js/quickjs_main.c). */
 const NEEDS_TERMINAL = 65536
 const RESERVED_ENV = new Set(['USER', 'UID', 'HOME', 'PWD', 'PATH', 'CHRONOLOG_PACKAGES', 'CHRONOLOG_PACKAGE_NEEDS', 'CHRONOLOG_ACCOUNTS', 'CHRONOLOG_PRINCIPAL',
-  'CHRONOLOG_IDENTITY', 'CHRONOLOG_OS_TOPIC', 'CHRONOLOG_TERMINAL', 'CHRONOLOG_SHOWN', 'SUDO_USER', 'SUDO_UID'])
+  'CHRONOLOG_IDENTITY', 'CHRONOLOG_OS_TOPIC', 'CHRONOLOG_NEEDS_VOTE', 'CHRONOLOG_TERMINAL', 'CHRONOLOG_SHOWN', 'SUDO_USER', 'SUDO_UID'])
 /** Where a program asks for rows of another domain (shown-rows.ts). No topic: nothing can be written there. */
 const SHOWN_TOPIC = 'chronolog/shown'
 /** The rows of one command, as JSON in its environment, which each process it starts gets. */
@@ -143,6 +151,10 @@ const MAX_WANTED = 64
 const isMount = (name: unknown): name is string => typeof name === 'string' && PKG_NAME_RE.test(name) &&
   name !== '.' && name !== '..' && !Object.prototype.hasOwnProperty.call(Object.prototype, name)
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+/** In CHRONOLOG_NEEDS_VOTE: every name. */
+const EVERY_NAME = '*'
+/** The packages one write may bring: a write declares at most 256 contents. */
+const MAX_BROUGHT = 128
 /** In `requiredBy`: somebody asked for the package itself (package-needs.ts). */
 const ASKED = '*'
 const MAX_REQUIRED_BY = 512
@@ -250,17 +262,28 @@ function validPolicy(policy: unknown, limit = MEMBER_MAX_FUEL): policy is OsPoli
   return true
 }
 
+/** Whether the signer may install packages under free names: a member may, unless the OS leaves it to its `administrators`. */
+const installs = (tx: RunTx, ctx: RunContext): boolean => isAdmin(tx, ctx) ||
+  (ctx.config?.installs !== 'administrators' && tx.guest === undefined && ctx.can?.('writer', tx.author) === true)
+
 /**
  * Whether the signer may say what `/pkg/<name>` is. A member may for a name that nothing has yet, neither a package nor one of
- * the image's programs, and for what they installed themselves, unless the OS leaves it to its `administrators`.
+ * the image's programs, and for what they installed themselves.
  */
 function mayInstall(state: OsState, name: string, tx: RunTx, ctx: RunContext): boolean {
   if (isAdmin(tx, ctx)) return true
-  if (ctx.config?.installs === 'administrators' || tx.guest !== undefined || !ctx.can?.('writer', tx.author)) return false
+  if (!installs(tx, ctx)) return false
   const held = state.packages && Object.hasOwn(state.packages, name) ? state.packages[name] : undefined
   if (held !== undefined) return held.addedBy === signerPrincipal(tx)
-  const jobs = ctx.config?.jobs
-  return !(isObject(jobs) && Object.hasOwn(jobs, name))
+  const { jobs, programs } = ctx.config ?? {}
+  return !(isObject(jobs) && Object.hasOwn(jobs, name)) && !(Array.isArray(programs) && programs.includes(name))
+}
+
+/** The names that are not the signer's to say (`mayInstall`), for CHRONOLOG_NEEDS_VOTE. What the image has under /pkg a run sees by itself. */
+function needVote(state: OsState, tx: RunTx, ctx: RunContext): string[] {
+  if (!installs(tx, ctx)) return [EVERY_NAME]
+  const names = new Set([...Object.keys(state.packages ?? {}), ...Object.keys(isObject(ctx.config?.jobs) ? ctx.config.jobs : {})])
+  return [...names].filter(name => !mayInstall(state, name, tx, ctx)).sort()
 }
 
 /** A package somebody installs by itself. What needs the one it replaces needs it too. */
@@ -277,25 +300,50 @@ function packageEntry(input: { ref: CasRef, description?: unknown, schema?: unkn
   }
 }
 
-// A root run's staged package changes, applied in order to this topic's own package map.
-function applyRootPackages(packages: Record<string, OsPackage>, writes: readonly (StagedCommand | null)[], tx: RunTx, sudo: string): Refusal | { ok: true, packages: Record<string, OsPackage> } {
-  const next = { ...packages }
-  for (const write of writes) {
-    const args = write?.arguments
-    if (!write || !isObject(args) || !isMount(args.name)) return { ok: false, code: 'os:invalid_package_name' }
-    if (write.command === 'installPackage') {
-      if (Object.keys(args).some(k => !['name', 'ref', 'description'].includes(k)) ||
-          typeof args.ref !== 'string' || !CAS_REF_RE.test(args.ref) ||
-          (args.description !== undefined && typeof args.description !== 'string')) return { ok: false, code: 'os:invalid_package_ref' }
-      next[args.name] = packageEntry({ ...args, ref: args.ref }, next[args.name], tx, { sudo })
-    } else if (write.command === 'removePackage') {
-      if (Object.keys(args).length !== 1 || !Object.hasOwn(next, args.name)) return { ok: false, code: 'os:unknown_package' }
-      delete next[args.name]
-    } else {
-      return { ok: false, code: 'os:invalid_package_write' }
-    }
+/** `installPackage` or `removePackage`, by itself or from a run. With `sudo`, a vote's request, it is root's. */
+function changePackage(state: OsState, command: 'installPackage' | 'removePackage', input: Record<string, unknown>, tx: RunTx, ctx: RunContext, sudo: string | null = null): Refusal | { ok: true, state: OsState } {
+  const { name, ref, job } = input
+  if (!isMount(name)) return { ok: false, code: 'os:invalid_package_name' }
+  if (sudo === null && !mayInstall(state, name, tx, ctx)) return { ok: false, code: 'os:admin_only' }
+  const packages = { ...state.packages }
+  if (command === 'installPackage') {
+    if (typeof ref !== 'string' || !CAS_REF_RE.test(ref)) return { ok: false, code: 'os:invalid_package_ref' }
+    // A job build runs only if the process tree also lists its descriptor (an admin binding).
+    if (job !== undefined && (typeof job !== 'string' || !CAS_REF_RE.test(job))) return { ok: false, code: 'os:invalid_job' }
+    packages[name] = packageEntry({ ...input, ref }, Object.hasOwn(packages, name) ? packages[name] : undefined, tx, sudo !== null ? { sudo } : {})
+  } else {
+    if (!Object.hasOwn(packages, name)) return { ok: false, code: 'os:unknown_package' }
+    delete packages[name]
   }
-  return { ok: true, packages: next }
+  return { ok: true, state: { ...state, packages } }
+}
+
+/** The packages a run's write brings; null: not said as it should be. */
+function broughtBy(brings: unknown): ReadonlySet<CasRef> | null {
+  if (brings === undefined) return new Set()
+  return Array.isArray(brings) && brings.length <= MAX_BROUGHT && brings.every(ref => typeof ref === 'string' && CAS_REF_RE.test(ref)) ? new Set(brings) : null
+}
+
+/**
+ * What a run staged for this topic: its package changes, in order, all or none. `lacks`: the packages among them that its
+ * write doesn't bring. `changes`: what each name is then (null: gone).
+ */
+function applyStagedPackages(state: OsState, staged: unknown, brought: ReadonlySet<CasRef>, tx: RunTx, ctx: RunContext, sudo: string | null): Refusal | { ok: true, state: OsState, changes: Record<string, CasRef | null>, lacks: CasRef[] } {
+  let next = state
+  const changes: Record<string, CasRef | null> = {}, lacks = new Set<CasRef>()
+  for (const write of Array.isArray(staged) ? staged as (StagedCommand | null)[] : [null]) {
+    const args = write?.arguments
+    if (!write || !isObject(args) || (write.command !== 'installPackage' && write.command !== 'removePackage') ||
+        Object.keys(args).some(k => !(write.command === 'installPackage' ? ['name', 'ref', 'description'] : ['name']).includes(k)) ||
+        (args.description !== undefined && typeof args.description !== 'string')) return { ok: false, code: 'os:invalid_package_write' }
+    const changed = changePackage(next, write.command, args, tx, ctx, sudo)
+    if (!changed.ok) return changed
+    next = changed.state
+    const ref = write.command === 'installPackage' ? (args.ref as CasRef) : null
+    changes[(args.name as string)] = ref
+    if (ref !== null && !brought.has(ref)) lacks.add(ref)
+  }
+  return { ok: true, state: next, changes, lacks: [...lacks].sort() }
 }
 
 // Validate every mount against the same prior state. No partial changes on a stale diff.
@@ -351,7 +399,8 @@ export interface CommandEnvOptions {
   principal: string
   tx: RunTx
   sudo: string | null // the approved request of a root run
-  self: string | null // this topic, for a root run
+  self: string | null // this topic
+  needsVote: readonly string[] // the names this command can't install or remove by itself
   pure: boolean // nothing of who runs it or when
 }
 /** The rows that came with a command, as its program reads them; null: more than an environment holds. */
@@ -375,7 +424,7 @@ function wantedRows(commands: readonly StagedCommand[]): WantedRow[] | null {
   return rows.size > MAX_WANTED ? null : [...rows.values()]
 }
 
-function commandEnv(state: OsState, { command, cwd, pkgRefs, account, principal, tx, sudo, self, pure }: CommandEnvOptions) {
+function commandEnv(state: OsState, { command, cwd, pkgRefs, account, principal, tx, sudo, self, needsVote, pure }: CommandEnvOptions) {
   const hasDynamicPkgs = Object.keys(pkgRefs).length > 0
   // Why packages are there, for `pkg remove`; nothing for those only asked for
   const needs = Object.fromEntries(Object.entries(state.packages ?? {}).filter(([, p]) => p?.requiredBy).map(([name, p]) => [name, p.requiredBy]))
@@ -391,9 +440,11 @@ function commandEnv(state: OsState, { command, cwd, pkgRefs, account, principal,
         ...sanitizeCallerEnv(command.env),
         ...state.policy?.env,
         ...(sudo !== null
-          ? { USER: 'root', UID: '0', HOME: '/root', SUDO_USER: account.user, SUDO_UID: String(account.uid), CHRONOLOG_OS_TOPIC: (self as string) }
+          ? { USER: 'root', UID: '0', HOME: '/root', SUDO_USER: account.user, SUDO_UID: String(account.uid) }
           : { USER: account.user, UID: String(account.uid), HOME: `/mnt/home/${account.user}` }),
         ...(Object.keys(needs).length ? { CHRONOLOG_PACKAGE_NEEDS: JSON.stringify(needs) } : {}),
+        ...(self !== null ? { CHRONOLOG_OS_TOPIC: self } : {}),
+        CHRONOLOG_NEEDS_VOTE: JSON.stringify(needsVote),
         CHRONOLOG_PRINCIPAL: principal,
         CHRONOLOG_IDENTITY: identityKind(tx),
         PWD: cwd,
@@ -402,6 +453,12 @@ function commandEnv(state: OsState, { command, cwd, pkgRefs, account, principal,
       }
   delete env.CHRONOLOG_ACCOUNTS
   return env
+}
+
+/** This topic, as the write names it. */
+function selfTopic(tx: RunTx): string | null {
+  const topic = tx.updates?.[tx.updateIndex]?.topic
+  return typeof topic === 'string' && topic.startsWith('os/') ? topic : null
 }
 
 function packageRefs(state: OsState) {
@@ -491,7 +548,8 @@ function execCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, 
   // The program's own environment (a launcher's PYTHONHOME, say), under the account's.
   const shown = shownEnv(tx)
   if (shown === null) return { ok: false, code: 'os:shown_too_large' }
-  const env = { ...job.env, ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: null, self: null, pure: false }), ...shown }
+  const env = { ...job.env, ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: null, self: selfTopic(tx), needsVote: [EVERY_NAME], pure: false }), ...shown }
+  // (A process writes nothing to this topic, so it installs only by a vote.)
   // A job runs in slices until it waits or exits. Each input gets the whole budget (per-transition):
   // past it the input is refused and the process stays at its last checkpoint. Between slices it
   // is yielded, the device's scheduler steps it, and a signal (Ctrl-C) lands at the boundary.
@@ -520,6 +578,8 @@ function execCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, 
   }
 }
 
+const ranCommand = ({ argv, cmd, cwd }: RunCommand): RanCommand => ({ ...(argv !== undefined ? { argv } : { cmd }), ...(cwd !== undefined ? { cwd } : {}) })
+
 function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, ctx: RunContext): OsOutcome {
   const fn = descriptorOf(ctx)
   if (fn === null) return { ok: false, code: 'os:no_descriptor' }
@@ -532,6 +592,8 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
   const writes = writesOf(input.writes, allowCustomWrites ? customWriteTopic : standardWriteTopic)
   if (writes === null) return { ok: false, code: 'os:invalid_writes' }
   if (allowCustomWrites && writes.some(t => !state.policy?.writes?.includes(t))) return { ok: false, code: 'os:write_denied' }
+  const brought = broughtBy(input.brings)
+  if (brought === null) return { ok: false, code: 'os:invalid_brings' }
 
   const resolved = resolveAccountForRun(state, tx, ctx, command.name, { systemNames: SYSTEM_NAMES, codePrefix: 'os', sha256 })
   if (!resolved.ok) return { ok: false, code: (resolved.code as string) }
@@ -540,9 +602,9 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
 
   // Root by consensus: decided from the prior sudo state before anything runs.
   const sudo = sudoExecution(tx, ctx.config?.sudo)
-  const self = sudo === null ? null : tx.updates[tx.updateIndex]?.topic
+  const self = selfTopic(tx)
   if (sudo !== null) {
-    if (input.pure === true || tx.updateIndex !== 0 || typeof self !== 'string' || !self.startsWith('os/')) {
+    if (input.pure === true || tx.updateIndex !== 0 || self === null) {
       return { ok: false, code: 'os:sudo_execute_outside_run' }
     }
     const requests = (ctx.topic((ctx.config?.sudo as string)) as import('./os-services-topic.ts').SudoState | undefined)?.requests
@@ -559,7 +621,8 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
   const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
   const shown = shownEnv(tx)
   if (shown === null) return { ok: false, code: 'os:shown_too_large' }
-  const env = { ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: sudo ?? null, self: self ?? null, pure: pureMode }), ...shown }
+  const needsVote = sudo !== null ? [] : needVote(state, tx, ctx)
+  const env = { ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo, self, needsVote, pure: pureMode }), ...shown }
   if (terminal) env.CHRONOLOG_TERMINAL = '1'
   const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cmd]
   const ceiling = fuelCeiling(state, ctx, tx)
@@ -574,7 +637,7 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
       env,
       cwd,
       ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
-      writes: [...writes, ...(sudo !== null ? [self] : []), ...(input.asks === true ? [SHOWN_TOPIC] : [])],
+      writes: [...writes, ...(self !== null && !pureMode && !needsVote.includes(EVERY_NAME) ? [self] : []), ...(input.asks === true ? [SHOWN_TOPIC] : [])],
       ...(hasDynamicPkgs ? { packages: pkgRefs } : {}),
       ...(ctx.config && typeof ctx.config.chronologFs === 'object' && ctx.config.chronologFs !== null ? { chronologFs: ctx.config.chronologFs } : {}),
       // Every mounted file has its own inode: Clang tells headers apart by inode, and the image's
@@ -598,18 +661,23 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
     const wants = wantedRows(wanted)
     return wants === null ? { ok: false, code: 'os:invalid_want' } : { ok: true, keep: true, result: { opId: tx.opId, principal, user: account.user, wants, result: null } }
   }
-  let packages = state.packages
-  if (sudo !== null && self && Object.hasOwn(staged, self)) {
-    const changed = applyRootPackages(state.packages ?? {}, Array.isArray(staged[self]) ? staged[self] : [null], tx, sudo)
+  const user = sudo !== null ? 'root' : account.user
+  let next = state
+  let changes: Record<string, CasRef | null> | null = null
+  if (self !== null && !writes.includes(self) && Object.hasOwn(staged, self)) {
+    const changed = applyStagedPackages(state, staged[self], brought, tx, ctx, sudo)
     if (!changed.ok) return changed
-    packages = changed.packages
+    // Nothing of the run applies: the log may not have these packages
+    if (changed.lacks.length > 0) return { ok: true, keep: true, result: {
+      opId: tx.opId, principal, user, command: ranCommand(command), ...(sudo !== null ? { sudo } : {}), brings: changed.lacks,
+      result: { exitCode: null, stdout: '', stderr: '', cwd, user, usage: out.usage ?? null } } }
+    next = changed.state
+    changes = changed.changes
     delete staged[self]
   }
   const undeclared = Object.keys(staged).find(t => !writes.includes(t))
   if (undeclared !== undefined) return { ok: false, code: 'os:undeclared_write', detail: undeclared }
-  const user = sudo !== null ? 'root' : account.user
 
-  const ran = command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }
   const driveCommands = Array.isArray(out.commands) ? out.commands : []
   // `applyDrive: false` leaves the drive as it was: a preview build that takes its outputs from the
   // answer (`unsaved`) and never needs them on the drive
@@ -626,24 +694,20 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
     usage: out.usage ?? null,
     ...runReads(answer.reads),
   }
-  // The run changes the state only for a new account or root's packages; otherwise it stays as it
+  // The run changes the state only for a new account or its packages; otherwise it stays as it
   // was, and runs on this OS go on at once (Chronolog docs/PARALLEL_FOLDS.md)
-  const changes = accounts !== state.accounts || nextUid !== state.nextUid || packages !== state.packages
+  const modifies = accounts !== state.accounts || nextUid !== state.nextUid || next !== state
   return {
     ok: true,
-    ...(changes ? { state: {
-      ...state,
-      accounts,
-      nextUid,
-      ...(packages !== state.packages ? { packages } : {}),
-    } } : { keep: true }),
+    ...(modifies ? { state: { ...next, accounts, nextUid } } : { keep: true }),
     result: {
       // This write's id, which the drive stamps on what it wrote
       opId: tx.opId,
       principal,
       user,
-      command: { ...ran, ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) },
+      command: ranCommand(command),
       ...(sudo !== null ? { sudo } : {}),
+      ...(changes !== null ? { packages: changes } : {}),
       // The drive paths this run wrote (provenance: which command made a file)
       wrote: wrotePaths(driveCommands),
       ...(!saves && driveCommands.length > 0 ? { unsaved: driveCommands } : {}),
@@ -673,23 +737,7 @@ export default {
         ...sending(state.drive, [{ command: 'mkdir', arguments: { path: `/home/${user}`, recursive: true } }]) }
     }
 
-    if (tx.intent === 'installPackage') {
-      if (!isMount(input.name)) return { ok: false, code: 'os:invalid_package_name' }
-      if (!mayInstall(state, input.name, tx, ctx)) return { ok: false, code: 'os:admin_only' }
-      if (typeof input.ref !== 'string' || !CAS_REF_RE.test(input.ref)) return { ok: false, code: 'os:invalid_package_ref' }
-      // A job build runs only if the process tree also lists its descriptor (an admin binding).
-      if (input.job !== undefined && (typeof input.job !== 'string' || !CAS_REF_RE.test(input.job))) return { ok: false, code: 'os:invalid_job' }
-      const packages = { ...(state.packages || {}), [input.name]: packageEntry({ ...input, ref: input.ref }, state.packages?.[input.name], tx) }
-      return { ok: true, state: { ...state, packages } }
-    }
-
-    if (tx.intent === 'removePackage') {
-      if (typeof input.name !== 'string' || !mayInstall(state, input.name, tx, ctx)) return { ok: false, code: 'os:admin_only' }
-      if (!state.packages || state.packages[input.name] === undefined) return { ok: false, code: 'os:unknown_package' }
-      const packages = { ...state.packages }
-      delete packages[input.name]
-      return { ok: true, state: { ...state, packages } }
-    }
+    if (tx.intent === 'installPackage' || tx.intent === 'removePackage') return changePackage(state, tx.intent, input, tx, ctx)
 
     return { ok: false, code: 'os:unknown_command' }
   },

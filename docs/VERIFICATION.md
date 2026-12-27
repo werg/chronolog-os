@@ -57,6 +57,12 @@ none, so its state space is unchanged. `tests/process-writes.test.ts` checks the
 fold: each part's files arrive once, and a drive that refuses one leaves the
 process where it was.
 
+The packages a run installs are part of the same fact as its other writes: all of
+it counts or none. A run that lacks a package's content changes nothing and leaves
+its root approval unused, so for the models it is a step that did not happen, and
+their state space is unchanged. `tests/sudo-consensus.test.ts` and
+`tests/stable-codes.test.ts` check who may install, on the log and in the reducer.
+
 The `ProcessTrees` model covers two root addresses, attempted redirection
 and a child fork. `tests/os-hardening.test.ts` and `tests/os-upgrade.test.ts` check the root and
 destination guards, cold reads, sibling isolation and descriptor selection after upgrade.

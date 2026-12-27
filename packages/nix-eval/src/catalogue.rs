@@ -185,10 +185,10 @@ pub fn obtain(command: &str, mut args: Args, rest: Option<Vec<String>>) -> Outco
     };
     let missing: Vec<&Converted> = packages.iter().copied().filter(|c| !c.installed()).collect();
     if !missing.is_empty() {
-        // Adding a package changes the OS for everyone in it, so it takes the same vote as `pkg add`.
+        // Adding a package changes the OS for everyone in it, so `pkg add` does it, by a vote where one is needed.
         status(add(&missing, Output::Error)?)?;
         let names: Vec<String> = missing.iter().map(|c| format!("{} {}", c.attr, c.version)).collect();
-        return Err(Failure::new(format!("{} is not installed yet, so nothing ran. Once the request above is approved, run this again", names.join(", "))));
+        return Err(Failure::new(format!("{} is not installed yet, so nothing ran. Run this again once it is", names.join(", "))));
     }
     match program {
         None => {

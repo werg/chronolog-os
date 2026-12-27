@@ -2,8 +2,9 @@
 //! packages converted for Chronolog OS.
 //!
 //! The catalogue's list is mounted by the OS image at `/pkg/catalogue/packages.json`: each package's
-//! commands and their refs. Installing changes the OS, so it takes a root run (a passed `sudo`
-//! vote): `pkg add` files that request, naming the exact refs, and the approved run stages them.
+//! commands and their refs. A name in `/pkg` is one for everybody in the OS. The OS says for which names this
+//! run would need a vote; for the others the run stages the change to the OS itself. For those `pkg` files a
+//! `sudo` request that names the exact refs, and the approved root run stages them.
 
 use crate::chronolog_cli::{installed_packages_map, stage_command, stage_sudo_request};
 use serde_json::{json, Value};
@@ -157,7 +158,7 @@ pub(crate) fn run(args: &[String], cwd: &str, env: &Env, list: Option<&str>, std
             add(rest, cwd, env, &pkgs, &known, list, stdout, stderr)
         }
         "build" => crate::pkg_build::request(rest, cwd, stdout, stderr),
-        "install" => install(rest, env, catalogue().as_deref(), stdout, stderr),
+        "install" => install(rest, &format!("pkg install {}", rest.join(" ")), cwd, env, catalogue().as_deref(), stdout, stderr),
         "remove" | "rm" => remove(rest, cwd, env, &pkgs, catalogue().as_deref(), stdout, stderr),
         "help" | "--help" | "-h" => {
             let _ = writeln!(stdout, "{USAGE}");
@@ -258,10 +259,7 @@ fn add(specs: &[&str], cwd: &str, env: &Env, pkgs: &Env, catalogue: &[Package], 
     }
     let changes: Vec<String> = wanted.iter().map(|(name, (_, cas_ref))| format!("{name}={cas_ref}")).collect();
     let changes: Vec<&str> = changes.iter().map(String::as_str).collect();
-    if env.contains_key("CHRONOLOG_OS_TOPIC") {
-        return install(&changes, env, Some(catalogue), stdout, stderr);
-    }
-    request("install", &changes, &format!("pkg add {}", specs.join(" ")), cwd, env, stdout, stderr)
+    install(&changes, &format!("pkg add {}", specs.join(" ")), cwd, env, Some(catalogue), stdout, stderr)
 }
 
 /// Ask the people present for a root run of `chronolog pkg <sub> <changes...>`.
@@ -274,18 +272,30 @@ fn request(sub: &str, changes: &[&str], shown: &str, cwd: &str, env: &Env, stdou
     stage_sudo_request("sudo", &argv, shown, cwd, env, stdout, stderr)
 }
 
-/// Package changes stage to the OS topic itself, which accepts them only from a root run
-/// (a passed sudo vote). The OS topic names itself in `CHRONOLOG_OS_TOPIC` for such a run.
-fn root_topic<'a>(sub: &str, args: &[&str], env: &'a Env, stderr: &mut Vec<u8>) -> Option<&'a str> {
-    let topic = env.get("CHRONOLOG_OS_TOPIC").map(String::as_str).filter(|t| t.starts_with("os/"));
-    if topic.is_none() {
-        let _ = writeln!(stderr, "chronolog pkg {sub}: needs root; ask the people present with: sudo chronolog pkg {sub} {}", args.join(" "));
-    }
-    topic
+fn is_root(env: &Env) -> bool {
+    env.get("UID").is_some_and(|uid| uid == "0")
+}
+
+/// The OS topic, if this run may change each of `names` there without a vote: as root (uid 0), or where
+/// `CHRONOLOG_NEEDS_VOTE` has none of them and the image neither. It has `*` where all of them need one. The OS checks it again.
+fn may_change<'a>(names: &[&str], env: &'a Env) -> Option<&'a str> {
+    let installed = installed_packages_map(env);
+    may_change_beside(names, env, |name| !installed.contains_key(name) && std::path::Path::new("/pkg").join(name).exists())
+}
+
+/// `of_image`: whether a name is one of the image's programs.
+fn may_change_beside<'a>(names: &[&str], env: &'a Env, of_image: impl Fn(&str) -> bool) -> Option<&'a str> {
+    let topic = env.get("CHRONOLOG_OS_TOPIC")?;
+    let free = || {
+        let held: Option<Vec<String>> = env.get("CHRONOLOG_NEEDS_VOTE").and_then(|text| serde_json::from_str(text).ok());
+        held.is_some_and(|held| !held.iter().any(|h| h == "*" || names.contains(&h.as_str())))
+    };
+    (is_root(env) || free() && !names.iter().any(|name| of_image(name))).then_some(topic)
 }
 
 /// `install <name> <cas-ref> [description...]`, or `install <name>=<cas-ref>...` for several at once.
-fn install(args: &[&str], env: &Env, catalogue: Option<&[Package]>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+/// `shown`: what the user typed.
+fn install(args: &[&str], shown: &str, cwd: &str, env: &Env, catalogue: Option<&[Package]>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let pairs: Option<Vec<(&str, &str)>> = args.iter().map(|a| a.split_once('=').filter(|(name, r)| !name.is_empty() && r.starts_with("cas:"))).collect();
     let inputs: Vec<Value> = match (pairs, args) {
         (Some(pairs), [_, ..]) => pairs.iter().map(|(name, cas_ref)| {
@@ -307,14 +317,18 @@ fn install(args: &[&str], env: &Env, catalogue: Option<&[Package]>, stdout: &mut
             return 2;
         }
     };
-    let Some(topic) = root_topic("install", args, env, stderr) else { return 1 };
-    stage_all(topic, "installPackage", "installs", &inputs, stdout, stderr)
+    let names: Vec<&str> = inputs.iter().filter_map(|input| input["name"].as_str()).collect();
+    match may_change(&names, env) {
+        Some(topic) => stage_all(topic, "installPackage", "installs", &inputs, env, stdout, stderr),
+        None => request("install", args, shown, cwd, env, stdout, stderr),
+    }
 }
 
-fn stage_all(topic: &str, action: &str, verb: &str, inputs: &[Value], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn stage_all(topic: &str, action: &str, verb: &str, inputs: &[Value], env: &Env, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let user = env.get("USER").map(String::as_str).unwrap_or("this command");
     for input in inputs {
         let name = input["name"].as_str().unwrap_or_default();
-        let status = stage_command(topic, action, input.clone(), "pkg", &format!("root {verb} {name} when this command commits"), stdout, stderr);
+        let status = stage_command(topic, action, input.clone(), "pkg", &format!("{user} {verb} {name} when this command commits"), stdout, stderr);
         if status != 0 {
             return status;
         }
@@ -366,8 +380,8 @@ fn listed(names: &[&str]) -> String {
 }
 
 /// `remove <package...>`: a package of the catalogue is all the commands installed from it, any other
-/// name one installed command. What came only with them is asked for too, by name: a vote covers what
-/// it says. So an approved run removes exactly what it names.
+/// name one installed command. What came only with them goes too, and a request names it: a vote covers what
+/// it says. So an approved root run removes exactly what it names.
 fn remove(args: &[&str], cwd: &str, env: &Env, pkgs: &Env, catalogue: Option<&[Package]>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     if args.is_empty() {
         let _ = writeln!(stderr, "usage: chronolog pkg remove <package...>");
@@ -391,10 +405,12 @@ fn remove(args: &[&str], cwd: &str, env: &Env, pkgs: &Env, catalogue: Option<&[P
     }
     names.sort_unstable();
     names.dedup();
-    if env.contains_key("CHRONOLOG_OS_TOPIC") {
-        let Some(topic) = root_topic("remove", args, env, stderr) else { return 1 };
+    let stage = |topic: &str, names: &[&str], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>| {
         let inputs: Vec<Value> = names.iter().map(|name| json!({ "name": name })).collect();
-        return stage_all(topic, "removePackage", "removes", &inputs, stdout, stderr);
+        stage_all(topic, "removePackage", "removes", &inputs, env, stdout, stderr)
+    };
+    if let Some(topic) = may_change(&names, env).filter(|_| is_root(env)) {
+        return stage(topic, &names, stdout, stderr);
     }
     let Removal { along, needed } = plan_removal(pkgs, env, &names);
     if let Some((name, by)) = needed {
@@ -403,7 +419,10 @@ fn remove(args: &[&str], cwd: &str, env: &Env, pkgs: &Env, catalogue: Option<&[P
     }
     let mut all = [names.as_slice(), along.as_slice()].concat();
     all.sort_unstable();
-    let status = request("remove", &all, &format!("pkg remove {}", args.join(" ")), cwd, env, stdout, stderr);
+    let status = match may_change(&all, env) {
+        Some(topic) => stage(topic, &all, stdout, stderr),
+        None => request("remove", &all, &format!("pkg remove {}", args.join(" ")), cwd, env, stdout, stderr),
+    };
     if status == 0 && !along.is_empty() {
         let _ = writeln!(stdout, "{} {} with {}: nothing else needs {}", listed(&along), if along.len() > 1 { "go" } else { "goes" }, listed(&names), if along.len() > 1 { "them" } else { "it" });
     }
@@ -413,6 +432,22 @@ fn remove(args: &[&str], cwd: &str, env: &Env, pkgs: &Env, catalogue: Option<&[P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_that_is_nobody_elses_needs_no_vote() {
+        let env = |vars: &[(&str, &str)]| -> Env { vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        let member = |held: &str| env(&[("CHRONOLOG_OS_TOPIC", "os/dev"), ("UID", "1001"), ("CHRONOLOG_NEEDS_VOTE", held)]);
+        assert_eq!(may_change(&["jq", "tree"], &member("[]")), Some("os/dev"));
+        assert_eq!(may_change(&["tree"], &member(r#"["jq"]"#)), Some("os/dev"));
+        assert_eq!(may_change(&["tree", "jq"], &member(r#"["jq"]"#)), None, "one of them is enough to ask for all");
+        assert_eq!(may_change(&["tree"], &member(r#"["*"]"#)), None);
+        assert_eq!(may_change(&["tree"], &env(&[("CHRONOLOG_OS_TOPIC", "os/dev"), ("UID", "1001")])), None, "an OS that says nothing is asked");
+        assert_eq!(may_change(&["tree"], &env(&[("CHRONOLOG_OS_TOPIC", "os/dev"), ("UID", "0"), ("CHRONOLOG_NEEDS_VOTE", r#"["*"]"#)])), Some("os/dev"), "root");
+        assert_eq!(may_change(&["tree"], &env(&[("UID", "0")])), None, "no OS");
+        let image = |name: &str| name == "grep";
+        assert_eq!(may_change_beside(&["tree"], &member("[]"), image), Some("os/dev"));
+        assert_eq!(may_change_beside(&["tree", "grep"], &member("[]"), image), None, "the image's programs are nobody's to replace alone");
+    }
 
     #[test]
     fn a_removal_takes_what_came_only_with_it() {

@@ -14,15 +14,13 @@ import { ownArchive } from '../packages/wasm-os/src/nix/catalogue.ts'
 import { bindOsServices, claimOsAccount, createOs, preinstalledPackages, runOnOs } from '../packages/wasm-os/src/os.ts'
 import { quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
-import { runApproved } from '../packages/wasm-os/src/root-run.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
 let app: LogApplicationSession
 let peer: LogApplicationSession
 let nix: import('../packages/wasm-os/src/nix-catalogue.ts').CataloguePackage
 let added: { stdout: string }
-let approved: unknown
-const asked = async () => (await app.query('sudo', { query: 'recent', arguments: {} }) as { id: string, argv: string[] }[])
+const asked = async () => (await peer.query('sudo', { query: 'recent', arguments: {} }) as { id: string, argv: string[] }[])
 
 before(async () => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -42,12 +40,10 @@ before(async () => {
   nix = (await ownArchive(app.cas, pkg, release)).pkg
   const listed = { ...catalogue, packages: [...catalogue.packages.filter(p => p.attr !== 'nix'), nix] }
   const image = await preinstalledPackages(app.cas)
-  await createOs(app, { name: 'dev', sudoTopic: 'sudo', packages: { ...image, catalogue: await putNixCatalogueMount(app.cas, listed, { image }) } })
+  await createOs(app, { name: 'dev', sudoTopic: 'sudo', installs: 'administrators', packages: { ...image, catalogue: await putNixCatalogueMount(app.cas, listed, { image }) } })
   await bindOsServices(app, { name: 'dev', mail: null })
   await claimOsAccount(app, { name: 'dev', accountName: 'ann' })
   added = await run('pkg add nix')
-  const { id } = present((await asked())[0])
-  approved = await runApproved(app, { id })
   await admitPrincipal(host, genesis.logId, { admitter: creator, principalHex: member.publicKeyHex, role: 'writer' })
   peer = await open(member)
   await peer.sync()
@@ -65,11 +61,10 @@ async function run(cmd: string, { exit = 0, on = app }: { exit?: number, on?: Lo
   return { stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
 }
 
-test('`pkg add nix` asks for the evaluator and nixpkgs, and the approved run installs both', async () => {
+test('`pkg add nix` installs the evaluator and nixpkgs', async () => {
   assert.match(added.stdout, /nix/u)
-  assert.deepEqual(approved, { outcome: 'accepted', code: null })
-  const { argv } = present((await asked())[0])
-  assert.deepEqual(argv, ['chronolog', 'pkg', 'install', ...nix.commands.toSorted((a, b) => a.name < b.name ? -1 : 1).map(c => `${c.name}=${c.ref}`)])
+  const { packages } = await app.query<{ packages: Record<string, { ref: string }> }>('os/dev', null)
+  assert.deepEqual(nix.commands.map(c => packages[c.name]?.ref), nix.commands.map(c => c.ref))
   assert.match((await run('nix --version')).stdout, /2\.35\.3/u)
 })
 
@@ -144,15 +139,15 @@ test('a package is known by its derivation: another build of it is not run in it
 
 test('a converted package that is not here is asked for as `pkg add` asks', async () => {
   const before = (await asked()).length
-  const { stdout, stderr } = await run('echo text | nix run nixpkgs#par -- 20', { exit: 1 })
+  const { stdout, stderr } = await run('echo text | nix run nixpkgs#par -- 20', { exit: 1, on: peer })
   assert.equal(stdout, '', 'what is said about it is not taken for its output')
   assert.match(stderr, /par 1\.53\.0 is not installed yet, so nothing ran/u)
   const { argv } = present((await asked())[0])
   assert.deepEqual(argv.slice(0, 3), ['chronolog', 'pkg', 'install'])
   assert.match(present(argv[3]), /^par=cas:sha256-/u)
-  await run('nix profile install nixpkgs#par')
-  await run('pkg add par')
+  await run('nix profile install nixpkgs#par', { on: peer })
+  await run('pkg add par', { on: peer })
   assert.deepEqual((await asked()).slice(0, 3).map(request => request.argv), [argv, argv, argv])
-  await run('nix profile install nixpkgs#vim', { exit: 1 })
+  await run('nix profile install nixpkgs#vim', { exit: 1, on: peer })
   assert.equal((await asked()).length, before + 3, 'nothing is asked for what there is none of')
 })

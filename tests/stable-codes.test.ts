@@ -14,9 +14,10 @@ import test from 'node:test'
 import { osTopicConfig, osTopicState } from '../packages/wasm-os/src/os-browser.ts'
 
 const src = resolve(import.meta.dirname, '../packages/wasm-os/src')
-let answer: { output: { rejected: unknown }, reads: null } | null = null
+type Derived = { output: { rejected: unknown } | { exitCode: number, writes?: object }, reads: null } | null
+let answer: Derived = null
 const stubs = {
-  derive: (_request?: unknown): { output: { rejected: unknown }, reads: null } | null => answer,
+  derive: (_request?: unknown): Derived => answer,
   sha256: (text: string) => createHash('sha256').update(text).digest('hex'),
 }
 Object.assign(globalThis, { __osTopicStubs: stubs })
@@ -97,6 +98,42 @@ test("members install, but the image's programs and guests stay out of it, and w
   const open = osTopicConfig(ref, { jobs }), refused = { ok: false, code: 'os:admin_only' }
   assert.equal(install('hello', open).state.packages.hello.ref, ref)
   assert.deepEqual(install('python3', open), refused)
+  // The image has far more programs than those a terminal runs as jobs, and /pkg comes before /bin
+  assert.equal(install('grep', open).state.packages.grep.ref, ref)
+  assert.deepEqual(install('grep', osTopicConfig(ref, { jobs, programs: ['jq', 'grep'] })), refused)
   assert.deepEqual(install('hello', open, { guest: { account: 'visitor' } }), refused)
   assert.deepEqual(install('hello', osTopicConfig(ref, { jobs, installs: 'administrators' })), refused)
+})
+
+test('a run installs only what its write brings, under the names its signer may take, and is told both', () => {
+  const [one, two] = ['5', '6'].map(digit => 'cas:sha256-' + digit.repeat(64)) as [string, string]
+  const open = osTopicConfig(one, { jobs: { python3: { descriptor: one } } })
+  const mine = 'a'.repeat(64), state = { ...osTopicState(), packages: { theirs: { ref: one, addedBy: 'somebody' }, mine: { ref: one, addedBy: mine } } }
+  let inputs = { env: {} as Record<string, string>, writes: [] as string[] }
+  const run = (staged: object[], { brings, config = open, input = {}, ...who }: { brings?: unknown, config?: object, input?: object, [key: string]: unknown } = {}) => {
+    stubs.derive = request => { inputs = (request as { inputs: typeof inputs }).inputs; return { output: { exitCode: 0, writes: { 'os/dev': staged } }, reads: null } }
+    return os.reduce(state, { author: mine, opId: 'op-1', operationId: 'o-1', authorTimestampMs: 0, clockMs: 0, intent: 'run',
+      payload: { command: { cmd: 'pkg' }, ...(brings === undefined ? {} : { brings }), ...input }, updates: [{ topic: 'os/dev', input: {} }], updateIndex: 0, ...who },
+    { config, topic: () => ({}), can: (role: string) => role === 'writer' })
+  }
+  const add = (name: string, ref = two) => ({ command: 'installPackage', arguments: { name, ref } }), remove = (name: string) => ({ command: 'removePackage', arguments: { name } })
+
+  const lacks = run([add('new'), remove('mine')])
+  assert.deepEqual([lacks.keep, lacks.state, lacks.result.brings], [true, undefined, [two]])
+  assert.deepEqual([inputs.env.CHRONOLOG_OS_TOPIC, inputs.env.CHRONOLOG_NEEDS_VOTE, inputs.writes], ['os/dev', '["python3","theirs"]', ['os/dev']])
+  const done = run([add('new'), remove('mine')], { brings: [two] })
+  assert.deepEqual([Object.keys(done.state.packages), done.state.packages.new.addedBy, done.result.packages], [['theirs', 'new'], mine, { new: two, mine: null }])
+  assert.deepEqual(Object.keys(run([remove('mine'), add('mine')], { brings: [two] }).state.packages), ['theirs', 'mine'])
+
+  for (const name of ['theirs', 'python3']) assert.deepEqual(run([add('new'), add(name)], { brings: [two] }), { ok: false, code: 'os:admin_only' })
+  assert.deepEqual(run([remove('theirs')]), { ok: false, code: 'os:admin_only' })
+  assert.deepEqual(run([remove('gone')]), { ok: false, code: 'os:unknown_package' })
+  assert.deepEqual(run([{ command: 'installPackage', arguments: { name: 'new', ref: two, job: one } }], { brings: [two] }), { ok: false, code: 'os:invalid_package_write' })
+  assert.deepEqual(run([add('new')], { brings: ['figlet'] }), { ok: false, code: 'os:invalid_brings' })
+  for (const who of [{ guest: { account: 'visitor' } }, { config: osTopicConfig(one, { installs: 'administrators' }) }]) {
+    assert.deepEqual(run([add('new')], { brings: [two], ...who }), { ok: false, code: 'os:admin_only' })
+    assert.deepEqual([inputs.env.CHRONOLOG_NEEDS_VOTE, inputs.writes], ['["*"]', []], 'its programs cannot even stage one')
+  }
+  run([], { input: { pure: true } })
+  assert.deepEqual([inputs.env.CHRONOLOG_OS_TOPIC, inputs.writes], [undefined, []], 'a run without an identity installs nothing')
 })

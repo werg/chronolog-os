@@ -124,10 +124,12 @@ function executeSudo(state: SudoState, input: unknown, tx: ServiceTx, ctx: Servi
   if (!Array.isArray(updates) || tx.updateIndex !== updates.length - 1 || tx.updateIndex < 1 ||
       updates[0]?.topic !== osTopic) return fail('sudo', 'execute_outside_run')
   // What that run answered: its record, as the OS's program made it
-  const row = (ctx.resultOf(0) as import('./shapes.ts').OsState['root'] | null)
+  const row = (ctx.resultOf(0) as import('./shapes.ts').RunRecord | null)
   if (row?.sudo !== request.id || row.user !== 'root') return fail('sudo', 'execute_outside_run')
   const code = sudoGrantCode(request, signerPrincipal(tx, sha256), row.command, ctx.before)
   if (code !== null) return fail('sudo', code.slice('sudo_'.length))
+  // It changed nothing yet: it goes again with the packages it installs (run-write.ts), by the same approval
+  if (row.brings !== undefined) return { ok: true, state }
   const executed = { opId: tx.opId, operationId: tx.operationId, timeMs: tx.authorTimestampMs }
   return { ok: true, state: { ...state, requests: { ...state.requests, [request.id]: { ...request, executed } } } }
 }
