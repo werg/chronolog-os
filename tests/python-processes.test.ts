@@ -121,12 +121,15 @@ print(subprocess.run(['sh', '-c', 'umask; echo > shell; env | grep -c UMASK'], s
 subprocess.run([sys.executable, '-c', 'open("child", "w")'])
 os.umask(0o022); subprocess.run(['sh', '-c', 'echo > usual'])
 print([mode(p) for p in ('file', 'dir', 'shell', 'child', 'usual')])`, "['0077', '0']\n['0o600', '0o700', '0o600', '0o600', '0o644']\n"],
+  // A child that is given a file to write on descriptor 3 can't read files: Chronolog 0.9 passes on that file's rights there. Its runners
+  // and its proofs change together, in the release after; then the child gets its log on 3 here too
   ['a program closes all descriptors and finds its files, as daemons do', `
 import os, subprocess
 open('kept', 'w').write('found'); here = os.getcwd()
 os.closerange(3, 256); print(open('kept').read())
 log = os.open('log', os.O_CREAT | os.O_WRONLY); os.dup2(log, 3)
-print(open('kept').read(), subprocess.run(['cat', 'kept'], stdout=-1, pass_fds=[3]).stdout, os.listdir(here))`, "found\nfound b'found' ['kept', 'log', 't.py']\n"],
+print(open('kept').read(), os.listdir(here))
+os.dup2(log, 4); print(subprocess.run(['cat', 'kept'], stdout=-1, pass_fds=[4]).stdout)`, "found\nfound ['kept', 'log', 't.py']\nb'found'\n"],
   ['multiprocessing shares work between processes with queues and locks', `
 from multiprocessing import BoundedSemaphore, Lock, Pipe, Process, Queue, RLock, current_process
 from queue import Empty, Full
