@@ -1,16 +1,15 @@
-# Chronolog Process Reducers (`os/<name>`, `procs`, `vm/<name>`)
+# Chronolog Process Reducers (`os/<name>`, `procs`)
 
 Chronolog models computation as deterministic, replicated state transitions — never hidden daemons, PTYs, or side-channel workers. Every process runs **inside a reducer** over content-addressed state (`chronolog/vfs`, `chronolog/sql`, `chronolog/source`), attested by its submitter and zero-exec verifiable by trusting replicas.
 
 ## Architecture: Bridging the Barbell
 
-Rather than forcing every shell command, Git push, or developer tool into a 256 MiB emulated Linux VM, Chronolog provides three tiers behind one unified tool contract (`chronolog-tool/v1`):
+Chronolog provides two tiers behind one unified tool contract (`chronolog-tool/v1`):
 
 | Tier | Topic / Profile | Cold Setup | Warm Command | Memory / Footprint | Best For |
 |---|---|---|---|---|---|
 | **1. Svelte Wasm OS** | `os/<name>` (`wasi-proc-v3`) | ~200 ms (zero boot) | ~15–150 ms | ~3.8 MiB `.wasm` | Default shell, coreutils, SQL, CAS-native Git, `/pkg/<name>` pipelines, agents, Tendriller Commons/Desktop |
 | **2. Resumable Wasm Process Trees** | `procs` (`chronolog/proc-tree`, `wasi-proc-v3`) | Instant | Bounded quanta | 4 KiB `MerklePageFile` CoW pages | Long-running daemons, interactive TUIs/Canvas/View apps, O(1) CoW `fork`, reactive watches, fenced durable continuations |
-| **3. Emulated Linux Compatibility VM** | `vm/<name>` (`chronolog-machine-v1` + Cranelift RV64 jet) | ~6.4 s boot | ~330–1,100 ms | 256 MiB Merkle RAM | Unmodified ELF binaries, C/C++ toolchains, legacy Linux packages |
 
 ## Tier 1: Svelte Wasm OS (`packages/wasm-os/`)
 
@@ -32,4 +31,4 @@ Long-running Wasm computations are compiled by Chronolog's pausing pass, which l
 
 ## Unified Tool Contract (`chronolog-tool/v1`)
 
-Every tier — `os/<name>`, `procs`, and `vm/<name>` — exposes `{ query: 'describe' }` returning `format: 'chronolog-tool/v1'` with capabilities, builtins/packages, and `supportsBranchPreview: true`. Both humans and agents can preview edits locally on `app.branch({ domain: 'os' })`, inspect diffs, and `publish({ attest: true })` atomically.
+Both tiers, `os/<name>` and `procs`, expose `{ query: 'describe' }` returning `format: 'chronolog-tool/v1'` with capabilities, builtins/packages, and `supportsBranchPreview: true`. Both humans and agents can preview edits locally on `app.branch({ domain: 'os' })`, inspect diffs, and `publish({ attest: true })` atomically.

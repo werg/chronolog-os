@@ -1,7 +1,7 @@
-//! Shared account, principal, owner, and anonymous-name rules for `os/<name>` and `vm/<name>`.
+//! Shared account, principal, owner, and anonymous-name rules for `os/<name>`.
 //!
 //! Zero external imports so the exact same module runs inside QuickJS reducer bundles
-//! (`chronolog-os/os-topic`, `chronolog-os/vm-topic`) as well as Node and browser host helpers.
+//! (`chronolog-os/os-topic`) as well as Node and browser host helpers.
 
 import type { OsAccounts, OsAccount, OsConfig, FactUpdate, ReducerContext } from './shapes.ts'
 export type Sha256Hex = (text: string) => string

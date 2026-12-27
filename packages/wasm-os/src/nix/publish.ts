@@ -20,7 +20,7 @@ export async function publishConverted(registryApp: Session, pkg: ConvertedPacka
   const releases: Awaited<ReturnType<typeof publishRegistryPackage>>[] = []
   for (const command of pkg.commands) {
     releases.push(await publishRegistryPackage(registryApp, {
-      topic, domain, name: command.name, version: pkg.version, pkgRef: command.pkgRef, runtime: pkg.runtime,
+      topic, domain, name: command.name, version: pkg.version, pkgRef: command.pkgRef,
       drvRef: pkg.ref, description: pkg.description,
     }))
   }

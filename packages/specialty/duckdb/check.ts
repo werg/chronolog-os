@@ -41,7 +41,7 @@ export async function checkQueries(dir: string, run: QueryRunner) {
   await check([], '', 2, 'SELECT 1\0')
 }
 
-export async function checkWasi(bytes: Uint8Array, { jetRegistry }: { jetRegistry?: Parameters<(typeof import('@chronolog/peer-session/kernel'))['executeWasiProcV3']>[0]['jetRegistry'] } = {}) {
+export async function checkWasi(bytes: Uint8Array) {
   const { ContentAddressedStore, MemoryBytesStore, WASI_PROC_V3_DESCRIPTOR_FORMAT, casRef, putBlobDag,
     executeWasiProcV3, instrumentWasmModule, lowerWasmExceptions } = await import('@chronolog/peer-session/kernel')
   const { putWasiToolPackage } = await import('../../wasm-os/src/registry.ts')
@@ -64,7 +64,6 @@ export async function checkWasi(bytes: Uint8Array, { jetRegistry }: { jetRegistr
   await checkQueries('/mnt', async (args: string[], stdin: string) => {
     const cmd = [...setup, ['duckdb', ...args.map(quote)].join(' ')].join(' && ')
     const { output } = await executeWasiProcV3({ cas, descriptor, partition: 'public', context: {},
-      ...(jetRegistry ? { jetRegistry } : {}),
       inputs: { args: ['sh', '-c', cmd], stdin, env: { PWD: '/mnt' } } })
     return output as unknown as QueryResult
   })

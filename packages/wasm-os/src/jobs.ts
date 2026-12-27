@@ -16,11 +16,11 @@ export const PROCESS_TREE_PREFIX = 'proc-tree/'
 
 /**
  * The topics whose programs write files, rows, pushes and messages to other topics of their domain: shell
- * runs, machines and processes. A topic takes them only when its binding says so (`config.takesFrom`):
+ * runs and processes. A topic takes them only when its binding says so (`config.takesFrom`):
  * every drive, database, source repository and process tree of an OS does. What they send is still
  * judged as its author's.
  */
-export const COMMAND_SENDERS = Object.freeze(['os/*', 'vm/*', 'procs', 'procs/*', 'proc-tree/*'])
+export const COMMAND_SENDERS = Object.freeze(['os/*', 'procs', 'procs/*', 'proc-tree/*'])
 
 /**
  * In the binding of every topic with a part in a write that runs programs, and of those it writes to: a write may go out up to a

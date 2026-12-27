@@ -25,26 +25,6 @@
     "unfree": false,
     "version": "2.12.3"
    },
-   "rv64": {
-    "attr": "hello",
-    "available": true,
-    "broken": false,
-    "buildPlatformRuntime": [],
-    "closure": [],
-    "go": false,
-    "name": "hello-static-riscv64-unknown-linux-musl-2.12.3",
-    "native": [],
-    "outputs": [
-     "out"
-    ],
-    "platformsDeclared": true,
-    "pname": "hello",
-    "rust": false,
-    "src": "/nix/store/<hash>-hello-2.12.3.tar.gz",
-    "target": "rv64",
-    "unfree": false,
-    "version": "2.12.3"
-   },
    "scan": {
     "files": 241,
     "gnulibFiles": 200,
@@ -103,31 +83,6 @@
     "unfree": false,
     "version": "5.4.1"
    },
-   "rv64": {
-    "attr": "gawk",
-    "available": true,
-    "broken": false,
-    "buildPlatformRuntime": [],
-    "closure": [],
-    "go": false,
-    "name": "gawk-static-riscv64-unknown-linux-musl-5.4.1",
-    "native": [
-     "autoreconf-hook",
-     "texinfo"
-    ],
-    "outputs": [
-     "out",
-     "info",
-     "man"
-    ],
-    "platformsDeclared": true,
-    "pname": "gawk",
-    "rust": false,
-    "src": "/nix/store/<hash>-gawk-5.4.1.tar.xz",
-    "target": "rv64",
-    "unfree": false,
-    "version": "5.4.1"
-   },
    "scan": {
     "files": 119,
     "gnulibFiles": 0,
@@ -180,7 +135,7 @@
      }
     }
    },
-   "verdict": "rv64-static"
+   "verdict": "no"
   },
   "cowsay": {
    "wasi": {
@@ -209,32 +164,6 @@
     "unfree": false,
     "version": "3.8.4"
    },
-   "rv64": {
-    "attr": "cowsay",
-    "available": true,
-    "broken": false,
-    "buildPlatformRuntime": [
-     "libxcrypt",
-     "perl"
-    ],
-    "closure": [],
-    "go": false,
-    "name": "cowsay-static-riscv64-unknown-linux-musl-3.8.4",
-    "native": [
-     "make-shell-wrapper-hook"
-    ],
-    "outputs": [
-     "out",
-     "man"
-    ],
-    "platformsDeclared": true,
-    "pname": "cowsay",
-    "rust": false,
-    "src": "/nix/store/<hash>-source",
-    "target": "rv64",
-    "unfree": false,
-    "version": "3.8.4"
-   },
    "scan": {
     "files": 0,
     "gnulibFiles": 0,
@@ -265,7 +194,7 @@
      }
     }
    },
-   "verdict": "rv64-static"
+   "verdict": "no"
   },
   "micro": {
    "wasi": {
@@ -292,30 +221,6 @@
     "unfree": false,
     "version": "2.0.15"
    },
-   "rv64": {
-    "attr": "micro",
-    "available": true,
-    "broken": false,
-    "buildPlatformRuntime": [],
-    "closure": [],
-    "go": true,
-    "name": "micro-static-riscv64-unknown-linux-musl-2.0.15",
-    "native": [
-     "go",
-     "install-shell-files"
-    ],
-    "outputs": [
-     "out",
-     "man"
-    ],
-    "platformsDeclared": true,
-    "pname": "micro",
-    "rust": false,
-    "src": "/nix/store/<hash>-source",
-    "target": "rv64",
-    "unfree": false,
-    "version": "2.0.15"
-   },
    "scan": {
     "files": 0,
     "gnulibFiles": 0,
@@ -346,7 +251,7 @@
      }
     }
    },
-   "verdict": "rv64-static"
+   "verdict": "no"
   },
   "nano": {
    "wasi": {
@@ -376,36 +281,6 @@
     "rust": false,
     "src": "/nix/store/<hash>-nano-9.3.tar.xz",
     "target": "wasi",
-    "unfree": false,
-    "version": "9.3"
-   },
-   "rv64": {
-    "attr": "nano",
-    "available": true,
-    "broken": false,
-    "buildPlatformRuntime": [],
-    "closure": [
-     "file",
-     "ncurses",
-     "zlib"
-    ],
-    "go": false,
-    "name": "nano-static-riscv64-unknown-linux-musl-9.3",
-    "native": [
-     "gettext",
-     "texinfo"
-    ],
-    "outputs": [
-     "out",
-     "doc",
-     "info",
-     "man"
-    ],
-    "platformsDeclared": true,
-    "pname": "nano",
-    "rust": false,
-    "src": "/nix/store/<hash>-nano-9.3.tar.xz",
-    "target": "rv64",
     "unfree": false,
     "version": "9.3"
    },
@@ -447,7 +322,7 @@
      }
     }
    },
-   "verdict": "rv64-static"
+   "verdict": "no"
   },
   "lua5_4": {
    "wasi": {
@@ -473,32 +348,6 @@
     "rust": false,
     "src": "/nix/store/<hash>-lua-5.4.9.tar.gz",
     "target": "wasi",
-    "unfree": false,
-    "version": "5.4.9"
-   },
-   "rv64": {
-    "attr": "lua5_4",
-    "available": true,
-    "broken": false,
-    "buildPlatformRuntime": [],
-    "closure": [
-     "ncurses",
-     "readline"
-    ],
-    "go": false,
-    "name": "lua-static-riscv64-unknown-linux-musl-5.4.9",
-    "native": [
-     "make-binary-wrapper-hook"
-    ],
-    "outputs": [
-     "out",
-     "doc"
-    ],
-    "platformsDeclared": true,
-    "pname": "lua",
-    "rust": false,
-    "src": "/nix/store/<hash>-lua-5.4.9.tar.gz",
-    "target": "rv64",
     "unfree": false,
     "version": "5.4.9"
    },
@@ -539,7 +388,7 @@
      }
     }
    },
-   "verdict": "rv64-static"
+   "verdict": "no"
   },
   "sqlite": {
    "wasi": {
@@ -568,36 +417,6 @@
     "rust": false,
     "src": "/nix/store/<hash>-sqlite-src-3540000.zip",
     "target": "wasi",
-    "unfree": false,
-    "version": "3.54.0"
-   },
-   "rv64": {
-    "attr": "sqlite",
-    "available": true,
-    "broken": false,
-    "buildPlatformRuntime": [],
-    "closure": [
-     "zlib"
-    ],
-    "go": false,
-    "name": "sqlite-static-riscv64-unknown-linux-musl-3.54.0",
-    "native": [
-     "tcl",
-     "unzip"
-    ],
-    "outputs": [
-     "bin",
-     "dev",
-     "man",
-     "doc",
-     "out",
-     "debug"
-    ],
-    "platformsDeclared": true,
-    "pname": "sqlite",
-    "rust": false,
-    "src": "/nix/store/<hash>-sqlite-src-3540000.zip",
-    "target": "rv64",
     "unfree": false,
     "version": "3.54.0"
    },
@@ -641,7 +460,7 @@
      }
     }
    },
-   "verdict": "rv64-static"
+   "verdict": "no"
   },
   "figlet": {
    "wasi": {
@@ -661,26 +480,6 @@
     "rust": false,
     "src": "/nix/store/<hash>-figlet-2.2.5.tar.gz",
     "target": "wasi",
-    "unfree": false,
-    "version": "2.2.5"
-   },
-   "rv64": {
-    "attr": "figlet",
-    "available": true,
-    "broken": false,
-    "buildPlatformRuntime": [],
-    "closure": [],
-    "go": false,
-    "name": "figlet-static-riscv64-unknown-linux-musl-2.2.5",
-    "native": [],
-    "outputs": [
-     "out"
-    ],
-    "platformsDeclared": true,
-    "pname": "figlet",
-    "rust": false,
-    "src": "/nix/store/<hash>-figlet-2.2.5.tar.gz",
-    "target": "rv64",
     "unfree": false,
     "version": "2.2.5"
    },

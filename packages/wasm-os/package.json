@@ -69,10 +69,6 @@
       "types": "./dist/packages.d.ts",
       "default": "./dist/packages.js"
     },
-    "./jets": {
-      "types": "./dist/jets.d.ts",
-      "default": "./dist/jets.js"
-    },
     "./fork": {
       "types": "./dist/fork.d.ts",
       "default": "./dist/fork.js"

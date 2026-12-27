@@ -458,7 +458,7 @@ async function replaceFile(path: string, text: string) {
 
 // Conversions of nixpkgs packages. `convert` and `attest` need Nix and nothing else: the converter is
 // the checkout's when this runs from one, else the flake revision the catalogue names. The eval-only
-// `check` and machine (rv64) smoke runs use parts of the repository that are not in the npm package.
+// `check` uses parts of the repository that are not in the npm package.
 async function nixPackage(action: string, attrs: string[], options: Record<string, string | boolean | undefined>, openSession: OpenSession | undefined) {
   const values = (options as { channel?: string, session?: string, target?: string })
   const { CHECKOUT, converterFlake, nixInstalled } = await import('./nix/nix.ts')
@@ -500,7 +500,7 @@ async function nixPackage(action: string, attrs: string[], options: Record<strin
   const owner = values.channel ? await openSession?.() : undefined
   try {
     const channel = values.channel ? channelOf(owner) : null
-    if (row.target !== 'rv64') await smokeRows([row])
+    await smokeRows([row])
     const { built } = row
     if (!channel || !built) return { ...row, built: undefined }
     const registryApp = channel.app ?? channel

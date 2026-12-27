@@ -12,7 +12,7 @@ import { assertAttr, nix, nixErrorLine } from '../wasm-os/src/nix/nix.ts'
 
 const run = promisify(execFile)
 export const CHECK_FORMAT = 'chronolog-autoport-check/v1'
-export const VERDICTS = Object.freeze(['wasi-A', 'wasi-posix', 'rv64-static', 'no'])
+export const VERDICTS = Object.freeze(['wasi-A', 'wasi-posix', 'no'])
 
 /** Guest-closure libraries whose purpose WASI Preview 1 lacks. */
 export const BLOCKER_DEPS = Object.freeze({
@@ -124,17 +124,16 @@ export interface TargetFacts {
 export type Finding = { kind: string, detail: string }
 /** `limits`: what converts but does not work in the result. */
 export type WasiPrediction = { ok: boolean, blockers: Finding[], needs: Finding[], limits: Finding[], notes: string[] }
-export type Rv64Prediction = { ok: boolean, blockers: Finding[], notes: string[] }
 export interface Check {
   format: string // `CHECK_FORMAT`
   attr: string
   verdict: typeof VERDICTS[number]
-  targets: { wasi: WasiPrediction, 'wasi-posix'?: WasiPrediction, rv64: Rv64Prediction }
+  targets: { wasi: WasiPrediction, 'wasi-posix'?: WasiPrediction }
   package: { pname?: string, version?: string } | null
 }
 /** the overlay's `autoport.recipe`, as far as `check` reads it */
 export type Recipe = { posix?: boolean, goWasip1?: boolean }
-export type CheckReport = Check & { recipe: Recipe | null, facts: { wasi: TargetFacts, rv64: TargetFacts, scan: SourceScan | null }, timing: { evalMs: number, scanMs: number } }
+export type CheckReport = Check & { recipe: Recipe | null, facts: { wasi: TargetFacts, scan: SourceScan | null }, timing: { evalMs: number, scanMs: number } }
 
 function wasiTarget(wasi: TargetFacts | null | undefined, scan: SourceScan | null, posix: boolean, goWasip1 = false): WasiPrediction {
   const w: WasiPrediction = { ok: false, blockers: [], needs: [], limits: [], notes: [] }
@@ -182,7 +181,6 @@ function wasiTarget(wasi: TargetFacts | null | undefined, scan: SourceScan | nul
 export interface ClassifyOptions {
   attr: string
   wasi?: TargetFacts | null
-  rv64?: TargetFacts | null
   scan?: SourceScan | null
   posix?: boolean
   goWasip1?: boolean
@@ -191,40 +189,31 @@ export interface ClassifyOptions {
  * The verdict for one attribute from its eval facts and source scan. `posix`: the overlay has the
  * libchronolog-posix target, which turns process and terminal use into needs instead of blockers.
  */
-export function classify({ attr, wasi, rv64, scan = null, posix = false, goWasip1 = false }: ClassifyOptions): Check {
+export function classify({ attr, wasi, scan = null, posix = false, goWasip1 = false }: ClassifyOptions): Check {
   const w = wasiTarget(wasi, scan, false, goWasip1)
   const p = posix ? wasiTarget(wasi, scan, true, goWasip1) : null
-  const r: Rv64Prediction = { ok: false, blockers: [], notes: [] }
-  if (!rv64 || rv64.error) r.blockers.push({ kind: 'eval', detail: rv64?.error ?? 'not evaluated' })
-  else {
-    if (rv64.broken) r.blockers.push({ kind: 'broken', detail: 'meta.broken' })
-    if (!rv64.available) r.blockers.push({ kind: 'platforms', detail: 'meta.platforms excludes riscv64-linux' })
-    if (rv64.native.some(n => /^ghc\b|^ghc-/.test(n))) r.blockers.push({ kind: 'haskell', detail: 'no static GHC cross compiler' })
-    if (scan?.files === 0) r.notes.push('no C sources: the result may be scripts only')
-    r.ok = r.blockers.length === 0
-  }
-  const verdict = w.ok ? 'wasi-A' : p?.ok ? 'wasi-posix' : r.ok ? 'rv64-static' : 'no'
-  return { format: CHECK_FORMAT, attr, verdict, targets: { wasi: w, ...(p ? { 'wasi-posix': p } : {}), rv64: r },
-    package: wasi && !wasi.error ? { pname: wasi.pname, version: wasi.version } : rv64 && !rv64.error ? { pname: rv64.pname, version: rv64.version } : null }
+  const verdict = w.ok ? 'wasi-A' : p?.ok ? 'wasi-posix' : 'no'
+  return { format: CHECK_FORMAT, attr, verdict, targets: { wasi: w, ...(p ? { 'wasi-posix': p } : {}) },
+    package: wasi && !wasi.error ? { pname: wasi.pname, version: wasi.version } : null }
 }
 
 export type NixOptions = { cwd?: string, timeoutMs?: number }
 
-async function evalInfo(flake: string, target: 'wasi' | 'rv64', attr: string, opts: NixOptions): Promise<TargetFacts> {
-  const res = await nix(['eval', '--json', `${flake}#autoport.info.${target}.${attr}`], opts)
+async function evalInfo(flake: string, attr: string, opts: NixOptions): Promise<TargetFacts> {
+  const res = await nix(['eval', '--json', `${flake}#autoport.info.wasi.${attr}`], opts)
   // the other facts are absent with an error
   if (!res.ok) return ({ error: nixErrorLine(res.stderr) } as TargetFacts)
   return JSON.parse(res.stdout)
 }
 
 /**
- * Evaluate `recipe` and `info.{wasi,rv64}.<attr>` for all `attrs` in ONE `nix eval` call,
- * avoiding 3*N separate flake evaluations. Falls back to per-attr eval only if the batch
+ * Evaluate `recipe` and `info.wasi.<attr>` for all `attrs` in ONE `nix eval` call,
+ * avoiding 2*N separate flake evaluations. Falls back to per-attr eval only if the batch
  * expression itself errors (e.g. an attr whose Nix evaluation throws).
  */
-async function evalBatch(flake: string, attrs: string[], opts: NixOptions): Promise<{ recipe: Recipe, items: Record<string, { wasi: TargetFacts, rv64: TargetFacts }> } | null> {
+async function evalBatch(flake: string, attrs: string[], opts: NixOptions): Promise<{ recipe: Recipe, items: Record<string, TargetFacts> } | null> {
   const list = attrs.map(a => JSON.stringify(a)).join(' ')
-  const apply = `a: let safe = t: k: let e = builtins.tryEval (builtins.deepSeq a.info.\${t}.\${k} a.info.\${t}.\${k}); in if e.success then e.value else { error = "eval failed"; }; in { recipe = a.recipe; items = builtins.listToAttrs (map (k: { name = k; value = { wasi = safe "wasi" k; rv64 = safe "rv64" k; }; }) [ ${list} ]); }`
+  const apply = `a: let safe = k: let e = builtins.tryEval (builtins.deepSeq a.info.wasi.\${k} a.info.wasi.\${k}); in if e.success then e.value else { error = "eval failed"; }; in { recipe = a.recipe; items = builtins.listToAttrs (map (k: { name = k; value = safe k; }) [ ${list} ]); }`
   const res = await nix(['eval', '--json', `${flake}#autoport`, '--apply', apply], opts)
   if (!res.ok) return null
   return JSON.parse(res.stdout)
@@ -250,7 +239,7 @@ export async function checkMany(attrs: string[], { flake = '.', cwd, scan = true
   const tEval = performance.now()
   const batch = await evalBatch(flake, attrs, opts)
   let recipe = batch?.recipe ?? null
-  const perAttr: Map<string, { wasi: TargetFacts, rv64: TargetFacts }> = new Map()
+  const perAttr: Map<string, TargetFacts> = new Map()
   if (batch?.items) {
     for (const attr of attrs) {
       const item = batch.items[attr]
@@ -258,26 +247,22 @@ export async function checkMany(attrs: string[], { flake = '.', cwd, scan = true
     }
   } else {
     recipe = await nix(['eval', '--json', `${flake}#autoport.recipe`], opts).then(r => r.ok ? JSON.parse(r.stdout) : null)
-    for (const attr of attrs) {
-      const [wasi, rv64] = await Promise.all([evalInfo(flake, 'wasi', attr, opts), evalInfo(flake, 'rv64', attr, opts)])
-      perAttr.set(attr, { wasi, rv64 })
-    }
+    for (const attr of attrs) perAttr.set(attr, await evalInfo(flake, attr, opts))
   }
   const evalMs = Math.round(performance.now() - tEval)
   const out: CheckReport[] = []
   for (const attr of attrs) {
     // filled for every attr above
-    let { wasi, rv64 } = (perAttr.get(attr) as { wasi: TargetFacts, rv64: TargetFacts })
-    if (wasi?.error === 'eval failed') wasi = await evalInfo(flake, 'wasi', attr, opts)
-    if (rv64?.error === 'eval failed') rv64 = await evalInfo(flake, 'rv64', attr, opts)
-    const src = wasi?.src ?? rv64?.src ?? null
+    let wasi = (perAttr.get(attr) as TargetFacts)
+    if (wasi?.error === 'eval failed') wasi = await evalInfo(flake, attr, opts)
+    const src = wasi?.src ?? null
     const tScan = performance.now()
     const scanned = scan ? await fetchAndScan(flake, attr, src, opts) : null
     const scanMs = Math.round(performance.now() - tScan)
     out.push({
-      ...classify({ attr, wasi, rv64, scan: scanned, posix: recipe?.posix === true, goWasip1: recipe?.goWasip1 === true }),
+      ...classify({ attr, wasi, scan: scanned, posix: recipe?.posix === true, goWasip1: recipe?.goWasip1 === true }),
       recipe,
-      facts: { wasi, rv64, scan: scanned },
+      facts: { wasi, scan: scanned },
       timing: { evalMs, scanMs },
     })
   }

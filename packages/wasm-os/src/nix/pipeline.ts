@@ -3,7 +3,7 @@
 // `chronolog pkg convert` and scripts/nix-autoport.ts. Needs Nix; never runs in a page.
 import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { build, formatOf, packageOutput, validateOutput } from './convert.ts'
+import { build, packageOutput, validateOutput } from './convert.ts'
 import { openScratchLog, smokeWasi } from './smoke.ts'
 import type { Build, Built, BuildFailure, ConvertedPackage, Validation } from './convert.ts'
 import type { OutputManifest } from './binary.ts'
@@ -33,7 +33,7 @@ export type Prediction = { verdict: string, targets: unknown, package: { pname?:
 export interface ConvertOptions {
   flake?: string // the converter (`converterFlake`)
   cwd?: string
-  target?: string | null // `wasi`, `wasi-posix` or `rv64`; unset: what `predict` says, else `wasi`, then `wasi-posix`
+  target?: string | null // `wasi` or `wasi-posix`; unset: what `predict` says, else `wasi`, then `wasi-posix`
   rebuild?: boolean
   predict?: ((attr: string) => Promise<Prediction>) | null
   log?: (message: string) => void
@@ -65,7 +65,7 @@ export async function pool<T, R>(items: readonly T[], jobs: number, fn: (item: T
   return results
 }
 
-const PREDICTED_TARGETS = ({ 'wasi-A': 'wasi', 'wasi-posix': 'wasi-posix', 'rv64-static': 'rv64' } as Partial<Record<string, string>>)
+const PREDICTED_TARGETS = ({ 'wasi-A': 'wasi', 'wasi-posix': 'wasi-posix' } as Partial<Record<string, string>>)
 
 /**
  * Build and validate one attribute. Without a target or a prediction, plain `wasi` is tried first and
@@ -116,14 +116,13 @@ export async function convertOne(attr: string, { flake, cwd, target = null, rebu
   return row
 }
 
-/** Package validated WASI rows into one scratch log and smoke-run them there. */
+/** Package validated rows into one scratch log and smoke-run them there. */
 export async function smokeRows(rows: Row[]) {
   const { app } = await openScratchLog()
   try {
     const packages: (Parameters<typeof smokeWasi>[1][number] & { row: Row })[] = []
     for (const row of rows) {
-      // a validated row has a target and was built
-      if (formatOf((row.target as string)) !== 'wasm' || !row.validation?.ok) continue
+      if (!row.validation?.ok) continue
       row.pkg = await packageOutput(app.cas, (row.built as Built).outPath, { build: row.built, validation: row.validation })
       for (const c of row.pkg.commands) packages.push({ name: c.name, pkgRef: c.pkgRef, row })
     }

@@ -4,7 +4,7 @@
 // CI); pages install the signed results from a registry log.
 //
 //   node scripts/nix-autoport.ts check <attr>...                 eval-only verdicts (JSON)
-//   node scripts/nix-autoport.ts convert <attr> [--target wasi|wasi-posix|rv64] [--rebuild] [--no-smoke]
+//   node scripts/nix-autoport.ts convert <attr> [--target wasi|wasi-posix] [--rebuild] [--no-smoke]
 //   node scripts/nix-autoport.ts coverage [--corpus file] [--target wasi|wasi-posix] [--jobs N] [--out file]
 //   node scripts/nix-autoport.ts preinstall                    convert the curated list into the OS image
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -100,16 +100,8 @@ async function main(argv: string[]) {
     if (attrs.length < 1) throw new Error('usage: convert <attr>...')
     const rows = await pool(attrs, Number(values.jobs), attr =>
       convertOne(attr, { cwd: ROOT, target: values.target ?? null, rebuild: values.rebuild, predict: predicted(!values['no-scan'], values.target), log }))
-    const wasmRows = rows.filter(r => r.validation?.ok && r.target !== 'rv64')
-    const rv64Rows = rows.filter(r => r.validation?.ok && r.target === 'rv64')
-    if (wasmRows.length && !values['no-smoke']) await smokeRows(wasmRows)
-    if (rv64Rows.length) {
-      const memCas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-      for (const row of rv64Rows) {
-        if (!row.build?.ok) throw new Error(`AUTOPORT_ROW_UNBUILT:${row.attr}`)
-        row.pkg = await packageOutput(memCas, row.build.outPath, { build: row.built, validation: row.validation })
-      }
-    }
+    const valid = rows.filter(r => r.validation?.ok)
+    if (valid.length && !values['no-smoke']) await smokeRows(valid)
     for (const row of rows) delete row.built
     process.stdout.write(json(rows.length === 1 ? rows[0] : rows))
     if (rows.some(r => !r.validation?.ok)) process.exitCode = 1

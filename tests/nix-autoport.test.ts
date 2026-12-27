@@ -9,7 +9,6 @@ import test from 'node:test'
 import { classify } from '../packages/nix-autoport/check.ts'
 import { validateOutput } from '../packages/wasm-os/src/nix/convert.ts'
 import { rewriteStorePaths, sortExecutables } from '../packages/nix-autoport/postprocess.mjs'
-import { staticElf } from './nix-autoport-fixtures/elf.ts'
 import { wasmEhGuest } from './wasm-eh-fixture.ts'
 import { ownedTempDir, tempDir } from './temp-dir.ts'
 import { present } from './present.ts'
@@ -23,7 +22,7 @@ test('check verdicts from real nixpkgs eval output and source scans', () => {
   assert.equal(hello.verdict, 'wasi-A', 'GNU hello needs nothing beyond Preview 1')
   assert.deepEqual(hello.targets.wasi.blockers, [])
   const gawk = verdictOf('gawk')
-  assert.equal(gawk.verdict, 'rv64-static', 'gawk falls back to a static Linux build')
+  assert.equal(gawk.verdict, 'no', 'gawk needs the POSIX layer')
   assert.deepEqual(kinds(gawk.targets.wasi.blockers), ['processes', 'termios', 'network'], 'gawk spawns, uses terminals and sockets')
   const cowsay = verdictOf('cowsay')
   assert.deepEqual(kinds(cowsay.targets.wasi.blockers), ['script-only'], 'cowsay is a Perl program')
@@ -31,13 +30,13 @@ test('check verdicts from real nixpkgs eval output and source scans', () => {
   const lua = verdictOf('lua5_4', { posix: true })
   assert.equal(lua.verdict, 'wasi-posix', 'a linked POSIX layer turns terminals and processes into needs')
   assert.deepEqual(kinds(present(lua.targets['wasi-posix']).needs).sort(), ['posix-processes', 'posix-termios'])
-  assert.equal(verdictOf('cowsay', { posix: true }).verdict, 'rv64-static', 'a script needs its interpreter, not the POSIX layer')
+  assert.equal(verdictOf('cowsay', { posix: true }).verdict, 'no', 'a script needs its interpreter, not the POSIX layer')
   assert.equal(verdictOf('figlet').verdict, 'wasi-A', 'ioctl window-size code behind #ifdef is not a terminal dependency')
 
-  const unevaluated = classify({ attr: 'nope', wasi: { error: 'attribute missing' }, rv64: { error: 'attribute missing' } } as Parameters<typeof classify>[0])
+  const unevaluated = classify({ attr: 'nope', wasi: { error: 'attribute missing' } } as Parameters<typeof classify>[0])
   assert.equal(unevaluated.verdict, 'no')
-  assert.equal(classify({ attr: 'x', wasi: { ...facts.hello.wasi, broken: true }, rv64: { ...facts.hello.rv64, available: false }, scan: facts.hello.scan }).verdict,
-    'no', 'broken and platform-excluded packages convert to nothing')
+  assert.equal(classify({ attr: 'x', wasi: { ...facts.hello.wasi, broken: true }, scan: facts.hello.scan }).verdict,
+    'no', 'a broken package converts to nothing')
 })
 
 // Hand-encoded modules: a valid command, then one each with SIMD, relaxed SIMD, shared memory and legacy EH.
@@ -110,10 +109,8 @@ test('validation admits a Preview 1 command with SIMD and either exception form,
   t.after(() => rmSync(tampered, { recursive: true, force: true }))
   writeFileSync(join(tampered, 'bin', 'good'), simdBytes)
   assert.deepEqual(present(validateOutput(tampered).binaries[0]).errors, ['BIN_DIGEST_MISMATCH'], 'a changed binary no longer matches its recorded digest')
-  assert.deepEqual(present(check({ good: goodBytes }, { target: 'rv64' }).binaries[0]).errors, ['BIN_NOT_ELF'], 'an rv64 output holds ELF files only')
-  assert.equal(check({ hello: staticElf() }, { target: 'rv64' }).ok, true, 'a static RISC-V ELF is admitted')
-  assert.match(present(check({ hello: staticElf({ interp: true }) }, { target: 'rv64' }).binaries[0]).errors.join(), /^ELF_NOT_STATIC:/u,
-    'a dynamically linked ELF is refused')
+  const elf = check({ hello: Uint8Array.of(0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0) })
+  assert.deepEqual([elf.ok, present(elf.binaries[0]).errors], [false, ['BIN_NOT_WASM']], 'a program for Linux is refused')
 })
 
 test('conversion drops scripts from bin/ and rewrites carried store paths at equal length', t => {
@@ -127,7 +124,6 @@ test('conversion drops scripts from bin/ and rewrites carried store paths at equ
   assert.deepEqual(candidates.map(c => c.name), ['figlet'])
   assert.deepEqual(dropped.map(d => [d.name, d.reason]), [['README', 'unknown file format'], ['[', 'not a command name'], ['figlist', 'script']])
   assert.equal(present(dropped[2]).interpreter, '/nix/store/0000000000000000000000000000000a-bash-5.3/bin/sh')
-  assert.deepEqual(sortExecutables(dir, 'rv64').candidates, [], 'a wasm file is not an rv64 executable')
 
   const own = '/nix/store/371rn24yn3m8l276xz14laazfgl69hdb-figlet-static-wasm32-unknown-wasip1-2.2.5'
   const other = '/nix/store/niqsa6mxqsyax9lzbm261a2ml6m71vb6-perl-5.42.3'

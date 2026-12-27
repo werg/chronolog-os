@@ -18,7 +18,6 @@ import { bindOsServices, claimOsAccount, createOs, PREINSTALLED_DIR, requireImag
 import { quickSettlement } from './helpers.ts'
 import { casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { attestBuild, createPackageRegistry, installFromRegistry, publishRegistryPackage, rootInstallRequest, searchRegistry } from '../packages/wasm-os/src/registry.ts'
-import { staticElf } from './nix-autoport-fixtures/elf.ts'
 import { present } from './present.ts'
 
 requireImageFiles()
@@ -130,7 +129,7 @@ test('a converted nixpkgs package publishes with its recipe and installs by an a
   assert.deepEqual([rendered.result.exitCode, rendered.result.stdout], [0, '<h1>Hello <em>nix</em></h1>\n'], rendered.result.stderr)
 
   const direct = await installFromRegistry(admin, { registryApp: publisher, osName: 'dev', pkgName: 'cmark', targetPkgName: 'commonmark' })
-  assert.deepEqual([direct.backend, direct.ref], ['wasi-proc-v3', release.pkgRef], 'an administrator installs directly')
+  assert.equal(direct.ref, release.pkgRef, 'an administrator installs directly')
   await admin.sync()
   const replica = await room.replica()
   assert.deepEqual(await replica.query('os/dev', null), await admin.query('os/dev', null), 'a re-executing replica reaches the same OS state')
@@ -166,42 +165,28 @@ test('a new OS starts with the preinstalled nixpkgs commands; an empty package m
 
 })
 
-test('a static rv64 release installs into the drive for reducer machines, never into the OS image', { timeout: 120_000 }, async t => {
+test('a release for another system is refused by name, and nothing is installed', { timeout: 120_000 }, async t => {
   const publisher = present((await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher'])).publisher)
   await createPackageRegistry(publisher)
-  const elf = staticElf()
-  const data = new TextEncoder().encode('x'.repeat(70_000))
-  const { ref } = await putTreeDag(publisher.cas, { 'bin/hello': elf, 'lib/share/hello/big.txt': data }, 'public')
-  await publishRegistryPackage(publisher, { name: 'hello', version: '2.12.3', pkgRef: ref, runtime: 'linux-rv64-static' })
+  const { ref } = await putTreeDag(publisher.cas, { 'bin/hello': Uint8Array.of(0x7f, 0x45, 0x4c, 0x46) }, 'public')
+  // The registry keeps what its writers publish, for whatever system
+  assert.equal(await settleOn(publisher, 'registry', [update('packages', 'publish',
+    { name: 'hello', version: '2.12.3', pkgRef: ref, runtime: 'linux-x64', description: '' })]), 'accepted')
 
   const { app } = await openScratchLog(['vfs'])
   t.after(() => app.close())
-  await assert.rejects(rootInstallRequest(app, { registryApp: publisher, pkgName: 'hello' }), /REGISTRY_RUNTIME_NOT_WASI:linux-rv64-static/u,
-    'root votes install OS packages; machine commands are drive files')
-  const installed = await installFromRegistry(app, { registryApp: publisher, osName: 'dev', pkgName: 'hello' })
-  assert.deepEqual([installed.backend, installed.path], ['linux-rv64', '/pkg/hello/bin/hello'], 'a linux-rv64-static release goes to the drive')
-  const query = (input: unknown) => app.query('vfs', input)
-  const read = async (path: string) => {
-    const { size } = await query({ query: 'stat', arguments: { path } }) as { size: number }
-    const parts: Buffer[] = []
-    for (let offset = 0; offset < size; offset += 65536) {
-      parts.push(Buffer.from((await query({ query: 'readRange', arguments: { path, offset, length: Math.min(65536, size - offset) } }) as { base64: string }).base64, 'base64'))
-    }
-    return Buffer.concat(parts)
-  }
-  assert.deepEqual(new Uint8Array(await read('/pkg/hello/bin/hello')), elf)
-  assert.equal((await read('/pkg/hello/lib/share/hello/big.txt')).length, data.length, 'data larger than one drive part is appended in order')
-  assert.equal((await query({ query: 'stat', arguments: { path: '/pkg/hello/bin/hello' } }) as { mode: number }).mode & 0o777, 0o755, 'the command is executable on the drive')
+  await assert.rejects(rootInstallRequest(app, { registryApp: publisher, pkgName: 'hello' }), /RUNTIME_UNSUPPORTED:linux-x64/u)
+  await assert.rejects(installFromRegistry(app, { registryApp: publisher, osName: 'dev', pkgName: 'hello' }), /RUNTIME_UNSUPPORTED:linux-x64/u)
 })
 
 test('a release is trusted only from a trusted publisher with a quorum of matching rebuilds', { timeout: 120_000 }, async t => {
   const log = await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher', 'alice', 'bob', 'mallory'])
   const publisher = present(log.publisher), alice = present(log.alice), bob = present(log.bob), mallory = present(log.mallory)
   await createPackageRegistry(publisher)
-  const { ref } = await putTreeDag(publisher.cas, { 'bin/hello': staticElf() }, 'public')
-  const recipe = { format: 'chronolog-autoport-recipe/v1', nixpkgsRev: 'r', attr: 'hello', target: 'rv64', overlaySha256: 'o' }
+  const { ref } = await putTreeDag(publisher.cas, { 'bin/hello': Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0) }, 'public')
+  const recipe = { format: 'chronolog-autoport-recipe/v1', nixpkgsRev: 'r', attr: 'hello', target: 'wasi', overlaySha256: 'o' }
   const drvRef = casRef((await putBlobDag(publisher.cas, new TextEncoder().encode(JSON.stringify({ recipe })), 'public')).hash)
-  await publishRegistryPackage(publisher, { name: 'hello', version: '1', pkgRef: ref, runtime: 'linux-rv64-static', drvRef })
+  await publishRegistryPackage(publisher, { name: 'hello', version: '1', pkgRef: ref, drvRef })
   const resolve = () => publisher.query<Parameters<typeof verifyRelease>[0]>('packages', { query: 'resolve', arguments: { name: 'hello' } })
   const trust = { publishers: [publisher.publicKeyHex], builders: [alice.publicKeyHex, bob.publicKeyHex], quorum: 2 }
 
@@ -214,7 +199,7 @@ test('a release is trusted only from a trusted publisher with a quorum of matchi
   const settlements: Awaited<ReturnType<typeof attestBuild>>['settlement'][] = []
   const attest = async (builder: LogApplicationSession, extra: Record<string, unknown> = {}) => {
     await builder.sync()
-    settlements.push((await attestBuild(builder, { outputRef: ref, drvRef, runtime: 'linux-rv64-static', ...extra })).settlement)
+    settlements.push((await attestBuild(builder, { outputRef: ref, drvRef, runtime: 'wasi-proc-v3', ...extra })).settlement)
     await builder.sync()
     await publisher.sync()
   }
@@ -222,11 +207,11 @@ test('a release is trusted only from a trusted publisher with a quorum of matchi
   await attest(alice)
   await attest(mallory)
   await attest(bob, { drvRef: otherRecipe })
-  await attest(bob, { runtime: 'wasi-proc-v3' })
+  await attest(bob, { runtime: 'another-system' })
   const partial = verifyRelease(await resolve(), trust)
   assert.deepEqual([partial.ok, partial.builders], [false, [principalOf(alice.publicKeyHex)]],
     'only trusted builders who rebuilt the same recipe for the same runtime count')
-  await assert.rejects(attestBuild(await log.replica(), { outputRef: ref, drvRef, runtime: 'linux-rv64-static' }), /REGISTRY_ATTEST_REFUSED:UNAUTHORIZED_WRITE/u,
+  await assert.rejects(attestBuild(await log.replica(), { outputRef: ref, drvRef, runtime: 'wasi-proc-v3' }), /REGISTRY_ATTEST_REFUSED:UNAUTHORIZED_WRITE/u,
     'who may not write to the registry vouches for nothing in it')
   await assert.rejects(installFromRegistry(publisher, { registryApp: publisher, osName: 'dev', pkgName: 'hello', trust }),
     /REGISTRY_RELEASE_UNTRUSTED:rebuild-quorum/u, 'install refuses a release short of the rebuild quorum')
@@ -236,7 +221,7 @@ test('a release is trusted only from a trusted publisher with a quorum of matchi
 
   const release = present(await resolve())
   const manifest = { recipe, output: { narHash: 'sha256-x' } }
-  const rebuilt = { recipe, output: { narHash: 'sha256-x' }, runtime: 'linux-rv64-static', commands: [{ name: 'hello', pkgRef: ref }] }
+  const rebuilt = { recipe, output: { narHash: 'sha256-x' }, runtime: 'wasi-proc-v3', commands: [{ name: 'hello', pkgRef: ref }] }
   assert.deepEqual(matchRelease(release, manifest, rebuilt), { ok: true, mismatch: [] })
   assert.deepEqual(matchRelease(release, manifest, { ...rebuilt, output: { narHash: 'sha256-y' }, commands: [{ name: 'hello', pkgRef: otherRecipe }] }).mismatch,
     ['narHash', 'pkgRef'], 'a rebuild that differs is not attested')

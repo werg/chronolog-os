@@ -15,8 +15,6 @@
   &nbsp;&bull;&nbsp;
   <a href="docs/DESKTOP_APPS.md">Desktop apps</a>
   &nbsp;&bull;&nbsp;
-  <a href="docs/GUIDE.md">Guide</a>
-  &nbsp;&bull;&nbsp;
   <a href="docs/ARCHITECTURE.md">Architecture</a>
   &nbsp;&bull;&nbsp;
   <a href="https://tendriller.dev/">Build with Tendriller</a>
@@ -121,11 +119,11 @@ Before you change behavior, read [AGENTS.md](AGENTS.md) and the [verification gu
 
 ### Wasm sandbox
 
-For a shell, package installs and a log drive without building Linux, see the [Wasm sandbox guide](docs/AGENTIC_SANDBOX_GUIDE.md). `npm run test:portable` exercises the checked-in commands. The [`@chronolog/wasm-os` README](packages/wasm-os/README.md) lists the shipping packages.
+For a shell, package installs and a log drive, see the [Wasm sandbox guide](docs/AGENTIC_SANDBOX_GUIDE.md). `npm run test:portable` exercises the checked-in commands. The [`@chronolog/wasm-os` README](packages/wasm-os/README.md) lists the shipping packages.
 
 ### Convert packages from nixpkgs
 
-[`packages/nix-autoport`](packages/nix-autoport) checks whether a nixpkgs attribute can become a WASI command or a static RISC-V machine command. It builds the package unmodified, validates it, smoke-runs it and publishes it to a signed registry log that pages install from. The [flake](flake.nix) and its [lock file](flake.lock) pin nixpkgs and the Rust toolchain, so a second machine gets the same bytes: `nix build .#autoport.wasi.hello`. Programs that use processes, pipes or terminals link against `libchronolog-posix` ([POSIX programs on Chronolog OS](docs/POSIX_ON_WASM.md)).
+[`packages/nix-autoport`](packages/nix-autoport) checks whether a nixpkgs attribute can become a WASI command. It builds the package unmodified, validates it, smoke-runs it and publishes it to a signed registry log that pages install from. The [flake](flake.nix) and its [lock file](flake.lock) pin nixpkgs and the Rust toolchain, so a second machine gets the same bytes: `nix build .#autoport.wasi.hello`. Programs that use processes, pipes or terminals link against `libchronolog-posix` ([POSIX programs on Chronolog OS](docs/POSIX_ON_WASM.md)).
 
 ```sh
 node scripts/nix-autoport.ts check gawk          # verdict and reasons, eval only
@@ -148,16 +146,15 @@ The [curated base image](docs/NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpk
 **Using a Desktop**
 - [Desktop apps](docs/DESKTOP_APPS.md): every app, sharing, history and what each window can restore.
 - [Use a Desktop from your terminal](docs/TERMINAL.md).
-- [Guide](docs/GUIDE.md): shared machines, users and homes, sessions, and the log from inside a command (`chronolog sql`, `chronolog query`).
 - [Install portable Wasm apps](docs/PORTABLE_APPS.md) and [collaborate without an app-specific adapter](docs/GENERIC_INTERACTIONS.md).
 
 **How it works**
-- [Architecture](docs/ARCHITECTURE.md): the machine platform, checkpoints, and how a command becomes one attested fact.
-- [Process reducers](docs/PROCESS_REDUCERS.md): the Wasm OS, resumable continuations, copy-on-write fork, `chronolog-tool/v1` and the Linux machine.
+- [Architecture](docs/ARCHITECTURE.md): the design, and how a command becomes one attested fact.
+- [Process reducers](docs/PROCESS_REDUCERS.md): the Wasm OS, resumable continuations, copy-on-write fork and `chronolog-tool/v1`.
 - [Shared interactions](docs/SHARED_INTERACTIONS.md): previews, checkpoints, replay and live signals.
 - [`cposix/v1`](docs/CPOSIX.md): deterministic POSIX semantics.
 - [Verifiable computing](docs/VERIFIABLE_COMPUTING.md): records of runs that anybody can run again or prove.
-- [Zero-knowledge process proofs](docs/ZK_PROCESSES.md) and [jets](docs/JETS.md) (optional native accelerators checked against the Wasm original).
+- [Zero-knowledge process proofs](docs/ZK_PROCESSES.md).
 
 **Building and packaging**
 - [Content-addressed builds](docs/NIX_DERIVATION_ARCHITECTURE.md), [POSIX programs](docs/POSIX_ON_WASM.md), [Python wheels](docs/PYTHON_WHEELS.md) and [Node.js](docs/NODEJS.md).

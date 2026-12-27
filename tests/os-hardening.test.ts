@@ -6,7 +6,7 @@ import { decodeAnyEntry, decodeEntry, draftParts, readEntry } from '@chronolog/k
 import { DerivationClaimIndex, DerivationTable, QuickJsSandbox, seedStandardModules } from '@chronolog/materializer'
 import { admitPrincipal, createLog, DEFAULT_PROGRAM_BUILTINS, createLogIdentity, LogApplicationSession, LogService, type LogSubmission } from '@chronolog/peer-session'
 type LogSubmissionUpdate = LogSubmission['updates'][number]
-import { compileWasmContinuation, getDefaultJetRegistry, putPackageDag } from '@chronolog/peer-session/kernel'
+import { compileWasmContinuation, putPackageDag } from '@chronolog/peer-session/kernel'
 import { MemoryBytesStore } from '@chronolog/records'
 import { bindOsServices, bindOsVfs, claimOsAccount, createOs, runOnOs } from '../packages/wasm-os/src/os.ts'
 import { applyEnv, lockEnv } from '../packages/wasm-os/src/env.ts'
@@ -54,14 +54,9 @@ async function submitUpdates(app: LogApplicationSession, updates: LogSubmissionU
 const writeFile = (path: string, text: string) => update('vfs', 'writeFile', { path, text })
 const readFile = (app: OsApp, path: string) => app.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } }) as Promise<{ text?: string } | null>
 
-/** WASI programs run, on the portable engine (an instance) or on a native jet (its own count). */
+/** WASI programs run: each is an instance. */
 function countShellExecutions(t: test.TestContext) {
   const Instance = WebAssembly.Instance
-  // a jet may report `stats()`, which the jet type does not declare
-  const jetRuns = () => (getDefaultJetRegistry()?.list() ?? []).map(jet => jet as { profileId?: string, stats?: () => { instances: number } })
-    .filter(jet => jet.profileId === 'wasi-proc-v3' && typeof jet.stats === 'function')
-    .reduce((sum, jet) => sum + jet.stats!().instances, 0)
-  const jetBefore = jetRuns()
   let executions = 0
   WebAssembly.Instance = new Proxy(Instance, {
     construct(target, args) {
@@ -70,7 +65,7 @@ function countShellExecutions(t: test.TestContext) {
     },
   })
   t.after(() => { WebAssembly.Instance = Instance })
-  return () => executions + jetRuns() - jetBefore
+  return () => executions
 }
 
 // Each vendored package declares its own copy of the entry types

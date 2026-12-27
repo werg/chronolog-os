@@ -1,97 +1,35 @@
 # Architecture (`chronolog-os`)
 
-`chronolog-os` turns any Chronolog log into a complete, deterministic, forkable computer — and
-**nothing ever runs outside a Chronolog reducer**. It ships two tiers on one unified CAS & derivation
-contract:
+`chronolog-os` turns any Chronolog log into a complete, deterministic, forkable computer, and
+**nothing ever runs outside a Chronolog reducer**: the shell of `os/<name>` and the programs of
+`chronolog/proc-tree`, both on `wasi-proc-v3`.
 
-1. **Primary Tier — Svelte Chronolog-Native Wasm OS (`os/<name>` + `chronolog/proc-tree` on `wasi-proc-v3`):**
-   - Zero boot, **~12–25 ms** warm local branch/ephemeral execution, instant cold join in browsers,
-     Edge workers, laptops, and servers.
-   - Ships `chronolog-shell.wasm` (3.8 MiB Rust shell + 35+ coreutils + CAS-native `git` + structured
-     `result.cwd`) plus unified `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`) `/pkg/*` packages:
-     QuickJS-NG `js.wasm` (1.6 MiB), `jaq` `jq.wasm` (997 KiB), Oxc `tendril-build.wasm` (2.1 MiB
-     page builder + transpiler + reducer linter + `/pkg/ast`), SQLite `sqlite3.wasm` (1.4 MiB),
-     and the image's CPython 3.13 (`/pkg/python3`, with IPython and PyPI pure-wheel CAS `libRoot` mounts).
-   - Signed `chronolog/registry` package channels, declarative `chronolog.env.json` manifests, O(1)
-     `forkComputer`, sleep-at-zero-cost `chronolog/proc-tree` daemons, cross-log `pure: true`
-     build caching, and submit-first runs with simulated read-only commands (`ephemeral: 'auto'`).
-   - See [Agentic Sandbox Guide](AGENTIC_SANDBOX_GUIDE.md).
-2. **Compatibility Tier — Deterministic RV64GC / AArch64 Linux Machines (`vm/<name>`):**
-   - Runs unmodified Linux 6.6 + Alpine 3.21 ELF binaries strictly inside Chronolog derivations
-     (`chronolog:machine`, optionally accelerated by a Cranelift N-API jet) for workloads that
-     genuinely require a Linux kernel ABI.
+- Zero boot, **~12–25 ms** warm local branch/ephemeral execution, instant cold join in browsers,
+  Edge workers, laptops, and servers.
+- Ships `chronolog-shell.wasm` (3.8 MiB Rust shell + 35+ coreutils + CAS-native `git` + structured
+  `result.cwd`) plus unified `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`) `/pkg/*` packages:
+  QuickJS-NG `js.wasm` (1.6 MiB), `jaq` `jq.wasm` (997 KiB), Oxc `tendril-build.wasm` (2.1 MiB
+  page builder + transpiler + reducer linter + `/pkg/ast`), SQLite `sqlite3.wasm` (1.4 MiB),
+  and the image's CPython 3.13 (`/pkg/python3`, with IPython and PyPI pure-wheel CAS `libRoot` mounts).
+- Signed `chronolog/registry` package channels, declarative `chronolog.env.json` manifests, O(1)
+  `forkComputer`, sleep-at-zero-cost `chronolog/proc-tree` daemons, cross-log `pure: true`
+  build caching, and submit-first runs with simulated read-only commands (`ephemeral: 'auto'`).
+- See [Agentic Sandbox Guide](AGENTIC_SANDBOX_GUIDE.md).
 
 ---
 
 ## 1. Design Principles
 
-1. **Processes run only in reducers.** Neither `os/<name>` (`wasi-proc-v3`), `chronolog/proc-tree`,
-   nor `vm/<name>` (`chronolog:machine`) ever spawns an external daemon or host PTY. A peer that runs
-   a command attests it; every other replica adopts the attestation (with fine-grained read-set
-   validation) or re-executes deterministically.
+1. **Processes run only in reducers.** Neither `os/<name>` nor `chronolog/proc-tree` ever spawns an external daemon or host PTY. A peer that runs a command attests it; every other replica adopts the attestation (with fine-grained read-set checks) or runs it again and gets the same bytes.
 2. **Consumer of `@chronolog/*` only.** No forks of Chronolog core; the packages come from npm at an exact version.
-3. **No ambient non-determinism.** Time advances from executed cycles and the fact's time; entropy comes from a deterministic stream seeded by `vmgenid`; the 9P server answers from the drive as the fold finds it.
-4. **No secrets in the guest.** A command has no signing or network: its output depends only on the machine it runs on, the command, its time and what it read from the log.
+3. **No ambient non-determinism.** Time is the fact's; randomness comes from a deterministic stream; a program reads the drive as the fold finds it.
+4. **No secrets in the guest.** A command has no signing or network: its output depends only on the image it runs on, the command, its time and what it read from the log.
 
 ---
 
-## 2. Deterministic RV64GC + Sv39 Hardware Platform
+## 2. Svelte Wasm OS (`os/<name>`), Process-Tree Reducers (`chronolog/proc-tree`), Auto-Ephemeral Reads & Shared-VM Fast Path
 
-`packages/riscv-core` implements a complete single-hart **RV64GC** (RV64IMAFDC + Zicsr + Zifencei) machine with full **M / S / U privilege modes**, **Sv39 3-level paged virtual memory** (with ASID-tagged software TLB), IEEE-754 double/single floating point (`src/fp.rs`), PMP CSRs, and a generated Flattened Device Tree (`src/fdt.rs`).
-
-### Physical Address & Interrupt Map
-
-| Base Address | Device | VirtIO Device ID | PLIC IRQ | Purpose |
-| :--- | :--- | :---: | :---: | :--- |
-| `0x0010_0000` | SiFive Test Finisher | — | — | Clean guest poweroff / exit code signaling |
-| `0x0200_0000` | CLINT | — | Timer / MSIP | `msip`, deterministic `mtime`, `mtimecmp`, `WFI` wakeup |
-| `0x0c00_0000` | PLIC | — | — | Deterministic priority/enable/claim/complete controller |
-| `0x1000_0000` | NS16550A UART | — | `10` | Boot console TX/RX FIFO |
-| `0x1000_1000` | VirtIO-MMIO `9p` | `9` | `1` | `9P2000.L`: the drive at `/mnt` and the `/chronolog` control files, served by the device host |
-| `0x1000_2000` | VirtIO-MMIO `rng` | `4` | `2` | Deterministic `vmgenid`-seeded SplitMix64 entropy |
-| `0x1000_4000` | `vmgenid` + RNG MMIO | — | `12` | 16-byte fork generation ID rotated on `fork()` |
-| `0x1000_7000` | VirtIO-MMIO `vsock` | `19` | `5` | `AF_VSOCK` to `chronolog-execd`: the device host hands it the command |
-| `0x8000_0000` | Main RAM | — | — | Paged memory, a Merkle tree of pages in CAS |
-
-### Verification Status
-
-- The [pinned RISC-V suite](../scripts/verify-riscv-isa.mjs) compares pass results and cycle counts for 111 physical and 111 Sv39 virtual-memory programs across the native and WASI interpreters.
-- **Real upstream kernel:** Unmodified Linux **6.6.75** (`riscv64`) booting a 43-package upstream **Alpine 3.21** rootfs (`python3` 3.12, `git` 2.47, `sqlite3` 3.48, `bash`, `jq`, `curl`).
-
----
-
-## 3. Checkpoints
-
-A machine's state (`chronolog-machine/v1`) is a device snapshot (CPU registers and CSRs, interrupt
-controllers, UART, VirtIO queues), the root of its RAM page tree, and the device host's 9P state
-(fids, open-unlinked files, locks). RAM pages are content-addressed, so unchanged pages are shared
-between the image, sessions and replicas, and a run faults in only the pages it touches
-(`tests/machine-host-sandbox.test.mjs` runs a command with every page fetched on demand and gets the
-same output and usage).
-
----
-
-## 4. Shared Machines as Reducers (`chronolog:derive`, `packages/vm/src/machine-host`)
-
-A shared machine is a durable reducer every follower folds, and the only way Linux runs. The `vm/<name>` topic holds the machine's image and any sessions, each a checkpoint (a `chronolog-machine/v1` state: device snapshot and RAM page roots, 9P fids/orphans/locks, the next vsock port), and sleeps as that state. It wakes only for an operation: `boot` (an administrator's) boots a boot bundle (`riscv-core/ts/boot.mjs`: firmware, kernel, initramfs and boot arguments in one CAS page file) in a derivation until `chronolog-execd` answers and makes that checkpoint the image; `run` runs one command. Its `run` asks `chronolog:derive` for the command's output: the binding's descriptor (`chronolog-machine-descriptor/v1`: the canonical emulator reactor, the device-host package, RAM and fuel ceilings) run on `(machine, command, time, author, opId)` against the drive as the fold finds it. The run returns the topics it wrote as derived applies (Chronolog `docs/PARALLEL_FOLDS.md`), so the fold runs the drive's `applyFrom` right after it in the same part, as for an OS run; machine and drive share a domain, so the run and its writes are one atomic write the caller signs as one part. The topic keeps its newest results (`config.results`), and a run that changes nothing else keeps the state as it was, so such runs on one machine go on at once.
-
-- **The device host** (`machine-host/`) is synchronous sandbox code: the 9P server over a `Drive`, the `chronolog-execd` conversation, and the pump. Idle time skips to the guest's next timer; the run ends at the first quiet moment after the answer. A command past its cycle budget is rejected and changes nothing.
-- **A command, then what it came to.** A write is signed, stored and sent before its programs run. The device that wrote it then claims the output's CAS root in an entry of its own, where that costs the others less than running it. Claims are evidence, so they change nothing about the operation.
-- **Trust or recompute.** A replica with `trust` takes an output that enough trusted signers claimed, provided the descriptor's `valid` query accepts it for the drive as the replica has it. Otherwise, and always under `execute`, it runs the command. An honest claim gives the output execution would, so replicas with different policies agree. The guest is charged the same either way.
-- **Policies.** `execute` runs every command. `trust` takes eligible claims and runs the rest, including any where two trusted outputs disagree, which it runs rather than choosing. `claims-only` is for a replica that cannot run machines: without a valid eligible claim it waits, reporting `DERIVATION_AWAITING_ATTESTATION` (or `DERIVATION_DISPUTED`) in `interruptedFolds`, and retries as claims arrive. A device fault (missing content, a failed run) never becomes a rejection: the fold stops before the fact and tries again.
-- **One domain, so waits are shared.** A command's drive writes must be known before anything after it reads the drive, so the machine lives in the drive's domain. For a `claims-only` reader, a command waiting for attestation also holds back the drive writes ordered after it.
-- **Nothing leaves on an unrun claim.** A final read (`queryFinal`, which effect release uses) first runs every answer the replica took from claims. If running one contradicts its claim, the replica refolds the domain with the result it computed and records the contradiction in `derivationEvidence`. A `claims-only` replica answers `pending: unverified-claims`.
-- **One machine, many users.** A command runs as its signer's Linux user. The signer's principal is its account (`tx.account`: every device of a member's account, or a signed-in guest's), else its key (`signerPrincipal`), so no one can act as another and one person is one user on every device. The topic keeps the users (`accounts`: principal → `{ user, uid }`, uids from 1001 in log order): `account { name }` takes a name without running anything, and a first `run` takes one from `command.name` unless the binding says users are claimed (`accounts: 'claimed'`). A run's inputs name only its own user, and its context holds them all: `chronolog-execd` installs that single user in `/etc/passwd` in-process (no extra setup round trip or shell forks), and every other lookup goes through `chronolog nscd` (musl's nscd protocol) to the share's `/chronolog/users/{name,uid}/<key>`, which records each lookup in the run's reads (as does a home's owner), so a new user leaves every claim that never looked it up valid. No command runs as root: `chronolog-execd` refuses an exec without a user (`EXEC_NO_ACCOUNT`). Passwd lines, its own and `chronolog nscd`'s, leave GECOS empty, so no user can read which account is behind another. Caches default to `/tmp/.cache-<user>` (`cacheEnv`), never the drive. Homes are `/home/<user>` on the drive (the guest bind-mounts `/mnt/home` once), so they outlive the run and are the same in every session. The 9P server reports each home as its user's under the stored modes, so Linux itself refuses a write into someone else's home. Everything else on the drive stays open to every user. `config.owners` (`[{ account } | { key }]`) limits who may write the topic at all (`vm:not_owner`). A topic starts with no image (`vmTopicState(null)`); `boot` makes it. The last 32 results are a shared transcript: who ran what (`principal`, `user`, `command` without stdin or env), when, and what it printed.
-- **The log from inside a command.** The descriptor `queriesLog`s: Chronolog runs the host against the vm reducer's view of the log, so the share's control files (`/chronolog/log/query`, `/chronolog/db/{query,sql,exec}`, `/chronolog/source/{query,blob,put-blob,push}`, `machine-host/log-port.mjs`) answer `chronolog query`, `chronolog sql`, and `git-remote-chronolog` reads with `ctx.query` (and `chronolog:cas` for source trees/blobs), and record each question with a digest of its answer; the host's `valid` asks them again, and a replica uses an answer (its own or an attested one) only in a view where they answer the same. Writes are staged for the SQL or Git source topics the command declares (`run { writes: ['db', 'db/<name>', 'source', 'source/<name>'] }`), returned as derived `applies` for the fact, and applied via `applyFrom` on each topic it wrote (`chronolog/sql` or `chronolog/source` `applyFrom`), so a command and every write it made are one atomic write. There are no other control files: a command cannot sign, release effects, reach the network or other machines.
-- **The log keeps the invocation, not the conditions it happened to meet.** By default a command runs on the image, a booted machine, not on what earlier commands left in memory. Everything lasting lives on the drive, where a command depends only on what it read. Two commands that read different things never conflict, and a stale read means the command is run again, never that it fails. A command that continues a computation names a `session`: it runs on that session's machine and leaves the machine after it there, so only commands in the same session depend on each other's memory. An author who needs a stricter precondition states it: `requires.step` for a session's position, or a `vfs` `checkReadSet` part in the same fact for the drive. `promote` makes a session's machine the image, for example after installing packages, and `image` replaces it. Both are deliberate changes that every later command runs on.
-- **A booted image is made once per device.** After this device folds its own `boot`, `createMachine` remembers the image under its boot key (machine-host descriptor, emulator, bundle, RAM size, profile: everything the boot's machine depends on but the boot moment, which sets the guest clock). The next machine with the same key starts from it with an `image` command instead of booting again (about 6 s instead of 40 s under load, most of it publishing the image's pages). What is trusted is this device's own earlier boot: the index is written only after that fold, in the process or a private directory, and a record a peer published is never looked up. Each reuse checks that the record's key fields match and that the snapshot and RAM pages are in the store, else the machine boots (`findBootImage`, `tests/vm-boot-image.test.mjs`). Replicas fold `image` as an administrator's image, as they fold `promote`, and every command on it stays a derivation they check under their own policy.
-- **What a claim depends on.** The claim key covers the machine it runs on (the image, or the session's checkpoint), the command and its time, not the drive. The output carries its read set: a digest of what the guest could observe of each entry it looked at (kind, inode, version, mode, size, content root, link target, mtime seconds; null for a missing path) and of each listing it read. Reads of its own writes are excluded; a move, delete or chmod records the subtree it depends on. A concurrent write the command did not observe leaves the claim valid. One it did observe, or another command in the same session ordered first (a different checkpoint, so a different derivation), makes every replica run it against the state as ordered.
-
----
-
-## 5. Svelte Wasm OS (`os/<name>`), Process-Tree Reducers (`chronolog/proc-tree`), Auto-Ephemeral Reads & Shared-VM Fast Path
-
-Alongside the RV64 Linux compatibility machine (`vm/<name>`), Chronolog ships two lighter, Chronolog-native compute reducers built directly on `wasi-proc-v3`:
+Two compute reducers are built directly on `wasi-proc-v3`:
 
 1. **Svelte Wasm OS (`os/<name>`, `packages/wasm-os`):**
    - Runs `chronolog-shell.wasm` (POSIX/bash shell, coreutils, `awk`, `xargs`, `grep -E`, `patch`, `tar`/`gzip`/`zstd`, `chronolog pkg|env|proc|fetch` CLI, CAS-native `git`) plus hot-installable CAS `/pkg/<name>` Wasm tools (`/pkg/js` QuickJS-NG v0.18.0, `/pkg/jq` jaq, `/pkg/rg` & `/pkg/fd`, `/pkg/tendril-build` Oxc, `/pkg/tree-sitter`, `/pkg/sqlite3`, `/pkg/wasm-tools`, `/pkg/python3` CPython 3.13 (also `python` and `py`), and custom tools; a command with a slash, such as `./hello` after `cc hello.c -o hello`, runs the Wasm file at that path) over demand-paged `/mnt` (`chronolog/vfs`), the unified Chronolog POSIX/Plan 9 virtual mounts (`/src` → `chronolog/source`, `/db` → `chronolog/sql` including transaction-aware `sqlite3 /db/main.sqlite` and `/db/exec`, `/www` → `$publications`, `/proc` → `chronolog/proc-tree`, `/sys/topics/*` → bound topics), and direct `chronolog_proc` host imports. Zero boot, ~12 ms warm local branch execution.
@@ -117,7 +55,7 @@ With **`ephemeral: 'auto'`** (the default), a command `likelyReadOnlyShellComman
 
 Several people share one `os/<name>`, so nobody's long command may hold back the others. `runOnOs` therefore submits a command at once, and it runs afterwards (`wait: false` returns the operation without its result):
 1. **Sent first.** The write is signed, stored and sent to the peers and the service, and no device has to run anything for that. Its date is the time it went out, so a run may take as long as it needs and is never refused as `late`. A read-only command is tried here first, and goes out only if it wrote.
-2. **One execution.** Every replica folds commands in authored order (`(authorTime, factId)`). The submitter's device runs its command when it folds the write, with the local native jets where they are built (on by default in Node, see [JETS.md](JETS.md)), and claims what it came to in an entry of its own (`attest: false` leaves that out). No worker or agent runs commands for others.
+2. **One execution.** Every replica folds commands in authored order (`(authorTime, factId)`). The submitter's device runs its command when it folds the write, and claims what it came to in an entry of its own (`attest: false` leaves that out). No worker or agent runs commands for others.
 3. **The others take the claim.** A trusting replica waits a limited time for the result of a run that takes long, and a `claims-only` one until it comes. Neither runs the command (`tests/os-hardening.test.ts` counts one execution on the submitter and none on a `claims-only` reader). See Chronolog's `docs/DERIVATIONS.md`.
 
 **To let a person stop a command**, pass a `signal`: it is tried here first then, and goes out if it wrote. An abort before that leaves nothing behind. Notebook cells and warm templates do the same. Once a command is out, others may be running it, and nothing takes it back.
@@ -151,30 +89,6 @@ The log never depends on the notary: order is authored, every OS operation runs 
 
 The trial registry in `packages/core/release.ts` and the OS scripts use `osSettlement` with their in-process service. Tests have that service vote 2.5 s after the last write (`tests/helpers.ts`). `tests/optimistic-os.test.ts` runs installs, deferred commands, SQL writes and process steps on a log whose only signer never votes, and the HTTP and driver tests do the same for gateway deliveries and watches; mutations that reintroduce a finality wait fail them. `tests/env-publish.test.ts` checks that a registry claim returns pending and usable at once, settles under both policies, and that of two racing claims the earlier wins on every replica.
 
----
+## 3. Verification
 
-## 6. Verification
-
-```bash
-npm run test:riscv      # the cores' Rust unit tests
-# For the 222 official ISA programs, install Git, GNU Make, the RISC-V Linux
-# cross compiler and libc headers, then build both interpreter binaries.
-rustup target add wasm32-wasip1
-cargo build --manifest-path packages/riscv-core/Cargo.toml --locked --release --no-default-features
-cargo build --manifest-path packages/riscv-core/Cargo.toml --locked --release --no-default-features --target wasm32-wasip1
-node scripts/verify-riscv-isa.mjs
-npm run test:arm64      # the A64 core; `npm run difftest:arm64` compares it to qemu instruction by instruction
-# On Linux with binutils-aarch64-linux-gnu and qemu-user
-npm run difftest:arm64 -- --host --seed 271828 --count 40 --len 400
-npm run build:riscv
-npm run build:riscv-jet
-CHRONOLOG_JIT_STATS=1 node scripts/test-strict.ts --group replay
-# With the OpenSBI, Image and Alpine guest files from the README
-node scripts/test-strict.ts --group linux
-npm test
-```
-
-Measured (Linux x86_64, riscv64 Alpine 3.21): `boot` in a derivation about 8–9.4 s; a warm command
-on the image about 0.3–1.1 s (0.4 s sandboxed, 1.1 s full attested round trip); the same run with
-every RAM page faulted in on demand about 1.1 s (with siblings); cold replica join taking an
-attested boot and re-executing 3 unattested commands about 7.8 s.
+See [VERIFICATION.md](VERIFICATION.md).

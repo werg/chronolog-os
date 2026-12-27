@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Smoke runs: `--version`, then `--help`, under the Chronolog OS runtime. A smoke pass means the
 // program started, ran and exited without a trap; it does not mean every feature works.
-// (Static rv64 programs run in a reducer machine: packages/nix-autoport/smoke-rv64.mjs.)
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { createOs, osSettlement, runOnOs } from '../os.ts'

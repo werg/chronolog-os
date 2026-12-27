@@ -1029,7 +1029,7 @@ export { FIRST_UID, RESULTS_KEPT } from './accounts.mjs'
 export const JOB_SLICE_FUEL = 1_000_000_000
 const WRITE_TOPIC_RE = /^(?:db|sql|source|wm|mail|sudo|requests|procs)(\\/[A-Za-z0-9_.-]+)?$/u
 const CUSTOM_WRITE_TOPIC_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}(?:\\/[A-Za-z0-9_.-]{1,64})*$/u
-const FORBIDDEN_WRITE_TOPIC = (t ) => t === 'vfs' || t === 'effects' || t.startsWith('os/') || t.startsWith('vm/')
+const FORBIDDEN_WRITE_TOPIC = (t ) => t === 'vfs' || t === 'effects' || t.startsWith('os/')
 
 const PKG_NAME_RE = /^[A-Za-z0-9._+-]{1,64}$/u
 const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/u

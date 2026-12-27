@@ -98,7 +98,6 @@ export {
   upgradeOsServicesFromBytes,
 }
 
-export { createDefaultJetRegistry, ensureDefaultJets, jetStatus } from './jets.ts'
 export { imagePackages, PREINSTALLED_FORMAT, PYTHON_IMAGE_FORMAT, pythonImagePackages } from './preinstalled.ts'
 export {
   execOnOs,

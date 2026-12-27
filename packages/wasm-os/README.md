@@ -30,6 +30,15 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### From 0.17.0 to the next
+
+- `@chronolog/wasm-os/jets` is gone, with `createDefaultJetRegistry`, `ensureDefaultJets` and `jetStatus`: no
+  native engine is left. Programs run on the engine of the browser or of Node.
+- Nothing converts to or installs a static RISC-V program any more (`linux-rv64-static`): no OS could run one.
+  `installMachineCommand`, `runMachineCommand`, `readTreePackage`, `backendForRuntime`, `RUNTIME_BACKENDS`,
+  `PACKAGE_RUNTIMES` and `MACHINE_PACKAGE_ROOT` are gone. `publishRegistryPackage` takes no `runtime`, and
+  `installFromRegistry` answers without `backend`. A release for another system is refused as `RUNTIME_UNSUPPORTED`.
+
 ### From 0.16.1 to 0.17.0
 
 0.17.0 needs Chronolog 0.9.0 or a later 0.x, and goes with `@chronolog/wasm-os-tools` 0.13.0, `@chronolog/wasm-os-apps` 0.10.0 and
@@ -527,7 +536,6 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/control-surface` | Browser-safe control-driven document surface adapter (`createControlSurface`) |
 | `@chronolog/wasm-os/persistent-surface` | Browser-safe persistent surface observation, diffing, and reconciliation (`observePaths`, `observeRows`, `reconcileSurface`) |
 | `@chronolog/wasm-os/http` | Portable owner-approved HTTPS egress (direct fetch, relay fallback) with recorded receipts |
-| `@chronolog/wasm-os/jets` | Compatibility stubs for optional operator-configured jet registries (`createAutoJetRegistry`, `enableAutoJets`, `jetStatus`) |
 | `@chronolog/wasm-os/preview` | Verify staged branch outputs and construct a preview tree (`readPreviewTree`) |
 | `@chronolog/wasm-os/friendly-errors` | Browser-safe plain words for every code the OS can surface (`explainFailure`), the time and memory limits, and real suggestions for a missing command or Python module |
 | `@chronolog/wasm-os/requests` | What programs ask a person to do with their own key: `openRequests` and `answerRequest` |

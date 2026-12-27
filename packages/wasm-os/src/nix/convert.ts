@@ -5,11 +5,11 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
+import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { putConvertedPackage } from '../preinstalled.ts'
 import { admitWasmProgram } from '../wasm-admit.ts'
 import { extensionImports } from '../wasi-ext.ts'
-import { elfInfo, fileKind } from './binary.ts'
+import { fileKind } from './binary.ts'
 import { assertAttr, nix, nixErrorLine } from './nix.ts'
 import type { Cas } from '../shapes.ts'
 import type { OutputBinary, OutputManifest } from './binary.ts'
@@ -50,9 +50,8 @@ export interface PackageManifest {
 export type ConvertedPackage = PackageManifest & { ref: string }
 
 export const PACKAGE_FORMAT = 'chronolog-autoport-package/v1'
-export const RUNTIME_BY_TARGET = Object.freeze({ wasi: 'wasi-proc-v3', 'wasi-posix': 'wasi-proc-v3', rv64: 'linux-rv64-static' })
-/** Executable format of a target's outputs. */
-export const formatOf = (target: string) => target === 'rv64' ? 'elf' : target === 'wasi' || target === 'wasi-posix' ? 'wasm' : null
+/** Plain WASI, and WASI with processes, pipes and terminals (libchronolog-posix). */
+export const TARGETS: readonly string[] = ['wasi', 'wasi-posix']
 export const LIMITS = Object.freeze({ binaryBytes: 16 * 1024 * 1024, packageBytes: 48 * 1024 * 1024, memoryBytes: 64 * 1024 * 1024 })
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
@@ -153,19 +152,17 @@ function filesUnder(dir: string, prefix = ''): Record<string, Uint8Array> {
 }
 
 /**
- * Check a converted output directory: bin/ holds only executables of the target's format, each
- * within the size cap, matching its recorded digest, and admitted by the runtime (WASI: imports
- * and exports, then the kernel's own instrumentation with the module's exception profile; rv64:
- * a static RISC-V ELF).
+ * Check a converted output directory: bin/ holds only Wasm programs, each within the size cap,
+ * matching its recorded digest, and admitted by the runtime (imports and exports, then the kernel's
+ * own instrumentation with the module's exception profile).
  */
 export function validateOutput(dir: string, { limits = LIMITS } = {}): Validation {
   const errors: string[] = []
   const manifestPath = join(dir, 'autoport.json')
   if (!existsSync(manifestPath)) return { ok: false, errors: ['AUTOPORT_MANIFEST_MISSING'], binaries: [] }
   const manifest: OutputManifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-  const want = formatOf(manifest.target)
   const posix = manifest.target === 'wasi-posix'
-  if (!want) errors.push(`AUTOPORT_TARGET_INVALID:${manifest.target}`)
+  if (!TARGETS.includes(manifest.target)) errors.push(`AUTOPORT_TARGET_INVALID:${manifest.target}`)
   const recorded = new Map(manifest.binaries.filter(b => b.file).map(b => [(b.file as string), b]))
   const binDir = join(dir, 'bin')
   const names = existsSync(binDir) ? readdirSync(binDir).sort() : []
@@ -177,12 +174,12 @@ export function validateOutput(dir: string, { limits = LIMITS } = {}): Validatio
     total += bytes.length
     const b: BinaryCheck = { name, bytes: bytes.length, errors: [] }
     const kind = fileKind(bytes)
-    if (kind !== want) b.errors.push(kind === 'script' ? 'BIN_SCRIPT' : `BIN_NOT_${(want ?? 'executable').toUpperCase()}`)
+    if (kind !== 'wasm') b.errors.push(kind === 'script' ? 'BIN_SCRIPT' : 'BIN_NOT_WASM')
     if (bytes.length > limits.binaryBytes) b.errors.push('BIN_TOO_LARGE')
     const entry = recorded.get(file)
     if (!entry) b.errors.push('BIN_NOT_RECORDED')
     else if (entry.sha256 !== sha256(bytes)) b.errors.push('BIN_DIGEST_MISMATCH')
-    if (!b.errors.length && want === 'wasm') {
+    if (!b.errors.length) {
       try {
         admitWasmProgram(bytes, {
           profile: posix ? 'posix' : 'wasi',
@@ -194,11 +191,6 @@ export function validateOutput(dir: string, { limits = LIMITS } = {}): Validatio
         const prefix = error.code === 'WASM_ADMIT_ABI_INVALID' ? 'ABI' : 'ADMISSION'
         b.errors.push(`${prefix}:${error.message ?? error.code}`)
       }
-    }
-    if (!b.errors.length && want === 'elf') {
-      const info = elfInfo(bytes)
-      if (info.machine !== 243) b.errors.push(`ELF_MACHINE:${info.machine}`)
-      if (!info.static) b.errors.push(`ELF_NOT_STATIC:${info.reason}`)
     }
     binaries.push(b)
   }
@@ -216,37 +208,23 @@ export function dataFiles(dir: string) {
 }
 
 /**
- * Store a validated output in `cas`. WASI: one `chronolog-pkg/v1` per command (aliases share the
- * module blob), all with the same `libRoot`. rv64: one `chronolog-tree/v1` per command holding
- * `bin/<command>` and `lib/...`. Returns the manifest that a registry `drvRef` points at.
+ * Store a validated output in `cas`: one `chronolog-pkg/v1` per command (aliases share the
+ * module blob), all with the same `libRoot`. Returns the manifest that a registry `drvRef` points at.
  */
 export async function packageOutput(cas: Cas, dir: string, { build: built = null, validation = null, smoke = null }: { build?: Pick<Built, 'drvPath' | 'outPath' | 'narHash'> | null, validation?: Validation | null, smoke?: SmokeSummary | null } = {}): Promise<ConvertedPackage> {
   const manifest: OutputManifest = JSON.parse(readFileSync(join(dir, 'autoport.json'), 'utf8'))
-  const runtime = RUNTIME_BY_TARGET[(manifest.target as keyof typeof RUNTIME_BY_TARGET)]
   const data = dataFiles(dir)
   // an alias names a converted entry, which has its file (postprocess.mjs)
   const programOf = (b: OutputBinary) => (
     (b.aliasOf ? manifest.binaries.find(x => x.name === b.aliasOf) : b) as OutputBinary & { file: string, sha256: string, bytes: number })
   const read = (file: string) => new Uint8Array(readFileSync(join(dir, file)))
-  let refs: Record<string, string> = {}
-  let libRoot: string | null = null
-  if (formatOf(manifest.target) === 'wasm') {
-    const stored = await putConvertedPackage(cas, { attr: manifest.attr, pname: manifest.pname, version: manifest.version,
-      data: Object.keys(data ?? {}).sort(), commands: manifest.binaries }, path => data?.[path] ?? read(path))
-    refs = stored.commands
-    libRoot = stored.libRoot
-  } else {
-    for (const b of manifest.binaries) {
-      const files: Record<string, Uint8Array> = { [`bin/${b.name}`]: read(programOf(b).file) }
-      for (const [path, content] of Object.entries(data ?? {})) files[`lib/${path}`] = content
-      refs[b.name] = (await putTreeDag(cas, files, 'public')).ref
-    }
-  }
+  const { commands: refs, libRoot } = await putConvertedPackage(cas, { attr: manifest.attr, pname: manifest.pname, version: manifest.version,
+    data: Object.keys(data ?? {}).sort(), commands: manifest.binaries }, path => data?.[path] ?? read(path))
   const commands: PackagedCommand[] = manifest.binaries.map(b => {
     const { file, sha256: digest, bytes } = programOf(b)
     const pkgRef = refs[b.name]
     if (pkgRef === undefined) throw new Error('AUTOPORT_COMMAND_REF_MISSING:' + b.name)
-    const imports = formatOf(manifest.target) === 'wasm' ? extensionImports((read(file) as Uint8Array<ArrayBuffer>)) : []
+    const imports = extensionImports((read(file) as Uint8Array<ArrayBuffer>))
     return { name: b.name, pkgRef, sha256: digest, bytes, ...(b.aliasOf ? { aliasOf: b.aliasOf } : {}), ...(b.limits ? { limits: b.limits } : {}), ...(imports.length ? { imports } : {}) }
   })
   const description = `${manifest.pname} ${manifest.version} (nixpkgs ${manifest.attr})`
@@ -255,7 +233,7 @@ export async function packageOutput(cas: Cas, dir: string, { build: built = null
     name: manifest.primary,
     attr: manifest.attr,
     target: manifest.target,
-    runtime,
+    runtime: 'wasi-proc-v3',
     pname: manifest.pname,
     version: manifest.version,
     description,
