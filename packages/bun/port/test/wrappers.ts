@@ -1,8 +1,11 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { chmodSync, copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 // Objects that Bun's Rust hands to JavaScript, and `WebAssembly`. Each of the first three once trapped: a wrapper's
 // pointer is 4 bytes and was copied as 8. The last line counts.
 /** What this file uses of Bun's own global; the types of `bun` would take the place of Node's in the whole checkout. */
-declare const Bun: { FileSystemRouter: new (options: { dir: string, style: 'nextjs', fileExtensions?: string[] }) => { match(path: string): { name: string } | null } }
+declare const Bun: { file(path: string): Blob; FileSystemRouter: new (options: { dir: string, style: 'nextjs', fileExtensions?: string[] }) => { match(path: string): { name: string } | null } }
 let failed = 0, passed = 0;
 const check = (name: string, got: unknown, want: unknown) => {
   if (got === want) { passed++; console.log(`ok ${name}`); }
@@ -50,5 +53,17 @@ writeFileSync(`${pages}/from/x`, "x");
 symlinkSync("x", `${pages}/from/link`);
 cpSync(`${pages}/from`, `${pages}/to`, { recursive: true, force: true });
 check("cp of a folder with a link", readFileSync(`${pages}/to/link`, "utf8"), "x");
+// `sendfile` has no code for this system either: a file sent over plain HTTP once stayed unsent, its socket writable for ever
+writeFileSync(`${pages}/body`, "0123456789".repeat(7000));
+const server = createServer((request, response) => {
+  let size = 0;
+  request.on("data", (chunk: Buffer) => { size += chunk.length; });
+  request.on("end", () => response.end(String(size)));
+});
+await once(server.listen(0, "127.0.0.1"), "listening");
+const sent = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`, { method: "PUT", body: Bun.file(`${pages}/body`), signal: AbortSignal.timeout(20_000) })
+  .then(res => res.text(), (error: Error) => error.name);
+check("a file as a request's body", sent, "70000");
+server.close();
 console.log(`${passed} passed, ${failed} failed`);
 process.exitCode = failed ? 1 : 0;
