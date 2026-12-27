@@ -22,13 +22,37 @@ interface Written {
 }
 interface OpenDraft {
   readonly operationId: string
-  amend(text: { readonly updates: readonly CommandUpdate[] }): boolean
+  amend(text: { readonly updates: readonly CommandUpdate[] }): Promise<boolean>
   end(): Promise<Written>
   drop(): void
   readonly ended: Promise<Written | null>
 }
 /** What it needs of an open log (`LogApplicationSession`). */
 export interface InputApp { draft(text: { readonly updates: readonly CommandUpdate[] }): OpenDraft }
+
+/**
+ * The input to a process that nobody else sees, as on a private branch: each act is written as soon as the one before is, and what was done meanwhile goes together.
+ * `write` gives the ids of its commands, or rejects.
+ */
+export const writtenAtOnce = (write: (updates: readonly CommandUpdate[]) => Promise<readonly string[]>): InputApp => ({
+  draft(text) {
+    let { updates } = text, begun = false, dropped = false
+    const operationId = globalThis.crypto.randomUUID()
+    const ended = Promise.resolve().then(async (): Promise<Written | null> => {
+      begun = true
+      if (dropped) return null
+      const commandIds = await write(updates), done = () => Promise.resolve({ outcome: 'accepted' })
+      return { operationId, commandIds, materialized: done, finalized: done }
+    })
+    ended.catch(() => {})
+    return {
+      operationId, ended,
+      amend: next => { if (!begun) ({ updates } = next); return Promise.resolve(!begun) },
+      end: async () => (await ended)!,
+      drop: () => { dropped = true },
+    }
+  },
+})
 
 export interface RefusedInput { readonly acts: readonly ProcessAct[], readonly code: string }
 
@@ -38,7 +62,7 @@ export interface ProcessInputOptions {
   readonly topic?: string
   /** The process as the log has it, without drafts. */
   readonly proc: () => ProcView | null | undefined
-  /** The process as it is shown, with everybody's drafts (`app.drafts.view()`). */
+  /** The process as it is shown, with everybody's drafts (`app.drafts.query`). */
   readonly shown?: () => ProcView | null | undefined
   /** Plain text may land though somebody else typed meanwhile. */
   readonly together?: () => boolean
@@ -82,8 +106,15 @@ const takesLines = (proc: ProcView | null | undefined) => isCookedLineTty(proc?.
 /** Whether the terminal shows what is typed: a passphrase is never shown to others before it is sent. */
 const showsText = (proc: ProcView | null | undefined) => proc?.tty == null || proc.tty.raw === true || proc.tty.echo !== false
 
+type Done = readonly [act: ProcessAct, now: boolean, hold: boolean]
 /** What isn't written yet: a draft that others see, or acts that wait here. */
-interface Open { acts: readonly ProcessAct[], draft: OpenDraft | null, readonly after: string | null | undefined }
+interface Open {
+  acts: readonly ProcessAct[]
+  draft: OpenDraft | null
+  readonly after: string | null | undefined
+  /** What was added to the draft and what it said before. It may have ended a moment earlier, where the log is: then this isn't in it. */
+  readonly unsure: { readonly done: Done, readonly before: readonly ProcessAct[], readonly took: Promise<boolean> }[]
+}
 
 /** One person's input to one process. */
 export function openProcessInput({ app, pid, topic = 'procs', proc, shown = proc, together = () => false, onChange = () => {}, onWritten = () => {} }: ProcessInputOptions) {
@@ -95,7 +126,7 @@ export function openProcessInput({ app, pid, topic = 'procs', proc, shown = proc
   const ownIds = new Set<string>()
   // What ends just now, and what was done since: that follows it by its name, which it gets when it is signed
   let ending: Open | null = null
-  let later: (readonly [act: ProcessAct, now: boolean, hold: boolean])[] = []
+  let later: Done[] = []
 
   const lastInput = () => {
     const last = proc()?.lastInput ?? null
@@ -121,29 +152,53 @@ export function openProcessInput({ app, pid, topic = 'procs', proc, shown = proc
     onWritten(write)
   }
 
-  /** Shows the others what `it` says, or says something else than before. False: it had ended. */
-  function show(it: Open): boolean {
+  /** Shows the others what `it` says, for the first time or once more, with `done` in it. */
+  function show(it: Open, done: Done, before: readonly ProcessAct[]) {
     const updates = actUpdates(pid, it.acts, topic, it.after)
-    if (it.draft !== null) return it.draft.amend({ updates })
-    const draft = it.draft = app.draft({ updates })
-    void draft.ended.then(write => {
-      if (write !== null) written(write)
-      over(it)
+    if (it.draft !== null) {
+      // One that couldn't be opened says so itself
+      const added = { done, before, took: it.draft.amend({ updates }).catch(() => true) }
+      it.unsure.push(added)
+      void added.took.then(took => { if (took && it.unsure[0] === added) it.unsure.shift() })
+      return
+    }
+    begin(it)
+  }
+
+  function begin(it: Open) {
+    const draft = it.draft = app.draft({ updates: actUpdates(pid, it.acts, topic, it.after) })
+    void (async () => {
+      let write: Written | null
+      try {
+        write = await draft.ended
+        if (write !== null) written(write)
+        // What came too late for it is done again after it
+        const took = await Promise.all(it.unsure.map(added => added.took)), first = took.indexOf(false)
+        const missed = first < 0 ? [] : it.unsure.slice(first)
+        if (missed.length > 0) it.acts = missed[0]!.before
+        over(it, missed.map(added => added.done))
+      } catch (error) {
+        over(it)
+        refuse(it.acts, error)
+        return
+      }
       if (write === null) return
-      // Something written earlier may come later: then it is refused after all
-      void write.materialized().then(async now => { outcomeOf(now); outcomeOf(await write.finalized()) }).catch(error => {
+      try {
+        outcomeOf(await write.materialized())
+        // Something written earlier may come later: then it is refused after all
+        outcomeOf(await write.finalized())
+      } catch (error) {
         // It typed nothing: what is typed next follows what the log has
         if (own !== null && write.commandIds.includes(own.id)) own = null
         refuse(it.acts, error)
-      })
-    }, error => { over(it); refuse(it.acts, error) })
-    return true
+      }
+    })()
   }
 
-  function over(it: Open) {
+  function over(it: Open, missed: readonly Done[] = []) {
     if (open === it) open = null
     if (ending === it) ending = null
-    for (const [act, now, hold] of later.splice(0)) take(act, now, hold)
+    for (const [act, now, hold] of [...missed, ...later.splice(0)]) take(act, now, hold)
     onChange()
   }
 
@@ -152,7 +207,7 @@ export function openProcessInput({ app, pid, topic = 'procs', proc, shown = proc
     if (it === null) return
     open = null
     ending = it
-    if (it.draft === null) show(it)
+    if (it.draft === null) begin(it)
     void it.draft!.end().catch(() => {})
   }
 
@@ -180,19 +235,9 @@ export function openProcessInput({ app, pid, topic = 'procs', proc, shown = proc
       return
     }
     const seen = shown(), plain = act.kind === 'text' && !now && (takesLines(seen) || !showsText(seen))
-    const begin = (): Open => ({ acts: [], draft: null, after: act.kind === 'text' && !takesLines(seen) && !together() ? lastInput() : undefined })
-    const it = open ??= begin(), before = it.acts
+    const it = open ??= { acts: [], draft: null, unsure: [], after: act.kind === 'text' && !takesLines(seen) && !together() ? lastInput() : undefined }, before = it.acts
     it.acts = withAct(before, act)
-    if (it.draft !== null || !hold && !plain) {
-      if (!show(it)) {
-        // It ended a moment ago, without this
-        it.acts = before
-        open = null
-        ending = it
-        later.push([act, now, hold])
-        return
-      }
-    }
+    if (it.draft !== null || !hold && !plain) show(it, [act, now, hold], before)
     if (now) finish()
     onChange()
   }

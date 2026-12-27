@@ -37,6 +37,7 @@ Long-running Wasm computations are compiled by Chronolog's pausing pass, which l
 - **Single keys count only after the input that was last when they were typed**, or after one's own. If somebody else was first, the process takes nothing of them, and `input.refused` has the text and the reason (`proc:input_moved`). With `together` they land behind the other's.
 - **Text the program has no room for** is sent again in pieces as it reads (`input.waiting`).
 - `input.open` is what isn't written yet, and `input.discard()` takes it back.
+- For a process that nobody else sees, `app` is `writtenAtOnce(write)`: each act is written as soon as the one before is.
 
 ## Unified Tool Contract (`chronolog-tool/v1`)
 
