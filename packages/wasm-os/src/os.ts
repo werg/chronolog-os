@@ -6,7 +6,7 @@
 //! The OS is a reducer that runs WASI commands against the shared drive: no Linux boot and no RAM
 //! checkpoints. People, browsers and scripts use the same `chronolog-tool/v1` contract.
 //!
-//! Pure browser/runtime helpers (`osTopic`, `osTopicState`, `osTopicConfig`, `isOsRunModifying`,
+//! Pure browser/runtime helpers (`osTopic`, `osTopicState`, `osTopicConfig`,
 //! `runOnOs`, `installOsHostFromBytes`) live in `./os-browser.ts` so Node and browser builds
 //! share a single implementation.
 
