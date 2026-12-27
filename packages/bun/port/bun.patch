@@ -2336,6 +2336,21 @@ index 7f08b0d25..cbc318849 100644
          }
      }
      Err(Error::Malformed)
+diff --git a/src/http/lib.rs b/src/http/lib.rs
+index cdb8692e6..7c0e677b6 100644
+--- a/src/http/lib.rs
++++ b/src/http/lib.rs
+@@ -3212,8 +3212,8 @@ impl<'a> HTTPClient<'a> {
+                         return self.flush_stream::<IS_SSL>(socket, lent_wrapper);
+                     }
+                     HTTPRequestBody::Sendfile(sendfile) => {
+-                        // sendfile(2) can't write through TLS, and XNU's can sleep uninterruptibly when mbufs run out.
+-                        let copy = IS_SSL || cfg!(target_os = "macos");
++                        // sendfile(2) can't write through TLS, XNU's can sleep uninterruptibly when mbufs run out, and WASI has none.
++                        let copy = IS_SSL || cfg!(any(target_os = "macos", target_os = "wasi"));
+                         let status = if copy {
+                             sendfile.write_copy(|chunk| write_to_socket::<IS_SSL>(socket, chunk))
+                         } else {
 diff --git a/src/icu/common/putil.rs b/src/icu/common/putil.rs
 index c1142a156..2a929a9f0 100644
 --- a/src/icu/common/putil.rs

@@ -26,7 +26,8 @@ on:
 
 concurrency:
   group: os-image-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # On main a build that takes an hour is finished, and of the pushes that wait only the newest follows
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
