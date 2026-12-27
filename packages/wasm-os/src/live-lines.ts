@@ -6,7 +6,8 @@
  *
  * The program is at `tick` and runs `count` ticks (or none) in which every seat holds its input. An input is what the page made of the player's keys, in the
  * program's own words and without a space, or `-` for none. It comes from a player, so a program takes one it can't read as none. `ask` is `-`, or a seat's
- * number for the picture as that seat sees it (`present_frame`), `e` for what happened in these ticks (sounds) and `d` for the digest of the game. For a line that
+ * number for the picture as that seat sees it (`present_frame`), `p` for that picture as a preview, `e` for what happened in these ticks (sounds) and `d` for the
+ * digest of the game. A preview is for the log, whose steps have a limit (64 KiB in all): coarser, but of 32 KiB at most whatever is on the picture. For a line that
  * asks for something the program writes one line of JSON: `{"tick":N,"digest":"…","events":[…], …}`, with whatever else a page shows beside the picture.
  *
  * What it was asked for is never part of the game, so two devices that asked for different things still come to the same digest.
@@ -20,6 +21,8 @@ export interface LiveLinesAsk {
   readonly events?: number
   /** The seat to draw for, after the last row. */
   readonly draw?: number
+  /** That picture as a preview. */
+  readonly preview?: boolean
   readonly digest?: boolean
 }
 /** What a program answered: the last line has the picture's tick, and the events of all lines are put together. */
@@ -46,7 +49,7 @@ export function liveLines(from: number, rows: LiveRows, seats: number, ask: Live
     if (count > quiet) lines.push([count - quiet, 'e', inputs])
     at += count
   }
-  const last = (ask.draw === undefined ? '' : String(ask.draw)) + (ask.digest === true ? 'd' : '')
+  const last = (ask.draw === undefined ? '' : String(ask.draw) + (ask.preview === true ? 'p' : '')) + (ask.digest === true ? 'd' : '')
   if (last !== '') {
     if (lines.length === 0) lines.push([0, '', Array(seats).fill(LIVE_NONE).join(' ')])
     const line = lines[lines.length - 1]!

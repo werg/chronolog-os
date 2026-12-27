@@ -435,6 +435,9 @@ export const lastKernelRun = (proc ) => ledger(proc).findLast(run => run.reply !
 
 
 
+
+
+
 export const LIVE_NONE = '-'
 const MAX_INPUT = 64
 export const MAX_LIVE_SEATS = 16
@@ -456,7 +459,7 @@ if (quiet > 0) lines.push([quiet, '', inputs])
 if (count > quiet) lines.push([count - quiet, 'e', inputs])
 at += count
 }
-const last = (ask.draw === undefined ? '' : String(ask.draw)) + (ask.digest === true ? 'd' : '')
+const last = (ask.draw === undefined ? '' : String(ask.draw) + (ask.preview === true ? 'p' : '')) + (ask.digest === true ? 'd' : '')
 if (last !== '') {
 if (lines.length === 0) lines.push([0, '', Array(seats).fill(LIVE_NONE).join(' ')])
 const line = lines[lines.length - 1]
@@ -518,7 +521,7 @@ export const LIVE_IDLE_MS = 10 * 60_000
 const MAX_TICKS = 100_000
 
 
-const SEEN = { draw: 0, digest: true }
+const SEEN = { draw: 0, preview: true, digest: true }
 
 const refuse = (code ) => ({ ok: false , code: 'proc:' + code })
 const natural = (v ) => Number.isSafeInteger(v) && (v ) >= 0

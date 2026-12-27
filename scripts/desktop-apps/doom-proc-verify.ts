@@ -125,7 +125,10 @@ function picture(frame: Frame) {
   assert.deepEqual([frame.format, frame.width, frame.height, op.op, op.w, op.h, op.encoding], ['chronolog-canvas/v1', 320, 200, 'bitmap', 320, 200, 'rle1'])
   assert.equal(op.palette.length, 256)
   assert.ok(op.palette.every(color => /^#[0-9a-f]{6}$/.test(color)))
-  const runs = Buffer.from(op.data, 'base64'), pixels = Buffer.alloc(320 * 200)
+  return pixelsOf(frame)
+}
+function pixelsOf({ width, height, ops }: Frame) {
+  const runs = Buffer.from(ops[0]!.data, 'base64'), pixels = Buffer.alloc(width * height)
   let at = 0
   for (let i = 0; i < runs.length; i += 2) { pixels.fill(runs[i + 1]!, at, at + runs[i]!); at += runs[i]! }
   assert.equal(at, pixels.length)
@@ -177,6 +180,22 @@ test('drawing changes neither the game nor its sounds, whichever seat is drawn',
   assert.equal(late.frames.length, 1)
   assert.deepEqual(picture(JSON.parse(late.frames[0]!) as Frame), picture(last(first!)))
   assert.equal(late.stdout, blind.stdout)
+})
+
+test('a preview is the same view, coarser, and fits in a step of the log whatever is on it', () => {
+  // What a step of the log records at most (WASI_PROC_V3_OUTPUT_LIMITS): half of it is for the picture
+  const step = 65_536, tics = 420
+  const views = (preview: boolean) => run(Array.from({ length: tics }, (_, i) => liveLines(i, [[1, squad(i).map(command)]], 4, { draw: i % 4, preview })).join(''), ['--seats', '4'])
+  const full = views(false), small = views(true), sizes = small.frames.map(frame => Buffer.byteLength(frame))
+  assert.ok(full.frames.some(frame => Buffer.byteLength(frame) > step), 'a whole picture does not always fit')
+  assert.ok(Math.max(...sizes) <= step / 2, String(Math.max(...sizes)))
+  assert.equal(small.stdout, full.stdout)
+  small.frames.forEach((text, i) => {
+    const { width, height } = JSON.parse(text) as Frame, every = 320 / width
+    assert.deepEqual([[1, 2, 4].includes(every), height], [true, 200 / every])
+    const all = picture(JSON.parse(full.frames[i]!) as Frame)
+    assert.deepEqual(pixelsOf(JSON.parse(text) as Frame), Buffer.from(Array.from({ length: width * height }, (_, at) => all[Math.floor(at / width) * every * 320 + at % width * every]!)))
+  })
 })
 
 test('a game that nobody played yet can be looked at, which changes nothing', () => {

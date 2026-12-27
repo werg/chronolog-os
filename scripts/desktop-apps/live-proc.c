@@ -5,8 +5,9 @@
  * Input line:   <tick> <count> <ask> <seat 0> <seat 1> …\n
  *   tick        how many ticks the game has run, so that a line can't be run twice
  *   count       run so many ticks with these inputs; none with 0
- *   ask         "-", or letters: a seat's number to draw its view, "e" for what happened in the
- *               line's ticks, "d" for the game's digest after them
+ *   ask         "-", or letters: a seat's number to draw its view, "p" for that view as a preview of
+ *               at most PREVIEW_BYTES, "e" for what happened in the line's ticks, "d" for the
+ *               game's digest after them
  *   each seat   the program's own word; one that it can't read counts as no input, because it comes
  *               from a player and must not end the game of the others
  * One read takes all the input there is, so it may hold many lines.
@@ -30,6 +31,7 @@
 
 #define LINE_BYTES 1100 /* 16 seats of 64 characters, and the numbers before them */
 #define MOST_TICKS 1000000
+#define PREVIEW_BYTES (32 * 1024)
 
 __attribute__((import_module("chronolog_proc"), import_name("present_frame")))
 extern int32_t present_frame(const char *frame, int32_t length);
@@ -41,6 +43,7 @@ __attribute__((import_module("wasi_ext"), import_name("tty_set"))) extern int32_
 
 int live_speaking;
 static const char *program = "live";
+static int preview;
 
 /* The answers to the lines run since the last read, written together before the next one. */
 static char reports[64 * 1024];
@@ -93,11 +96,13 @@ void live_put(struct live_text *out, const char *format, ...)
 }
 
 /* rle1: pairs of (run length 1..255, palette index), row by row, in base64. The largest one, every
-   pixel of 320x200 a run of its own, is about 175 KB. */
-void live_present(int step, int width, int height, const uint8_t *pixels, const uint32_t *rgb, int colors)
+   pixel of 320x200 a run of its own, is about 175 KB. Of `every` pixels and rows one is taken. */
+static char json[220 * 1024];
+static size_t write_frame(int step, int full_width, int full_height, int every, const uint8_t *pixels, const uint32_t *rgb, int colors)
 {
     static const char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    static char json[220 * 1024];
+    const int width = full_width / every, height = full_height / every;
+#define PIXEL(i) pixels[(i) / width * every * full_width + (i) % width * every]
     struct live_text frame = { json, sizeof json, 0 };
     live_put(&frame, "{\"format\":\"chronolog-canvas/v1\",\"width\":%d,\"height\":%d,\"step\":%d,\"ops\":["
         "{\"op\":\"bitmap\",\"w\":%d,\"h\":%d,\"encoding\":\"rle1\",\"palette\":[", width, height, step, width, height);
@@ -106,9 +111,9 @@ void live_present(int step, int width, int height, const uint8_t *pixels, const 
     uint32_t bits = 0;
     int held = 0;
     for (int i = 0; i < width * height;) {
-        const uint8_t color = pixels[i];
+        const uint8_t color = PIXEL(i);
         int run = 1;
-        while (run < 255 && i + run < width * height && pixels[i + run] == color) run++;
+        while (run < 255 && i + run < width * height && PIXEL(i + run) == color) run++;
         i += run;
         const uint8_t pair[2] = { (uint8_t)run, color };
         for (int k = 0; k < 2; k++) {
@@ -124,8 +129,21 @@ void live_present(int step, int width, int height, const uint8_t *pixels, const 
         bits <<= 8 * (3 - held);
         live_put(&frame, "%c%c%c=", digits[bits >> 18 & 63], digits[bits >> 12 & 63], held == 2 ? digits[bits >> 6 & 63] : '=');
     }
+#undef PIXEL
     live_put(&frame, "\"}]}");
-    if (present_frame(json, (int32_t)frame.used) != (int32_t)frame.used) live_refuse(1, "the frame of tick %d was refused", step);
+    return frame.used;
+}
+
+void live_present(int step, int width, int height, const uint8_t *pixels, const uint32_t *rgb, int colors)
+{
+    int every = 1;
+    size_t size = write_frame(step, width, height, every, pixels, rgb, colors);
+    while (preview && size > PREVIEW_BYTES) {
+        every *= 2;
+        if (every > width || every > height) live_refuse(1, "output is too large");
+        size = write_frame(step, width, height, every, pixels, rgb, colors);
+    }
+    if (present_frame(json, (int32_t)size) != (int32_t)size) live_refuse(1, "the frame of tick %d was refused", step);
 }
 
 int live_whole(const char **at, long minimum, long maximum, char after, int *value)
@@ -164,6 +182,7 @@ static void run_line(const struct live_game *game, char *text, int line)
     const char *at = text, *words[LIVE_MAX_SEATS];
     const int tick = game->at();
     int said, count, seat = -1, happened = 0, digest = 0;
+    preview = 0;
     if (!live_whole(&at, tick, tick, ' ', &said)) live_refuse(2, "line %d: the game is at tick %d", line, tick);
     if (!live_whole(&at, 0, MOST_TICKS, ' ', &count)) live_refuse(2, "line %d: expected how many ticks to run", line);
     const int asked = *at != '-';
@@ -171,6 +190,7 @@ static void run_line(const struct live_game *game, char *text, int line)
     else for (; *at && *at != ' ';) {
         if (*at == 'e') { happened = 1; at++; }
         else if (*at == 'd') { digest = 1; at++; }
+        else if (*at == 'p') { preview = 1; at++; }
         else {
             int number = 0, figures = 0;
             for (; *at >= '0' && *at <= '9' && figures < 2; at++, figures++) number = number * 10 + (*at - '0');

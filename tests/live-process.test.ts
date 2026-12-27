@@ -196,6 +196,7 @@ test('the lines of rows tell what happened from a tick on, and ask once for the 
   assert.equal(liveLines(100, rows, 2, { events: 104, draw: 1, digest: true }), '100 4 - a -\n104 6 e a -\n110 5 1de a -\n')
   assert.equal(liveLines(100, rows, 2), '100 10 - a -\n110 5 - a -\n')
   assert.equal(liveLines(7, [], 2, { draw: 0 }), '7 0 0 - -\n')
+  assert.equal(liveLines(7, [], 2, { draw: 0, preview: true, digest: true }), '7 0 0pd - -\n')
   assert.equal(liveLines(7, [], 2), '')
   assert.deepEqual(liveAnswer('{"tick":104,"events":[1]}\n{"tick":115,"digest":"x","events":[2,3],"players":[]}\n'), { tick: 115, digest: 'x', events: [1, 2, 3], shown: { players: [] } })
   assert.equal(liveAnswer('no json\n'), null)

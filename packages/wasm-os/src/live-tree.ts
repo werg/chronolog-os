@@ -21,8 +21,8 @@ export const LIVE_IDLE_MS = 10 * 60_000
 /** Of one command. More is refused, whatever it would cost. */
 const MAX_TICKS = 100_000
 
-/** Asked in the log: the digest, and a picture, which the process keeps for whoever looks at it without running it (a preview, its history). */
-const SEEN = { draw: 0, digest: true }
+/** Asked in the log: the digest, and a small picture, which the process keeps for whoever looks at it without running it (a preview, its history). */
+const SEEN = { draw: 0, preview: true, digest: true }
 
 const refuse = (code: string) => ({ ok: false as const, code: 'proc:' + code })
 const natural = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0
