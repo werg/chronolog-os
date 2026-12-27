@@ -113,7 +113,7 @@ Linux-only arms of Bun need `wasi` added one by one.
 - `gen-aot.ts`: the AOT compiler's generated tables without configuring a native build (which wants clang 23).
 - `bun.patch`:
   - `malloc/system.rs`: mimalloc's interface over the system allocator (no page purging, no memory domains; settings
-    do nothing).
+    do nothing). It is one allocator with the C library's, as on Linux: C++ and Rust free each other's memory.
   - 32-bit layouts: each size assertion has a 32-bit twin with the measured value. Strings carry their tag bits in a
     word of their own, as a 32-bit pointer has none to spare. `sockaddr_in6` gets the padding wasi-libc's alignment adds.
   - `errno`, `sys`, `io`, `watcher`, `analytics`, `install_types`: `wasi` arms (to `bun install` the os is `linux`, the cpu `wasm32`).
@@ -154,7 +154,10 @@ it. A call of numbers goes between the two without Node-API. A shared memory's b
 
 **Not there:** `postMessage` of a `WebAssembly.Module` or `Memory` is a `DataCloneError`.
 
-`test/wrappers.ts` checks it, and three objects that Bun's Rust hands to JavaScript (each trapped before).
+`test/wrappers.ts` checks it, three objects that Bun's Rust hands to JavaScript, and a list that C++ hands to Rust to
+free (each trapped before). `link/abi.py` fails the link where an object declares a function with another signature
+than its definition; `wasm-ld` itself says so for direct calls only. `JSC::JSValue` by value is a pointer in C++ and
+an `i64` in Rust: an `extern "C"` function takes `EncodedJSValue`.
 
 ### The path of a descriptor
 

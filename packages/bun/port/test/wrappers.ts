@@ -1,3 +1,4 @@
+import { mkdirSync, writeFileSync } from "node:fs";
 // Objects that Bun's Rust hands to JavaScript, and `WebAssembly`. Each of the first three once trapped: a wrapper's
 // pointer is 4 bytes and was copied as 8. The last line counts.
 let failed = 0, passed = 0;
@@ -25,5 +26,13 @@ check("and its length", memory.buffer.byteLength, 131072);
 let refused = "";
 try { new MessageChannel().port1.postMessage(module); } catch (error) { refused = (error as Error).name; }
 check("a module cannot be posted yet", refused, "DataCloneError");
+// What C++ hands to Rust, Rust frees: one allocator for both
+const pages = "/tmp/wrappers-pages";
+mkdirSync(pages, { recursive: true });
+writeFileSync(`${pages}/a.tsx`, "");
+for (let i = 0; i < 100; i++) {
+  const router = new Bun.FileSystemRouter({ dir: pages, style: "nextjs", fileExtensions: [".tsx", ".ts", ".jsx"] });
+  if (i === 99) check("a router with a list of extensions", router.match("/a")?.name, "/a");
+}
 console.log(`${passed} passed, ${failed} failed`);
 process.exitCode = failed ? 1 : 0;

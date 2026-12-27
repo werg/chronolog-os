@@ -5431,7 +5431,7 @@ index 8c69351ee..dfe650885 100644
          RETURN_IF_EXCEPTION(scope, {});
          if (hasRun)
 diff --git a/src/jsc/bindings/NodeHTTP.cpp b/src/jsc/bindings/NodeHTTP.cpp
-index 6b5451fe5..313472477 100644
+index 6b5451fe5..9b5d47d76 100644
 --- a/src/jsc/bindings/NodeHTTP.cpp
 +++ b/src/jsc/bindings/NodeHTTP.cpp
 @@ -65,11 +65,11 @@ extern "C" void NodeHTTP_setUsingCustomExpectHandler(const uws_any_app_t* app, b
@@ -5448,7 +5448,32 @@ index 6b5451fe5..313472477 100644
      Zig::GlobalObject* globalObject,
      JSValue callback,
      JSValue methodString,
-@@ -527,7 +527,7 @@ extern "C" void NodeHTTPServer__writeHead_https(
+@@ -506,28 +506,28 @@ extern "C" void NodeHTTPServer__writeHead_http(
+     JSC::JSGlobalObject* globalObject,
+     const char* statusMessage,
+     size_t statusMessageLength,
+-    JSValue headersObjectValue,
++    EncodedJSValue headers,
+     uint32_t autoHeaderBits,
+     uint32_t keepAliveTimeoutSecs,
+     uWS::HttpResponse<false>* response)
+ {
+-    NodeHTTPServer__writeHead<false>(globalObject, statusMessage, statusMessageLength, headersObjectValue, autoHeaderBits, keepAliveTimeoutSecs, response);
++    NodeHTTPServer__writeHead<false>(globalObject, statusMessage, statusMessageLength, JSValue::decode(headers), autoHeaderBits, keepAliveTimeoutSecs, response);
+ }
+ 
+ extern "C" void NodeHTTPServer__writeHead_https(
+     JSC::JSGlobalObject* globalObject,
+     const char* statusMessage,
+     size_t statusMessageLength,
+-    JSValue headersObjectValue,
++    EncodedJSValue headers,
+     uint32_t autoHeaderBits,
+     uint32_t keepAliveTimeoutSecs,
+     uWS::HttpResponse<true>* response)
+ {
+-    NodeHTTPServer__writeHead<true>(globalObject, statusMessage, statusMessageLength, headersObjectValue, autoHeaderBits, keepAliveTimeoutSecs, response);
++    NodeHTTPServer__writeHead<true>(globalObject, statusMessage, statusMessageLength, JSValue::decode(headers), autoHeaderBits, keepAliveTimeoutSecs, response);
  }
  
  extern "C" EncodedJSValue NodeHTTPServer__onRequest_http(
@@ -7246,15 +7271,17 @@ index 88a0e2cee..9b7671e89 100644
 +pub use system::patient;
 diff --git a/src/malloc/system.rs b/src/malloc/system.rs
 new file mode 100644
-index 000000000..65668b8fb
+index 000000000..026ff0b0b
 --- /dev/null
 +++ b/src/malloc/system.rs
-@@ -0,0 +1,456 @@
+@@ -0,0 +1,510 @@
 +//! `bun_malloc` for WebAssembly: its interface (mimalloc's) over the C library's allocator. Bun's own allocator reserves
 +//! terabytes of address space and lays it out by 64-bit arithmetic; a linear memory has neither.
 +//!
-+//! Every block has a header just below it. A block of a heap (`mi_heap_new`) is in the heap's list, so that
-+//! `mi_heap_destroy` frees what is left. The main heap keeps no list.
++//! A block of the main heap is the C library's own block. As on Linux, where Bun's allocator is also the C library's,
++//! memory passes freely between the two sides: C++ frees what Rust allocated and Rust what C++ did (a `WTF::Vector`
++//! handed over is one such). Only a block of another heap (`mi_heap_new`) has a header just below it, is in the heap's
++//! list, so that `mi_heap_destroy` frees what is left, and is marked in a table by which `mi_free` knows it.
 +#![allow(unsafe_code)]
 +
 +use core::cell::UnsafeCell;
@@ -7262,7 +7289,7 @@ index 000000000..65668b8fb
 +use core::fmt;
 +use core::mem::MaybeUninit;
 +use core::ptr;
-+use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
++use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 +
 +unsafe extern "C" {
 +    fn malloc(size: usize) -> *mut c_void;
@@ -7278,20 +7305,19 @@ index 000000000..65668b8fb
 +
 +pub const MI_MAX_ALIGN_SIZE: usize = 16;
 +const HEAD: usize = 16;
-+const MARK: u32 = 0x6d69_0000;
 +
 +#[repr(C, align(16))]
 +struct Head {
 +    prev: *mut Head,
 +    next: *mut Head,
 +    heap: *const Heap,
-+    /// `MARK` in the upper half; below it the logarithm of the distance from the C block to the user's.
++    /// The logarithm of the distance from the C block to the user's.
 +    mark: u32,
 +}
 +
 +impl Head {
 +    fn distance(&self) -> usize {
-+        1usize << (self.mark & 0xffff)
++        1usize << self.mark
 +    }
 +}
 +
@@ -7343,11 +7369,68 @@ index 000000000..65668b8fb
 +    }
 +}
 +
++/// One bit for each 16 bytes of the address space, in a part for each 64 KiB that has held a block of a heap.
++static MARKED: [AtomicPtr<AtomicU32>; 1 << 16] = [const { AtomicPtr::new(ptr::null_mut()) }; 1 << 16];
++const WORDS: usize = (1 << 16) / HEAD / 32;
++
++/// The word of `p`'s bit and the bit, or null where no block of a heap has been.
++fn bit_of(p: *const c_void) -> (*const AtomicU32, u32) {
++    let at = p as usize;
++    let part = MARKED[(at >> 16) & 0xffff].load(Ordering::Acquire);
++    let n = (at & 0xffff) / HEAD;
++    let word = if part.is_null() { part.cast_const() } else { unsafe { part.add(n / 32).cast_const() } };
++    (word, 1 << (n % 32))
++}
++fn of_a_heap(p: *const c_void) -> bool {
++    let (word, bit) = bit_of(p);
++    p as usize % HEAD == 0 && !word.is_null() && unsafe { (*word).load(Ordering::Relaxed) } & bit != 0
++}
++/// False when there is no memory for the part of the table that `p` needs.
++fn mark(p: *const c_void) -> bool {
++    let slot = &MARKED[(p as usize >> 16) & 0xffff];
++    if slot.load(Ordering::Acquire).is_null() {
++        let part = unsafe { calloc(WORDS, size_of::<AtomicU32>()) }.cast::<AtomicU32>();
++        if part.is_null() {
++            return false;
++        }
++        if slot.compare_exchange(ptr::null_mut(), part, Ordering::AcqRel, Ordering::Acquire).is_err() {
++            unsafe { free(part.cast()) };
++        }
++    }
++    let (word, bit) = bit_of(p);
++    unsafe { (*word).fetch_or(bit, Ordering::Relaxed) };
++    true
++}
++/// # Safety
++/// `head` is the header of a block of a heap, which is not used after this.
++unsafe fn release(head: *mut Head) {
++    unsafe {
++        let (word, bit) = bit_of(head.cast::<u8>().add(HEAD).cast());
++        (*word).fetch_and(!bit, Ordering::Relaxed);
++        free(base_of(head));
++    }
++}
++
 +fn head_of(p: *const c_void) -> *mut Head {
 +    unsafe { p.cast::<u8>().sub(HEAD) as *mut Head }
 +}
 +
 +fn allocate(heap: Option<&'static Heap>, size: usize, align: usize, zero: bool) -> *mut c_void {
++    let heap = heap.filter(|h| !ptr::eq(*h, &MAIN));
++    let Some(heap) = heap else {
++        return unsafe {
++            if align <= HEAD {
++                if zero { calloc(1, size) } else { malloc(size) }
++            } else {
++                let Some(rounded) = size.max(1).checked_next_multiple_of(align) else { return ptr::null_mut() };
++                let p = aligned_alloc(align, rounded);
++                if zero && !p.is_null() {
++                    ptr::write_bytes(p.cast::<u8>(), 0, size);
++                }
++                p
++            }
++        };
++    };
 +    let distance = if align <= HEAD { HEAD } else { align };
 +    let Some(total) = size.checked_add(distance) else { return ptr::null_mut() };
 +    let base = unsafe {
@@ -7366,19 +7449,20 @@ index 000000000..65668b8fb
 +        return base;
 +    }
 +    let user = unsafe { base.cast::<u8>().add(distance) };
++    if !mark(user.cast()) {
++        unsafe { free(base) };
++        return ptr::null_mut();
++    }
 +    let head = head_of(user.cast());
-+    let heap = heap.filter(|h| !ptr::eq(*h, &MAIN));
 +    unsafe {
 +        head.write(Head {
 +            prev: ptr::null_mut(),
 +            next: ptr::null_mut(),
-+            heap: heap.map_or(ptr::null(), |h| h as *const Heap),
-+            mark: MARK | distance.trailing_zeros(),
++            heap: heap as *const Heap,
++            mark: distance.trailing_zeros(),
 +        });
-+        if let Some(heap) = heap {
-+            heap.bytes.fetch_add(size, Ordering::Relaxed);
-+            heap.link(head);
-+        }
++        heap.bytes.fetch_add(size, Ordering::Relaxed);
++        heap.link(head);
 +    }
 +    user.cast()
 +}
@@ -7390,26 +7474,23 @@ index 000000000..65668b8fb
 +/// # Safety
 +/// `p` is null or a block of this allocator.
 +pub unsafe extern "C" fn mi_free(p: *mut c_void) {
-+    if p.is_null() {
-+        return;
++    if !of_a_heap(p) {
++        return unsafe { free(p) };
 +    }
 +    let head = head_of(p);
 +    unsafe {
-+        if let Some(heap) = (*head).heap.as_ref() {
-+            heap.bytes.fetch_sub(mi_usable_size(p).min(heap.bytes.load(Ordering::Relaxed)), Ordering::Relaxed);
-+            heap.unlink(head);
-+        }
-+        let base = base_of(head);
-+        (*head).mark = 0;
-+        free(base);
++        let heap = &*(*head).heap;
++        heap.bytes.fetch_sub(mi_usable_size(p).min(heap.bytes.load(Ordering::Relaxed)), Ordering::Relaxed);
++        heap.unlink(head);
++        release(head);
 +    }
 +}
 +
 +/// # Safety
 +/// `p` is null or a block of this allocator.
 +pub unsafe extern "C" fn mi_usable_size(p: *const c_void) -> usize {
-+    if p.is_null() {
-+        return 0;
++    if !of_a_heap(p) {
++        return if p.is_null() { 0 } else { unsafe { malloc_usable_size(p.cast_mut()) } };
 +    }
 +    let head = head_of(p);
 +    unsafe { malloc_usable_size(base_of(head)) - (*head).distance() }
@@ -7423,7 +7504,10 @@ index 000000000..65668b8fb
 +    if size <= had && size >= had / 2 && (p as usize) % align.max(1) == 0 {
 +        return p;
 +    }
-+    let owner = unsafe { (*head_of(p)).heap.as_ref() };
++    let owner = if of_a_heap(p) { unsafe { (*head_of(p)).heap.as_ref() } } else { None };
++    if owner.is_none() && heap.is_none_or(|h| ptr::eq(h, &MAIN)) && align <= HEAD {
++        return unsafe { realloc(p, size.max(1)) };
++    }
 +    let new = allocate(heap.or(owner), size, align, false);
 +    if !new.is_null() {
 +        unsafe {
@@ -7507,10 +7591,7 @@ index 000000000..65668b8fb
 +pub extern "C" fn mi_is_in_heap_region(p: *const c_void) -> bool {
 +    let at = p as usize;
 +    let base = unsafe { &__heap_base as *const u8 as usize };
-+    at >= base + HEAD
-+        && at % HEAD == 0
-+        && at <= core::arch::wasm32::memory_size(0) * 65536
-+        && unsafe { (*head_of(p)).mark & 0xffff_0000 == MARK }
++    at >= base && at < core::arch::wasm32::memory_size(0).saturating_mul(65536)
 +}
 +/// # Safety
 +/// `text` is a C string or null.
@@ -7563,9 +7644,7 @@ index 000000000..65668b8fb
 +    while !head.is_null() {
 +        unsafe {
 +            let next = (*head).next;
-+            let base = base_of(head);
-+            (*head).mark = 0;
-+            free(base);
++            release(head);
 +            head = next;
 +        }
 +    }
@@ -7680,7 +7759,7 @@ index 000000000..65668b8fb
 +        unsafe { mi_free(p) }
 +    }
 +    /// # Safety
-+    /// `p` is readable 16 bytes below itself if it lies in the heap.
++    /// `p` is a block of this allocator, or lies outside the heap.
 +    #[inline]
 +    pub unsafe fn free_unless_foreign(p: *mut c_void) {
 +        if mi_is_in_heap_region(p) {
