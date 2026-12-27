@@ -9,7 +9,7 @@
 #   image.python.modules.<name>         the extension modules of the interpreter and of each wheel, in both forms
 #   image.files                         all of it in the layout of packages/nix-autoport
 #   image.compiler                      Chronolog's compiler, as package-lock.json pins it
-{ pkgs, autoport, commands, c-tools, nodejs }:
+{ pkgs, autoport, commands, c-tools, nodejs, bun ? null }:
 let
   inherit (pkgs) lib;
   compiler = import ./compiler.nix { inherit pkgs; };
@@ -60,6 +60,9 @@ in rec {
     sh = job "sh" "shell" "${commands}/chronolog-shell.wasm";
     python3 = job "python3" "python" "${python.interpreter}/python3.wasm";
     node = job "node" "node" "${nodejs}/build/edge";
+  } // lib.optionalAttrs (bun != null) {
+    # As a job only: the form for single commands would add 82 MB
+    bun = job "bun" "bun" "${bun.program}/bun.wasm";
   };
   tools = {
     sh = tool "sh" "shell" "${commands}/chronolog-shell.wasm";
@@ -74,7 +77,7 @@ in rec {
 
   files = pkgs.runCommand "chronolog-os-image-files" {
     nativeBuildInputs = [ pkgs.nodejs_24 pkgs.nix ];
-    parts = builtins.toJSON {
+    parts = builtins.toJSON ({
       packages = map ({ attr, output }: { output = "${output}"; prepared = "${packages.${attr}}"; }) converted;
       python = {
         image = "${autoport.python.image.dynamic}";
@@ -87,7 +90,7 @@ in rec {
       node = "${nodejs}";
       jobs = lib.mapAttrs (_: made: "${made}") jobs;
       tools = lib.mapAttrs (_: made: "${made}") tools;
-    };
+    } // lib.optionalAttrs (bun != null) { bun = "${bun.program}"; });
     passAsFile = [ "parts" ];
     CHRONOLOG_WHEEL_CACHE = libraries;
   } ''

@@ -15,11 +15,11 @@ import { compileWasmContinuationSide, sideBuildKey, wasiProcV3BuildKey, wasiProc
 import { ContentAddressedStore, MemoryBytesStore, putBlobDag, putWasmContinuationProgram, wasiProcV3Build } from '@chronolog/peer-session/kernel'
 import { continuationFile, readContinuationFile } from '../wasm-os/src/continuation-file.ts'
 import { shippedInterpreter } from '../wasm-os/src/python-wasm.ts'
-import { COMMAND_MEMORY_BYTES, isTerminalProgram, JOB_MEMORY_BYTES, NODE_LIMITS, PYTHON_LIMITS, SHELL_LIMITS, toolBuildKey, toolLowering } from '../wasm-os/src/program-forms.ts'
+import { BUN_LIMITS, COMMAND_MEMORY_BYTES, isTerminalProgram, JOB_MEMORY_BYTES, NODE_LIMITS, PYTHON_LIMITS, SHELL_LIMITS, toolBuildKey, toolLowering } from '../wasm-os/src/program-forms.ts'
 import { jobProgram, withinBudget } from './program.ts'
 import type { OutputManifest } from '../wasm-os/src/nix/binary.ts'
 
-const LIMITS: Record<string, number> = { job: JOB_MEMORY_BYTES, command: COMMAND_MEMORY_BYTES, shell: SHELL_LIMITS.maxMemoryBytes, python: PYTHON_LIMITS.maxMemoryBytes, node: NODE_LIMITS.maxMemoryBytes }
+const LIMITS: Record<string, number> = { job: JOB_MEMORY_BYTES, command: COMMAND_MEMORY_BYTES, shell: SHELL_LIMITS.maxMemoryBytes, python: PYTHON_LIMITS.maxMemoryBytes, node: NODE_LIMITS.maxMemoryBytes, bun: BUN_LIMITS.maxMemoryBytes }
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
 const json = (value: unknown) => JSON.stringify(value, null, 2) + '\n'

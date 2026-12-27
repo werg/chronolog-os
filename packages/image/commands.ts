@@ -28,6 +28,12 @@ export function nodeJobs(file: string, source: string) {
   return { node: { file, source, argv: ['node'], maxFuel: PYTHON_FUEL }, npm: alias('npm'), npx: alias('npx') }
 }
 
+/** Bun is only there as a job. */
+export function bunJobs(file: string, source: string) {
+  const alias = (name: string) => ({ aliasOf: 'bun', argv: [name], maxFuel: PYTHON_FUEL })
+  return { bun: { file, source, argv: ['bun'], maxFuel: PYTHON_FUEL }, bunx: alias('bunx') }
+}
+
 /** The shell's prompt, and whatever a line of it starts. */
 export function shellJobs(file: string, source: string) {
   return { sh: { file, source, argv: ['sh'], maxFuel: PYTHON_FUEL }, bash: { aliasOf: 'sh', argv: ['bash'], maxFuel: PYTHON_FUEL } }

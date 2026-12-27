@@ -20,6 +20,7 @@ import { casRef, decodePackageNode, putBlobDag, putTreeDag, putWasiImage, putWas
 import { commandLimits, imagePackages, PYTHON_IMAGE_FORMAT, pythonImagePackages, pythonInterpreterPackage } from './preinstalled.ts'
 import { clangImagePackages } from './clang-image.ts'
 import { rustImagePackages } from './rust-image.ts'
+import { BUN_LIMITS, BUN_PROGRAM, bunImageIndex, bunImagePackages } from './bun-image.ts'
 import { NODE_LIMITS, NODE_PROGRAM, nodeImageIndex, nodeImagePackages } from './node-image.ts'
 import { PROCESS_TREE_PREFIX, processTreeTopic, imageJobs, putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL, PYTHON_LIMITS, pythonEnv } from './jobs.ts'
 import { STARTER_PACKAGES } from './starter-packages.ts'
@@ -47,6 +48,7 @@ import {
 
 /** Everything a page can do works here too; what follows is only for Node. */
 export * from './os-browser.ts'
+export { BUN_COMMANDS, BUN_IMAGE_FORMAT, BUN_LIMITS, bunImageIndex, bunImagePackages } from './bun-image.ts'
 export { imagePackages, PREINSTALLED_FORMAT, PYTHON_IMAGE_FORMAT, pythonImagePackages } from './preinstalled.ts'
 export {
   execOnOs,
@@ -78,6 +80,7 @@ import type { Cas, CasRef, JobMap, JobSpec, JsonObject, OsApp, OsConfig, OsDescr
 import type { OsBindApp } from './os-browser.ts'
 import type { ClangImageIndex } from './clang-image.ts'
 import type { RustImageIndex } from './rust-image.ts'
+import type { BunImageIndex } from './bun-image.ts'
 import type { NodeImageIndex } from './node-image.ts'
 import type { PythonImageIndex } from './preinstalled.ts'
 import type { ToolBuildsIndex } from './wasi-package.ts'
@@ -129,6 +132,11 @@ const installedRustIndex = (dir: string) => installedIndex<RustImageIndex>(dir, 
 function installedNodeIndex(dir: string): NodeImageIndex | null {
   const index = installedIndex<NodeImageIndex>(dir, 'node')
   return index && nodeImageIndex(index)
+}
+/** Without it `bun` is not in the image. */
+function installedBunIndex(dir: string): BunImageIndex | null {
+  const index = installedIndex<BunImageIndex>(dir, 'bun')
+  return index && bunImageIndex(index)
 }
 
 /**
@@ -311,15 +319,16 @@ export function preinstalledPackages(cas: Cas, { dir = PREINSTALLED_DIR }: Image
     const clang = installedClangIndex(dir)
     const rust = installedRustIndex(dir)
     const toolBuilds = installedToolBuilds(dir)
-    const [codingPkgs, clangPkgs, rustPkgs, nodePkgs, pythonPkgs, commands] = await Promise.all([
+    const [codingPkgs, clangPkgs, rustPkgs, nodePkgs, bunPkgs, pythonPkgs, commands] = await Promise.all([
       defaultCodingPackages(cas, { toolBuilds }),
       clang ? clangImagePackages(cas, { index: clang, readFile }) : Promise.resolve({}),
       rust ? rustImagePackages(cas, { index: rust, readFile }) : Promise.resolve({}),
       installedNodeIndex(dir) ? preinstalledNode(cas, { dir }).then(node => node.packages) : Promise.resolve({}),
+      installedBunIndex(dir) ? preinstalledBun(cas, { dir }).then(bun => bun.packages) : Promise.resolve({}),
       existsSync(resolve(dir, 'python.json')) ? preinstalledPython(cas, { dir }).then(python => python.packages) : Promise.resolve({}),
       imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), readFile, toolBuilds }),
     ])
-    const image = { ...codingPkgs, ...clangPkgs, ...rustPkgs, ...nodePkgs, ...pythonPkgs, ...commands }
+    const image = { ...codingPkgs, ...clangPkgs, ...rustPkgs, ...nodePkgs, ...bunPkgs, ...pythonPkgs, ...commands }
     const shellBytes = new Uint8Array(readFileSync(SHELL_WASM_PATH))
     const [shellBlob, shellBuilds] = await Promise.all([
       putBlobDag(cas, shellBytes, 'public'),
@@ -371,6 +380,9 @@ const pythonContinuation = (cas: Cas, dir: string, { python }: PythonImageIndex)
 /** The same of the image's Node.js. */
 const nodeContinuation = (cas: Cas, dir: string, { files, limits }: NodeImageIndex) =>
   imageContinuation(cas, dir, 'node', files[NODE_PROGRAM], (limits ?? NODE_LIMITS).maxMemoryBytes)
+/** The same of the image's Bun. */
+const bunContinuation = (cas: Cas, dir: string, { files, limits }: BunImageIndex) =>
+  imageContinuation(cas, dir, 'bun', files[BUN_PROGRAM], (limits ?? BUN_LIMITS).maxMemoryBytes)
 async function imageContinuation(cas: Cas, dir: string, command: string, source: string | undefined, maxMemoryBytes: number | undefined): Promise<string | null> {
   const path = resolve(dir, 'jobs.json'), job = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')).programs?.[command] : undefined
   if (typeof job?.file !== 'string' || job.source !== source) return null
@@ -399,6 +411,16 @@ export function preinstalledNode(cas: Cas, { dir = PREINSTALLED_DIR }: ImageDir 
     if (!index) throw new Error('NODE_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs; in a checkout, node scripts/image.ts')
     const readFile = async (path: string) => new Uint8Array(readFileSync(resolve(dir, 'artifacts', path)))
     return { index, packages: await nodeImagePackages(cas, { index, readFile, toolBuilds: installedToolBuilds(dir), continuation: await nodeContinuation(cas, dir, index) }) }
+  })
+}
+
+/** The image's Bun (bun.json) in `cas`: `packages` maps `bun` and `bunx` to its package. BUN_IMAGE_MISSING without it. */
+export function preinstalledBun(cas: Cas, { dir = PREINSTALLED_DIR }: ImageDir = {}) {
+  return cached(cas, `bun:${dir}`, async () => {
+    const index = installedBunIndex(dir)
+    if (!index) throw new Error('BUN_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs; in a checkout, node scripts/image.ts')
+    const readFile = async (path: string) => new Uint8Array(readFileSync(resolve(dir, 'artifacts', path)))
+    return { index, packages: await bunImagePackages(cas, { index, readFile, continuation: await bunContinuation(cas, dir, index) }) }
   })
 }
 

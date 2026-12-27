@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
+import { BUN_IMAGE_FORMAT, BUN_LIMITS, BUN_PROGRAM, bunImageIndex } from '../wasm-os/src/bun-image.ts'
 import { CLANG_IMAGE_FORMAT, CLANG_LIMITS } from '../wasm-os/src/clang-image.ts'
 import { NODE_IMAGE_FORMAT, NODE_LIMITS, NODE_PROGRAM, nodeImageIndex } from '../wasm-os/src/node-image.ts'
 import { RUST_IMAGE_FORMAT, RUST_LIMITS } from '../wasm-os/src/rust-image.ts'
@@ -55,4 +56,19 @@ export function nodeImage(from: string) {
   const sorted = new Map([...files].sort(([a], [b]) => a < b ? -1 : 1))
   return { index: nodeImageIndex({ format: NODE_IMAGE_FORMAT, node: version, npm: (JSON.parse(text('lib/npm/package.json')) as { version: string }).version, dir: 'node', limits: NODE_LIMITS,
     files: digests(sorted) }), files }
+}
+
+/** Bun (`bun.program`). */
+export function bunImage(from: string, version = '1.5.0') {
+  const files = new Map([[BUN_PROGRAM, bytesOf(join(from, 'bun.wasm'))]])
+  return {
+    index: bunImageIndex({
+      format: BUN_IMAGE_FORMAT,
+      bun: version,
+      dir: 'bun',
+      limits: BUN_LIMITS,
+      files: digests(files),
+    }),
+    files,
+  }
 }

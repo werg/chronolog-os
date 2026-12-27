@@ -7,9 +7,9 @@ import { dirname, join } from 'node:path'
 import { commandsOf, REAL_USES } from '../nix-autoport/real-uses.ts'
 import { JOBS_FORMAT } from '../wasm-os/src/jobs.ts'
 import { PREINSTALLED_FORMAT } from '../wasm-os/src/preinstalled.ts'
-import { nodeJobs, pythonJobs, shellJobs, toolBuilds } from './commands.ts'
+import { bunJobs, nodeJobs, pythonJobs, shellJobs, toolBuilds } from './commands.ts'
 import { buildPythonImage, pythonForms } from './python.ts'
-import { clangImage, nodeImage, rustImage } from './toolchains.ts'
+import { bunImage, clangImage, nodeImage, rustImage } from './toolchains.ts'
 
 type Prepared = {
   nixpkgsRev: string
@@ -24,7 +24,8 @@ interface Parts {
   clang: string
   rust: string
   node: string
-  jobs: { sh: string, python3: string, node: string }
+  bun?: string
+  jobs: { sh: string, python3: string, node: string, bun?: string }
   tools: Record<string, string>
 }
 
@@ -67,7 +68,13 @@ for (const [file, prepared] of forms) for (const path of [file, file.replace(/wa
 const overlays = new Set(packages.map(p => p.overlaySha256))
 index('preinstalled.json', { format: PREINSTALLED_FORMAT, bytes, nixpkgsRev, ...(overlays.size === 1 ? { overlaySha256: [...overlays][0] } : {}), packages }, 2)
 
-for (const [name, made] of Object.entries({ clang: clangImage(parts.clang), rust: rustImage(parts.rust), node: nodeImage(parts.node) })) {
+const toolchains: Record<string, { index: { dir: string }, files: Map<string, Uint8Array> }> = {
+  clang: clangImage(parts.clang),
+  rust: rustImage(parts.rust),
+  node: nodeImage(parts.node),
+  ...(parts.bun !== undefined ? { bun: bunImage(parts.bun) } : {}),
+}
+for (const [name, made] of Object.entries(toolchains)) {
   for (const [path, file] of made.files) put(`artifacts/${made.index.dir}/${path}`, file)
   index(`${name}.json`, made.index)
 }
@@ -76,8 +83,8 @@ const python = await buildPythonImage({ from: parts.python.image, wheelhouse: pa
 for (const [path, file] of python.files) put(`artifacts/${path}`, file)
 index('python.json', { ...python.index, ...pythonForms(parts.python, out) })
 
-for (const [name, file, named] of [['python3', 'jobs/cpython-python3.continuation.wasm', pythonJobs], ['sh', 'jobs/sh.continuation.wasm', shellJobs], ['node', 'jobs/node.continuation.wasm', nodeJobs]] as const) {
-  const made = parts.jobs[name]
+for (const [name, file, named] of [['python3', 'jobs/cpython-python3.continuation.wasm', pythonJobs], ['sh', 'jobs/sh.continuation.wasm', shellJobs], ['node', 'jobs/node.continuation.wasm', nodeJobs], ...(parts.jobs.bun !== undefined ? [['bun', 'jobs/bun.continuation.wasm', bunJobs] as const] : [])] as const) {
+  const made = parts.jobs[name]!
   copy(file, join(made, 'wasm'))
   copy(file.replace(/wasm$/u, 'json'), join(made, 'json'))
   Object.assign(jobs, named(file, read<{ sourceHash: string }>(made, 'json').sourceHash))
