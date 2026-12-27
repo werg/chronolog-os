@@ -48,55 +48,6 @@ export function sqlErrorFrom(reason: unknown, { readOnly = false } = {}) {
   return new SqlError(code, message || code)
 }
 
-const READ_STATEMENT = /^\s*(?:(?:--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)\s*)*(?:select|with|values|explain)\b/iu
-
-/** Whether a statement reads (SELECT / WITH / VALUES / EXPLAIN). */
-export function isReadStatement(sql: unknown) {
-  return READ_STATEMENT.test(String(sql))
-}
-
-export const ROW_FORMATS = Object.freeze(['table', 'json', 'jsonl', 'csv', 'tsv', 'line'])
-
-function cellText(v: unknown) {
-  if (v === null || v === undefined) return ''
-  if (typeof v === 'string') return v
-  if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'bigint' || typeof v === 'symbol') return String(v)
-  return JSON.stringify(v) ?? ''
-}
-
-function csvField(text: string, sep: string) {
-  return text.includes(sep) || /["\n\r]/u.test(text) ? `"${text.replaceAll('"', '""')}"` : text
-}
-
-/** Render a result for people (`table`, `line`) or programs (`json`, `jsonl`, `csv`, `tsv`). */
-export function renderRows(columns: readonly string[], rows: readonly (readonly unknown[])[], format = 'table') {
-  const objects = () => rows.map(r => Object.fromEntries(columns.map((c, i) => [c, r[i]])))
-  switch (format) {
-    case 'json':
-      return `${JSON.stringify(objects(), null, 2)}\n`
-    case 'jsonl':
-      return objects().map(o => `${JSON.stringify(o)}\n`).join('')
-    case 'csv':
-    case 'tsv': {
-      const sep = format === 'csv' ? ',' : '\t'
-      return [columns, ...rows.map(r => r.map(cellText))].map(r => r.map(t => csvField(String(t), sep)).join(sep)).join('\n') + '\n'
-    }
-    case 'line': {
-      const width = Math.max(0, ...columns.map(c => c.length))
-      return rows.map(r => columns.map((c, i) => `${c.padStart(width)} = ${cellText(r[i])}\n`).join('')).join('\n')
-    }
-    case 'table': {
-      const cells = rows.map(r => r.map(cellText))
-      const widths = columns.map((c, i) => Math.max(c.length, ...cells.map(r => r[i]?.length ?? 0)))
-      const numeric = columns.map((_c, i) => rows.length > 0 && rows.every(r => r[i] === null || typeof r[i] === 'number'))
-      const line = (values: readonly string[]) => values.map((v, i) => (numeric[i] ? v.padStart(widths[i] ?? 0) : v.padEnd(widths[i] ?? 0))).join('  ').trimEnd()
-      return [line(columns), widths.map(w => '-'.repeat(w)).join('  '), ...cells.map(line)].join('\n') + '\n'
-    }
-    default:
-      throw new SqlError('sql:invalid', `unknown format ${format} (${ROW_FORMATS.join(', ')})`)
-  }
-}
-
 /** `db` and `db/<name>` are SQL databases. */
 export function isSqlTopic(topic: unknown) {
   return typeof topic === 'string' && /^db(\/[A-Za-z0-9_.-]+)?$/u.test(topic)

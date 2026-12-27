@@ -16,7 +16,6 @@ import { releaseRevoked, verifyRelease } from './release-trust.ts'
 import { putWasiToolPackage } from './wasi-package.ts'
 
 export { verifyRelease } from './release-trust.ts'
-export const PACKAGE_REGISTRY_FORMAT = 'chronolog/registry'
 /** What the packages of an OS are built for. The registry keeps releases for other systems too. */
 const RUNTIME = 'wasi-proc-v3'
 

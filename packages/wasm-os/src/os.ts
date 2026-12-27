@@ -27,77 +27,26 @@ import { pinnedWasiToolBuilds, putWasiToolPackage, toolBuildsIndex, toolLimits }
 import { canonicalJson, resolveTopicDomain } from './internal/util.ts'
 export { prebuildWasiToolBuilds, putWasiToolPackage } from './wasi-package.ts'
 import {
-  base64ToBytes,
-  base64ToUtf8,
   bindOsServicesFromBytes,
-  bindOsVfs,
-  claimOsAccount,
-  createOsFromBytes,
   createOsFromImage,
   fetchNodeAlone,
   installOsHostFromBytes,
   installOsHostFromImage,
-  isOsRunModifying,
-  likelyReadOnlyShellCommand,
-  osWriteCapability,
-  READ_ONLY_COMMANDS,
-  OS_IMAGE_ROOT_FORMAT,
   putOsImageRoot,
   putShellPackage,
-  readOsImageRoot,
   SHELL_COMMANDS,
   SHELL_LIMITS,
   osTopic,
   osTopicConfig,
   osTopicState,
-  osVfsPolicy,
   prepareOsServiceBindingsFromBytes,
-  readRunOutput,
   runOnOs,
-  stoppedCommands,
-  takeBackCommand,
-  whenFolded,
-  setSudoRules,
   upgradeOsServicesFromBytes,
   bindInstalledOs,
-  OWNER_SETTLEMENT,
-  osSettlement,
 } from './os-browser.ts'
 
-export {
-  SHELL_COMMANDS,
-  createOsFromImage,
-  installOsHostFromImage,
-  OS_IMAGE_ROOT_FORMAT,
-  putOsImageRoot,
-  readOsImageRoot,
-  OWNER_SETTLEMENT,
-  osSettlement,
-  base64ToBytes,
-  base64ToUtf8,
-  bindOsServicesFromBytes,
-  bindOsVfs,
-  claimOsAccount,
-  createOsFromBytes,
-  installOsHostFromBytes,
-  isOsRunModifying,
-  likelyReadOnlyShellCommand,
-  osWriteCapability,
-  READ_ONLY_COMMANDS,
-  osTopic,
-  osTopicConfig,
-  osTopicState,
-  osVfsPolicy,
-  prepareOsServiceBindingsFromBytes,
-  readRunOutput,
-  runOnOs,
-  stoppedCommands,
-  takeBackCommand,
-  whenFolded,
-  setSudoRules,
-  upgradeOsServicesFromBytes,
-}
-
+/** Everything a page can do works here too; what follows is only for Node. */
+export * from './os-browser.ts'
 export { imagePackages, PREINSTALLED_FORMAT, PYTHON_IMAGE_FORMAT, pythonImagePackages } from './preinstalled.ts'
 export {
   execOnOs,
@@ -114,17 +63,9 @@ export {
   processTreeTopic,
   putJobProgram,
 } from './jobs.ts'
-export {
-  classifyEffectCommand,
-  describeJobEffects,
-  effectsForJob,
-  EXTERNAL_EFFECT_TOOL_JOBS,
-  JOB_EFFECTS,
-} from './effect-jobs.ts'
 import { TOOL_JOBS } from './effect-jobs.ts'
 import { readContinuationFile } from './continuation-file.ts'
 import { toolJobFiles } from './optional-artifacts.ts'
-export { openSandbox, normalizeDrivePath, toGuestPath } from './sandbox.ts'
 export * from './proc-templates.ts'
 import { openSandbox } from './sandbox.ts'
 import { REDUCERS } from './reducers.generated.ts'
@@ -133,7 +74,7 @@ import { checkNixCatalogue, NIX_CATALOGUE_MOUNT, putNixCatalogueMount } from './
 import { computeImageCacheKey, defaultImageCacheDir, loadImageCasPack, saveImageCasPack } from './image-cache.ts'
 export { computeImageCacheKey, defaultImageCacheDir, loadImageCasPack, saveImageCasPack } from './image-cache.ts'
 
-import type { Cas, CasRef, JobMap, JobSpec, JsonObject, KeptRun, OsApp, OsConfig, OsDescription, PackageRefs, Session } from './shapes.ts'
+import type { Cas, CasRef, JobMap, JobSpec, JsonObject, OsApp, OsConfig, OsDescription, PackageRefs, Session } from './shapes.ts'
 import type { OsBindApp } from './os-browser.ts'
 import type { ClangImageIndex } from './clang-image.ts'
 import type { RustImageIndex } from './rust-image.ts'
@@ -980,11 +921,6 @@ export async function installOsPackage(app: OsApp & Pick<Session, 'cas' | 'sync'
   if (done.outcome !== 'accepted') throw new Error(`OS_INSTALL_PACKAGE_REFUSED:${done.rejectionCode ?? 'refused'}`)
   await observeOperation(op, 'sync', () => app.sync())
   return { name: pkgName, ref: pkgRef }
-}
-
-/** One run's record, or null once the OS no longer keeps it. */
-export async function osResult(app: OsApp, { name, operationId }: { name: string, operationId: string }): Promise<KeptRun | null> {
-  return (await app.query(osTopic(name), { query: 'result', operationId }) as KeptRun | null)
 }
 
 /** Query the unified `chronolog-tool/v1` contract descriptor for `os/<name>`. */

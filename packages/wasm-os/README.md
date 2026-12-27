@@ -38,6 +38,9 @@ nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to anot
   `installMachineCommand`, `runMachineCommand`, `readTreePackage`, `backendForRuntime`, `RUNTIME_BACKENDS`,
   `PACKAGE_RUNTIMES` and `MACHINE_PACKAGE_ROOT` are gone. `publishRegistryPackage` takes no `runtime`, and
   `installFromRegistry` answers without `backend`. A release for another system is refused as `RUNTIME_UNSUPPORTED`.
+- `@chronolog/wasm-os` has all that `@chronolog/wasm-os/browser` has. Before, some names were only in the latter.
+- Gone, as nothing used them: `osResult` (query `os/<name>` for `result`), `renderRows`, `isReadStatement`,
+  `ROW_FORMATS`, `hasOwnMessage`, `PACKAGE_REGISTRY_FORMAT`, `ZK_VERIFIER_SHA256`.
 
 ### From 0.16.1 to 0.17.0
 

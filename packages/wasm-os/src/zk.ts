@@ -38,7 +38,6 @@ import {
   proveQuantumChainViaClient,
   putWasiProcessProof,
   putWasiSp1CompileProof,
-  RECEIPT_VERIFIER_SHA256,
   readWasiProcV3Descriptor,
   runWasiProcessForProof,
   validateWasiProcV3Reads,
@@ -106,10 +105,9 @@ export const ZK_SP1_BASE_HOST_REF = WASI_SP1_BASE_HOST_REF
 export const ZK_WASM_PATH = optionalArtifactPath('wasm-os-tools', 'zk.wasm')
 /**
  * The pinned `zk` command, built by Chronolog's `tools/build-wasi-process-proof.mjs` (it embeds the
- * reference image id), and Chronolog's own verifier, a part of its package. Verification never runs other bytes.
+ * reference image id). Verification never runs other bytes.
  */
 export const ZK_WASM_SHA256 = WASI_PROCESS_ZK_COMMAND_SHA256
-export const ZK_VERIFIER_SHA256 = RECEIPT_VERIFIER_SHA256
 /** The default `wasi-proc-v3` budget: `zk verify` fits it through `chronolog_proc.zk_verify`. */
 export const ZK_VERIFY_FUEL = 500_000_000
 const ZK_VERIFY_MEMORY = 64 * 1024 * 1024

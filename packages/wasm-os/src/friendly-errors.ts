@@ -492,9 +492,6 @@ function lookup(code: string): { entry: FailureEntry, exact: boolean } | null {
   return null
 }
 
-/** Whether `code` has an entry of its own (not only a family). */
-export const hasOwnMessage = (code: string) => lookup(code)?.exact === true
-
 /** The codes in a failure string, in order: `OS_EXEC_REFUSED:proc:compute_denied` -> both. */
 export function failureCodes(text: unknown): string[] {
   const raw = typeof text === 'string' ? text : text instanceof Error ? text.message : ''
