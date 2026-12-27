@@ -745,7 +745,7 @@ export function procTreeTemplateTransport(app: OsApp, { topic = 'procs', domain:
 }
 
 // A concurrent input, exit or policy change can land before caughtUp returns.
-export function reconciledTemplate(proc: ProcView | null | undefined, isClean: (proc: ProcView | null | undefined) => boolean, permissions: Partial<ProcPermissions>) {
+function reconciledTemplate(proc: ProcView | null | undefined, isClean: (proc: ProcView | null | undefined) => boolean, permissions: Partial<ProcPermissions>) {
   return isClean(proc) && sameTemplatePermissions(proc?.permissions, permissions)
 }
 

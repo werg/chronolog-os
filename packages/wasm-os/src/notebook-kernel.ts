@@ -11,16 +11,15 @@
 import { afterTrial } from './trial.ts'
 import { resolveTopicDomain } from './internal/util.ts'
 import { observeOperation, queryOptionalTopic, refusalReason, writeAndWatch } from './operation.ts'
-import { processTreeTopic, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.ts'
+import { PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.ts'
 import { stepOutputReader } from './run-output.ts'
 import { replyText } from './kernel-runs.ts'
 import { sha256Hex } from './notebook-outputs.ts'
 import {
   deterministicForkSeed,
+  ensureWarmProcessTemplate,
   isCleanTemplateProcess,
   normalizeTemplatePermissions,
-  reconciledTemplate,
-  sameTemplatePermissions,
   templatePidFor,
 } from './proc-templates.ts'
 import { coprocessBackupDelayMs, createProcessCoprocessor, processLiveStatus } from './proc-coprocessor.ts'
@@ -1118,7 +1117,7 @@ export async function ensureWarmNotebookKernel(app: OsApp, {
   osTopic = 'os/desktop',
   descriptorRef = null,
   permissions = null,
-}: { domain?: string, wmTopic?: string, osTopic?: string, descriptorRef?: CasRef | null, permissions?: object | null, parent?: Pick<OsApp, 'session'> | null } = {}): Promise<import('./proc-templates.ts').WarmTemplate> {
+}: { domain?: string, wmTopic?: string, osTopic?: string, descriptorRef?: CasRef | null, permissions?: Partial<import('./shapes.ts').ProcPermissions> | null, parent?: Pick<OsApp, 'session'> | null } = {}): Promise<import('./proc-templates.ts').WarmTemplate> {
   const domain = resolveTopicDomain(parent ?? app, osTopic, rawDomain)
   let resolved = typeof descriptorRef === 'string' ? descriptorRef : null
   if (resolved === null && wmTopic) {
@@ -1133,38 +1132,20 @@ export async function ensureWarmNotebookKernel(app: OsApp, {
   if (typeof resolved !== 'string' || !resolved.startsWith('cas:sha256-')) {
     return { pid: null, skipped: 'no_kernel_program' }
   }
-  const tplPid = `tpl-python-kernel-${resolved.slice('cas:sha256-'.length, 'cas:sha256-'.length + 12)}`
-  const topic = processTreeTopic(tplPid)
-  const tplPerms = normalizeTemplatePermissions(permissions)
-  // Only a kernel an administrator booted as a template with the kernel's own argv, env and cwd is
-  // reused or has its permissions reconciled; any other process at this PID is never approved.
-  const isClean = (proc: KernelProc | null | undefined) => isCleanTemplateProcess(proc, { descriptorRef: resolved, profile: kernelTemplateProfile(),
-    readyCheck: (p: KernelProc) => isCleanKernelTemplate(p, resolved) }) && proc?.lastInput == null && !proc?.inbox?.length
-  const request = { query: 'get', arguments: { pid: tplPid, history: 'refs' } }
-  const apply = async (updates: KernelUpdate[]) => {
-    const { op, accepted, rejectionCode } = await writeAndWatch(app).write(
-      { domain, operationId: `kernel.prewarm.${globalThis.crypto.randomUUID()}`, attest: true, updates }, { after: 'caughtUp' })
-    if (!accepted) throw new Error(String(rejectionCode ?? 'prewarm refused'))
-    return (await observeOperation(op, 'readback', () => app.query(topic, request)) as KernelProc | null | undefined)
-  }
-  const existing = (await queryOptionalTopic(app, topic, request) as KernelProc | null | undefined)
-  if (existing && isClean(existing)) {
-    const needsPerms = (permissions != null || existing.permissions != null) && !sameTemplatePermissions(existing.permissions, tplPerms)
-    if (needsPerms) {
-      const updated = await apply([procUpdate(topic, 'setPermissions', { pid: tplPid, permissions: tplPerms })])
-      const result = { pid: tplPid, step: updated?.step ?? null }
-      if (!reconciledTemplate(updated, isClean, tplPerms)) return { ...result, reused: false, skipped: 'stale' }
-      return { ...result, reused: true, permissionsUpdated: true }
-    }
-    return { pid: tplPid, step: existing.step ?? null, reused: true }
-  }
-  if (existing && existing.status !== 'exited' && existing.status !== 'killed') {
-    return { pid: tplPid, step: existing.step ?? null, reused: false, skipped: 'dirty' }
-  }
-  let proc = await apply(kernelUpdates.spawn({ topic, pid: tplPid, descriptorRef: resolved, permissions: tplPerms }))
-  for (let q = 1; !isClean(proc) && q < KERNEL_LIMITS.startQuanta; q++) {
-    if (!proc || proc.status === 'exited' || proc.status === 'killed' || proc.status === 'waiting') break
-    proc = await apply(kernelUpdates.step({ topic, pid: tplPid }))
-  }
-  return { pid: tplPid, step: proc?.step ?? null, reused: false, ready: isClean(proc) }
+  return ensureWarmProcessTemplate(app, {
+    parent,
+    domain,
+    osTopic,
+    descriptorRef: resolved,
+    templatePid: `tpl-python-kernel-${resolved.slice('cas:sha256-'.length, 'cas:sha256-'.length + 12)}`,
+    ...kernelTemplateProfile(),
+    tty: { raw: true },
+    maxFuel: KERNEL_BUDGET.cellFuel,
+    permissions,
+    readyCheck: proc => isCleanKernelTemplate(proc as KernelProc, resolved),
+    includeHistory: false,
+    startQuanta: KERNEL_LIMITS.startQuanta,
+    operationPrefix: 'kernel.prewarm',
+    prefetchContent: false,
+  })
 }

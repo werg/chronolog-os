@@ -204,6 +204,12 @@ test('template warm-up never approves a process it did not boot, and a refused s
   assert.equal(warm.reused, false)
   assert.deepEqual(submitted, [], 'a foreign template must not have its permissions reconciled')
 
+  // The notebook's kernel is booted by the same rule.
+  const readyFrame = `\x1e${KERNEL_PROTOCOL} ${JSON.stringify({ type: 'ready', implementation: 'cpython', python: '3.13' })}\n`
+  const kernelLookalike = { ...lookalike, ...kernelTemplateProfile(), stdout: readyFrame }
+  const warmKernel = await ensureWarmNotebookKernel({ ...app, query: async () => kernelLookalike } as unknown as OsApp, { descriptorRef: ref })
+  assert.deepEqual([warmKernel.skipped, warmKernel.reused, submitted.length], ['foreign', false, 0])
+
   // Nor is one found for a fork: it needs the administrator's mark and the same launch
   const booted = { ...lookalike, sharedTemplate: true, checkpointRoot: ref, permissions: { fork: 'anyone' } }
   const find = (proc: Record<string, unknown>) => findWarmProcessTemplate({ program: 'sqlite3', descriptorRef: ref, argv: ['sqlite3'], member: { role: 'guest' },
