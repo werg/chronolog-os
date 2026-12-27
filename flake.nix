@@ -105,6 +105,8 @@
           inherit nixpkgs system rustWasi;
           nixpkgsRev = nixpkgs.rev;
         };
+        # The list of programs that proofs are checked by: packages/program-files/default.nix.
+        programFiles = lib.makeOverridable (import ./packages/program-files) { pkgs = forSystem system; };
       });
       packages = forEach (system: {
         default = build system;

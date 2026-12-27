@@ -295,6 +295,26 @@ Each package in `preinstalled.json` records its own `overlaySha256` from its con
 
 54 packages, 104 commands, 70.1 MiB. `*` uses Wasm exceptions (setjmp/longjmp). An OS names its image by one root, and a run fetches the program it starts, so a larger image costs a page nothing; it does cost the npm package and the archive a checkout fetches.
 
+### The programs that proofs are checked by
+
+A device that checks a Wasm-native proof of a run with files has to know the hash of each program, as Chronolog's lowering makes it (Chronolog's `docs/WASM_NATIVE_PROOFS.md`, "Runs with files"). `packages/program-files/default.nix` makes the list. It takes any programs, each as the path of its file in what holds it:
+
+```nix
+programFiles.list [ "${bc}/bin/bc" "${node}/bin/node.wasm" ]
+```
+
+What puts an image together gives it the same programs that it puts in, so none can be left out. Each program's line is a derivation of its own (`programFiles.line`) and is made again only when that program or the lowering changes. The list has the same bytes for the same programs in any order. A file that is no program ends the build with the reason. LLVM is too large to be proved: it has a line, so that a run which may start it can have a proof, and the build's log names it.
+Prepared forms (`*.continuation.wasm`) and libraries don't belong in it, since no proof is about those.
+
+The lowering is built from the source of the pinned Chronolog: `package-lock.json` names the npm package, and that says which commit it was built from. For a checkout:
+
+```sh
+nix build --impure --expr 'let f = builtins.getFlake "git+file://'$PWD'"; in
+  (f.legacyPackages.x86_64-linux.programFiles.override { chronolog = /path/to/chronolog; }).line "${./packages/wasm-os-tools/artifacts/jq.wasm}"'
+```
+
+LLVM takes 8 GB, Python 1 GB, and the other commands of the image less than that.
+
 ### Measured coverage
 
 These are samples, not the corpus. `packages/nix-autoport/corpus.json` lists 180 attributes; `node scripts/nix-autoport.ts coverage` measures all of them and writes `docs/data/autoport-coverage.{json,md}`. A smoke pass means `--version` or `--help` started and exited without a trap. That is no proof that it works, so every package of the image and of the catalogue also has a real use with its expected output in `packages/nix-autoport/real-uses.ts`. `node scripts/real-uses.ts <converted output>...` runs them in an OS, from a folder of the drive; `--native` runs them with nixpkgs' own builds. The predicted column is the classifier's verdict before building; it is pessimistic about thread and socket call sites that configure turns off.
