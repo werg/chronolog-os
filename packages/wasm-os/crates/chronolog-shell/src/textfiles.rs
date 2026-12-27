@@ -6,7 +6,7 @@ use crate::support::unsupported;
 use crate::text::{civil, date_text, days_of, regex_of};
 use crate::zone::Zone;
 use std::collections::{BTreeMap, VecDeque};
-use std::fs;
+use crate::files as fs;
 use std::io::{Read, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 

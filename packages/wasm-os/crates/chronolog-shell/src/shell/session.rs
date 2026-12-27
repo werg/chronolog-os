@@ -1,9 +1,7 @@
 //! What a session keeps between commands: the directory stack, aliases, `shopt` and `umask`.
 use super::builtins::SET_OPTIONS;
 use super::{quoted, Shell, Token};
-use crate::coreutils::resolve_path;
 use std::io::Write;
-use std::path::Path;
 use std::rc::Rc;
 
 /// The options of `shopt` that change what this shell does.
@@ -269,36 +267,8 @@ impl Shell {
             return 1;
         };
         self.umask = Some(new);
+        crate::files::set_umask(self.umask);
         0
-    }
-
-    /// Whether a file made at `path` now gets the mode `umask` says, once a script has set one.
-    pub(super) fn makes(&self, path: &str) -> bool {
-        self.umask.is_some() && !Path::new(path).exists()
-    }
-
-    pub(super) fn made(&self, path: &str, directory: bool) {
-        if let Some(mask) = self.umask {
-            let _ = crate::access::set_mode(path, (if directory { 0o777 } else { 0o666 }) & !mask);
-        }
-    }
-
-    /// What `touch`, `mkdir`, `tee` and `mkfifo` are about to make.
-    pub(super) fn to_be_made(&self, command: &str, args: &[String]) -> Vec<String> {
-        if self.umask.is_none() || !matches!(command, "touch" | "mkdir" | "tee" | "mkfifo" | "mknod") || args.iter().any(|a| a.starts_with("-m")) {
-            return Vec::new();
-        }
-        let parents = command == "mkdir" && args.iter().any(|a| a == "-p" || a == "--parents");
-        let mut paths = Vec::new();
-        for arg in args.iter().filter(|a| !a.starts_with('-')) {
-            let mut path = resolve_path(&self.cwd, arg);
-            while self.makes(&path) {
-                paths.push(path.clone());
-                if !parents { break; }
-                path = resolve_path(&path, "..");
-            }
-        }
-        paths
     }
 }
 

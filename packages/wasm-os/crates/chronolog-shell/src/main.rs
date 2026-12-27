@@ -17,6 +17,7 @@ mod diff;
 mod editor;
 mod stty;
 mod expr;
+mod files;
 mod format;
 mod git;
 mod glob;

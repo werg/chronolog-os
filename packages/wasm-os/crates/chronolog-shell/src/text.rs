@@ -5,7 +5,8 @@ use regex::{Regex, RegexBuilder};
 use crate::support::unsupported;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
-use std::fs;
+use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher, RandomState};
+use crate::files as fs;
 use std::io::{Read, Write};
 use crate::zone::Zone;
 use std::collections::BTreeMap;
@@ -124,6 +125,10 @@ struct Grep {
     before: usize,
     after: usize,
     most: Option<usize>,
+    /// `-z`: a line ends with a zero byte
+    zeros: bool,
+    /// `-Z`: a file's name does
+    names_end: bool,
 }
 
 /// Where a search is in its input.
@@ -152,9 +157,10 @@ impl Grep {
         let text = String::from_utf8_lossy(data);
         let show = !self.quiet && !self.count && !self.files_with && !self.files_without;
         let label = |out: &mut Vec<u8>, line: usize, mark: char| {
-            if let Some(name) = name { let _ = write!(out, "{name}{mark}"); }
+            if let Some(name) = name { let _ = write!(out, "{name}{}", if self.names_end { '\0' } else { mark }); }
             if self.numbers { let _ = write!(out, "{line}{mark}"); }
         };
+        let end = if self.zeros { '\0' } else { '\n' };
         let context = self.before > 0 || self.after > 0;
         let decides = self.quiet || self.files_with || self.files_without;
         // Whether no line after those looked at counts
@@ -162,17 +168,17 @@ impl Grep {
         let mut at = 0;
         // Where the last line that `-m` counts ends
         let mut full = None;
-        for whole in text.split_inclusive('\n') {
+        for whole in text.split_inclusive(end) {
             if done(sought) { break; }
             at += whole.len();
-            let line = whole.strip_suffix('\n').map_or(whole, |l| l.strip_suffix('\r').unwrap_or(l));
+            let line = whole.strip_suffix(end).unwrap_or(whole);
             let i = sought.line;
             sought.line += 1;
             let hit = self.most.is_none_or(|most| sought.matched < most) && regex.is_match(line) != self.invert;
             if !hit {
                 if show && i < sought.until {
                     label(stdout, i + 1, '-');
-                    let _ = writeln!(stdout, "{line}");
+                    let _ = write!(stdout, "{line}{end}");
                     sought.next = i + 1;
                 } else if show && self.before > 0 {
                     if sought.held.len() == self.before { sought.held.pop_front(); }
@@ -186,7 +192,7 @@ impl Grep {
             if self.only {
                 for found in regex.find_iter(line).filter(|m| !m.is_empty() && !self.invert) {
                     label(stdout, i + 1, ':');
-                    let _ = writeln!(stdout, "{}", found.as_str());
+                    let _ = write!(stdout, "{}{end}", found.as_str());
                 }
                 continue;
             }
@@ -195,12 +201,12 @@ impl Grep {
                 if from > sought.next && sought.matched > 1 { let _ = writeln!(stdout, "--"); }
                 for (at, line) in sought.held.drain(..).filter(|(at, _)| *at >= from) {
                     label(stdout, at + 1, '-');
-                    let _ = writeln!(stdout, "{line}");
+                    let _ = write!(stdout, "{line}{end}");
                 }
                 (sought.next, sought.until) = (i + 1, i + 1 + self.after);
             }
             label(stdout, i + 1, ':');
-            let _ = writeln!(stdout, "{line}");
+            let _ = write!(stdout, "{line}{end}");
         }
         // `String::from_utf8_lossy` may be longer than what it was made of
         done(sought).then(|| (text.len() - full.unwrap_or(at)).min(data.len()))
@@ -211,9 +217,9 @@ impl Grep {
         let matched = sought.matched;
         if self.quiet { return matched; }
         if (self.files_with && matched > 0) || (self.files_without && matched == 0) {
-            let _ = writeln!(stdout, "{}", name.unwrap_or("(standard input)"));
+            let _ = write!(stdout, "{}{}", name.unwrap_or("(standard input)"), if self.names_end { '\0' } else { '\n' });
         } else if self.count {
-            if let Some(name) = name { let _ = write!(stdout, "{name}:"); }
+            if let Some(name) = name { let _ = write!(stdout, "{name}{}", if self.names_end { '\0' } else { ':' }); }
             let _ = writeln!(stdout, "{matched}");
         }
         matched
@@ -267,7 +273,7 @@ pub fn grep(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
             _ => plain.push(arg.clone()),
         }
     }
-    let (found, mut operands) = match options(&plain, "ivcnqFEGPolLrRwxshHaIU0123456789", "efABCm") {
+    let (found, mut operands) = match options(&plain, "ivcnqFEGPolLrRwxshHaIUzZ0123456789", "efABCm") {
         Ok(parsed) => parsed,
         Err(e) => return failed(stderr, &e),
     };
@@ -293,7 +299,7 @@ pub fn grep(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
         .collect::<Vec<_>>().join("|");
     if has('w') { pattern = format!(r"\b(?:{pattern})\b"); }
     if has('x') { pattern = format!("^(?:{pattern})$"); }
-    let regex = match RegexBuilder::new(if patterns.is_empty() { "[^\\s\\S]" } else { &pattern }).case_insensitive(has('i')).build() {
+    let regex = match RegexBuilder::new(if patterns.is_empty() { "[^\\s\\S]" } else { &pattern }).case_insensitive(has('i')).dot_matches_new_line(has('z')).build() {
         Ok(regex) => regex,
         Err(e) => return failed(stderr, &unsupported(format!("invalid regular expression: {e}"))),
     };
@@ -302,14 +308,14 @@ pub fn grep(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
     };
     let search = Grep {
         invert: has('v'), count: has('c'), numbers: has('n'), only: has('o'), files_with: has('l'), files_without: has('L'),
-        quiet: has('q'), before, after, most,
+        quiet: has('q'), before, after, most, zeros: has('z'), names_end: has('Z'),
     };
     let recursive = has('r') || has('R');
     // Of a file that is no text only whether it matches is said
     let silent = Grep { quiet: true, ..search };
     let shows = !(search.quiet || search.count || search.files_with || search.files_without);
     let find = |data: &[u8], name: Option<&str>, label: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>| {
-        if has('a') || !(shows || has('I')) || !data.contains(&0) { return search.search(data, name, &regex, stdout); }
+        if has('a') || has('z') || !(shows || has('I')) || !data.contains(&0) { return search.search(data, name, &regex, stdout); }
         let matched = if has('I') { 0 } else { silent.search(data, None, &regex, stdout) };
         if matched > 0 { let _ = writeln!(stderr, "grep: {label}: binary file matches"); }
         matched
@@ -317,8 +323,8 @@ pub fn grep(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
     if operands.is_empty() && !recursive {
         // What is no text is told of once, and then only counted
         let (mut sought, mut binary) = (Sought::default(), false);
-        let checks = !has('a') && (shows || has('I'));
-        crate::stream::lines(stdin, b'\n', stdout, &mut |data, stdout| {
+        let checks = !has('a') && !has('z') && (shows || has('I'));
+        crate::stream::lines(stdin, if has('z') { 0 } else { b'\n' }, stdout, &mut |data, stdout| {
             binary |= checks && data.contains(&0);
             if !binary { return search.go_on(&mut sought, data, None, &regex, stdout); }
             if has('I') { return Some(0); }
@@ -426,6 +432,8 @@ struct Order {
     /// Blanks at the start do not count.
     blanks: bool,
     reverse: bool,
+    /// By chance, and what is equal together: what the keys are mixed with.
+    chance: Option<u64>,
 }
 
 impl Order {
@@ -440,6 +448,7 @@ impl Order {
             'f' => self.fold = true,
             'r' => self.reverse = true,
             'b' => self.blanks = true,
+            'R' => self.chance = Some(RandomState::new().hash_one(0)),
             _ => return false,
         }
         true
@@ -447,7 +456,10 @@ impl Order {
 
     fn compare(self, a: &str, b: &str) -> Ordering {
         let (a, b) = if self.blanks { (a.trim_start(), b.trim_start()) } else { (a, b) };
-        let order = if self.general {
+        let order = if let Some(chance) = self.chance {
+            let mixed = BuildHasherDefault::<DefaultHasher>::default();
+            mixed.hash_one((chance, a)).cmp(&mixed.hash_one((chance, b)))
+        } else if self.general {
             // What is no number comes first
             let value = |s: &str| {
                 let s = s.trim_start();
@@ -559,7 +571,7 @@ pub fn sort(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
         let _ = writeln!(stderr, "sort: {message}");
         2
     };
-    let (found, files) = match options(args, "ngrufhVsbcCzMdm", "kto") {
+    let (found, files) = match options(args, "ngrufhVsbcCzMdmR", "kto") {
         Ok(parsed) => parsed,
         Err(e) => return fail(&e),
     };

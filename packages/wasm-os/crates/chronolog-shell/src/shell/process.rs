@@ -3,7 +3,7 @@ use crate::input::Input;
 use super::{sdk, Shell};
 use crate::coreutils::resolve_path;
 use crate::support::{endless, unsupported};
-use std::fs;
+use crate::files as fs;
 use std::io::Write;
 use std::rc::Rc;
 
@@ -133,7 +133,7 @@ impl Shell {
         }
         let path = resolve_path(&self.cwd, file);
         if !std::path::Path::new(&path).is_dir() {
-            if let Err(e) = fs::OpenOptions::new().create(true).append(true).open(&path) {
+            if let Err(e) = fs::open(fs::OpenOptions::new().create(true).append(true), &path) {
                 let _ = writeln!(stderr, "flock: cannot open lock file {file}: {}", crate::coreutils::reason(&e));
                 return 66;
             }

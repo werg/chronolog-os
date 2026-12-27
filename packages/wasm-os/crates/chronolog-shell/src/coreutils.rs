@@ -16,7 +16,7 @@ use crate::zone::Zone;
 use std::borrow::Cow;
 use sha2::Digest;
 use std::collections::BTreeMap;
-use std::fs;
+use crate::files as fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
@@ -103,7 +103,6 @@ pub fn try_run(
             crate::text::grep(&args, cwd, stdin, stdout, stderr)
         }
         "rg" => crate::text::rg(args, cwd, stdin, stdout, stderr),
-        "awk" => crate::awk::run(args, cwd, env, stdin, stdout, stderr),
         "sort" => crate::text::sort(args, cwd, stdin, stdout, stderr),
         "uniq" => crate::text::uniq(args, cwd, stdin, stdout, stderr),
         "tr" => crate::text::tr(args, stdin, stdout, stderr),
@@ -944,27 +943,29 @@ struct Copying {
 }
 
 /// Copy `src` with all below it. Each file whose mode may matter is added to `done`.
-fn copy_recursive(src: &str, dst: &str, how: Copying, done: &mut Vec<(String, String)>) -> std::io::Result<()> {
+fn copy_recursive(src: &str, dst: &str, how: Copying, done: &mut Vec<access::Copied>) -> std::io::Result<()> {
     let md = if how.links { fs::symlink_metadata(src)? } else { fs::metadata(src)? };
     if md.is_symlink() {
         return if how.keep && links::is_there(dst) { Ok(()) } else { links::copy_link(src, dst) };
     }
+    let new = !Path::new(dst).exists();
     if md.is_dir() {
         fs::create_dir_all(dst)?;
         for entry in fs::read_dir(src)? {
             let name = entry?.file_name().to_string_lossy().into_owned();
             copy_recursive(&format!("{src}/{name}"), &format!("{dst}/{name}"), how, done)?;
         }
-    } else if how.keep && Path::new(dst).exists() || how.newer && fs::metadata(dst).and_then(|there| there.modified()).is_ok_and(|there| md.modified().is_ok_and(|time| time <= there)) {
+        if new || how.modes { done.push(access::Copied { from: src.into(), to: dst.into(), new }); }
+    } else if how.keep && !new || how.newer && fs::metadata(dst).and_then(|there| there.modified()).is_ok_and(|there| md.modified().is_ok_and(|time| time <= there)) {
         return Ok(());
     } else if how.fifos && access::is_fifo(&md, src) {
         // A new one, as the content of a FIFO is what another program writes
         if links::is_there(dst) { fs::remove_file(dst)?; }
-        access::make_fifo(dst, access::modes(&[src.into()])[0].unwrap_or(0o644))?;
+        access::make_fifo(dst, fs::masked(access::modes(&[src.into()])[0].unwrap_or(0o666)))?;
     } else {
         let data = fs::read(src)?;
         fs::write(dst, &data)?;
-        if how.modes || access::looks_executable(&data) { done.push((src.into(), dst.into())); }
+        if new || how.modes || access::looks_executable(&data) { done.push(access::Copied { from: src.into(), to: dst.into(), new }); }
     }
     if how.times { links::set_time(dst, md.modified()?)?; }
     Ok(())
@@ -1174,7 +1175,7 @@ fn cmd_tee(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stde
         let abs = resolve_path(cwd, f);
         (f, access::open_fifo(&abs, false, true).and_then(|fifo| match fifo {
             Some(file) => Ok(file),
-            None => fs::OpenOptions::new().create(true).write(true).append(given.has('a')).truncate(!given.has('a')).open(&abs),
+            None => fs::open(fs::OpenOptions::new().create(true).write(true).append(given.has('a')).truncate(!given.has('a')), &abs),
         }))
     }).collect();
     let mut rc = 0;
@@ -1775,8 +1776,6 @@ pub fn new_mode(spec: &str, old: u32, is_dir: bool) -> Option<u32> {
     if spec.starts_with(|c: char| c.is_ascii_digit()) {
         return u32::from_str_radix(spec, 8).ok().filter(|mode| *mode <= 0o7777);
     }
-    /// What `+w` alone leaves out.
-    const UMASK: u32 = 0o022;
     let mut mode = old;
     for clause in spec.split(',') {
         let who_len = clause.bytes().take_while(|b| b"ugoa".contains(b)).count();
@@ -1785,7 +1784,7 @@ pub fn new_mode(spec: &str, old: u32, is_dir: bool) -> Option<u32> {
         for c in who.chars() {
             mask |= match c { 'u' => 0o4700, 'g' => 0o2070, 'o' => 0o1007, _ => 0o7777 };
         }
-        if who.is_empty() { mask = 0o7777 & !UMASK; }
+        if who.is_empty() { mask = fs::masked(0o7777); }
         if rest.is_empty() { return None; }
         while let Some(op) = rest.chars().next() {
             if !matches!(op, '+' | '-' | '=') { return None; }
@@ -2117,7 +2116,7 @@ fn dd(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>) -> Result
         None => None,
         Some(p) => {
             let failed = |e: std::io::Error| format!("failed to open '{p}': {e}");
-            let mut file = fs::OpenOptions::new().write(true).create(true).truncate(seek == 0 && !notrunc).open(resolve_path(cwd, p)).map_err(failed)?;
+            let mut file = fs::open(fs::OpenOptions::new().write(true).create(true).truncate(seek == 0 && !notrunc), resolve_path(cwd, p)).map_err(failed)?;
             // As dd: what was there up to the first block written stays, and with conv=notrunc the rest too
             if seek > 0 {
                 if !notrunc { file.set_len(seek).map_err(failed)?; }

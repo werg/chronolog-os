@@ -392,3 +392,44 @@ fn an_input_is_read_to_one_place() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn awk_and_other_commands() {
+    table(&[
+        (r##"printf 'b\na\n' | awk '{print | "sort"} END {close("sort"); print "done"}'"##, 0, "a\nb\ndone\n"),
+        (r##"awk 'BEGIN { while (("printf \"a b\\nc\\n\"" | getline l) > 0) print "got " l; "echo q w" | getline; print NF, $2 }'"##, 0, "got a b\ngot c\n2 w\n"),
+        (r##"awk 'BEGIN { print close("no"); print "x" | "cat; exit 3"; print close("cat; exit 3"); print system("exit 4") }'"##, 0, "-1\nx\n3\n4\n"),
+        (r##"awk 'BEGIN { print "n" > "o"; system("cat o"); close("o"); while ((getline l < "o") > 0) print "r " l; print "first"; system("echo second"); print "third" }'"##, 0, "n\nr n\nfirst\nsecond\nthird\n"),
+        (r##"printf '1 x\n2 y\n' | awk '{ cmd = "echo " $2 $2; cmd | getline r; close(cmd); print $1, r } END { print "to err" | "cat 1>&2"; exit 7 }'"##, 7, "1 xx\n2 yy\n"),
+        (r##"printf 'x\ny\n' > l; awk '{ system("cat; echo f " $1) }' l < l"##, 0, "x\ny\nf x\nf y\n"),
+        (r##"awk 'BEGIN { print substr ("hello", 2, 3), length ("abc"); print "a" "b" | "cat" }'"##, 0, "ell 3\nab\n"),
+        (r##"awk 'BEGIN { print "a" > "/no/such/dir/f"; print "not here" }'"##, 2, ""),
+    ]);
+}
+
+#[test]
+fn zero_ended_lines_and_chance() {
+    table(&[
+        (r##"printf 'a\nb\0c d\0' | grep -z 'a.b' | tr '\0' '@'; printf 'a\nb\0b\0' | grep -zc '^b$'; printf 'x one\0y two\0' | grep -zo '[a-z]*$' | tr '\0' '@'"##, 0, "a\nb@1\none@two@"),
+        (r##"mkdir d; echo hit > 'd/a b'; echo no > d/c; echo hit > d/e; grep -rlZ hit d | sort -z | xargs -0 -n1 echo; grep -cZ hit d/c d/e | tr '\0' '@'"##, 0, "d/a b\nd/e\nd/c@0\nd/e@1\n"),
+        (r##"printf 'foo\r\nbar\r\n' | grep foo; printf 'foo\r\n' | grep -c 'foo$'"##, 1, "foo\r\n0\n"),
+        (r##"seq 50 > a; sort -R a > b; cmp -s a b; echo $?; sort -n b | cmp a; printf 'b\na\nb\na\nb\n' | sort -R | uniq | wc -l"##, 0, "1\n2\n"),
+    ]);
+}
+
+/// Whatever command makes a file or a directory, `umask` says its mode; a copy has no more than what it was made from.
+#[test]
+fn modes_of_what_commands_make() {
+    table(&[
+        (r##"umask 077; echo a > a; cp a b; mkdir -p d/e; cp -r d f; tee t < a > /dev/null; sort -o s a; tar cf x.tar a d; stat -c '%a %n' a b d d/e f f/e t s x.tar"##, 0, "600 a\n600 b\n700 d\n700 d/e\n700 f\n700 f/e\n600 t\n600 s\n600 x.tar\n"),
+        (r##"umask 022; mkdir w; touch w/f; chmod 664 w/f; echo '#!/bin/sh' > w/g; chmod 775 w/g; tar cf x.tar w; mkdir o; (umask 077; tar xf x.tar -C o); stat -c '%a %n' o/w o/w/f o/w/g"##, 0, "700 o/w\n600 o/w/f\n700 o/w/g\n"),
+        (r##"umask 022; mkdir w; touch w/f; chmod 664 w/f; tar cf x.tar w; mkdir o p; tar xf x.tar -C o; tar xpf x.tar -C p; stat -c '%a %n' o/w/f p/w/f"##, 0, "644 o/w/f\n664 p/w/f\n"),
+        (r##"umask 022; echo secret > k; chmod 600 k; cp k l; mkdir pr; chmod 700 pr; cp k pr; cp -r pr qr; echo > old; cp k old; stat -c '%a %n' l pr/k qr qr/k old"##, 0, "600 l\n600 pr/k\n700 qr\n600 qr/k\n644 old\n"),
+        (r##"umask 022; echo x > r; chmod 444 r; cp r s; stat -c '%a' s; echo '#!/bin/sh' > e; chmod 777 e; cp e g; stat -c '%a' g; cp -p e h; stat -c '%a' h"##, 0, "444\n755\n777\n"),
+        (r##"umask 077; echo a | awk '{ print > "w" }'; seq 9 | split -l 3 - p; dd if=w of=z 2>/dev/null; truncate -s 3 tr; sed -n 'w sw' w; install -m 644 w ins; mkfifo ff; stat -c '%a %n' w paa z tr sw ins ff"##, 0, "600 w\n600 paa\n600 z\n600 tr\n600 sw\n644 ins\n600 ff\n"),
+        (r##"umask 077; touch a; umask 022; echo more >> a; stat -c %a a"##, 0, "600\n"),
+        (r##"umask 027; touch f; chmod +w f; chmod +x f; stat -c %a f"##, 0, "750\n"),
+        (r##"umask 077; x=$(echo hi > sub; echo ok); echo $x; { echo g; } > grp; exec 5> five; stat -c '%a %n' sub grp five"##, 0, "ok\n600 sub\n600 grp\n600 five\n"),
+        (r##"umask 022; (umask 077; touch in); touch out; f() { umask 027; }; f; touch after; stat -c '%a %n' in out after"##, 0, "600 in\n644 out\n640 after\n"),
+    ]);
+}

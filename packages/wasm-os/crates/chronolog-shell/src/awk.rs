@@ -1,5 +1,5 @@
-//! `awk`: the POSIX language without `getline` from commands and output to them, which are
-//! refused when the program is read.
+//! `awk`: the POSIX language. What is printed to a command is kept until the command is closed or the
+//! program ends, and the command then runs with all of it.
 use crate::input::Input;
 use crate::coreutils::{escapes, resolve_path, Escapes};
 use crate::format::printf;
@@ -8,7 +8,7 @@ use crate::zone::Zone;
 use regex::Regex;
 use crate::support::unsupported;
 use std::collections::{BTreeMap, HashMap};
-use std::fs;
+use crate::files as fs;
 use std::io::Write;
 use std::rc::Rc;
 
@@ -86,6 +86,11 @@ fn tokens(source: &str) -> Result<Vec<Token>, String> {
                 out.push(match WORDS.iter().find(|w| **w == name) {
                     Some(word) => Token::Word(word),
                     None if bytes.get(i) == Some(&b'(') => Token::Call(name.into()),
+                    // Only a function of awk itself may stand apart from its parenthesis
+                    None if BUILTINS.contains(&name) && source[i..].trim_start_matches([' ', '\t']).starts_with('(') => {
+                        i += source[i..].len() - source[i..].trim_start_matches([' ', '\t']).len();
+                        Token::Call(name.into())
+                    }
                     None => Token::Name(name.into()),
                 });
             }
@@ -202,14 +207,29 @@ enum Expr {
     Choose(Box<Expr>, Box<Expr>, Box<Expr>),
     Builtin(&'static str, Vec<Expr>),
     Call(usize, Vec<Expr>),
-    Getline(Option<Box<Expr>>, Option<Box<Expr>>),
+    /// Into what, and from which file or command
+    Getline(Option<Box<Expr>>, Option<(From, Box<Expr>)>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum From {
+    File,
+    Command,
+}
+
+/// Where `print` writes.
+#[derive(Clone, Copy, PartialEq)]
+enum Onto {
+    File,
+    End,
+    Command,
 }
 
 enum Statement {
     Expr(Expr),
-    /// Values, and a file with whether to append
-    Print(Vec<Expr>, Option<(bool, Expr)>),
-    Printf(Vec<Expr>, Option<(bool, Expr)>),
+    /// Values, and where they go if not to the output
+    Print(Vec<Expr>, Option<(Onto, Expr)>),
+    Printf(Vec<Expr>, Option<(Onto, Expr)>),
     If(Expr, Block, Block),
     While(Expr, Block),
     Do(Block, Expr),
@@ -241,8 +261,8 @@ struct Program {
     globals: Vec<String>,
 }
 
-const BUILTINS: [&str; 23] = ["length", "substr", "index", "split", "sub", "gsub", "match", "sprintf", "sin", "cos", "atan2", "exp", "log", "sqrt",
-    "int", "rand", "srand", "tolower", "toupper", "systime", "strftime", "mktime", "fflush"];
+const BUILTINS: [&str; 25] = ["length", "substr", "index", "split", "sub", "gsub", "match", "sprintf", "sin", "cos", "atan2", "exp", "log", "sqrt",
+    "int", "rand", "srand", "tolower", "toupper", "systime", "strftime", "mktime", "fflush", "system", "close"];
 /// A function's own variables are numbered from here.
 const LOCAL: usize = 1 << 30;
 /// How deep functions and expressions may nest before the program is refused.
@@ -497,9 +517,8 @@ impl Parser {
             };
         }
         self.no_greater = false;
-        let append = matches!(self.peek(), Some(Token::Op(">>")));
-        let file = if self.op(">") || self.op(">>") { Some((append, self.concat()?)) } else { None };
-        if matches!(self.peek(), Some(Token::Op("|"))) { return Err("output to a command (`print | \"command\"`) is not supported".into()); }
+        let onto = [(">>", Onto::End), (">", Onto::File), ("|", Onto::Command)].into_iter().find(|(op, _)| self.op(op));
+        let file = match onto { Some((_, onto)) => Some((onto, self.concat()?)), None => None };
         if prints == "print" { return Ok(Statement::Print(values, file)); }
         if values.is_empty() { return Err("syntax error: printf needs a format".into()); }
         Ok(Statement::Printf(values, file))
@@ -590,11 +609,25 @@ impl Parser {
         }
     }
 
+    /// `"command" | getline`, whose command is all that is put together before it.
+    fn piped(&mut self) -> Result<Expr, String> {
+        let mut value = self.concat()?;
+        while matches!((self.peek(), self.tokens.get(self.at + 1)), (Some(Token::Op("|")), Some(Token::Word("getline")))) {
+            self.at += 2;
+            value = Expr::Getline(self.getline_to()?, Some((From::Command, Box::new(value))));
+        }
+        Ok(value)
+    }
+
+    fn getline_to(&mut self) -> Result<Option<Box<Expr>>, String> {
+        Ok(if matches!(self.peek(), Some(Token::Name(_) | Token::Op("$"))) { Some(Box::new(self.primary()?)) } else { None })
+    }
+
     fn comparison(&mut self) -> Result<Expr, String> {
-        let value = self.concat()?;
+        let value = self.piped()?;
         for op in ["<=", "<", "==", "!=", ">=", ">"] {
             if op == ">" && self.no_greater { continue; }
-            if self.op(op) { return Ok(Expr::Binary(op, Box::new(value), Box::new(self.concat()?))); }
+            if self.op(op) { return Ok(Expr::Binary(op, Box::new(value), Box::new(self.piped()?))); }
         }
         Ok(value)
     }
@@ -697,8 +730,8 @@ impl Parser {
                 }
             }
             Token::Word("getline") => {
-                let to = if matches!(self.peek(), Some(Token::Name(_) | Token::Op("$"))) { Some(Box::new(self.primary()?)) } else { None };
-                let from = if self.op("<") { Some(Box::new(self.primary()?)) } else { None };
+                let to = self.getline_to()?;
+                let from = if self.op("<") { Some((From::File, Box::new(self.primary()?))) } else { None };
                 Expr::Getline(to, from)
             }
             _ => return Err(format!("syntax error near {shown}")),
@@ -742,6 +775,26 @@ struct Special {
     nr: Place, nf: Place, fnr: Place, fs: Place, ofs: Place, ors: Place, rs: Place, subsep: Place, filename: Place, rstart: Place, rlength: Place, convfmt: Place,
 }
 
+/// Runs a command as `sh -c` does, with the input it is given or else the program's own.
+pub type Commands<'a> = dyn FnMut(&str, Option<Vec<u8>>, &mut Vec<u8>, &mut Vec<u8>) -> i32 + 'a;
+
+/// A file or a command that is printed to, and what it has not been given yet.
+struct Written {
+    name: String,
+    /// None for a command
+    file: Option<fs::File>,
+    held: Vec<u8>,
+}
+
+impl Written {
+    fn flush(&mut self) -> Result<(), Fault> {
+        let Some(file) = &mut self.file else { return Ok(()) };
+        file.write_all(&self.held).map_err(|e| format!("{}: {}", self.name, crate::coreutils::reason(&e)))?;
+        self.held.clear();
+        Ok(())
+    }
+}
+
 struct Machine<'a> {
     program: &'a Program,
     special: Special,
@@ -764,8 +817,13 @@ struct Machine<'a> {
     /// The input that is read, how far, and the files `getline < file` reads
     input: usize,
     offset: usize,
-    reading: HashMap<String, (String, usize)>,
-    written: HashMap<String, Vec<u8>>,
+    /// and what commands said, with how they ended
+    reading: HashMap<(From, String), (String, usize, i32)>,
+    /// The files and commands that are printed to, as they were opened
+    written: Vec<Written>,
+    commands: &'a mut Commands<'a>,
+    /// All of the program's own input is taken
+    drained: bool,
     regexes: HashMap<Rc<str>, Rc<Regex>>,
     seed: u64,
     /// Of `TZ`, for `strftime` and `mktime`
@@ -1045,15 +1103,25 @@ impl Machine<'_> {
             Expr::Call(at, args) => self.call(*at, args)?,
             Expr::Getline(to, from) => {
                 let line = match from {
-                    Some(from) => {
-                        let name = self.eval(from)?;
-                        let name = self.text(&name).to_string();
-                        if !self.reading.contains_key(&name) {
-                            let Ok(bytes) = fs::read(resolve_path(self.cwd, &name)) else { return Ok(Value::Number(-1.0)) };
-                            self.reading.insert(name.clone(), (String::from_utf8_lossy(&bytes).into_owned(), 0));
+                    Some((from, name)) => {
+                        let name = self.eval(name)?;
+                        let key = (*from, self.text(&name).to_string());
+                        if !self.reading.contains_key(&key) {
+                            let (bytes, status) = if *from == From::Command {
+                                let mut said = Vec::new();
+                                let status = self.command(&key.1, None, Some(&mut said))?;
+                                (said, status)
+                            } else {
+                                let Ok(bytes) = fs::read(resolve_path(self.cwd, &key.1)) else { return Ok(Value::Number(-1.0)) };
+                                (bytes, 0)
+                            };
+                            self.reading.insert(key.clone(), (String::from_utf8_lossy(&bytes).into_owned(), 0, status));
                         }
-                        let (text, offset) = self.reading.get_mut(&name).expect("the file was just read");
-                        next_record(text, offset, "\n")
+                        let separator = self.separator(self.special.rs);
+                        let (text, offset, _) = self.reading.get_mut(&key).expect("it was just read");
+                        let line = next_record(text, offset, &separator);
+                        if *from == From::Command && line.is_some() { self.count(&[self.special.nr]); }
+                        line
                     }
                     None => self.next_input(),
                 };
@@ -1111,6 +1179,7 @@ impl Machine<'_> {
         if name == "fflush" {
             if let Some(arg) = args.first() { self.eval(arg)?; }
             crate::stream::emit(self.out);
+            self.flush()?;
             return Ok(Value::Number(0.0));
         }
         if matches!(name, "sub" | "gsub") {
@@ -1200,6 +1269,8 @@ impl Machine<'_> {
             "sqrt" => Value::Number(number(0).sqrt()),
             "int" => Value::Number(number(0).trunc()),
             "systime" => Value::Number(now() as f64),
+            "system" => Value::Number(f64::from(self.command(&text(0), None, None)?)),
+            "close" => Value::Number(f64::from(self.close(&text(0))?)),
             "strftime" => {
                 let format = if values.is_empty() { "%a %b %e %H:%M:%S %Z %Y".to_string() } else { text(0).to_string() };
                 let at = if values.len() > 1 { number(1) as i64 } else { now() };
@@ -1256,26 +1327,65 @@ impl Machine<'_> {
         String::from_utf8_lossy(&out).into_owned()
     }
 
-    fn write(&mut self, text: &str, file: &Option<(bool, Expr)>) -> Result<(), Fault> {
-        let Some((append, name)) = file else {
+    fn write(&mut self, text: &str, onto: &Option<(Onto, Expr)>) -> Result<(), Fault> {
+        const MOST: usize = 1 << 16;
+        let Some((onto, name)) = onto else {
             self.out.extend(text.bytes());
             return Ok(());
         };
         let name = self.eval(name)?;
         let name = self.text(&name).to_string();
+        let command = *onto == Onto::Command;
         match name.as_str() {
-            "/dev/stdout" | "-" => self.out.extend(text.bytes()),
-            "/dev/stderr" => self.err.extend(text.bytes()),
-            "/dev/null" => {}
+            "/dev/stdout" | "-" if !command => self.out.extend(text.bytes()),
+            "/dev/stderr" if !command => self.err.extend(text.bytes()),
+            "/dev/null" if !command => {}
             _ => {
-                if !self.written.contains_key(&name) {
-                    let before = if *append { fs::read(resolve_path(self.cwd, &name)).unwrap_or_default() } else { Vec::new() };
-                    self.written.insert(name.clone(), before);
-                }
-                self.written.get_mut(&name).expect("the file was just opened").extend(text.bytes());
+                let at = match self.written.iter().position(|w| w.name == name && w.file.is_none() == command) {
+                    Some(at) => at,
+                    None => {
+                        let mut how = fs::OpenOptions::new();
+                        if *onto == Onto::End { how.append(true) } else { how.write(true).truncate(true) };
+                        let file = (!command).then(|| fs::open(how.create(true), resolve_path(self.cwd, &name))).transpose()
+                            .map_err(|e| format!("{name}: {}", crate::coreutils::reason(&e)))?;
+                        self.written.push(Written { name, file, held: Vec::new() });
+                        self.written.len() - 1
+                    }
+                };
+                let to = &mut self.written[at];
+                to.held.extend(text.bytes());
+                if to.held.len() > MOST { to.flush()?; }
             }
         }
         Ok(())
+    }
+
+    /// What was printed to files is in them.
+    fn flush(&mut self) -> Result<(), Fault> { self.written.iter_mut().try_for_each(Written::flush) }
+
+    /// Run a command, which sees what was printed so far. It writes where the program does, or into `said`.
+    fn command(&mut self, command: &str, given: Option<Vec<u8>>, said: Option<&mut Vec<u8>>) -> Result<i32, Fault> {
+        self.flush()?;
+        crate::stream::emit(self.out);
+        let given = given.or_else(|| self.drained.then(Vec::new));
+        Ok((self.commands)(command, given, said.unwrap_or(self.out), self.err))
+    }
+
+    /// -1 if nothing of this name is open, else how the command ended.
+    fn close(&mut self, name: &str) -> Result<i32, Fault> {
+        let mut status = -1;
+        for from in [From::File, From::Command] {
+            if let Some((.., ended)) = self.reading.remove(&(from, name.to_string())) { status = ended; }
+        }
+        while let Some(at) = self.written.iter().position(|w| w.name == name) { status = self.finish(at)?; }
+        Ok(status)
+    }
+
+    fn finish(&mut self, at: usize) -> Result<i32, Fault> {
+        let mut written = self.written.remove(at);
+        if written.file.is_none() { return self.command(&written.name, Some(written.held), None); }
+        written.flush()?;
+        Ok(0)
     }
 
     fn run(&mut self, block: &[Statement]) -> Result<Flow, Fault> {
@@ -1388,6 +1498,13 @@ impl Machine<'_> {
         Ok(())
     }
 
+    fn count(&mut self, places: &[Place]) {
+        for &place in places {
+            let count = self.value(place).number() + 1.0;
+            self.globals[place] = Cell::Value(Value::Number(count));
+        }
+    }
+
     /// The next record of the inputs, counted in NR and FNR.
     fn next_input(&mut self) -> Option<String> {
         loop {
@@ -1401,6 +1518,7 @@ impl Machine<'_> {
                 }
                 let own = name.is_empty() || name == "-";
                 self.coming = (own && self.stdin.live()).then(Default::default);
+                self.drained |= own && self.coming.is_none();
                 let bytes = if self.coming.is_some() { Ok(Vec::new()) } else if own { Ok(self.stdin.to_vec()) } else { fs::read(resolve_path(self.cwd, &name)) };
                 let Ok(bytes) = bytes else {
                     let _ = writeln!(self.err, "awk: cannot open {name} (No such file or directory)");
@@ -1416,10 +1534,7 @@ impl Machine<'_> {
             let separator = self.separator(self.special.rs);
             if self.coming.is_some() { self.wait_for_record(&separator); }
             if let Some(record) = next_record(self.text.as_deref()?, &mut self.offset, &separator) {
-                for place in [self.special.nr, self.special.fnr] {
-                    let count = self.value(place).number() + 1.0;
-                    self.globals[place] = Cell::Value(Value::Number(count));
-                }
+                self.count(&[self.special.nr, self.special.fnr]);
                 return Some(record);
             }
             self.input += 1;
@@ -1539,7 +1654,7 @@ fn next_record(text: &str, offset: &mut usize, separator: &str) -> Option<String
     Some(if found.is_none() { record.strip_suffix('\n').unwrap_or(record) } else { record }.to_string())
 }
 
-pub fn run(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+pub fn run(args: &[String], cwd: &str, env: &BTreeMap<String, String>, commands: &mut Commands, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let mut fail = |message: &str| {
         let _ = writeln!(stderr, "awk: {message}");
         2
@@ -1607,10 +1722,16 @@ pub fn run(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdin: &I
         .map(|(i, name)| (i.to_string().as_str().into(), Value::Input(name.into()))).collect());
     let mut machine = Machine {
         program: &program, special, globals, frames: Vec::new(), record: "".into(), fields: Vec::new(), split: false, stale: false, inputs: Vec::new(), text: None, stdin, coming: None, argv, unread: false, input: 0, offset: 0,
-        reading: HashMap::new(), written: HashMap::new(), regexes: HashMap::new(), seed: 0x2545_f491_4f6c_dd1d, zone: Zone::of(env), status: 0,
+        reading: HashMap::new(), written: Vec::new(), commands, drained: false, regexes: HashMap::new(), seed: 0x2545_f491_4f6c_dd1d, zone: Zone::of(env), status: 0,
         inside: vec![false; program.rules.len()], cwd, out: stdout, err: stderr,
     };
-    let result = machine.all();
+    let mut result = machine.all();
+    // The files first, then the commands, the last one that was opened first
+    result = result.and(machine.flush());
+    while let Some(last) = machine.written.len().checked_sub(1) {
+        let ended = machine.finish(last);
+        result = result.and(ended.map(|_| ()));
+    }
     // Ended without reading all of its input
     let from_stdin = machine.inputs.get(machine.input).is_some_and(|name| name.is_empty() || name == "-");
     if let Some(text) = machine.text.as_ref().filter(|_| from_stdin) {
@@ -1618,14 +1739,10 @@ pub fn run(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdin: &I
         else { stdin.leave(text.len().saturating_sub(machine.offset)); }
     }
     let (status, unread) = (machine.status, machine.unread);
-    let written = std::mem::take(&mut machine.written);
     let mut fail = |message: &str| {
         let _ = writeln!(stderr, "awk: {message}");
         2
     };
-    for (name, bytes) in written {
-        if let Err(e) = fs::write(resolve_path(cwd, &name), bytes) { return fail(&format!("{name}: {e}")); }
-    }
     match result {
         Err(e) => fail(&e),
         Ok(()) if status == 0 && unread => 2,

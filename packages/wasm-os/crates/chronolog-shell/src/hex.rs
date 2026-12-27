@@ -2,7 +2,7 @@
 use crate::coreutils::{reason, resolve_path, Given};
 use crate::input::Input;
 use crate::support::unsupported;
-use std::fs;
+use crate::files as fs;
 use std::io::Write;
 
 /// A count as both take it: `16`, `0x10`, and `2k` for hexdump.

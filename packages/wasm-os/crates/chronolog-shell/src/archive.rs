@@ -11,7 +11,7 @@ use ruzstd::{
     encoding::{compress_to_vec, CompressionLevel},
 };
 use std::collections::{HashMap, HashSet};
-use std::fs;
+use crate::files as fs;
 use std::io::{self, BufRead, BufReader, BufWriter, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -109,7 +109,7 @@ fn encode(mut source: Source, codec: Codec, sink: &mut dyn Write) -> io::Result<
 
 /// Have `fill` write the file at `path`. Where it fails there is none.
 fn written(path: &Path, fill: impl FnOnce(&mut dyn Write) -> Result<(), String>) -> Result<(), String> {
-    let mut file = BufWriter::with_capacity(PIECE, fs::File::create(path).map_err(|e| e.to_string())?);
+    let mut file = BufWriter::with_capacity(PIECE, fs::create(path).map_err(|e| e.to_string())?);
     let done = fill(&mut file).and_then(|()| file.flush().map_err(|e| e.to_string()));
     if done.is_err() { let _ = fs::remove_file(path); }
     done
@@ -252,11 +252,16 @@ struct Tar {
     recursive: bool,
     /// `--skip-old-files`
     skip_old: bool,
+    /// `-p`: files get all of the modes they had, not what `umask` leaves of them
+    keeps_modes: bool,
     /// Of `TZ`, for a listing with `-v`
     zone: crate::zone::Zone,
 }
 
 impl Tar {
+    /// The mode a file is given that has `mode` in the archive.
+    fn allowed(&self, mode: u32) -> u32 { 0o777 & if self.keeps_modes { mode } else { fs::masked(mode) } }
+
     fn excluded(&self, name: &str) -> bool {
         if self.exclude.is_empty() { return false; }
         let starts = || std::iter::once(0).chain(name.match_indices('/').map(|(at, _)| at + 1));
@@ -281,7 +286,7 @@ fn parse(args: &[String], cwd: &str, env: &std::collections::BTreeMap<String, St
     let zone = crate::zone::Zone::of(env);
     let mut t = Tar {
         action: ' ', codec: Codec::Plain, by_name: false, file: "-".into(), cwd: cwd.into(), dir: cwd.into(), strip: 0, operands: vec![], to_stdout: false, verbose: false,
-        ustar: false, follow: false, exclude: vec![], renames: vec![], time: None, now: false, recursive: true, skip_old: false, zone,
+        ustar: false, follow: false, exclude: vec![], renames: vec![], time: None, now: false, recursive: true, skip_old: false, keeps_modes: false, zone,
     };
     let lines = |name: &str, end: char| -> Result<Vec<String>, String> {
         let bytes = if name == "-" { stdin.to_vec() } else { fs::read(resolve_path(cwd, name)).map_err(|e| format!("{name}: {e}"))? };
@@ -373,7 +378,9 @@ fn parse(args: &[String], cwd: &str, env: &std::collections::BTreeMap<String, St
                 // Which warnings to show, and this shows none
                 "warning" => { value("warning")?; }
                 // As it is here without them
-                "p" | "o" | "null" | "numeric-owner" | "no-same-owner" | "no-same-permissions" | "overwrite" | "wildcards" | "no-xattrs" | "no-acls" | "no-selinux"
+                "p" if !has_value => t.keeps_modes = true,
+                "no-same-permissions" if !has_value => t.keeps_modes = false,
+                "o" | "null" | "numeric-owner" | "no-same-owner" | "overwrite" | "wildcards" | "no-xattrs" | "no-acls" | "no-selinux"
                     | "delay-directory-restore" | "recursion" if !has_value => {}
                 _ if s.starts_with("--") => return Err(unsupported(format!("unsupported option {s}"))),
                 flag => return Err(unsupported(format!("unsupported or repeated option -{flag}"))),
@@ -515,7 +522,7 @@ fn append(t: &Tar, out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result<(), String> {
     let (end, mut there) = if path.exists() { end_of(&path)? } else { Default::default() };
     if t.action == 'r' { there.clear(); }
     let members = members(t, Some(&path), &there, out, err)?;
-    let mut file = fs::OpenOptions::new().write(true).create(true).truncate(false).open(&path).map_err(|e| format!("{}: {e}", t.file))?;
+    let mut file = fs::open(fs::OpenOptions::new().write(true).create(true).truncate(false), &path).map_err(|e| format!("{}: {e}", t.file))?;
     file.set_len(end).and_then(|()| io::Seek::seek(&mut file, io::SeekFrom::Start(end))).map_err(|e| format!("{}: {e}", t.file))?;
     let mut sink = BufWriter::with_capacity(PIECE, file);
     write_members(t, &members, &mut sink)?;
@@ -692,6 +699,7 @@ fn unpack(t: &Tar, source: Source, out: &mut Vec<u8>, err: &mut Vec<u8>, through
     let mut to = Destination { root: &t.dir, safe: HashSet::new() };
     let mut found = vec![false; t.operands.len()];
     let mut modes = HashMap::<PathBuf, u32>::new();
+    let usual = fs::masked(0o666);
     // What has none keeps that of now
     let mut times: Vec<(PathBuf, u64)> = Vec::new();
     let mut piece = Vec::new();
@@ -757,22 +765,22 @@ fn unpack(t: &Tar, source: Source, out: &mut Vec<u8>, err: &mut Vec<u8>, through
             }, &path.to_string_lossy()).map_err(say)?;
             continue;
         } else if kind.is_dir() {
-            0o644
+            usual
         } else if kind.is_hard_link() {
             // There are none here: another name of a file is a copy of it
             let link = link.ok_or_else(|| format!("{name}: a link to nothing"))?;
             let from = target(&t.dir, &inside(&link, t.strip)?.ok_or_else(|| format!("{name}: a link to nothing"))?)?;
             if from != path { fs::copy(&from, &path).map_err(|e| format!("{name}: cannot link to {link}: {e}"))?; }
-            modes.get(&from).copied().unwrap_or(0o644)
+            modes.get(&from).copied().unwrap_or(usual)
         } else if kind.is_fifo() {
-            crate::access::make_fifo(&path.to_string_lossy(), entry.header().mode().map_or(0o644, |mode| mode & 0o777)).map_err(say)?;
+            crate::access::make_fifo(&path.to_string_lossy(), entry.header().mode().map_or(0o644, |mode| t.allowed(mode))).map_err(say)?;
             continue;
         } else {
-            let mut file = fs::File::create(&path).map_err(say)?;
+            let mut file = fs::create(&path).map_err(say)?;
             short(copy(&mut entry, &mut file, &mut piece).map_err(say)?)?;
-            entry.header().mode().map_or(0o644, |mode| mode & 0o777)
+            entry.header().mode().map_or(usual, |mode| t.allowed(mode))
         };
-        if mode != 0o644 { modes.insert(path.clone(), mode); } else { modes.remove(&path); }
+        if mode != usual { modes.insert(path.clone(), mode); } else { modes.remove(&path); }
         if time > 0 && !t.now { times.push((path, time)); }
     }
     // What follows the last member belongs to the archive too: a checksum may be wrong
