@@ -19,6 +19,7 @@
 
   // ---- arguments ----
   const lengthOf = getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get
+  const detachedOf = getOwnPropertyDescriptor(ArrayBuffer.prototype, 'detached')?.get
   // `--no-harmony-sharedarraybuffer` leaves the name out
   const sharedLengthOf = typeof SharedArrayBuffer === 'undefined' ? null : getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength').get
   const is = (get, v) => { try { apply(get, v, []); return true } catch { return false } }
@@ -304,7 +305,37 @@
     if (type !== 'application/wasm') throw fail('ERR_WEBASSEMBLY_RESPONSE', `WebAssembly response has unsupported MIME type '${type}'`)
     if (!r.ok) throw fail('ERR_WEBASSEMBLY_RESPONSE', `WebAssembly response has status code ${r.status}`)
     if (r.bodyUsed) throw fail('ERR_WEBASSEMBLY_RESPONSE', 'WebAssembly response body has already been used')
-    return new Uint8Array(await r.arrayBuffer())
+    return r.body && typeof r.body.getReader === 'function' ? chunksOf(r.body) : new Uint8Array(await r.arrayBuffer())
+  }
+  // Each chunk is checked as it arrives: a stream that yields something else need not end
+  const chunksOf = async (stream) => {
+    const reader = stream.getReader(), chunks = []
+    let length = 0
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        const chunk = chunkOf(value).slice() // the source may use its buffer again
+        chunks.push(chunk)
+        length += chunk.length
+      }
+    } catch (error) {
+      reader.cancel(error).catch(() => {})
+      throw error
+    }
+    const all = new Uint8Array(length)
+    let at = 0
+    for (const chunk of chunks) { all.set(chunk, at); at += chunk.length }
+    return all
+  }
+  const chunkOf = (v) => {
+    const fail = (code, text) => { const e = new TypeError(text); e.code = code; return e }
+    let buffer = v
+    if (ArrayBuffer.isView(v)) buffer = v.buffer
+    else if (!(v !== null && typeof v === 'object' && (is(lengthOf, v) || is(sharedLengthOf, v)))) throw fail('ERR_INVALID_ARG_TYPE', 'chunk must be an ArrayBufferView or an ArrayBuffer') // Node's words
+    // A detached buffer reads as no bytes, and a stream of nothing else would never end. A shared one cannot be detached.
+    if (detachedOf && is(detachedOf, buffer) && apply(detachedOf, buffer, [])) throw fail('ERR_INVALID_STATE', 'Underlying ArrayBuffer has been detached from the view or out-of-bounds')
+    return bytesOf(v, 'WebAssembly.compileStreaming()')
   }
   const compiled = (bytes, where) => js.moduleOf(native.compile(bytes, where + ': '))
   const both = (bytes, imports) => { const module = compiled(bytes, 'WebAssembly.instantiate()'); return { module, instance: new Instance(secret, js.moduleHandle(module), imports) } }
