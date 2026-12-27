@@ -12,7 +12,7 @@ did can be checked by somebody who wasn't there.
 | 2 | [Large programs](#2-large-programs) | Chronolog 0.11.0 on main | Installing Pi takes less than a minute |
 | 3 | [Terminal and network in browsers](#3-terminal-and-network-in-browsers) | an OS release for the Desktop | Every feature has passed in three browsers, with two people |
 | 4 | [Go, and the C parts of Podman](#4-go-and-the-c-parts-of-podman) | the kernel calls of 4.2 | An unmodified Go server and `os/exec` run; crun runs a container |
-| 5 | [Disputes, agents, evidence](#5-disputes-agents-evidence) | origins and job steps on main | One wrong step in a long job costs its author the bond |
+| 5 | [Disputes and evidence](#5-disputes-and-evidence) | origins and job steps on main | One wrong step in a long job costs its author the bond |
 
 **Beside this plan:** [programs are built for Linux](LINUX_TARGET.md), 64-bit programs included. It begins once Bun's known faults are fixed, and part 4 builds on it.
 
@@ -297,7 +297,7 @@ made for other processors, a service that imitates Podman's.
 
 ---
 
-## 5. Disputes, agents, evidence
+## 5. Disputes and evidence
 
 This continues [VERIFIABLE_COMPUTING.md](VERIFIABLE_COMPUTING.md), §4 to §6. Origins of files and records of single job steps are written and tested. They go onto main with Chronolog
 0.11.0, and 5.1 builds on them.
@@ -331,34 +331,11 @@ would still be right by itself. Jobs that take input from a log come later.
 after its time, a note by somebody who isn't named, a step with a changed input, a second question about the same step. The contract's laws are proved over its source, as for the other
 contracts: no money is made or lost, and a claim with an open question never stands.
 
-### 5.2 Limits for agents
+### 5.2 No limits for agents
 
-An agent acts under an account of its own. Its owner sets what the account may do, and **every device refuses what goes beyond it before it counts**. A promise by the agent's machine isn't
-part of it.
-
-There today: accounts, permissions of a process (paths, topics, fuel), a policy for the whole OS, and the ledger's rights with limits per day. Missing is one place where the owner says all of it for one
-account. That row holds:
-
-| Limit | |
-|---|---|
-| Files | paths it may write; paths its runs may read |
-| Topics and commands | which it may write to, which programs it may start or install |
-| Computing | fuel for a run and for a period |
-| Network | sites and methods, number and size of requests in a period |
-| Money | only named here; the ledger's right enforces it |
-| Time | when it ends |
-| Passing on | whether it may give a helper a part of its limits, never more than it has |
-
-- The reducer checks it in the same place as today's permissions, and a refusal names the limit. An OS policy, a process permission and this row can each only narrow the others.
-- **Beyond the limit** the agent leaves a request, and a person approves that one action with their own key. This uses the requests that programs have for payments.
-- **Stopping:** the owner's change counts from its place in the log. Running processes of the account end at their next step.
-- **Two devices at once:** both may stay below the limit alone and exceed it together. The log's order decides, and the later action is refused everywhere.
-- **Periods** use the ledger's rule for time, since a device can set its own clock. There is no second rule.
-- **What it can't do:** a member's device can read what the page's log shows it, and can use its own network. Limits on reading and on sites bind the runs that count, not the
-  machine. Whoever must not see something mustn't be a member of that log. The Desktop says so where the limits are set.
-
-*Done when* each limit has an accepted action just below it and a refused one just above, on two replicas; a helper can't get more than its giver; a stop ends a running job; and the Desktop has one
-window for an agent's limits, its use of them, and the stop button.
+Dropped on 2026-12-27. The sandbox is the limit: inside it an agent may do anything, and the agents' own programs have the controls that people use. There is no table of paths, commands, sites
+or fuel for an agent, no approval step and no window for them. `agent-limits.ts`, its tests, and what `os-topic.ts`, `proc-tree.ts`, `proc-tree-topic.ts`, `shapes.ts` and the reducers call from
+it are to be deleted. Money needs nothing new here: a program holds no keys, and the ledger's right with a limit for each day exists.
 
 ### 5.3 Evidence from outside
 
@@ -395,7 +372,7 @@ An answer that only a member's device fetched stays what it is today: a receipt 
 |---|---|---|
 | Renting a machine with secure hardware for 5.3 | when the verifier passes with published samples | ask then, with the price |
 | Deploying Tendriller with the network questions (3) | when 3.2 has passed | deploy |
-| Go before or after 5 | after part 2 | 5.1 and 5.2 first, since they are smaller and their base is written |
+| Go before or after 5 | after part 2 | 5.1 first, since it is smaller and its base is written |
 
 ## What could prove this plan wrong
 
