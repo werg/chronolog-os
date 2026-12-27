@@ -485,6 +485,8 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/jets` | Compatibility stubs for optional operator-configured jet registries (`createAutoJetRegistry`, `enableAutoJets`, `jetStatus`) |
 | `@chronolog/wasm-os/preview` | Verify staged branch outputs and construct a preview tree (`readPreviewTree`) |
 | `@chronolog/wasm-os/friendly-errors` | Browser-safe plain words for every code the OS can surface (`explainFailure`), the time and memory limits, and real suggestions for a missing command or Python module |
+| `@chronolog/wasm-os/requests` | What programs ask a person to do with their own key: `openRequests` and `answerRequest` |
+| `@chronolog/wasm-os/run-record` | Records of runs: `recordsOf`, `exportRun` and `checkRun`, with which anybody can run one again without the log and compare |
 | `@chronolog/wasm-os/shapes` | Shared JSDoc/TypeScript type definitions only (no runtime exports) |
 
 See the [sandbox guide](../../docs/AGENTIC_SANDBOX_GUIDE.md) for CPython,

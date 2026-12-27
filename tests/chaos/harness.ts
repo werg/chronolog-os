@@ -115,7 +115,7 @@ export class ChaosNet {
       throw new ChaosFault('DROP_REQUEST', method)
     }
     const svc = this.service as unknown as Record<string, (...a: unknown[]) => unknown>
-    const invoke = () => present(svc[method])(...args)
+    const invoke = () => present(svc[method]).apply(svc, args)
     let result = await invoke()
     // Deterministically cut a writer off after the host commits its batch.
     // Block automatic retries until the test heals or restarts that writer.
