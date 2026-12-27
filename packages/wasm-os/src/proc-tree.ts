@@ -14,6 +14,7 @@ import { readContinuationFile } from './continuation-file.ts'
 import { optionalArtifactPath, requireOptionalArtifact } from './optional-artifacts.ts'
 import { REDUCERS } from './reducers.generated.ts'
 import { overBudget, stepBasis, stepRefusals } from './step-refusals.ts'
+import { sliceFuel } from './slice-fuel.ts'
 import { processRefusal } from './proc-interactions.ts'
 import { createTypedInput, isLongInput } from './typed-input.ts'
 import {
@@ -567,15 +568,18 @@ async function runQuantum(app: DriverApp, {
   nowMs,
   attest,
   refusals,
+  slices,
   maxSteps = 16,
   beforePublish = null,
   afterPublish = null,
 }: { topic: string, domain: string, nowMs: number, attest: Attest,
-   refusals: ReturnType<typeof stepRefusals>, maxSteps?: number,
-   beforePublish?: (() => void) | null, afterPublish?: (() => void) | null } = ({} as { topic: string, domain: string, nowMs: number, attest: Attest, refusals: ReturnType<typeof stepRefusals>, maxSteps?: number, beforePublish?: (() => void) | null, afterPublish?: (() => void) | null })) {
+   refusals: ReturnType<typeof stepRefusals>, slices: ReturnType<typeof sliceFuel>, maxSteps?: number,
+   beforePublish?: (() => void) | null, afterPublish?: (() => void) | null } = ({} as { topic: string, domain: string, nowMs: number, attest: Attest, refusals: ReturnType<typeof stepRefusals>, slices: ReturnType<typeof sliceFuel>, maxSteps?: number, beforePublish?: (() => void) | null, afterPublish?: (() => void) | null })) {
   await app.caughtUp()
   const { due: all, deadline } = await inspectSchedule(app, topic, nowMs)
-  refusals.keep(new Set(all.map(item => item.pid)))
+  const pids = new Set(all.map(item => item.pid))
+  refusals.keep(pids)
+  slices.keep(pids)
   const stepped: SteppedItem[] = []
   const errors: unknown[] = []
   let nextDeadline = deadline
@@ -590,14 +594,20 @@ async function runQuantum(app: DriverApp, {
     const from = stepBasis(item.proc)
     // The log answers a refused operation's id with that refusal: another try is another operation.
     const tried = refusals.count(item.pid, from)
+    const fuel = slices.next(item.proc)
     const operationId = basis ? 'wake.' + sha256Hex(JSON.stringify([topic, item.pid, basis.incarnation,
-      basis.checkpointRoot, basis.stepId, item.proc.stateRoot ?? null, item.reason, ...(tried > 0 ? [tried] : [])])) : undefined
+      basis.checkpointRoot, basis.stepId, item.proc.stateRoot ?? null, item.reason, ...(tried > 0 ? [tried] : []), ...(fuel === undefined ? [] : [{ fuel }])])) : undefined
     let after
+    const started = performance.now()
     try {
       after = await stepProc(app, { topic, domain, pid: item.pid, proc: item.proc, attest,
-        operationId,
+        operationId, quantumFuel: fuel ?? null,
         deadlineMs: item.reason === 'deadline' ? item.proc.nextDeadlineMs : null })
+      slices.took(item.proc, after, performance.now() - started)
     } catch (error) {
+      if (slices.less(item.proc, error)) { needsFollowUp = true; continue }
+      // Another device's step came first, with a slice of its own size
+      if (fuel !== undefined && /(?:^|:)proc:continuation_fenced$/u.test(String((error as { reason?: unknown }).reason)) && refusals.note(item.pid, from, error, { moved: true }) <= nowMs) { needsFollowUp = true; continue }
       // The other processes go on: one refused step says nothing of theirs.
       nextDeadline = Math.min(nextDeadline, refusals.note(item.pid, from, error))
       errors.push(error)
@@ -678,6 +688,7 @@ export function createProcTreeDriver(app: DriverApp, {
   let running = false
   let dirty = false
   const refusals = stepRefusals({ now })
+  const slices = sliceFuel()
   let ticks = 0
   let totalSteps = 0
   const watchedTopics = new Set([topic])
@@ -757,7 +768,7 @@ export function createProcTreeDriver(app: DriverApp, {
       ticks++
       if (watches.length > 0) await processWatches(topicsFilter)
       const { stepped, idle, deadline, needsFollowUp, errors } = await runQuantum(app, {
-        topic, domain, nowMs: now(), attest, refusals,
+        topic, domain, nowMs: now(), attest, refusals, slices,
         beforePublish: () => { publishingAttestations = true },
         afterPublish: () => { publishingAttestations = false },
       })

@@ -463,7 +463,7 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/fork` | O(1) `forkComputer` (VFS + SQL + Git + suspended `proc-tree`) |
 | `@chronolog/wasm-os/timeline` | The machine's moments (`machineMoments`), the machine at one of them (`openPast`), restoring a file or folder from it (`restoreFromPast`) and the difference between two machines (`diffMachines`) |
 | `@chronolog/wasm-os/procs` | Cohesive process-tree entrypoint re-exporting `proc-tree`, `proc-templates`, `proc-coprocessor`, `proc-interactions`, `jobs`, `effect-jobs`, `typed-input`, `continuation-file`, `run-output`, `stopped`, `step-refusals`, `http`, `interaction`, `control-surface`, and `persistent-surface` |
-| `@chronolog/wasm-os/proc-tree` | Sleep-at-zero-cost resident daemons and process-tree driver (`createProcTreeDriver`) |
+| `@chronolog/wasm-os/proc-tree` | Sleep-at-zero-cost resident daemons and process-tree driver (`createProcTreeDriver`). It sizes the steps of a job that runs on by this device's clock, at most about 4 s each ([`slice-fuel.ts`](src/slice-fuel.ts)) |
 | `@chronolog/wasm-os/proc-templates` | Browser-safe zygote / fork template pool helpers for fast interactive launches |
 | `@chronolog/wasm-os/proc-coprocessor` | Browser-safe cross-peer coprocessor & live process activity tracking (`createProcessCoprocessor`) |
 | `@chronolog/wasm-os/proc-interactions` | Browser-safe process interaction protocol: basis guards, checked multi-step `interact`, file guards (`fileGuard`, `guardSave`) |
