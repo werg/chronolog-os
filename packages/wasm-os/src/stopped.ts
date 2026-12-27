@@ -45,8 +45,7 @@ function interruptions(app: OsApp): Interruption[] {
   return folds ? Array.from(folds, ([domain, stop]) => ({ domain, ...stop })) : [...app.status?.interruptedFolds ?? []]
 }
 
-const lasting = (app: OsApp, domain?: string) => interruptions(app).filter(stop =>
-  stop.reason === 'host-fault' && !passesByItself(stop) && (domain === undefined || stop.domain === domain))
+const lasting = (app: OsApp) => interruptions(app).filter(stop => stop.reason === 'host-fault' && !passesByItself(stop))
 
 function nameOf(app: OsApp, principalHex: string) {
   const name = app.members?.().find(m => m.principalHex === principalHex)?.displayName
@@ -153,13 +152,6 @@ function stoppedError(at: StoppedCommand, { sent, own }: { sent: boolean, own: b
   return failure('FOLD_STOPPED', `${stopped.title} ${stopped.next}`, { stopped, sent })
 }
 
-/** The stop of `domain` that is still there once this device tried again, or undefined. */
-async function lastingStop(app: OsApp, domain?: string) {
-  if (!lasting(app, domain).length) return undefined
-  await app.sync?.()
-  return lasting(app, domain)[0]
-}
-
 /**
  * What refuses a write that could only wait: the page stands still at a command on one of its topics. Null for one that goes on.
  * A write this device already stored goes through, to be answered as what it is: sending it again asks for
@@ -168,11 +160,19 @@ async function lastingStop(app: OsApp, domain?: string) {
 export async function behindStop(app: OsApp, { operationId, updates }: { operationId: string, updates: readonly { topic: string }[] }): Promise<StoppedError | null> {
   if (typeof app.sync !== 'function' || !lasting(app).length) return null
   const topics = new Set(updates.map(update => update.topic))
-  const firstTopic = updates[0]?.topic
-  const stop = await lastingStop(app, firstTopic !== undefined ? app.session?.domainOf?.(firstTopic) : undefined)
-  if (!stop) return null
-  const at = await described(app, stop)
-  if (!at.topics.some(topic => topics.has(topic))) return null
+  const onThem = async () => {
+    for (const stop of lasting(app)) {
+      const at = await described(app, stop)
+      if (at.topics.some(topic => topics.has(topic))) return { stop, at }
+    }
+    return null
+  }
+  // Only one that is still there once this device tried again
+  if (await onThem() === null) return null
+  await app.sync()
+  const found = await onThem()
+  if (found === null) return null
+  const { stop, at } = found
   if (!await app.operations?.get(operationId)) return stoppedError(at, { sent: false, own: false })
   if (app.session?.retryFold) await app.session.retryFold(stop.domain)
   else await app.operations?.retry?.(operationId)
