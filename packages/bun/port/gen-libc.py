@@ -6,7 +6,7 @@ libc, names, sdk, include, out = sys.argv[1:]
 have = ''.join(open(f).read() for f in [f'{libc}/src/wasi/mod.rs'] + [f'{libc}/src/primitives.rs', f'{libc}/src/types.rs'])
 defined = set(re.findall(r'\b(?:fn|const|type|struct|union|enum|static)\s+([A-Za-z_]\w*)', have))
 defined |= set(re.findall(r'^\s*([A-Za-z_]\w*)\s*(?:,|=)', have, re.M))
-defined |= {'sigaction', 'signal', 'sighandler_t', 'MAP_FAILED', 'RTLD_DEFAULT', 'IF_NAMESIZE', 'SA_RESETHAND', 'ucontext_t', 'Dl_info', 'eventfd', 'EFD_CLOEXEC', 'EFD_NONBLOCK', 'epoll_event', 'epoll_ctl', 'epoll_create1', 'epoll_wait'} | {f'EPOLL{x}' for x in ('IN', 'PRI', 'OUT', 'ERR', 'HUP', 'RDHUP', 'ONESHOT', 'ET', '_CTL_ADD', '_CTL_DEL', '_CTL_MOD', '_CLOEXEC')}   # hand.rs
+defined |= {'sigaction', 'signal', 'sighandler_t', 'MAP_FAILED', 'RTLD_DEFAULT', 'IF_NAMESIZE', 'SA_RESETHAND', 'ucontext_t', 'Dl_info', 'eventfd', 'EFD_CLOEXEC', 'EFD_NONBLOCK', 'IFF_RUNNING', 'epoll_event', 'epoll_ctl', 'epoll_create1', 'epoll_wait'} | {f'EPOLL{x}' for x in ('IN', 'PRI', 'OUT', 'ERR', 'HUP', 'RDHUP', 'ONESHOT', 'ET', '_CTL_ADD', '_CTL_DEL', '_CTL_MOD', '_CLOEXEC')}   # hand.rs
 wanted = [n for n in open(names).read().split() if n not in defined]
 allow = '|'.join(map(re.escape, wanted))
 block = '|'.join(map(re.escape, sorted(defined)))
@@ -37,6 +37,18 @@ extra = ''.join(l.replace('__cv_', '') + '\n' for l in c.stdout.splitlines() if 
 r.stdout += extra
 open(out, 'a').write(extra)
 print('constants by variable:', *integers)
+# Terminal constants have the types `libc` gives them on Linux, not the C macro's `int`
+typed = {t: n.split() for t, n in {
+    'tcflag_t': 'IGNBRK BRKINT IGNPAR PARMRK INPCK ISTRIP INLCR IGNCR ICRNL IUCLC IXON IXANY IXOFF IMAXBEL IUTF8 '
+                'OPOST OLCUC ONLCR OCRNL ONOCR ONLRET CSIZE CS5 CS6 CS7 CS8 CSTOPB CREAD PARENB PARODD HUPCL CLOCAL '
+                'ISIG ICANON ECHO ECHOE ECHOK ECHONL NOFLSH TOSTOP IEXTEN ECHOCTL ECHOPRT ECHOKE FLUSHO PENDIN',
+    'usize': 'VINTR VQUIT VERASE VKILL VEOF VTIME VMIN VSWTC VSTART VSTOP VSUSP VEOL VREPRINT VDISCARD VWERASE VLNEXT VEOL2',
+    'speed_t': 'B0 B50 B75 B110 B134 B150 B200 B300 B600 B1200 B1800 B2400 B4800 B9600 B19200 B38400 B57600 B115200 B230400',
+}.items()}
+text = open(out).read()
+for t, constants in typed.items():
+    text = re.sub(rf'\bpub const ({"|".join(constants)}): [\w:]+ =', rf'pub const \1: {t} =', text)
+open(out, 'w').write(text)
 got = set(re.findall(r'\b(?:fn|const|type|struct|union|static)\s+([A-Za-z_]\w*)', r.stdout))
 print('generated', len(got), 'items;', len([w for w in wanted if w not in got]), 'of', len(wanted), 'wanted names are in no header')
 open(out + '.absent', 'w').write('\n'.join(w for w in wanted if w not in got))

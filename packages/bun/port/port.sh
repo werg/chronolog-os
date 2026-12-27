@@ -4,7 +4,7 @@
 #   port.sh <work dir> <step...>      steps: src codegen libc check      (in that order)
 #
 # Wants in the environment:
-#   BUN_SRC        Bun v1.5.0 sources, `bun install --frozen-lockfile` done; codegen writes into its build/
+#   BUN_SRC        Bun v1.5.0 sources, `bun install --frozen-lockfile` done; its vendor/ is filled in
 #   WEBKIT         oven-sh/WebKit at the revision build-jsc.sh names
 #   SDK            wasi-sdk 34
 #   POSIX_INCLUDE  include/ of the built C library (packages/wasi-posix, as build-jsc.sh's `posix` step makes it)
@@ -16,26 +16,37 @@ W=$(mkdir -p "$1" && cd "$1" && pwd); shift
 : "${BUN_SRC:?}" "${WEBKIT:?}" "${SDK:?}" "${POSIX_INCLUDE:?}"
 export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-11-14}
 LIBC=0.2.191
-CODEGEN=$BUN_SRC/build/debug-codegen/codegen
+CODEGEN=$W/port/build/debug-codegen/codegen
 
 src() {
   rm -rf "$W/port" "$W/rs/libc"; mkdir -p "$W/port" "$W/rs/libc"   # bun.patch points at ../rs/libc
-  vendor lolhtml cloudflare/lol-html 725ce499aa9b71e38b7a2d0a9fbb6d7294a4079e
-  vendor rust-argon2 sru-systems/rust-argon2 ed81866f163f0c7026aa6fd8388adf37242eb32a
-  tar -C "$BUN_SRC" --exclude=./node_modules --exclude=./build --exclude=./test --exclude=./bench --exclude=./docs -cf - . | tar -C "$W/port" -xf -
+  vendor lolhtml oven-sh/lol-html 725ce499aa9b71e38b7a2d0a9fbb6d7294a4079e afd83edbe1a2d4accb72e869cd4218bb8665fda2b7cb2c5106fc4be80001a748
+  vendor rust-argon2 sru-systems/rust-argon2 ed81866f163f0c7026aa6fd8388adf37242eb32a e77c797444f191faf488d49c76c4f45c10b3d9275e0364ee10b6d05cfbe57baf
+  # --anchored: Bun has directories of these names further down, which belong to it. The code generators read docs/, test/ and bench/.
+  tar -C "$BUN_SRC" --anchored --exclude=./node_modules --exclude=./build -cf - . | tar -C "$W/port" -xf -
+  ln -s "$BUN_SRC/node_modules" "$W/port/node_modules"
   patch -d "$W/port" -p1 -s < "$HERE/bun.patch"
-  curl -sSfL "https://static.crates.io/crates/libc/libc-$LIBC.crate" | tar -C "$W/rs/libc" --strip-components=1 -xzf -
+  fetch "https://static.crates.io/crates/libc/libc-$LIBC.crate" 65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a "$W/libc.crate"
+  tar -C "$W/rs/libc" --strip-components=1 -xzf "$W/libc.crate"
   patch -d "$W/rs/libc" -p1 -s < "$HERE/libc.patch"
 }
-vendor() {  # name repository commit: what Bun's build fetches and its Cargo workspace names
-  [ -e "$BUN_SRC/vendor/$1/Cargo.toml" ] && return
-  mkdir -p "$BUN_SRC/vendor/$1"
-  curl -sSfL "https://github.com/$2/archive/$3.tar.gz" | tar -C "$BUN_SRC/vendor/$1" --strip-components=1 -xzf -
+fetch() {  # url sha256 file
+  curl -sSfL -o "$3" "$1"
+  echo "$2  $3" | sha256sum -c --quiet - >&2 || { echo "port.sh: $1 is not the file that was pinned" >&2; rm -f "$3"; exit 1; }
 }
-codegen() {
-  (cd "$BUN_SRC" && BUN_WEBKIT_PATH=$WEBKIT bun scripts/build.ts --mode=codegen)
+vendor() {  # name repository commit sha256: what Bun's build fetches and patches, and its Cargo workspace names
+  local d=$BUN_SRC/vendor/$1 p
+  [ -e "$d/.port-$4" ] && return
+  fetch "https://github.com/$2/archive/$3.tar.gz" "$4" "$W/$1.tar.gz"
+  rm -rf "$d"; mkdir -p "$d"
+  tar -C "$d" --strip-components=1 -xzf "$W/$1.tar.gz"
+  for p in "$BUN_SRC/patches/$1"/*.patch; do [ ! -e "$p" ] || patch -d "$d" -p1 -s < "$p"; done
+  touch "$d/.port-$4"
+}
+codegen() {  # in the patched copy: the bindings generator has to lay out for 32-bit pointers
+  (cd "$W/port" && BUN_CODEGEN_POINTER_SIZE=4 BUN_WEBKIT_PATH=$WEBKIT bun scripts/build.ts --mode=codegen)
   # The AOT compiler's tables: otherwise only a configured native build (clang 23) makes them
-  bun "$HERE/gen-aot.ts" "$BUN_SRC" "$WEBKIT" "$CODEGEN"
+  BUN_CODEGEN_POINTER_SIZE=4 bun "$HERE/gen-aot.ts" "$W/port" "$WEBKIT" "$CODEGEN"
 }
 libc() {  # what `libc` does not declare, from the headers the program will be linked against
   local w=$W/rs/libc/src/wasi

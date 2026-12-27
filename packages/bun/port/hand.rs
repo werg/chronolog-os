@@ -99,3 +99,6 @@ pub struct Dl_info {
     pub dli_sname: *const c_char,
     pub dli_saddr: *mut c_void,
 }
+
+/// `net/if.h` of the C library has no IFF_RUNNING; this is Linux's.
+pub const IFF_RUNNING: c_int = 0x40;

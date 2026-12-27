@@ -653,6 +653,180 @@ index d6d9e756a..9585bb80f 100644
  
      impl BunLogOptions {
          fn append(&self, log: &Log, namespace: &[u8]) {
+diff --git a/src/codegen/bindgen-emit.ts b/src/codegen/bindgen-emit.ts
+index d772c983d..6f88db9c0 100644
+--- a/src/codegen/bindgen-emit.ts
++++ b/src/codegen/bindgen-emit.ts
+@@ -1980,9 +1980,9 @@ JSC::JSValue ${cpp}::getConstructor(JSC::VM& vm, const JSC::JSGlobalObject* glob
+ `;
+ }
+ 
+-/** The fields follow the struct of the base or the `JSC::JSDestructibleObject`, which is 24 bytes. */
++/** The fields follow the struct of the base or the `JSC::JSDestructibleObject`, which is 24 bytes, 16 with pointers of 32 bits. */
+ const offsetOfInternalField = ({ base }: ClassType, index: number): number =>
+-  (base ? offsetAfterStruct(base) : 24) + 8 * index;
++  (base ? offsetAfterStruct(base) : process.env.BUN_CODEGEN_POINTER_SIZE === "4" ? 16 : 24) + 8 * index;
+ const offsetOfPayload = ({ structOwner }: ClassType) =>
+   offsetOfInternalField(structOwner, structOwner.internalFields.length);
+ /** Of what the C++ class declares: a struct without a `structSize` comes after it. */
+@@ -2810,8 +2810,8 @@ pub unsafe extern "C" fn ${symbolName(type, "initializePayload")}(global: &JSGlo
+ }`
+       : ""
+   }
+-// A cell is at a multiple of 8, and so is the payload in it.
+-const _: () = assert!(align_of::<${rustPath}>() <= 8);
++// A cell of this size is at a multiple of 16 (an atom of its \`MarkedBlock\`), and the payload in it at one of 8.
++const _: () = assert!(align_of::<${rustPath}>() <= 16 && ${offsetOfPayload(type)} % align_of::<${rustPath}>() == 0);
+ const _: () = assert!(${offsetOfPayload(type)} + size_of::<${rustPath}>() <= ${maxCellSize}, "too large to be stored in its JS object: box its largest field");
+ #[unsafe(no_mangle)]
+ pub unsafe extern "C" fn ${classSymbolName(type, "finalize")}(payload: *mut ${rustPath}) {
+diff --git a/src/codegen/bindgen-lib-internal.ts b/src/codegen/bindgen-lib-internal.ts
+index 48dc263b1..40d168644 100644
+--- a/src/codegen/bindgen-lib-internal.ts
++++ b/src/codegen/bindgen-lib-internal.ts
+@@ -34,6 +34,12 @@ export interface Origin {
+ /** Where Rust code is being emitted, so paths to named types can be spelled from there. */
+ export type RustScope = Pick<Origin, "crate" | "rustModule">;
+ 
++/** Of the target the code is generated for: 4 for WebAssembly. */
++const pointerSize = process.env.BUN_CODEGEN_POINTER_SIZE === "4" ? 4 : 8;
++const pointer: Layout = { size: pointerSize, align: pointerSize };
++/** A pointer and a length. */
++const slice: Layout = { size: 2 * pointerSize, align: pointerSize };
++
+ const roundUp = (n: number, align: number) => Math.ceil(n / align) * align;
+ 
+ function structLayout(fields: readonly Layout[]): Layout {
+@@ -801,6 +807,8 @@ export class RangeType extends IntegerType {
+       Number.isSafeInteger(min) && Number.isSafeInteger(max) && min <= max,
+       `[${min}, ${max}] is not a range of integers`,
+     );
++    // With pointers of 32 bits, a `usize` range that goes past them ends where they do: a larger number is out of range.
++    if (pointerSize === 4 && info.rust === "usize") max = Math.min(max, Number(info.max));
+     assert(min >= Number(info.min) && max <= Number(info.max), `[${min}, ${max}] does not fit ${info.rust}`);
+     const tag = modifier === "enforceRange" ? "IDLEnforceRange" : "IDLValidateInteger";
+     super(
+@@ -853,7 +861,11 @@ export const integers = {
+   i32: integer("i32", "int32_t", 4, "IDLLong", -2147483648, 2147483647),
+   u32: integer("u32", "uint32_t", 4, "IDLUnsignedLong", 0, 4294967295),
+   u64: integer("u64", "uint64_t", 8, "IDLUnsignedLongLong", 0, Number.MAX_SAFE_INTEGER),
+-  usize: integer("usize", "uint64_t", 8, "IDLUnsignedLongLong", 0, Number.MAX_SAFE_INTEGER),
++  usize:
++    pointerSize === 8
++      ? integer("usize", "uint64_t", 8, "IDLUnsignedLongLong", 0, Number.MAX_SAFE_INTEGER)
++      : // A number above the range is refused: it would not fit
++        integer("usize", "uint32_t", 4, "IDLUnsignedLong", 0, 0xffffffff),
+ };
+ 
+ export class DoubleType extends PrimitiveType {
+@@ -1079,7 +1091,7 @@ export class StringType extends Type {
+     return value === "" ? "bun_core::String::EMPTY" : `bun_core::String::static_(${JSON.stringify(value)})`;
+   }
+   layout(): Layout {
+-    return { size: 8, align: 8 };
++    return pointer;
+   }
+   rustExternType(): string {
+     return "bindgen::extern_types::ExternString";
+@@ -1124,7 +1136,7 @@ export class StringViewType extends Type {
+     return false;
+   }
+   layout(): Layout {
+-    return { size: 16, align: 8 };
++    return pointerSize === 8 ? { size: 16, align: 8 } : { size: 12, align: 4 }; // `EncodedSlice`
+   }
+   rustExternType(): string {
+     return "bindgen::extern_types::ExternStringView";
+@@ -1148,7 +1160,7 @@ export class ByteSpanType extends Type {
+     return true;
+   }
+   layout(): Layout {
+-    return { size: 16, align: 8 };
++    return slice;
+   }
+   rustExternType(): string {
+     return "bindgen::extern_types::ExternBytes";
+@@ -1295,7 +1307,7 @@ export class LocalStringType extends Type {
+     return this.#allowStringObject ? cppStringOfStringObject(value) : null;
+   }
+   layout(): Layout {
+-    return { size: 8, align: 8 };
++    return pointer;
+   }
+   rustExternType(): string {
+     return "*mut core::ffi::c_void";
+@@ -1397,7 +1409,7 @@ export class Utf8Type extends Type {
+     return `b${JSON.stringify(value)}`;
+   }
+   layout(): Layout {
+-    return { size: 16, align: 8 };
++    return slice;
+   }
+   rustExternType(): string {
+     return "bindgen::extern_types::ExternBytes";
+@@ -1552,7 +1564,7 @@ export class BytesType extends Type {
+     return this.#options.held === "borrowed" ? [`${target}.read(${value});`] : [];
+   }
+   layout(): Layout {
+-    const converted = this.#isView ? { size: 16, align: 8 } : { size: 8, align: 8 };
++    const converted = this.#isView ? slice : pointer;
+     return this.passesValue ? structLayout([converted, { size: 8, align: 8 }]) : converted;
+   }
+   rustExternType(): string {
+@@ -1858,7 +1870,7 @@ export class VariadicType extends Type {
+     return false;
+   }
+   layout(): Layout {
+-    return { size: 16, align: 8 };
++    return slice;
+   }
+   rustExternType(): string {
+     return "bindgen::extern_types::ExternVariadicArguments";
+@@ -1922,7 +1934,7 @@ export class RefType extends Type {
+     if (this.header) out.add(this.header);
+   }
+   layout(): Layout {
+-    return { size: 8, align: 8 };
++    return pointer;
+   }
+   /** Untyped: C++ never looks inside, and `improper_ctypes` would follow a typed pointer into the pointee. */
+   rustExternType(): string {
+@@ -1957,7 +1969,7 @@ export class PromisePtrType extends Type {
+     return false;
+   }
+   layout(): Layout {
+-    return { size: 8, align: 8 };
++    return pointer;
+   }
+   /** Untyped, as for `RefType`. */
+   rustExternType(): string {
+@@ -2387,7 +2399,7 @@ export class RestType extends Type {
+     return [this.element];
+   }
+   layout(): Layout {
+-    return { size: 16, align: 8 };
++    return slice;
+   }
+   rustExternType(): string {
+     throw new TypeError("b.rest is passed as a pointer and a count");
+@@ -2465,7 +2477,7 @@ export class ArrayType extends Type {
+     super.getHeaders(out);
+   }
+   layout(): Layout {
+-    return { size: 16, align: 8 };
++    return pointerSize === 8 ? { size: 16, align: 8 } : { size: 12, align: 4 };
+   }
+   rustExternType(scope: RustScope): string {
+     return `bindgen::extern_types::ExternVector<${this.element.rustExternType(scope)}>`;
+@@ -4600,7 +4612,7 @@ export class ClassType extends NamedType {
+     ];
+   }
+   layout(): Layout {
+-    return { size: 8, align: 8 };
++    return pointer;
+   }
+   rustExternType(): string {
+     return "*mut core::ffi::c_void";
 diff --git a/src/collections/StaticHashMap.rs b/src/collections/StaticHashMap.rs
 index c91b6a44d..7c84e4604 100644
 --- a/src/collections/StaticHashMap.rs
@@ -2317,6 +2491,269 @@ index 8760dc38e..e7f948f99 100644
      {
          unreachable!();
      }
+diff --git a/src/jsc/Errorable.rs b/src/jsc/Errorable.rs
+index dbb654cca..22edda769 100644
+--- a/src/jsc/Errorable.rs
++++ b/src/jsc/Errorable.rs
+@@ -40,8 +40,14 @@ impl<T> Errorable<T> {
+     }
+ }
+ 
++#[cfg(target_pointer_width = "64")]
+ bun_core::assert_ffi_layout!(Errorable<crate::ResolvedSource>, 144, 8);
++#[cfg(target_pointer_width = "32")]
++bun_core::assert_ffi_layout!(Errorable<crate::ResolvedSource>, 112, 8);
++#[cfg(target_pointer_width = "64")]
+ bun_core::assert_ffi_layout!(Errorable<bun_core::String>, 32, 8);
++#[cfg(target_pointer_width = "32")]
++bun_core::assert_ffi_layout!(Errorable<bun_core::String>, 24, 8);
+ 
+ impl<T> Drop for Errorable<T> {
+     fn drop(&mut self) {
+diff --git a/src/jsc/JSGlobalObject.rs b/src/jsc/JSGlobalObject.rs
+index 0c28007d1..c163880f5 100644
+--- a/src/jsc/JSGlobalObject.rs
++++ b/src/jsc/JSGlobalObject.rs
+@@ -339,9 +339,9 @@ impl JSGlobalObject {
+ 
+     #[inline]
+     pub fn to_js_value(&self) -> JSValue {
+-        // JSValue is #[repr(transparent)] over the encoded pointer-width word; a
++        // JSValue is #[repr(transparent)] over the encoded 64-bit word; a
+         // cell pointer is encoded as its address.
+-        JSValue::from_encoded(std::ptr::from_ref::<Self>(self) as usize)
++        JSValue::from_encoded(std::ptr::from_ref::<Self>(self) as usize as u64)
+     }
+ 
+     #[cold]
+diff --git a/src/jsc/JSObject.rs b/src/jsc/JSObject.rs
+index 4e5bc1387..ed030e842 100644
+--- a/src/jsc/JSObject.rs
++++ b/src/jsc/JSObject.rs
+@@ -982,7 +982,10 @@ pub enum ExternColumnIdentifier {
+     Index(u32) = 1,
+     Name(BunString) = 2,
+ }
++#[cfg(target_pointer_width = "64")]
+ bun_opaque::assert_ffi_layout!(ExternColumnIdentifier, 32, 8);
++#[cfg(target_pointer_width = "32")]
++bun_opaque::assert_ffi_layout!(ExternColumnIdentifier, 20, 4);
+ 
+ /// Compile-time field enumeration for POJO marshalling.
+ ///
+diff --git a/src/jsc/JSValue.rs b/src/jsc/JSValue.rs
+index 57fed6776..c253bfb58 100644
+--- a/src/jsc/JSValue.rs
++++ b/src/jsc/JSValue.rs
+@@ -26,13 +26,13 @@ const DOUBLE_ENCODE_OFFSET: i64 = 1 << 49;
+ /// `PhantomData<*const ()>` enforces `!Send + !Sync` (negative impls are
+ /// nightly-only and not used here for portability of the auto-trait inference).
+ //
+-// The spec encoding is `i64`; the inner field is `usize`
+-// (same width on all supported 64-bit targets — see the size assert below)
+-// because leaf modules pattern-match on `.0` with pointer/unsigned arithmetic.
++// The spec encoding is `i64`; the inner field is `u64` on every target, pointers
++// of 32 bits included (JSC is JSVALUE64 there too: a cell is its zero-extended address),
++// because leaf modules pattern-match on `.0` with unsigned arithmetic.
+ // `from_raw` is the signed view where sign-correct math matters.
+ #[repr(transparent)]
+ #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+-pub struct JSValue(pub usize, PhantomData<*const ()>);
++pub struct JSValue(pub u64, PhantomData<*const ()>);
+ 
+ const _: () = assert!(
+     core::mem::size_of::<JSValue>() == core::mem::size_of::<i64>(),
+@@ -58,17 +58,17 @@ impl JSValue {
+ 
+     /// Construct a JSValue from an opaque encoded bit-pattern.
+     #[inline]
+-    pub const fn from_encoded(bits: usize) -> JSValue {
++    pub const fn from_encoded(bits: u64) -> JSValue {
+         JSValue(bits, PhantomData)
+     }
+     /// Read the raw encoded bit-pattern.
+     #[inline]
+-    pub const fn encoded(self) -> usize {
++    pub const fn encoded(self) -> u64 {
+         self.0
+     }
+     #[inline]
+     const fn from_raw(raw: i64) -> JSValue {
+-        JSValue(raw as usize, PhantomData)
++        JSValue(raw as u64, PhantomData)
+     }
+ 
+     /// Wrap a JSCell pointer as a JSValue (cell-tagged JSValues *are* the
+@@ -76,7 +76,7 @@ impl JSValue {
+     #[inline]
+     pub fn from_cell<T>(cell: *const T) -> JSValue {
+         debug_assert!(!cell.is_null());
+-        JSValue(cell as usize, PhantomData)
++        JSValue(cell as usize as u64, PhantomData)
+     }
+ 
+     /// `JSValue.fromPtrAddress` — encode an arbitrary native pointer as a JS
+@@ -215,7 +215,7 @@ impl JSValue {
+     #[inline]
+     pub fn is_cell(self) -> bool {
+         // NotCellMask = NumberTag | OtherTag (0xfffe_0000_0000_0000 | 0x2).
+-        const NOT_CELL_MASK: usize = 0xfffe_0000_0000_0002;
++        const NOT_CELL_MASK: u64 = 0xfffe_0000_0000_0002;
+         !self.is_empty() && (self.0 & NOT_CELL_MASK) == 0
+     }
+     /// False for a cell the last completed GC found dead but the sweeper has not destroyed yet.
+@@ -228,12 +228,12 @@ impl JSValue {
+     }
+     #[inline]
+     pub fn is_int32(self) -> bool {
+-        const NUMBER_TAG: usize = 0xfffe_0000_0000_0000;
++        const NUMBER_TAG: u64 = 0xfffe_0000_0000_0000;
+         (self.0 & NUMBER_TAG) == NUMBER_TAG
+     }
+     #[inline]
+     pub fn is_number(self) -> bool {
+-        const NUMBER_TAG: usize = 0xfffe_0000_0000_0000;
++        const NUMBER_TAG: u64 = 0xfffe_0000_0000_0000;
+         (self.0 & NUMBER_TAG) != 0
+     }
+     #[inline]
+@@ -461,8 +461,8 @@ impl JSValue {
+     #[inline]
+     pub fn js_number_from_int32(i: i32) -> JSValue {
+         // NumberTag | i (low 32 bits).
+-        const NUMBER_TAG: usize = 0xfffe_0000_0000_0000;
+-        JSValue(NUMBER_TAG | (i as u32 as usize), PhantomData)
++        const NUMBER_TAG: u64 = 0xfffe_0000_0000_0000;
++        JSValue(NUMBER_TAG | (i as u32 as u64), PhantomData)
+     }
+     pub fn js_number_from_uint64(i: u64) -> JSValue {
+         if i <= i32::MAX as u64 {
+diff --git a/src/jsc/MarkedList.rs b/src/jsc/MarkedList.rs
+index 7975da947..f301b3165 100644
+--- a/src/jsc/MarkedList.rs
++++ b/src/jsc/MarkedList.rs
+@@ -109,7 +109,7 @@ impl<'l, H: JsHandle> MarkedList<'l, H> {
+     pub fn position(self, address: usize) -> Option<usize> {
+         // SAFETY: nothing here changes it.
+         let all = unsafe { self.0.as_slice() };
+-        all.iter().position(|it| it.encoded() == address)
++        all.iter().position(|it| it.encoded() == address as u64)
+     }
+ 
+     /// # Safety
+diff --git a/src/jsc/ResolvedSource.rs b/src/jsc/ResolvedSource.rs
+index 467d89961..f85707ba1 100644
+--- a/src/jsc/ResolvedSource.rs
++++ b/src/jsc/ResolvedSource.rs
+@@ -194,5 +194,11 @@ extern "C" fn ResolvedSource__freeBytecode(bytecode: *mut u8) {
+     unsafe { bun_alloc::default_alloc::free(bytecode.cast()) };
+ }
+ 
++#[cfg(target_pointer_width = "64")]
+ bun_core::assert_ffi_layout!(ResolvedSource, 136, 8; has_module_source @ 49, is_prelinked_module @ 77, depends_on_more_than_source @ 78, is_static @ 79, bytecode_cache @ 80, module_info @ 104);
++#[cfg(target_pointer_width = "32")]
++bun_core::assert_ffi_layout!(ResolvedSource, 104, 8; has_module_source @ 33, is_prelinked_module @ 61, depends_on_more_than_source @ 62, is_static @ 63, bytecode_cache @ 64, module_info @ 80,);
++#[cfg(target_pointer_width = "64")]
+ bun_core::assert_ffi_layout!(Bytecode, 24, 8; owned @ 16, persistent @ 17, entry_offset @ 20);
++#[cfg(target_pointer_width = "32")]
++bun_core::assert_ffi_layout!(Bytecode, 16, 4; owned @ 8, persistent @ 9, entry_offset @ 12,);
+diff --git a/src/jsc/array_buffer.rs b/src/jsc/array_buffer.rs
+index d3ff2a4a9..87c4c3cf5 100644
+--- a/src/jsc/array_buffer.rs
++++ b/src/jsc/array_buffer.rs
+@@ -217,7 +217,10 @@ impl ArrayBuffer {
+ 
+     // require('buffer').kMaxLength.
+     // keep in sync with Bun::Buffer::kMaxLength
++    #[cfg(target_pointer_width = "64")]
+     pub const MAX_SIZE: usize = 1 << 32;
++    #[cfg(target_pointer_width = "32")]
++    pub const MAX_SIZE: usize = i32::MAX as usize;
+ 
+     pub fn bytes_per_element(&self) -> Option<u8> {
+         match self.typed_array_type {
+diff --git a/src/jsc/bindgen/cells.rs b/src/jsc/bindgen/cells.rs
+index 5972fa2af..79a7c2c8e 100644
+--- a/src/jsc/bindgen/cells.rs
++++ b/src/jsc/bindgen/cells.rs
+@@ -102,7 +102,8 @@ impl<'a, T> JsLocal<'a, T> {
+     /// What tells one cell from another while both are alive.
+     #[inline]
+     pub fn address(self) -> usize {
+-        self.0.encoded()
++        // A cell is encoded as its address.
++        self.0.encoded() as usize
+     }
+ }
+ 
+diff --git a/src/jsc/lib.rs b/src/jsc/lib.rs
+index 3e63ebf60..cc5721132 100644
+--- a/src/jsc/lib.rs
++++ b/src/jsc/lib.rs
+@@ -942,9 +942,13 @@ impl Drop for EnsureStillAlive {
+     #[inline]
+     fn drop(&mut self) {
+         // SAFETY: the template is only a comment. As in `JSC::ensureStillAliveHere`, the value is an input and memory is clobbered.
++        #[cfg(not(target_family = "wasm"))]
+         unsafe {
+             core::arch::asm!("/* {0} */", in(reg) self.0.encoded(), options(nostack, preserves_flags))
+         };
++        // The value is live up to here, so `spill.py` puts it where the collector looks at every call before.
++        #[cfg(target_family = "wasm")]
++        core::hint::black_box(self.0.encoded());
+     }
+ }
+ 
+diff --git a/src/jsc/webcore/FetchHeaders.rs b/src/jsc/webcore/FetchHeaders.rs
+index 27d63e769..b3887c1b7 100644
+--- a/src/jsc/webcore/FetchHeaders.rs
++++ b/src/jsc/webcore/FetchHeaders.rs
+@@ -460,7 +460,10 @@ pub struct FetchHeaders {
+     body_facts: Cell<BodyFacts>,
+ }
+ 
++#[cfg(target_pointer_width = "64")]
+ const _: () = assert!(size_of::<FetchHeaders>() == 96);
++#[cfg(target_pointer_width = "32")]
++const _: () = assert!(size_of::<FetchHeaders>() == 64);
+ 
+ #[derive(Clone)]
+ pub struct HeadersRef(RefPtr<FetchHeaders>);
+diff --git a/src/jsc/webcore/structured_clone/deserializer.rs b/src/jsc/webcore/structured_clone/deserializer.rs
+index d41063e04..9288d1ba9 100644
+--- a/src/jsc/webcore/structured_clone/deserializer.rs
++++ b/src/jsc/webcore/structured_clone/deserializer.rs
+@@ -1942,7 +1942,7 @@ fn read_packed_array<'h, 'a>(
+ 
+ /// As [`JsHeap::try_create_array_of_immediates`] does.
+ fn decode_element<'a>(bits: u64) -> Option<JsLocal<'a>> {
+-    let value = JSValue::from_encoded(bits as usize);
++    let value = JSValue::from_encoded(bits);
+     Some(match value {
+         _ if value.is_empty() => return None,
+         _ if let Some(int) = value.get_int32() => JsLocal::int32(int),
+diff --git a/src/jsc/webcore/structured_clone/serializer.rs b/src/jsc/webcore/structured_clone/serializer.rs
+index 23929b0ed..af5268517 100644
+--- a/src/jsc/webcore/structured_clone/serializer.rs
++++ b/src/jsc/webcore/structured_clone/serializer.rs
+@@ -787,7 +787,7 @@ fn immediates_as_elements(writer: &mut Writer, elements: Elements<'_>, start: u3
+             all,
+             start,
+             |it| it == 0,
+-            |it| (!encodes_cell(it)).then(|| Tagged::immediate(JSValue::from_encoded(it as usize))),
++            |it| (!encodes_cell(it)).then(|| Tagged::immediate(JSValue::from_encoded(it))),
+         ),
+     }
+ }
+@@ -795,7 +795,7 @@ fn immediates_as_elements(writer: &mut Writer, elements: Elements<'_>, start: u3
+ /// For [`Elements::Values`].
+ #[inline]
+ fn encodes_cell(value: u64) -> bool {
+-    JSValue::from_encoded(value as usize).is_cell()
++    JSValue::from_encoded(value).is_cell()
+ }
+ 
+ /// A guess.
 diff --git a/src/lint/rule.rs b/src/lint/rule.rs
 index 77487d7d1..7f13fcad6 100644
 --- a/src/lint/rule.rs
@@ -2964,6 +3401,19 @@ index 47378247c..9156a639f 100644
      // A `u32` on Darwin, which the primitive impl covers.
      #[cfg(not(target_vendor = "apple"))]
      impl_zeroable!(libc::sigset_t);
+diff --git a/src/runtime/api/bun/js_bun_spawn_bindings.rs b/src/runtime/api/bun/js_bun_spawn_bindings.rs
+index bee6100ad..797095697 100644
+--- a/src/runtime/api/bun/js_bun_spawn_bindings.rs
++++ b/src/runtime/api/bun/js_bun_spawn_bindings.rs
+@@ -1677,7 +1677,7 @@ fn spawn_maybe_sync(
+ }
+ 
+ fn throw_spawn_sync_loop_init_failed(global_this: &JSGlobalObject) -> JsError {
+-    #[cfg(any(target_os = "linux", target_os = "android"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+     let (code, errno, syscall) = {
+         let errno = sys::Errno::from_raw(sys::last_errno() as u16);
+         let syscall = match errno {
 diff --git a/src/runtime/bin_entry/mod.rs b/src/runtime/bin_entry/mod.rs
 index 595af68c7..3aa47d0fe 100644
 --- a/src/runtime/bin_entry/mod.rs
@@ -2983,24 +3433,621 @@ index 595af68c7..3aa47d0fe 100644
      }
  
      // Windows-only startup. Must run before anything reads
+diff --git a/src/runtime/cli/run_compiled.rs b/src/runtime/cli/run_compiled.rs
+index 2e0df5583..856542ff9 100644
+--- a/src/runtime/cli/run_compiled.rs
++++ b/src/runtime/cli/run_compiled.rs
+@@ -373,7 +373,8 @@ pub(crate) fn log_largest_worker(reported_mb: u32, exited_mb: u32) {
+ /// threads'. "Waited for" is what its children took, and theirs, as far as each was waited for: for the coordinator that is every
+ /// worker.
+ pub(crate) fn log_account_of_process(who: core::fmt::Arguments<'_>) {
+-    #[cfg(unix)]
++    // Not on Chronolog's kernel, which keeps no time for one thread. The account is of the AOT compiler, which is not there.
++    #[cfg(all(unix, not(target_os = "wasi")))]
+     if env_var::BUN_JSC_logAOTPhaseTimes.get() == Some(true) {
+         let usage_of = |who: libc::c_int| {
+             let mut usage: libc::rusage = bun_core::ffi::zeroed();
+diff --git a/src/runtime/dns_jsc/dns.rs b/src/runtime/dns_jsc/dns.rs
+index 81d4a670b..1f95a4f95 100644
+--- a/src/runtime/dns_jsc/dns.rs
++++ b/src/runtime/dns_jsc/dns.rs
+@@ -1165,10 +1165,15 @@ pub(crate) mod internal {
+     pub(crate) struct ResultEntry {
+         pub(crate) info: AddrInfo,
+         /// A `sockaddr_storage` in C.
+-        addr: [u64; 16],
++        addr: StorageWords,
+     }
+-    const _: () = assert!(size_of::<[u64; 16]>() == size_of::<SockaddrStorage>());
+-    const _: () = assert!(align_of::<[u64; 16]>() == align_of::<SockaddrStorage>());
++    /// 128 bytes with the alignment of `sockaddr_storage`: a pointer's, or 16 in wasi-libc.
++    #[cfg(target_pointer_width = "64")]
++    type StorageWords = [u64; 16];
++    #[cfg(target_pointer_width = "32")]
++    type StorageWords = [u128; 8];
++    const _: () = assert!(size_of::<StorageWords>() == size_of::<SockaddrStorage>());
++    const _: () = assert!(align_of::<StorageWords>() == align_of::<SockaddrStorage>());
+ 
+     // SAFETY: `info` points only into the slice of entries that it is in.
+     unsafe impl Send for ResultEntry {}
+@@ -1215,7 +1220,7 @@ pub(crate) mod internal {
+         fn zeroed_slice(len: usize) -> Box<[Self]> {
+             let zeroed = |_| Self {
+                 info: bun_core::ffi::zeroed(),
+-                addr: [0; 16],
++                addr: bun_core::ffi::zeroed(),
+             };
+             (0..len).map(zeroed).collect()
+         }
+diff --git a/src/runtime/ffi/FFIObject.rs b/src/runtime/ffi/FFIObject.rs
+index ca0574784..41ecf0dbd 100644
+--- a/src/runtime/ffi/FFIObject.rs
++++ b/src/runtime/ffi/FFIObject.rs
+@@ -622,8 +622,7 @@ pub(crate) fn getter(global_object: &JSGlobalObject, _: &JSObject) -> JSValue {
+     to_js(global_object)
+ }
+ 
+-const MAX_ADDRESSABLE_MEMORY: usize = u56_max();
+-
+-const fn u56_max() -> usize {
+-    (1usize << 56) - 1
+-}
++#[cfg(target_pointer_width = "64")]
++const MAX_ADDRESSABLE_MEMORY: usize = (1usize << 56) - 1;
++#[cfg(target_pointer_width = "32")]
++const MAX_ADDRESSABLE_MEMORY: usize = usize::MAX;
+diff --git a/src/runtime/ffi/ffi_body.rs b/src/runtime/ffi/ffi_body.rs
+index d35cbbcbc..97ed7ffb6 100644
+--- a/src/runtime/ffi/ffi_body.rs
++++ b/src/runtime/ffi/ffi_body.rs
+@@ -1437,7 +1437,7 @@ impl FFI {
+         let name: &[u8] = 'brk: {
+             let ext: &[u8] = match () {
+                 // Android shared libraries are `.so` (ELF, same as Linux/FreeBSD).
+-                #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
++                #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd", target_os = "wasi"))]
+                 () => b"so",
+                 #[cfg(target_os = "macos")]
+                 () => b"dylib",
+diff --git a/src/runtime/napi/napi_body.rs b/src/runtime/napi/napi_body.rs
+index 74e0265d5..afd36511f 100644
+--- a/src/runtime/napi/napi_body.rs
++++ b/src/runtime/napi/napi_body.rs
+@@ -306,7 +306,7 @@ unsafe extern "C" {
+     pub(super) fn NapiHandleScope__open(env: *mut NapiEnv, escapable: bool)
+     -> *mut NapiHandleScope;
+     pub(super) fn NapiHandleScope__close(env: *mut NapiEnv, current: *mut NapiHandleScope);
+-    fn NapiHandleScope__append(env: *mut NapiEnv, value: usize);
++    fn NapiHandleScope__append(env: *mut NapiEnv, value: u64);
+     safe fn NapiHandleScope__escape(handle_scope: &NapiHandleScope, value: JSValue) -> bool;
+ }
+ 
+@@ -404,7 +404,7 @@ pub(crate) struct napi_value(i64);
+ 
+ impl napi_value {
+     pub(crate) fn get(self) -> JSValue {
+-        JSValue::from_encoded(self.0 as usize)
++        JSValue::from_encoded(self.0 as u64)
+     }
+ 
+     pub(crate) fn create(env: &NapiEnv, val: JSValue) -> napi_value {
+diff --git a/src/runtime/napi/uv.rs b/src/runtime/napi/uv.rs
+index 98a79b076..922314348 100644
+--- a/src/runtime/napi/uv.rs
++++ b/src/runtime/napi/uv.rs
+@@ -94,15 +94,19 @@ const UV_HANDLE_CLOSING: c_uint = 0x01;
+ 
+ /// `sizeof` and `offsetof` values of the 64-bit headers. uv-polyfills.c asserts the same values.
+ mod layout {
+-    pub(super) const HANDLE_SIZE: usize = 96;
+-    pub(super) const ASYNC_CB_OFFSET: usize = if cfg!(windows) { 208 } else { 96 };
+-    pub(super) const ASYNC_SIZE: usize = if cfg!(windows) { 224 } else { 128 };
+-    pub(super) const WATCHER_CB_OFFSET: usize = if cfg!(windows) { 112 } else { 96 };
+-    pub(super) const WATCHER_SIZE: usize = 120;
+-    pub(super) const TIMER_CB_OFFSET: usize = if cfg!(windows) { 152 } else { 96 };
+-    pub(super) const TIMER_SIZE: usize = if cfg!(windows) { 160 } else { 152 };
+-    pub(super) const REQ_SIZE: usize = if cfg!(windows) { 112 } else { 64 };
+-    pub(super) const WORK_SIZE: usize = if cfg!(windows) { 176 } else { 128 };
++    /// The C layouts are counted in pointers: 4 bytes on WebAssembly, 8 elsewhere.
++    pub(super) const PTR: usize = size_of::<usize>();
++    const WIDE: bool = PTR == 8;
++    pub(super) const HANDLE_SIZE: usize = 12 * PTR;
++    pub(super) const FLAGS_OFFSET: usize = 11 * PTR;
++    pub(super) const ASYNC_CB_OFFSET: usize = if cfg!(windows) { 208 } else { HANDLE_SIZE };
++    pub(super) const ASYNC_SIZE: usize = if cfg!(windows) { 224 } else if WIDE { 128 } else { 64 };
++    pub(super) const WATCHER_CB_OFFSET: usize = if cfg!(windows) { 112 } else { HANDLE_SIZE };
++    pub(super) const WATCHER_SIZE: usize = if WIDE { 120 } else { 60 };
++    pub(super) const TIMER_CB_OFFSET: usize = if cfg!(windows) { 152 } else { HANDLE_SIZE };
++    pub(super) const TIMER_SIZE: usize = if cfg!(windows) { 160 } else if WIDE { 152 } else { 88 };
++    pub(super) const REQ_SIZE: usize = if cfg!(windows) { 112 } else { 8 * PTR };
++    pub(super) const WORK_SIZE: usize = if cfg!(windows) { 176 } else { 16 * PTR };
+ }
+ 
+ type UvAsyncCb = unsafe extern "C" fn(*mut UvAsync);
+@@ -575,16 +579,16 @@ pub(crate) struct HandleFields<T> {
+     /// In the padding after `type`.
+     ref_state: RefState,
+     /// Replaces `close_cb`, `handle_queue`, `u` and `next_closing` (`endgame_next` on Windows).
+-    reserved: [*mut c_void; 8],
++    reserved: [*mut c_void; if cfg!(target_pointer_width = "64") { 8 } else { 7 }],
+     flags: Cell<c_uint>,
+     /// The fields of the handle's type.
+     body: T,
+ }
+ 
+ const _: () = assert!(core::mem::offset_of!(UvHandle, data) == 0);
+-const _: () = assert!(core::mem::offset_of!(UvHandle, fields.loop_) == 8);
+-const _: () = assert!(core::mem::offset_of!(UvHandle, fields.type_) == 16);
+-const _: () = assert!(core::mem::offset_of!(UvHandle, fields.flags) == 88);
++const _: () = assert!(core::mem::offset_of!(UvHandle, fields.loop_) == layout::PTR);
++const _: () = assert!(core::mem::offset_of!(UvHandle, fields.type_) == 2 * layout::PTR);
++const _: () = assert!(core::mem::offset_of!(UvHandle, fields.flags) == layout::FLAGS_OFFSET);
+ const _: () = assert!(core::mem::size_of::<UvHandle>() == layout::HANDLE_SIZE);
+ 
+ /// An initialized handle that the addon lends to the calling thread. Its callbacks get the pointer it passed.
+@@ -626,7 +630,7 @@ impl<T> HandleRef<'_, T> {
+             loop_,
+             type_,
+             ref_state: RefState::new(),
+-            reserved: [core::ptr::null_mut(); 8],
++            reserved: [core::ptr::null_mut(); if cfg!(target_pointer_width = "64") { 8 } else { 7 }],
+             flags: Cell::new(0),
+             body,
+         };
+@@ -958,6 +962,22 @@ watcher_entry_points!(UV_CHECK, uv_check_init, uv_check_start, uv_check_stop);
+ /// Matches `struct uv_timer_s`.
+ type UvTimer = UvHandle<TimerFields>;
+ 
++/// A `u64` in two halves. The fields of a handle start right after `data`, which with pointers of 32 bits
++/// is not at a multiple of 8: an alignment of 8 here would move all of them.
++#[derive(Default)]
++struct RepeatMs(Cell<u32>, Cell<u32>);
++
++impl RepeatMs {
++    fn get(&self) -> u64 {
++        u64::from(self.0.get()) | u64::from(self.1.get()) << 32
++    }
++
++    fn set(&self, value: u64) {
++        self.0.set(value as u32);
++        self.1.set((value >> 32) as u32);
++    }
++}
++
+ /// Replaces libuv's heap node and deadlines.
+ #[repr(C)]
+ pub(crate) struct TimerFields {
+@@ -965,7 +985,7 @@ pub(crate) struct TimerFields {
+     timer_cb: Cell<Option<UvTimerCb>>,
+     /// `Some` from init to close. An [`EventLoopTimer`] is too big for the handle.
+     node: Cell<Option<AliasableBox<UvTimerNode>>>,
+-    repeat_ms: Cell<u64>,
++    repeat_ms: RepeatMs,
+     #[cfg(windows)]
+     reserved: [usize; 5],
+     #[cfg(windows)]
+@@ -1089,7 +1109,7 @@ pub(crate) unsafe extern "C" fn uv_timer_init(loop_: *mut UvLoop, handle: *mut U
+             timer: handle,
+             home: Cell::new(core::ptr::null()),
+         }))),
+-        repeat_ms: Cell::new(0),
++        repeat_ms: RepeatMs::default(),
+         #[cfg(windows)]
+         reserved: [0; 5],
+     };
+@@ -1332,7 +1352,7 @@ struct ReqFields<T> {
+ }
+ 
+ const _: () = assert!(core::mem::offset_of!(UvReq, data) == 0);
+-const _: () = assert!(core::mem::offset_of!(UvReq, fields.type_) == 8);
++const _: () = assert!(core::mem::offset_of!(UvReq, fields.type_) == layout::PTR);
+ const _: () = assert!(core::mem::size_of::<UvReq>() == layout::REQ_SIZE);
+ 
+ #[repr(u32)]
+@@ -1360,9 +1380,9 @@ pub(crate) struct WorkFields {
+ }
+ 
+ const _: () = assert!(core::mem::offset_of!(UvWork, fields.body.loop_) == layout::REQ_SIZE);
+-const _: () = assert!(core::mem::offset_of!(UvWork, fields.body.work_cb) == layout::REQ_SIZE + 8);
++const _: () = assert!(core::mem::offset_of!(UvWork, fields.body.work_cb) == layout::REQ_SIZE + layout::PTR);
+ const _: () =
+-    assert!(core::mem::offset_of!(UvWork, fields.body.after_work_cb) == layout::REQ_SIZE + 16);
++    assert!(core::mem::offset_of!(UvWork, fields.body.after_work_cb) == layout::REQ_SIZE + 2 * layout::PTR);
+ const _: () = assert!(core::mem::size_of::<UvWork>() <= layout::WORK_SIZE);
+ 
+ /// Otherwise a stopping VM does not call `after_work_cb`, and the addon's request leaks.
 diff --git a/src/runtime/node/StatFS.rs b/src/runtime/node/StatFS.rs
-index 6025c5e97..f2f12c59a 100644
+index 6025c5e97..4d900ba5e 100644
 --- a/src/runtime/node/StatFS.rs
 +++ b/src/runtime/node/StatFS.rs
-@@ -78,7 +78,7 @@ macro_rules! define_statfs_type {
+@@ -59,6 +59,7 @@ macro_rules! define_statfs_type {
+                 #[cfg(any(
+                     target_os = "linux",
+                     target_os = "android",
++                    target_os = "wasi",
+                     target_os = "macos",
+                     target_os = "freebsd",
+                     windows
+@@ -74,11 +75,11 @@ macro_rules! define_statfs_type {
+                 );
+                 // libuv reports f_frsize only where the OS provides one (Linux);
+                 // everywhere else it mirrors f_bsize (deps/uv/src/unix/fs.c, win/fs.c).
+-                #[cfg(target_os = "linux")]
++                #[cfg(any(target_os = "linux", target_os = "wasi"))]
                  let frsize_ = statfs_.f_frsize;
-                 #[cfg(not(target_os = "linux"))]
+-                #[cfg(not(target_os = "linux"))]
++                #[cfg(not(any(target_os = "linux", target_os = "wasi")))]
                  let frsize_ = bsize_;
 -                #[cfg(target_arch = "wasm32")]
 +                #[cfg(target_os = "unknown")]
                  compile_error!("Unsupported OS");
  
                  // Platform field types vary (u32/i64/u64); `as i64` is lossless
+diff --git a/src/runtime/node/node_fs.rs b/src/runtime/node/node_fs.rs
+index 1f12d392a..ff6b5b56a 100644
+--- a/src/runtime/node/node_fs.rs
++++ b/src/runtime/node/node_fs.rs
+@@ -4889,7 +4889,7 @@ impl NodeFS {
+             .unwrap_or(Ok(()));
+         }
+ 
+-        #[cfg(target_os = "freebsd")]
++        #[cfg(any(target_os = "freebsd", target_os = "wasi"))]
+         {
+             let mut src_buf = Path::new();
+             let mut dest_buf = Path::new();
+@@ -4947,6 +4947,7 @@ impl NodeFS {
+             // FreeBSD 13+ has copy_file_range(2). Try the kernel-side copy
+             // first; fall back to read/write on cross-device or unsupported
+             // fd types.
++            #[cfg(target_os = "freebsd")]
+             'cfr: loop {
+                 // No offsets so the kernel advances the file's seek position, keeping the
+                 // read/write fallback (which uses the seek position) coherent if we ever
+@@ -5157,6 +5158,7 @@ impl NodeFS {
+             target_os = "freebsd",
+             target_os = "linux",
+             target_os = "android",
++            target_os = "wasi",
+             windows
+         )))]
+         compile_error!("unsupported platform for copy_file_inner");
+diff --git a/src/runtime/node/node_os.rs b/src/runtime/node/node_os.rs
+index 9fb1662c7..9859cf9f3 100644
+--- a/src/runtime/node/node_os.rs
++++ b/src/runtime/node/node_os.rs
+@@ -125,7 +125,7 @@ mod _impl {
+ 
+     pub(crate) fn cpus(cx: &mut JsScope<'_>) -> JsResult<JSValue> {
+         let global = cx.global();
+-        #[cfg(any(target_os = "linux", target_os = "android"))]
++        #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+         let result = cpus_impl_linux(global);
+         #[cfg(target_os = "macos")]
+         let result = cpus_impl_darwin(global);
+@@ -147,7 +147,7 @@ mod _impl {
+         }
+     }
+ 
+-    #[cfg(any(target_os = "linux", target_os = "android"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+     fn cpus_impl_linux(global_this: &JSGlobalObject) -> Result<JSValue, OsError> {
+         // Create the return array
+         let values = JSValue::create_empty_array(global_this, 0)?;
+@@ -672,7 +672,7 @@ mod _impl {
+             }
+             avg
+         };
+-        #[cfg(windows)]
++        #[cfg(any(windows, target_os = "wasi"))]
+         let result: [f64; 3] = [0.0, 0.0, 0.0];
+ 
+         result
+@@ -896,7 +896,7 @@ mod _impl {
+     pub(crate) fn release() -> BunString {
+         let mut name_buffer = [0u8; HOST_NAME_MAX];
+ 
+-        #[cfg(any(target_os = "linux", target_os = "android"))]
++        #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+         let value: &[u8] = {
+             let uts = bun_core::ffi::uname();
+             let result = bun_core::ffi::c_field_bytes(&uts.release);
+@@ -958,6 +958,12 @@ mod _impl {
+             }
+             return memory_[0];
+         }
++        #[cfg(target_os = "wasi")]
++        {
++            // SAFETY: sysconf takes no pointers.
++            let (pages, size) = unsafe { (libc::sysconf(libc::_SC_PHYS_PAGES), libc::sysconf(libc::_SC_PAGESIZE)) };
++            return if pages > 0 && size > 0 { (pages as u64).wrapping_mul(size as u64) } else { 0 };
++        }
+         #[cfg(any(target_os = "linux", target_os = "android"))]
+         {
+             if let Ok(info) = bun_sys::posix::sysinfo() {
+@@ -993,6 +999,16 @@ mod _impl {
+             }
+             return Ok((bun_sys::time::timestamp() - boot_time.tv_sec as i64) as f64);
+         }
++        #[cfg(target_os = "wasi")]
++        {
++            // The kernel's monotonic clock starts with the machine.
++            let mut now: libc::timespec = bun_core::ffi::zeroed();
++            // SAFETY: the out-parameter is a timespec.
++            if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &raw mut now) } != 0 {
++                return Ok(0.0);
++            }
++            return Ok(now.tv_sec as f64);
++        }
+         #[cfg(any(target_os = "linux", target_os = "android"))]
+         {
+             if let Ok(info) = bun_sys::posix::sysinfo() {
+@@ -1093,7 +1109,7 @@ mod _impl {
+             }
+             bun_core::slice_to_nul(&name_buffer)
+         };
+-        #[cfg(any(target_os = "linux", target_os = "android"))]
++        #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+         let slice: &[u8] = {
+             let uts = bun_core::ffi::uname();
+             let result = bun_core::ffi::c_field_bytes(&uts.version);
+@@ -1166,12 +1182,12 @@ impl NetmaskInt for u128 {
+ 
+ // ───────────────────────── local helpers ─────────────────────────
+ 
+-#[cfg(any(target_os = "linux", target_os = "android"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+ #[inline]
+ fn parse_u64(s: &[u8]) -> crate::Result<u64> {
+     bun_core::fmt::parse_int(s, 10).map_err(|_| crate::Error::InvalidCharacter)
+ }
+-#[cfg(any(target_os = "linux", target_os = "android"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+ #[inline]
+ fn parse_u32(s: &[u8]) -> crate::Result<u32> {
+     bun_core::fmt::parse_int(s, 10).map_err(|_| crate::Error::InvalidCharacter)
 diff --git a/src/runtime/node/path_watcher.rs b/src/runtime/node/path_watcher.rs
-index 4944c1a87..68e4351a1 100644
+index 4944c1a87..72406d643 100644
 --- a/src/runtime/node/path_watcher.rs
 +++ b/src/runtime/node/path_watcher.rs
-@@ -582,7 +582,7 @@ type Platform = Linux;
+@@ -31,23 +31,23 @@ use core::ops::{Index, IndexMut};
+ use std::sync::OnceLock;
+ 
+ use bun_collections::ArrayHashMap;
+-#[cfg(any(target_os = "linux", target_os = "android"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+ use bun_collections::HashMap;
+-#[cfg(not(any(target_os = "linux", target_os = "android")))]
++#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "wasi")))]
+ use bun_collections::StringArrayHashMap;
+ use bun_core::ZBox;
+ use bun_core::ZStr;
+-#[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi", target_os = "freebsd"))]
+ use bun_core::strings;
+-#[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi", target_os = "freebsd"))]
+ use bun_core::{Output, zstr};
+ use bun_paths as path;
+-#[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi", target_os = "freebsd"))]
+ use bun_sys::Fd;
+ use bun_sys::{self as sys, E, Tag};
+ use bun_threading::{Guarded, Mutex};
+ use bun_watcher::WatchItemKind;
+-#[cfg(any(target_os = "linux", target_os = "android"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+ use bun_watcher::inotify_watcher::EventIterator as InotifyEventIterator;
+ use bun_wyhash::hash;
+ 
+@@ -77,12 +77,12 @@ pub(crate) struct PathWatcherManager {
+     /// suffix encoding `recursive` (so `fs.watch(p)` and `fs.watch(p, {recursive:true})`
+     /// don't share — they want different OS registrations on every platform).
+     /// inotify dedups through `Linux::wd_map`.
+-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
++    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "wasi")))]
+     by_path: StringArrayHashMap<WatcherId>,
+ 
+     watchers: Watchers,
+ 
+-    #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi", target_os = "freebsd"))]
+     platform: Platform,
+ }
+ 
+@@ -93,21 +93,21 @@ impl PathWatcherManager {
+             return Ok(m);
+         }
+ 
+-        #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
++        #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi", target_os = "freebsd"))]
+         let platform = Platform::init()?;
+         Ok(DEFAULT_MANAGER.get_or_init(|| {
+             Guarded::new(Self {
+-                #[cfg(not(any(target_os = "linux", target_os = "android")))]
++                #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "wasi")))]
+                 by_path: StringArrayHashMap::default(),
+                 watchers: Watchers::default(),
+-                #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
++                #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi", target_os = "freebsd"))]
+                 platform,
+             })
+         }))
+     }
+ 
+     /// Build the dedup key into `buf`. Not null-terminated; only used as a hashmap key.
+-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
++    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "wasi")))]
+     fn make_key<'a>(buf: &'a mut [u8], resolved_path: &[u8], recursive: bool) -> &'a [u8] {
+         buf[..resolved_path.len()].copy_from_slice(resolved_path);
+         buf[resolved_path.len()] = if recursive { b'R' } else { b'N' };
+@@ -169,7 +169,7 @@ pub(crate) struct PathWatcher {
+     /// Canonical absolute path (realpath of the user-supplied path). Owned.
+     pub(super) path: ZBox,
+     pub(super) recursive: bool,
+-    #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi", target_os = "freebsd"))]
+     kind: WatchItemKind,
+     #[cfg(target_os = "macos")]
+     pub(super) is_fifo: bool,
+@@ -179,7 +179,7 @@ pub(crate) struct PathWatcher {
+     handlers: ArrayHashMap<*mut c_void, ChangeEvent>,
+ 
+     /// The inotify wds or kqueue fds: one for a file or directory, many for a recursive watch.
+-    #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi", target_os = "freebsd"))]
+     descriptors: Vec<i32>,
+ }
+ 
+@@ -241,7 +241,7 @@ impl PathWatcher {
+     /// The `IN_IGNORED` retiring a deleted inode's wd lands in the same
+     /// millisecond as its `IN_DELETE_SELF`, with the same path and type, so
+     /// `should_emit` would fold the two into one; node (libuv) delivers both.
+-    #[cfg(any(target_os = "linux", target_os = "android"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+     fn emit_unsuppressed(&self, event_type: WatchEventKind, rel_path: &[u8], kind: WatchItemKind) {
+         for &ctx in self.handlers.keys() {
+             FSWatcher::on_path_update(ctx, event_type.to_event(rel_path.into()), kind);
+@@ -251,14 +251,14 @@ impl PathWatcher {
+     /// The shared inotify queue overflowed and events were lost; every handler
+     /// gets `('change', null)`. No duplicate suppression — a loss signal must
+     /// always be delivered.
+-    #[cfg(any(target_os = "linux", target_os = "android"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+     fn emit_overflow(&self) {
+         for &ctx in self.handlers.keys() {
+             FSWatcher::on_pathless_event(ctx, Event::NoFilename(WatchEventKind::Change));
+         }
+     }
+ 
+-    #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi", target_os = "freebsd"))]
+     fn emit_error(&self, err: &sys::Error, close: bool) {
+         for &ctx in self.handlers.keys() {
+             FSWatcher::on_pathless_event(
+@@ -292,7 +292,7 @@ impl PathWatcher {
+ 
+         #[cfg(not(target_os = "macos"))]
+         manager.platform.remove_watch(id, watcher);
+-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
++        #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "wasi")))]
+         if let Some(i) = manager.by_path.values().iter().position(|&w| w == id) {
+             manager.by_path.swap_remove_at(i);
+         }
+@@ -356,9 +356,9 @@ pub(crate) fn watch(
+     // fall back to the caller's path; best effort
+     let resolved = resolved.unwrap_or(path);
+ 
+-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
++    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "wasi")))]
+     let mut key_buf = path::path_buffer_pool::get();
+-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
++    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "wasi")))]
+     let key = PathWatcherManager::make_key(key_buf.as_mut_slice(), resolved.as_bytes(), recursive);
+ 
+     #[cfg(target_os = "macos")]
+@@ -368,17 +368,17 @@ pub(crate) fn watch(
+     let manager = &mut *locked;
+ 
+     // The kernel returns a known wd only for the inode that it watches.
+-    #[cfg(any(target_os = "linux", target_os = "android"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+     let root_wd = manager
+         .platform
+         .mark(resolved, kind)
+         .map_err(|err| err.without_path())?;
+-    #[cfg(any(target_os = "linux", target_os = "android"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+     let existing =
+         manager
+             .platform
+             .root_owner(root_wd, &manager.watchers, resolved, recursive, kind);
+-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
++    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "wasi")))]
+     let existing = manager.by_path.get(key).copied();
+ 
+     if let Some(existing) = existing {
+@@ -387,23 +387,23 @@ pub(crate) fn watch(
+         return Ok(Handle(existing));
+     }
+ 
+-    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "freebsd")))]
++    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "wasi", target_os = "freebsd")))]
+     let _ = kind;
+     let mut handlers = ArrayHashMap::default();
+     handlers.put(ctx, ChangeEvent::default());
+     let id = manager.watchers.insert(PathWatcher {
+         path: resolved.to_zbox(),
+         recursive,
+-        #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
++        #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi", target_os = "freebsd"))]
+         kind,
+         #[cfg(target_os = "macos")]
+         is_fifo: probe.is_none(),
+         handlers,
+-        #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
++        #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi", target_os = "freebsd"))]
+         descriptors: Vec::new(),
+     });
+ 
+-    #[cfg(any(target_os = "linux", target_os = "android"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+     manager
+         .platform
+         .add_watch(id, &mut manager.watchers[id], root_wd);
+@@ -414,7 +414,7 @@ pub(crate) fn watch(
+         drop(removed);
+         return Err(err.without_path());
+     }
+-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
++    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "wasi")))]
+     manager.by_path.put(key, id);
+ 
+     #[cfg(target_os = "macos")]
+@@ -430,7 +430,7 @@ pub(crate) fn watch(
+ // ────────────────────────────────────────────────────────────────────────────────
+ 
+ /// Scratch buffers that `walk_subtree` reuses across directories.
+-#[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi", target_os = "freebsd"))]
+ #[derive(Default)]
+ struct WalkScratch {
+     /// Absolute path of the directory being read, or of the entry passed to `cb`.
+@@ -443,7 +443,7 @@ struct WalkScratch {
+     levels: Vec<WalkLevel>,
+ }
+ 
+-#[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi", target_os = "freebsd"))]
+ struct WalkLevel {
+     /// Length of the directory's path in `abs` and in `rel`.
+     abs_len: usize,
+@@ -454,7 +454,7 @@ struct WalkLevel {
+     next: usize,
+ }
+ 
+-#[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi", target_os = "freebsd"))]
+ impl WalkScratch {
+     /// Truncates `abs` and `rel` to the directory's path, then appends `name`. Returns `abs`.
+     fn set_entry<'a>(
+@@ -528,7 +528,7 @@ impl WalkScratch {
+ /// too). The walk is iterative and keeps one directory open at a time, so neither the
+ /// stack nor the open-file limit caps the tree's depth. Best-effort — an unreadable
+ /// subdirectory just stops that branch (matches Node).
+-#[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi", target_os = "freebsd"))]
+ fn walk_subtree<const DIRS_ONLY: bool>(
+     abs_dir: &ZStr,
+     rel_dir: &[u8],
+@@ -576,13 +576,13 @@ fn walk_subtree<const DIRS_ONLY: bool>(
+ // Platform dispatch alias.
+ // Android uses the same inotify backend as Linux (bionic exposes the same
+ // `inotify_*` libc surface; the kernel ABI is identical).
+-#[cfg(any(target_os = "linux", target_os = "android"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+ type Platform = Linux;
+ 
  #[cfg(target_os = "freebsd")]
  type Platform = Kqueue;
  
@@ -3009,6 +4056,124 @@ index 4944c1a87..68e4351a1 100644
  compile_error!("path_watcher: unsupported target");
  
  // ────────────────────────────────────────────────────────────────────────────────
+@@ -592,7 +592,7 @@ compile_error!("path_watcher: unsupported target");
+ /// Linux: one inotify fd, one blocking reader thread, wd → {PathWatcher, subpath} map.
+ /// Recursive watches are implemented by walking the tree at subscribe time and adding
+ /// a wd per directory, then adding new subdirectories as they appear (IN_CREATE|IN_ISDIR).
+-#[cfg(any(target_os = "linux", target_os = "android"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+ struct Linux {
+     file: sys::CloseOnDrop,
+     /// wd → list of owners. `inotify_add_watch` returns the same wd for the same
+@@ -603,7 +603,7 @@ struct Linux {
+     wd_map: HashMap<i32, Vec<WdOwner>>,
+ }
+ 
+-#[cfg(any(target_os = "linux", target_os = "android"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+ struct WdOwner {
+     watcher: WatcherId,
+     /// Path of the watched directory/file relative to `watcher.path`. Empty for
+@@ -611,7 +611,7 @@ struct WdOwner {
+     subpath: ZBox,
+ }
+ 
+-#[cfg(any(target_os = "linux", target_os = "android"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+ mod inotify_masks {
+     use bun_sys::linux::IN;
+     /// `MASK_ADD`: without it the kernel clears the mask of a watched inode before it sets the new one, and its watchers miss the events in between.
+@@ -629,7 +629,7 @@ mod inotify_masks {
+         | IN::MASK_ADD;
+ }
+ 
+-#[cfg(any(target_os = "linux", target_os = "android"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+ impl Linux {
+     fn init() -> sys::Result<Self> {
+         use bun_sys::linux::IN;
+diff --git a/src/runtime/socket/node_http_socket.rs b/src/runtime/socket/node_http_socket.rs
+index 62f3f0e8e..394ac4d84 100644
+--- a/src/runtime/socket/node_http_socket.rs
++++ b/src/runtime/socket/node_http_socket.rs
+@@ -218,7 +218,10 @@ pub(crate) enum SocketHandleRef {
+     Tcp(RefPtr<TCPSocket>) = 0,
+     Tls(RefPtr<TLSSocket>) = 1,
+ }
++#[cfg(target_pointer_width = "64")]
+ bun_core::assert_ffi_layout!(SocketHandleRef, 16, 8);
++#[cfg(target_pointer_width = "32")]
++bun_core::assert_ffi_layout!(SocketHandleRef, 8, 4);
+ 
+ macro_rules! with_handle {
+     ($handle:expr, |$this:ident| $body:expr) => {
+diff --git a/src/runtime/webcore/Cookie.rs b/src/runtime/webcore/Cookie.rs
+index 3436de822..a38243054 100644
+--- a/src/runtime/webcore/Cookie.rs
++++ b/src/runtime/webcore/Cookie.rs
+@@ -291,7 +291,10 @@ pub(super) struct CookieData {
+     has_parsed_value: Cell<bool>,
+ }
+ 
++#[cfg(target_pointer_width = "64")]
+ const _: () = assert!(size_of::<CookieData>() == 64);
++#[cfg(target_pointer_width = "32")]
++const _: () = assert!(size_of::<CookieData>() == 48);
+ 
+ pub(super) type CookieRef = RefPtr<CookieData>;
+ 
+diff --git a/src/runtime/webcore/CookieMap.rs b/src/runtime/webcore/CookieMap.rs
+index a516bec30..604e9c0fd 100644
+--- a/src/runtime/webcore/CookieMap.rs
++++ b/src/runtime/webcore/CookieMap.rs
+@@ -137,7 +137,10 @@ struct SharedCookies {
+     cookies: RefCell<Cookies>,
+ }
+ 
++#[cfg(target_pointer_width = "64")]
+ const _: () = assert!(size_of::<SharedCookies>() == 48);
++#[cfg(target_pointer_width = "32")]
++const _: () = assert!(size_of::<SharedCookies>() == 32);
+ 
+ #[derive(Clone)]
+ pub(crate) struct CookieMapRef(RefPtr<SharedCookies>);
+diff --git a/src/runtime/webcore/DOMFormData.rs b/src/runtime/webcore/DOMFormData.rs
+index da391e262..fa0c2d6dd 100644
+--- a/src/runtime/webcore/DOMFormData.rs
++++ b/src/runtime/webcore/DOMFormData.rs
+@@ -27,7 +27,10 @@ pub(crate) struct File {
+     object: Cell<Option<WeakObject>>,
+ }
+ 
++#[cfg(target_pointer_width = "64")]
+ const _: () = assert!(size_of::<File>() == 32);
++#[cfg(target_pointer_width = "32")]
++const _: () = assert!(size_of::<File>() == 16);
+ 
+ impl File {
+     fn new(
+diff --git a/src/runtime/webcore/blob/copy_file.rs b/src/runtime/webcore/blob/copy_file.rs
+index c5f2c2cbb..1d55bafa7 100644
+--- a/src/runtime/webcore/blob/copy_file.rs
++++ b/src/runtime/webcore/blob/copy_file.rs
+@@ -297,7 +297,7 @@ impl CopyFile {
+             Ok(self.copy_in_kernel(syscall, src, dest, max_length)?)
+         }
+ 
+-        #[cfg(any(target_os = "macos", target_os = "freebsd"))]
++        #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "wasi"))]
+         {
+             seek_or_skip(src, self.offset)?;
+             let mut copied = 0;
+@@ -329,7 +329,7 @@ impl CopyFile {
+                     Err(err) => return Err(err.into()),
+                 }
+             }
+-            #[cfg(target_os = "freebsd")]
++            #[cfg(any(target_os = "freebsd", target_os = "wasi"))]
+             read_write_loop(src, dest, 0, &mut copied)?;
+             Ok(copied)
+         }
 diff --git a/src/sema/check/shape.rs b/src/sema/check/shape.rs
 index 60acf2c29..3eae142df 100644
 --- a/src/sema/check/shape.rs
@@ -3720,6 +4885,24 @@ index f873e6922..c703e3ed3 100644
      {
          arr[SystemErrno::EFTYPE as usize] = "inappropriate file type or format";
      }
+diff --git a/src/sys_jsc/error_jsc.rs b/src/sys_jsc/error_jsc.rs
+index 66ca2cf1f..997dd7560 100644
+--- a/src/sys_jsc/error_jsc.rs
++++ b/src/sys_jsc/error_jsc.rs
+@@ -76,11 +76,11 @@ pub(crate) mod testing_apis {
+             extern "C" fn sentry(_: core::ffi::c_int) {}
+             // From <signal.h>: SIGUSR2 is 12 on Linux/Android, 31 on macOS/FreeBSD.
+             // SA_RESTART is 0x10000000 on Linux/Android, 0x0002 on macOS/FreeBSD.
+-            #[cfg(any(target_os = "linux", target_os = "android"))]
++            #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+             const SIGUSR2: core::ffi::c_int = 12;
+             #[cfg(any(target_os = "macos", target_os = "freebsd"))]
+             const SIGUSR2: core::ffi::c_int = 31;
+-            #[cfg(any(target_os = "linux", target_os = "android"))]
++            #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+             const SA_RESTART: core::ffi::c_int = 0x10000000;
+             #[cfg(any(target_os = "macos", target_os = "freebsd"))]
+             const SA_RESTART: core::ffi::c_int = 0x0002;
 diff --git a/src/threading/lib.rs b/src/threading/lib.rs
 index 30fb10974..fba1e60dd 100644
 --- a/src/threading/lib.rs

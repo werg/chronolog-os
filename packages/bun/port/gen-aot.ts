@@ -17,6 +17,9 @@ function run(script: string, args: string[]) {
   const r = spawnSync(process.execPath, [`${bunRoot}/src/codegen/builtins/${script}`, ...args], { stdio: "inherit", cwd: bunRoot });
   if (r.status !== 0) process.exit(r.status ?? 1);
 }
+// The compiler's schema, as Bun's side compiles it (the engine's own build writes the C++ half).
+const schemaRun = spawnSync(process.execPath, [`${jsc}/aot/ir/generator/index.ts`, "--schema", `${jsc}/aot/ir/AOTSchema.def`, "--rust-out", out as string], { stdio: "inherit" });
+if (schemaRun.status !== 0) process.exit(schemaRun.status ?? 1);
 run("collect-declarations.ts", [...common, ...schema, `--output=${out}/aot_host_declarations.json`]);
 run("collect-syntax-uses.ts", [...common, `--output=${out}/aot_syntax_uses.json`]);
 run("index.ts", [...common, ...schema, `--codegen-path=${out}`, "--target=Linux", `--engine-out=${resolve(out, "../aot-engine-generated")}`, `--declarations=${out}/aot_host_declarations.json`, `--syntax-uses=${out}/aot_syntax_uses.json`]);

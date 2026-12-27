@@ -735,7 +735,7 @@ vm_inherit_t
 vm_prot_t
 vm_size_t
 wait
+wait4
 waitpid
 winsize
 write
-wait4
