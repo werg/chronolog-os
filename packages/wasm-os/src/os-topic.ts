@@ -128,9 +128,9 @@ export const TOOL_CONTRACT_FORMAT = 'chronolog-tool/v1'
 export { FIRST_UID, RESULTS_KEPT } from './accounts.ts'
 
 /**
- * The fuel of one slice of a job (its quantum): a job compiled with `polls: 'io+fuel'` stops after
- * it, so a program that never waits returns to the terminal between slices and Ctrl-C ends it at
- * the next one. PROVISIONAL until measured: about a second of a browser's metered Wasm.
+ * The fuel of a job's first slice (its quantum): a job compiled with `polls: 'io+fuel'` stops after
+ * it, so a program that never waits returns to the terminal between slices, and Ctrl-C ends it there.
+ * A tenth of a second to a second of running. The device that steps it sizes the next ones (slice-fuel.ts).
  */
 export const JOB_SLICE_FUEL = 1_000_000_000
 const WRITE_TOPIC_RE = /^(?:db|sql|source|wm|mail|sudo|requests|procs)(\/[A-Za-z0-9_.-]+)?$/u

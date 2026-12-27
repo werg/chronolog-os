@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: MIT
+# JavaScriptCore for the OS: wasi-sdk with our C library (packages/wasi-posix). BUN_BUILD is build-jsc.sh's folder.
+set(CMAKE_SYSTEM_NAME WASI)
+set(CMAKE_SYSTEM_PROCESSOR wasm32)
+set(UNIX 1)
+set(X "$ENV{BUN_BUILD}")
+set(SDK ${X}/sdk)
+set(CMAKE_C_COMPILER ${SDK}/bin/clang)
+set(CMAKE_CXX_COMPILER ${SDK}/bin/clang++)
+set(CMAKE_ASM_COMPILER ${SDK}/bin/clang)
+set(CMAKE_AR ${SDK}/bin/llvm-ar CACHE FILEPATH "")
+set(CMAKE_RANLIB ${SDK}/bin/llvm-ranlib CACHE FILEPATH "")
+set(CMAKE_NM ${SDK}/bin/llvm-nm CACHE FILEPATH "")
+set(CMAKE_C_COMPILER_TARGET wasm32-wasip1-threads)
+set(CMAKE_CXX_COMPILER_TARGET wasm32-wasip1-threads)
+set(CMAKE_ASM_COMPILER_TARGET wasm32-wasip1-threads)
+set(CMAKE_SYSROOT ${SDK}/share/wasi-sysroot)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY BOTH)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE BOTH)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE BOTH)
+set(CMAKE_EXECUTABLE_SUFFIX ".wasm")
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+# ENABLE_AOT and ENABLE_FFI need machine code; aot/CMake looks for -DENABLE_AOT=0 among these flags
+set(F "-pthread -D_GNU_SOURCE -D_BSD_SOURCE -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_GETPID -isystem ${X}/posix/include -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false -mllvm -wasm-enable-sjlj -Wno-everything -DSIMDE_FLOAT16_API=SIMDE_FLOAT16_API_PORTABLE -DENABLE_AOT=0 -DENABLE_FFI=0")
+set(CMAKE_C_FLAGS_INIT "${F}")
+set(CMAKE_CXX_FLAGS_INIT "${F}")
+# spill.py needs __stack_pointer
+set(CMAKE_EXE_LINKER_FLAGS_INIT "-pthread -fwasm-exceptions -Wl,--import-memory,--export-memory,--max-memory=4294967296,--export=__stack_pointer,-z,stack-size=8388608,--stack-first")
+# after the objects: before them, the library's own __main_void would be taken for a `main(void)` of CMake's checks
+set(L "-L${X}/posix/build -lchronolog-posix -lwasi-emulated-process-clocks -lwasi-emulated-signal -lwasi-emulated-mman -lsetjmp -lunwind")
+set(CMAKE_C_STANDARD_LIBRARIES_INIT "${L}")
+set(CMAKE_CXX_STANDARD_LIBRARIES_INIT "${L}")

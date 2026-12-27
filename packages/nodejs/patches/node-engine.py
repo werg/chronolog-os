@@ -383,3 +383,19 @@ sub(Q,('''        JS_ThrowTypeError(ctx, "could not delete property");''','''   
         JS_AtomGetStr(ctx, name, sizeof(name), prop);
         js_object_label(ctx, obj, label, sizeof(label));
         JS_ThrowTypeError(ctx, "Cannot delete property '%s' of %s", name, label);'''))
+# crypto.getHashes() has the names that createHash() and createSign() take, as RSA-SHA256, which some libraries look for in it first
+sub('src/crypto/edge_crypto_binding.cc',('''      &unique_hashes);
+#endif
+  static const char* kFallbackCandidates[] = {''','''      &unique_hashes);
+#endif
+  EVP_MD_do_all_sorted(
+      [](const EVP_MD*, const char* name, const char*, void* arg) {
+        // Known by name is not enough: MD4 and others are only in OpenSSL's legacy provider
+        const EVP_MD* known = name == nullptr ? nullptr : EVP_get_digestbyname(name);
+        EVP_MD* real = known == nullptr ? nullptr : EVP_MD_fetch(nullptr, EVP_MD_get0_name(known), nullptr);
+        if (real == nullptr) return;
+        EVP_MD_free(real);
+        static_cast<std::unordered_set<std::string>*>(arg)->emplace(name);
+      },
+      &unique_hashes);
+  static const char* kFallbackCandidates[] = {'''))

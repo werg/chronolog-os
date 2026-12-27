@@ -1,0 +1,6 @@
+; npm's own defaults in Chronolog OS. A person's ~/.npmrc and a project's .npmrc come before them.
+; /usr is not to be written: `npm i -g` puts programs into ~/.local/bin
+prefix=${HOME}/.local
+; What npm has fetched once is not worth keeping on the shared drive
+cache=/tmp/.npm
+update-notifier=false

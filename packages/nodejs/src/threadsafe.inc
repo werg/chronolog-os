@@ -45,7 +45,12 @@ struct napi_threadsafe_function__ {
   napi_status Push(void* data, napi_threadsafe_function_call_mode mode) {
     std::unique_lock<std::mutex> lock(mutex);
     while (max_queue_size > 0 && queue.size() >= max_queue_size && !closing) {
-      if (mode == napi_tsfn_nonblocking) return napi_queue_full;
+      if (mode == napi_tsfn_nonblocking) {
+        // One thread runs at a time here. A caller that tries again at once would keep the reader from its turn
+        lock.unlock();
+        sched_yield();
+        return napi_queue_full;
+      }
       room.wait(lock);
     }
     if (closing) return Leave(lock);

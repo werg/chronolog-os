@@ -13,8 +13,9 @@ In `packages/nodejs/`:
 - `build.sh`, `toolchain.cmake`, `compat.h`: fetch the sources and build.
 - `patches/`: changes to Edge.js, applied by `patch.py` to the files as fetched. Each names its reason. `src/` holds C++ that they include.
 - `lib/outside.js`: connections to other hosts.
-- `programs/esbuild`: stands in for esbuild's program, which exists for processors only. With `ESBUILD_BINARY_PATH=/pkg/node/lib/programs/esbuild` an
-  unchanged `esbuild` package runs the WebAssembly build of its version.
+- `programs/esbuild`: stands in for esbuild's program, which exists for processors only. The program sets `ESBUILD_BINARY_PATH` to it, and an
+  unchanged `esbuild` package then runs the WebAssembly build of its version.
+- `programs/npmrc`: npm's own defaults here.
 - [`webassembly/`](../packages/nodejs/webassembly/README.md): the `WebAssembly` object.
 - `library.js`, `index.ts`: the compiled form of Node's library, read one module at a time.
 - `names.ts`: the symbols the program gives to native addons.
@@ -29,7 +30,7 @@ On Linux, x64 or arm64, with Node 24, git, curl, CMake, Python 3, make and rsync
 ```sh
 export NODE_BUILD=/path/to/build J=4
 RUN="node $PWD/packages/nodejs/run.mts $NODE_BUILD/build/edge -p node=$NODE_BUILD/data --" \
-  packages/nodejs/build.sh src posix ssl patch cfg mk data headers library
+  packages/nodejs/build.sh src posix ssl patch cfg mk data npm headers library
 ```
 
 `build.sh` says at its top what each step does. Run `patch mk` after changing a patch. The `library` step runs the new program on the
@@ -41,9 +42,15 @@ A package `node` is two things:
 
 - the program, `$NODE_BUILD/build/edge`, as `bin/node.wasm`;
 - the folder `$NODE_BUILD/data` as its library, which processes see at `/pkg/node/lib`: `node-lib/` (Node's JavaScript), `icu/`,
-  `node-lib.qjsb` with its `.index` (the compiled form), `include/node/` (headers for addons) and `programs/`.
+  `node-lib.qjsb` with its `.index` (the compiled form), `include/node/` (headers for addons), `npm/` and `programs/`.
 
-`run.mts -p node=$NODE_BUILD/data` makes such a package for one run.
+It is started as `node`, `npm` and `npx`: the program looks at the name (`patches/node-package.py`). Nothing has to be set.
+`process.execPath` is `/usr/bin/node`. `npm i -g` puts programs into `~/.local/bin`, because `/usr` cannot be written, and npm's cache is
+in `/tmp` (`programs/npmrc`). node-gyp finds the headers through `process.config`.
+
+`run.mts -p node=$NODE_BUILD/data` makes such a package for one run. For the image, `node scripts/build-node-image.ts --from $NODE_BUILD`
+packs the build, and `packages/wasm-os/src/node-image.ts` makes the package of it. `.github/workflows/node-image.yml` builds it from
+its sources and compares.
 
 ## What works
 
@@ -52,8 +59,11 @@ compression, `crypto`, HTTP and HTTP/2, Unix sockets and UDP inside the sandbox,
 `node:sqlite`, TypeScript files, npm installing and running packages, and requests to other hosts. Run one on the kernel with `run.mts`. All but
 `outside-gateway.cjs`, which needs the port's own module, also run on Node on Linux, where they must pass too.
 
-These run unchanged as well: npm, express, TypeScript, tsx, esbuild, Vite, webpack, Rollup, Jest, Vitest, Mocha, ESLint, Prettier, ink, and
-Gemini CLI with its full-screen interface.
+These run unchanged as well: npm, express, TypeScript, tsx, esbuild, Vite, webpack, Rollup, Jest, Vitest, Mocha, ESLint, Prettier and ink.
+
+Of the coding agents, these start their full-screen interface, take input and run shell commands: Gemini CLI 0.74, Pi 1.12 and Claude
+Code 2.1.112, the last version that is JavaScript. Later versions of Claude Code, opencode, Copilot, Cline and Amp are programs compiled
+with Bun, and Codex is a Rust program: npm installs executables for Linux on x86-64, which do not run here.
 
 `suite.mts` runs Node's own tests. `WebAssembly` has its [own tests](../packages/nodejs/webassembly/README.md#tests).
 
@@ -89,6 +99,6 @@ or libc++ of its own: it takes them, Node-API and libuv from the program, which 
 - A Desktop that serves the requests, and lets a person add a key there.
 - npm choosing a package's `wasm32-wasi` build over its Linux binaries.
 - Running programs that ship only as Linux x86-64 executables, and a clear error for a `.node` file that is one.
-- Checking the large CLIs, installed unchanged with `npm i -g`: Claude Code, Codex, opencode, Pi; Next.
+- Coding agents that are compiled with Bun or are native programs. A conversation with a model, end to end, has not been tried.
 - The inspector, QUIC and V8 snapshots. V8's flags are taken and change nothing.
 - Some WebAssembly features: [refused modules](../packages/nodejs/webassembly/README.md#refused-with-a-compileerror).

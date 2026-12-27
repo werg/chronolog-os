@@ -84,7 +84,7 @@ t=cut(t,'struct napi_threadsafe_function__ {','struct napi_callback_scope__ {')
 t=cut(t,'napi_status NAPI_CDECL napi_create_threadsafe_function(','napi_status NAPI_CDECL napi_add_async_cleanup_hook(')
 shutil.copy2(os.path.join(HERE,'src/threadsafe.inc'),'src/edge_threadsafe.inc')
 a='extern "C" {\n\nnapi_status NAPI_CDECL node_api_post_finalizer('; assert t.count(a)==1
-t=t.replace(a,'#include "edge_threadsafe.inc"\n\n'+a).replace('#include <atomic>\n','#include <atomic>\n#include <condition_variable>\n#include <deque>\n',1)
+t=t.replace(a,'#include "edge_threadsafe.inc"\n\n'+a).replace('#include <atomic>\n','#include <atomic>\n#include <condition_variable>\n#include <deque>\n#include <sched.h>\n',1)
 open(P,'w').write(t)
 
 # Every call leaves what it answered as the last error, with Node's words for it, and a call that worked leaves none. The C++ wrapper reads that.
@@ -299,3 +299,23 @@ struct DetachedSlotState {
 sub('src/internal_binding/binding_messaging.cc',('bool TransferListContainsMarkedUntransferable(napi_env env,\n','}  // namespace\nvoid EdgeMarkUntransferable(napi_env env, napi_value value) {\n  napi_value marker = GetUntransferableObjectPrivateSymbol(env), yes = nullptr;\n  if (marker != nullptr && napi_get_boolean(env, true, &yes) == napi_ok) (void)napi_set_property(env, value, marker, yes);\n}\nnamespace {\n\nbool TransferListContainsMarkedUntransferable(napi_env env,\n'))
 sub('src/node_api.cc',('  EdgeMakeBuffer(env, *result);\n  return napi_ok;\n}\n#endif  // NODE_API_NO_EXTERNAL','  EdgeMakeBuffer(env, *result);\n  internal_binding::EdgeMarkUntransferable(env, arraybuffer);\n  internal_binding::EdgeMarkUntransferable(env, *result);\n  return napi_ok;\n}\n#endif  // NODE_API_NO_EXTERNAL'),
   ('edge::Environment* GetAttachedEnvironment(napi_env env) {','}  // namespace\nnamespace internal_binding { void EdgeMarkUntransferable(napi_env env, napi_value value); }\nnamespace {\n\nedge::Environment* GetAttachedEnvironment(napi_env env) {'))
+# and so with an ArrayBuffer that an addon makes of its own bytes: the engine's function has another name, which Node itself uses
+DECL='extern "C" napi_status NAPI_CDECL napi_quickjs_create_external_arraybuffer(napi_env env, void *data, size_t length, node_api_basic_finalize finalize_cb, void *hint, napi_value *result);\n'
+for path in ('napi/quickjs/src/js_native_api_quickjs.cc','napi/quickjs/src/unofficial_napi.cc'):
+    s=open(path).read(); at=s.rindex('#include',0,s.index('napi_create_external_arraybuffer(')); at=s.index('\n',at)+1
+    assert s[:at].count('#if')==s[:at].count('#endif'),path
+    open(path,'w').write(s[:at]+DECL+s[at:].replace('napi_create_external_arraybuffer(','napi_quickjs_create_external_arraybuffer('))
+sub('src/node_api.cc',('  napi_status status = napi_create_external_arraybuffer(\n','  napi_status status = napi_quickjs_create_external_arraybuffer(\n'),
+('napi_status NAPI_CDECL napi_create_external_buffer(napi_env env,','''napi_status NAPI_CDECL napi_create_external_arraybuffer(napi_env env,
+                                                        void* external_data,
+                                                        size_t byte_length,
+                                                        node_api_basic_finalize finalize_cb,
+                                                        void* finalize_hint,
+                                                        napi_value* result) {
+  napi_status status = napi_quickjs_create_external_arraybuffer(env, external_data, byte_length, finalize_cb, finalize_hint, result);
+  if (status == napi_ok && external_data != nullptr) internal_binding::EdgeMarkUntransferable(env, *result);
+  return status;
+}
+
+napi_status NAPI_CDECL napi_create_external_buffer(napi_env env,'''))
+s=open('src/node_api.cc').read(); at=s.index('#include'); open('src/node_api.cc','w').write(s[:at]+'#include "js_native_api.h"\n'+DECL+s[at:])

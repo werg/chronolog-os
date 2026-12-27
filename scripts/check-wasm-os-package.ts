@@ -104,17 +104,18 @@ export function checkToolBuilds(dir = imageRoot) {
   }
 }
 
-export function checkRustImage(dir = imageRoot) {
-  const indexPath = join(dir, 'rust.json')
+/** The package ships the Rust toolchain (rust.json) and Node.js (node.json) whole: the files in artifacts/ are those that the index lists. */
+export function checkListedImage(name: string, dir = imageRoot) {
+  const indexPath = join(dir, `${name}.json`)
   if (!existsSync(indexPath)) return
-  const index = JSON.parse(readFileSync(indexPath, 'utf8'))
+  const index: { dir: string, files: Record<string, string> } = JSON.parse(readFileSync(indexPath, 'utf8'))
   const out = join(dir, 'artifacts', index.dir)
-  assert.ok(existsSync(out), `rust.json without its toolchain: run scripts/build-rust-image.ts or scripts/fetch-os-image.ts before packing (${out})`)
+  assert.ok(existsSync(out), `${name}.json without its files: run scripts/build-${name}-image.ts or scripts/fetch-os-image.ts before packing (${out})`)
   const present = readdirSync(out, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
     .map(entry => join(entry.parentPath, entry.name).slice(out.length + 1)).sort()
-  assert.deepEqual(present, Object.keys(index.files).sort(), 'the Rust toolchain in artifacts/ is not the one rust.json lists: fetch or rebuild it')
+  assert.deepEqual(present, Object.keys(index.files).sort(), `the files in artifacts/${index.dir}/ are not the ones ${name}.json lists: fetch or rebuild them`)
   for (const [path, digest] of Object.entries(index.files)) {
-    assert.equal(createHash('sha256').update(readFileSync(join(out, path))).digest('hex'), digest, `Rust toolchain file drift: ${path}`)
+    assert.equal(createHash('sha256').update(readFileSync(join(out, path))).digest('hex'), digest, `${name} file drift: ${path}`)
   }
 }
 
@@ -147,8 +148,9 @@ function imageFiles() {
   // The C/C++ toolchain's index once scripts/build-clang-image.ts has packed it.
   const clang = existsSync(join(imageRoot, 'clang.json')) ? ['clang.json'] : []
   const rust = existsSync(join(imageRoot, 'rust.json')) ? ['rust.json'] : []
+  const node = existsSync(join(imageRoot, 'node.json')) ? ['node.json'] : []
   const toolBuilds = existsSync(join(imageRoot, 'tool-builds.json')) ? ['tool-builds.json'] : []
-  const files = ['package.json', 'preinstalled.json', 'python.json', ...clang, ...rust, ...toolBuilds, ...readdirSync(join(imageRoot, 'artifacts'), { recursive: true, withFileTypes: true })
+  const files = ['package.json', 'preinstalled.json', 'python.json', ...clang, ...rust, ...node, ...toolBuilds, ...readdirSync(join(imageRoot, 'artifacts'), { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name).slice(imageRoot.length + 1))]
   const jobs: { programs: Record<string, { file: string, aliasOf?: string }> } = JSON.parse(readFileSync(join(imageRoot, 'jobs.json'), 'utf8'))
   files.push('jobs.json')
@@ -289,7 +291,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   checkFetchedImage()
   checkToolBuilds()
   checkClangImage()
-  checkRustImage()
+  checkListedImage('rust')
+  checkListedImage('node')
   checkPythonImage()
   const release = process.argv.indexOf('--release-dir')
   if (release !== -1) {

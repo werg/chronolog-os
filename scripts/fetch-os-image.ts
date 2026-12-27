@@ -85,8 +85,9 @@ export function namedImageFiles(dir: string = IMAGE_DIR): Map<string, string | n
   }
   const tools = read('tool-builds.json')
   for (const { root } of Object.values((tools?.programs ?? {}) as Record<string, { root: string }>)) files.set(`artifacts/${tools.dir}/${root}.wasm`, null)
-  const rust = read('rust.json')
-  for (const [path, digest] of Object.entries((rust?.files ?? {}) as Record<string, string>)) files.set(`artifacts/${rust.dir}/${path}`, digest)
+  for (const part of [read('rust.json'), read('node.json')]) {
+    for (const [path, digest] of Object.entries((part?.files ?? {}) as Record<string, string>)) files.set(`artifacts/${part.dir}/${path}`, digest)
+  }
   return files
 }
 

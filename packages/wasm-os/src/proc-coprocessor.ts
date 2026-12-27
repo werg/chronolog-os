@@ -20,6 +20,7 @@
 //     (step-refusals.ts).
 
 import { stepBasis, stepRefusals } from './step-refusals.ts'
+import { sliceFuel, type Sliced } from './slice-fuel.ts'
 
 const PID_RE = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,64}$/u
 import type { ProcHttpRequest, ProcRecord, ProcView } from './shapes.ts'
@@ -70,7 +71,7 @@ export function processLiveStatus(proc: ProcView | null | undefined, { deviceKey
 }
 
 /** What a coprocessor reads of a process. */
-export type SteppedProc = Pick<ProcView, 'incarnation' | 'checkpointRoot'> & { step: number, status?: string }
+export type SteppedProc = Pick<ProcView, 'incarnation' | 'checkpointRoot'> & { step: number, status?: string } & Omit<Sliced, 'incarnation'>
 export type StepAnswer<P extends SteppedProc> = { stepped?: boolean, yielded?: boolean, proc?: P | null }
 /** another peer's claim on the next step */
 export type StepLease = { peerId: string, by: string, step: number, leaseUntil: number, incarnation: unknown, checkpointRoot: unknown }
@@ -86,7 +87,7 @@ export interface ActivitySignals {
  */
 export type CoprocessorEvent = { event: 'peer-stepping' | 'settled' | 'budget' | 'stepped' | 'refused', pid: string, step: number | null | undefined, status?: string, stepsTaken?: number, by?: string, peerId?: string, reason?: string, retryAtMs?: number | null }
 export interface CoprocessorTick<P extends SteppedProc = ProcRecord> {
-  action: 'busy' | 'stopped' | 'settled' | 'budget' | 'deferred' | 'handoff' | 'stepped' | 'converged' | 'refused'
+  action: 'busy' | 'stopped' | 'settled' | 'budget' | 'deferred' | 'handoff' | 'stepped' | 'converged' | 'refused' | 'smaller' | 'interrupted'
   proc?: P | null
   by?: string // with `deferred`: who holds the lease
   step?: number
@@ -96,13 +97,16 @@ export interface CoprocessorTick<P extends SteppedProc = ProcRecord> {
 }
 export interface CreateProcessCoprocessorOptions<P extends SteppedProc = ProcRecord> {
   getProc: (pid: string) => Promise<P | null | undefined> | P | null | undefined
-  stepProc: (pid: string, proc: P, signal: AbortSignal) => Promise<StepAnswer<P> | undefined> | StepAnswer<P> | undefined
+  /** `quantumFuel` goes into the step's command; undefined: what the job itself says. Given only with `sized`. */
+  stepProc: (pid: string, proc: P, signal: AbortSignal, quantumFuel?: number) => Promise<StepAnswer<P> | undefined> | StepAnswer<P> | undefined
   pid: string
   peerId?: string
   by?: string // the name other peers are shown
   signals?: ActivitySignals | null
   signalTopic?: string
   signalFormat?: string
+  /** Whether the length of a step follows this device's clock (slice-fuel.ts). `stepProc` then passes `quantumFuel` on. */
+  sized?: boolean
   maxQuanta?: number
   leaseMs?: number
   mode?: string // `auto` or `relay`
@@ -118,6 +122,8 @@ export interface ProcessCoprocessor<P extends SteppedProc = ProcRecord> {
   start: () => void
   stop: () => void
   tick: () => Promise<CoprocessorTick<P>>
+  /** Stop the running step, of which nothing is left, and go on once `send` (a Ctrl-C's write) is through. */
+  interrupt: (send: () => Promise<unknown>) => Promise<void>
   notifyRemote: (payload: unknown) => void
   stepsTaken: number
   activeLease: StepLease | null
@@ -132,6 +138,7 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
   signals = null,
   signalTopic = procActivityTopic(pid),
   signalFormat = PROC_ACTIVITY_FORMAT,
+  sized = false,
   maxQuanta = 32,
   leaseMs = 2500,
   mode = 'auto',
@@ -158,7 +165,10 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
   let remoteLease: StepLease | null = null
   let wakeTimer: ReturnType<typeof setTimeout> | null = null
   const refusals = stepRefusals({ now })
+  const slices = sized ? sliceFuel() : null
   const abortController = new AbortController()
+  let running: AbortController | null = null
+  let interrupts = 0
 
   function clearWake() {
     if (wakeTimer !== null) { clearTimeout(wakeTimer); wakeTimer = null }
@@ -214,7 +224,7 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
   }
 
   async function tick(): Promise<CoprocessorTick<P>> {
-    if (stopped || stepping) return { action: 'busy' }
+    if (stopped || stepping || interrupts > 0) return { action: 'busy' }
     clearWake()
     stepping = true
     try {
@@ -259,9 +269,11 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
     }
     const claimedStep = proc.step
     broadcast({ status: 'stepping', step: claimedStep, incarnation: proc.incarnation, checkpointRoot: proc.checkpointRoot, leaseUntil: now() + leaseMs })
+    const step = running = new AbortController(), sliced = { ...proc, pid }, started = performance.now()
     try {
-      const res = await stepProc(pid, proc, abortController.signal)
+      const res = await stepProc(pid, proc, step.signal, slices?.next(sliced))
       if (stopped) return { action: 'stopped' }
+      if (res?.stepped) slices?.took(sliced, res.proc, performance.now() - started)
       if (res?.stepped) {
         stepsTaken += 1
         lastSteppedStep = claimedStep
@@ -273,6 +285,8 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
     } catch (error) {
       if (stopped) return { action: 'stopped' }
       broadcast({ status: 'idle', step: claimedStep })
+      if (step.signal.aborted) return { action: 'interrupted', step: claimedStep }
+      if (slices?.less(sliced, error)) { schedule(0); return { action: 'smaller', step: claimedStep } }
       const failure = (error as CodedError)
       if (isAbortedError(failure)) return { action: 'stopped' }
       const moved = isStaleError(failure)
@@ -285,6 +299,18 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
       status({ event: 'refused', pid, step: claimedStep, reason: String(failure?.reason ?? failure?.code ?? failure?.message ?? ''),
         retryAtMs: retryAt === Infinity ? null : retryAt })
       throw error
+    } finally {
+      running = null
+    }
+  }
+
+  async function interrupt(send: () => Promise<unknown>) {
+    interrupts++
+    running?.abort()
+    try { await send() }
+    finally {
+      interrupts--
+      if (interrupts === 0) schedule(0)
     }
   }
 
@@ -312,6 +338,7 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
     stopped = true
     clearWake()
     abortController.abort()
+    running?.abort()
     broadcast({ status: 'idle' })
   }
 
@@ -319,6 +346,7 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
     start,
     stop,
     tick,
+    interrupt,
     notifyRemote,
     get stepsTaken() { return stepsTaken },
     get activeLease() { return remoteLease },

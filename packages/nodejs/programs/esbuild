@@ -44,4 +44,7 @@ async function fetched() {
 const run = (dir) => { process.stdout; process.stderr; require(path.join(dir, 'bin', 'esbuild')); };
 const here = installed('esbuild-wasm', (v) => v === version);
 if (here) run(here.dir);
-else fetched().then(run, (error) => { console.error(`esbuild: ${error.message}`); process.exit(1); });
+else fetched().then(run, (error) => {
+  console.error(`esbuild: esbuild-wasm ${version}, which it runs as here, is not installed and could not be fetched (${error.cause?.message ?? error.message}). With the network: npm i esbuild-wasm@${version}`);
+  process.exit(1);
+});

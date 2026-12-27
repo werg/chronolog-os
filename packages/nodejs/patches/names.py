@@ -60,6 +60,19 @@ static int find_closure_name(JSContext *ctx, JSFunctionDef *fd, JSAtom name)
     return def_index_find(ctx, &fd->closure_names, fd->closure_var, sizeof(fd->closure_var[0]), fd->closure_var_count, name, closure_name);
 }
 
+/* The first a function closes over that a global variable of this name is, or the variables of a direct eval around it; or -1 */
+static int find_global_closure(JSContext *ctx, JSFunctionDef *fd, JSAtom name)
+{
+    JSAtom names[3] = { name, JS_ATOM__var_, JS_ATOM__arg_var_ };
+    int i, idx, best = -1;
+    for (i = 0; i < 3; i++) {
+        idx = find_closure_name(ctx, fd, names[i]);
+        if (idx >= 0 && (best < 0 || idx < best))
+            best = idx;
+    }
+    return best;
+}
+
 /* fd has no variable of this name, in whatever scope. Of a small function it is not known */
 static inline bool has_no_var(JSFunctionDef *fd, JSAtom name)
 {
@@ -218,4 +231,10 @@ static int find_var_in_scope('''),
     js_free(ctx, fd->closure_places.tab);
     js_free(ctx, fd->global_names.tab);
 
-    if (fd->scopes'''))
+    if (fd->scopes'''),
+('''           create a property for the variable there */
+        for(idx = 0; idx < s->closure_var_count; idx++) {''','''           create a property for the variable there */
+        for(idx = find_global_closure(ctx, s, hf->var_name); idx >= 0; idx = -1) {'''),
+('''        /* check if global variable (XXX: simplify) */
+        for(idx = 0; idx < s->closure_var_count; idx++) {''','''        /* check if global variable (XXX: simplify) */
+        for(idx = find_global_closure(ctx, s, hf->var_name); idx >= 0; idx = -1) {'''))
