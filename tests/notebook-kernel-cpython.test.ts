@@ -177,7 +177,7 @@ test('two peers collaboratively share and continue a real CPython notebook kerne
   const kicked = await peerA.execute({
     named: first.kernel,
     cell: 'c2',
-    source: 'acc = 0\nfor i in range(250000):\n    acc += i\nx = x + 2\nx',
+    source: 'acc = 0\nfor i in range(2000000):\n    acc += i\nx = x + 2\nx',
     maxQuanta: 16,
     yieldAfterFirst: true,
   })

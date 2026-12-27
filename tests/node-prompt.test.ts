@@ -92,10 +92,10 @@ test('a program nests as deep at the prompt as in a run, and too deep is a Range
     assert.match(plain(said.stdoutDelta), name === 'async' ? /\n'(?:ok|RangeError)' \n> $/u : /\n'(?:RangeError|SyntaxError)' \n> $/u, name)
   }
   // Stopped between two slices at the depth of the limit, it goes on where it was
-  const depth = `var down = k => { try { return down(k + 1) } catch { let s = 0; for (let i = 0; i < 3e5; i++) s += i; return [k > 2000, s] } }; down(0)\r`
+  const depth = `var down = k => { try { return down(k + 1) } catch { let s = 0; for (let i = 0; i < 3e6; i++) s += i; return [k > 2000, s] } }; down(0)\r`
   const slices = await g.send(pid, depth)
   assert.equal(slices.status, 'yielded')
-  assert.match(plain(present(await g.settle(pid, slices)).stdoutDelta), /\n\[ true, 44999850000 \] \n> $/u)
+  assert.match(plain(present(await g.settle(pid, slices)).stdoutDelta), /\n\[ true, 4499998500000 \] \n> $/u)
 })
 
 test('a script runs at once until it turns to its input, and only then starts again as a job', { timeout: 240_000 }, async t => {

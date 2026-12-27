@@ -153,7 +153,7 @@ test('a compiled JavaScript function gives what the interpreter gives', { timeou
     ['number 1', 'number 0', 'number 1', '-0', '-0', 'number NaN', 'number 5', 'number 1'])
 })
 
-test('JavaScript loops compile by themselves and take less than a tenth of the fuel', { timeout: 120_000 }, async () => {
+test('JavaScript loops compile by themselves and take less than a seventh of the fuel', { timeout: 120_000 }, async () => {
   const script = `
     function sum(n) { let s = 0; for (let i = 0; i < n; i++) s += i * 3 + 1; return s }
     function dot(a, b) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s }
@@ -174,7 +174,8 @@ test('JavaScript loops compile by themselves and take less than a tenth of the f
   // `small` has not run often enough to be worth it
   assert.deepEqual(compiled.compiled, ['sum 1', 'dot 1', 'fib 1', 'names 2'])
   assert.deepEqual(interpreted.compiled, [])
-  assert.ok(present(off.usage?.wasmOps) > 10 * present(on.usage?.wasmOps), `${present(on.usage?.wasmOps)} compiled, ${present(off.usage?.wasmOps)} interpreted`)
+  // A tenth until blocks cost nothing: that made the interpreter's dispatch four times cheaper, and compiled code less than twice
+  assert.ok(present(off.usage?.wasmOps) > 7 * present(on.usage?.wasmOps), `${present(on.usage?.wasmOps)} compiled, ${present(off.usage?.wasmOps)} interpreted`)
 })
 
 test('a JavaScript program with more hot functions than a process loads libraries runs to its end', { timeout: 120_000 }, async () => {
