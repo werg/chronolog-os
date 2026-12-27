@@ -9,7 +9,7 @@
     "x86_64-linux": {"url": "https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-linux-x64.zip", "hash": "sha256-qIJw1DASw90L9B8Zd691OFHDg7F5yImuHbqCLENTO44="},
     "aarch64-linux": {"url": "https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-linux-aarch64.zip", "hash": "sha256-JPAjC8twdHz0iSAZeiK6TgV9Z2NjgaOnZLanf3Bi8Vk="}
   },
-  "packages": {"x86_64-linux": "sha256-3wHJDarFW412Bzx8WqtpGNnsSAB5AOVFzxuNuKdd2ks="},
+  "packages": {"aarch64-linux": "sha256-xWaPbRhpB1F0WAvlJ4B7OLiqp6cQfrA1Mgso96AWcFY=", "x86_64-linux": "sha256-3wHJDarFW412Bzx8WqtpGNnsSAB5AOVFzxuNuKdd2ks="},
   "crates": {"own": "sha256-yTgdraFy29PsCUiudhIqopf0cqpx02m+TvN1UUrKKI0=", "std": "sha256-/GgvEULBTkb/mznbBJ/dF9WRHDh9wBoM5/rwtoFSbXw="},
   "archives": {
     "lolhtml": {"url": "https://github.com/oven-sh/lol-html/archive/725ce499aa9b71e38b7a2d0a9fbb6d7294a4079e.tar.gz", "hash": "sha256-r9g+2+Gi1KzLcuhpzUIYu4Zl/aK3yyxRBvxL6AABp0g="},
