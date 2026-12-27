@@ -14,62 +14,114 @@ index b720f8cc8..d0500868a 100644
  [[package]]
  name = "log"
 diff --git a/Cargo.toml b/Cargo.toml
-index dbb1120d8..48305e21b 100644
+index dbb1120d8..4187a12ba 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -594,3 +594,55 @@ opt-level = "z"
+@@ -582,7 +582,7 @@ opt-level = 3
+ opt-level = 3
+ 
+ [profile.release.package.bun_react_compiler]
+-opt-level = "s"
++opt-level = "z"
+ 
+ # The runners behind `--run-typescript-tests`, `--run-prettier-tests` and `--run-eslint-tests`. Only canary and debug
+ # builds have them, and the time goes into what they test, which keeps its own level.
+@@ -594,3 +594,98 @@ opt-level = "z"
  
  [profile.release.package.bun_lint_conformance]
  opt-level = "z"
 +
-+# Chronolog OS: a module that the host engine prepares whole. What no script waits on is built small.
++# Chronolog OS: a module that the host engine prepares whole. Cold crates are built for minimum size ("z"),
++# while hot runtime, interpreter, parser, printer, and I/O crates stay at the release speed profile.
 +[profile.release.package.bun_aot]
-+opt-level = "s"
++opt-level = "z"
 +
 +[profile.release.package.bun_aot_builtins]
-+opt-level = "s"
++opt-level = "z"
++
++[profile.release.package.bun_aot_interface]
++opt-level = "z"
 +
 +[profile.release.package.bun_sema]
-+opt-level = "s"
++opt-level = "z"
 +
 +[profile.release.package.bun_sema_driver]
-+opt-level = "s"
++opt-level = "z"
 +
 +[profile.release.package.bun_sema_parser]
-+opt-level = "s"
++opt-level = "z"
 +
 +[profile.release.package.bun_format]
-+opt-level = "s"
++opt-level = "z"
 +
 +[profile.release.package.bun_lint]
-+opt-level = "s"
++opt-level = "z"
 +
 +[profile.release.package.bun_lint_driver]
-+opt-level = "s"
++opt-level = "z"
 +
 +[profile.release.package.bun_lint_eslint]
-+opt-level = "s"
++opt-level = "z"
 +
 +[profile.release.package.bun_lint_typescript]
-+opt-level = "s"
++opt-level = "z"
 +
 +[profile.release.package.bun_lint_react]
-+opt-level = "s"
++opt-level = "z"
 +
 +[profile.release.package.bun_lint_plugins]
-+opt-level = "s"
++opt-level = "z"
 +
 +[profile.release.package.bun_lint_unicorn]
-+opt-level = "s"
++opt-level = "z"
++
++[profile.release.package.bun_lint_oxlint]
++opt-level = "z"
++
++[profile.release.package.bun_lint_jest]
++opt-level = "z"
++
++[profile.release.package.bun_lint_json]
++opt-level = "z"
++
++[profile.release.package.bun_lint_markdown]
++opt-level = "z"
++
++[profile.release.package.bun_lint_graph]
++opt-level = "z"
++
++[profile.release.package.bun_lint_react_compiler]
++opt-level = "z"
 +
 +[profile.release.package.bun_install]
-+opt-level = "s"
++opt-level = "z"
++
++[profile.release.package.bun_install_jsc]
++opt-level = "z"
++
++[profile.release.package.bun_install_types]
++opt-level = "z"
 +
 +[profile.release.package.bun_bundler]
-+opt-level = "s"
++opt-level = "z"
++
++[profile.release.package.bun_bundler_jsc]
++opt-level = "z"
 +
 +[profile.release.package.bun_css]
-+opt-level = "s"
++opt-level = "z"
++
++[profile.release.package.bun_css_jsc]
++opt-level = "z"
++
++[profile.release.package.bun_exe_format]
++opt-level = "z"
++
++[profile.release.package.bun_trim]
++opt-level = "z"
++
++[profile.release.package.bun_standalone_graph]
++opt-level = "z"
 +
 +[patch.crates-io]
 +libc = { path = "../rs/libc" }
@@ -201,6 +253,210 @@ index 9e6c8bd44..8361a5aa0 100644
  
  fn table_of<I: Id>(ids: &[Option<I>]) -> IdRemapTable {
      const { assert!(size_of::<Option<I>>() == 4 && align_of::<Option<I>>() == 4) };
+diff --git a/src/aot/engine/shared.rs b/src/aot/engine/shared.rs
+index d43a8e91f..bc157678c 100644
+--- a/src/aot/engine/shared.rs
++++ b/src/aot/engine/shared.rs
+@@ -43,7 +43,14 @@ pub struct StoredStrings {
+ }
+ 
+ pub fn has_compiler() -> bool {
+-    Bun__AOT__hasCompiler()
++    #[cfg(target_family = "wasm")]
++    {
++        false
++    }
++    #[cfg(not(target_family = "wasm"))]
++    {
++        Bun__AOT__hasCompiler()
++    }
+ }
+ 
+ /// The strings that the compiled images in `file`, a finished executable, store.
+diff --git a/src/aot/interface/linked.rs b/src/aot/interface/linked.rs
+index 6fd7a35ff..dc05fa49f 100644
+--- a/src/aot/interface/linked.rs
++++ b/src/aot/interface/linked.rs
+@@ -25,6 +25,7 @@ macro_rules! define_linked_functions {
+     )*};
+ }
+ 
++#[cfg(not(target_family = "wasm"))]
+ bun_core::declare_linked! {
+     pub fn bun_aot_compile(options: &Options<'_>, provider: &dyn SourceProvider, log: &mut Log) -> Result<Compilation, BuildFailed>;
+     pub fn bun_aot_log_diagnostic(log: &Log, code: Code, arguments: &[&[u8]]);
+@@ -49,3 +50,158 @@ bun_core::declare_linked! {
+     pub fn bun_aot_imports_vitest(path: &[u8], text: &[u8]) -> bool;
+     pub fn bun_aot_name_values_of_unlinked_files<'a>(files: &'a Files<'_>) -> Box<dyn NamedValues + 'a>;
+ }
++
++
++// Chronolog OS: `bun_aot` is omitted on WebAssembly (it emits native machine code).
++// `has_compiler()` returns `false` at compile time so LLVM prunes AOT compilation paths;
++// these stubs satisfy the remaining `bun_aot_interface` surface without linking `bun_aot`.
++#[cfg(target_family = "wasm")]
++#[cold]
++pub fn bun_aot_compile(
++    _options: &Options<'_>,
++    _provider: &dyn SourceProvider,
++    _log: &mut Log,
++) -> Result<Compilation, BuildFailed> {
++    unreachable!("AOT compiler is not built for wasm")
++}
++
++#[cfg(target_family = "wasm")]
++#[cold]
++pub fn bun_aot_log_diagnostic(_log: &Log, _code: Code, _arguments: &[&[u8]]) {}
++
++#[cfg(target_family = "wasm")]
++#[cold]
++pub(crate) fn bun_aot_parse_json<'s>(
++    _text: &[u8],
++    _arena: &'s Arena,
++    _atoms: &Interner<'s>,
++) -> Option<&'s DataValue<'s>> {
++    None
++}
++
++#[cfg(target_family = "wasm")]
++#[cold]
++pub fn bun_aot_check_option_word(
++    _earlier_words: &[Box<[u8]>],
++    word: &[u8],
++) -> Result<(), RejectedOptionWord> {
++    Err(RejectedOptionWord {
++        word: word.to_vec(),
++        sentence: b"AOT compilation is not supported on WebAssembly".to_vec(),
++    })
++}
++
++#[cfg(target_family = "wasm")]
++#[cold]
++pub fn bun_aot_used_features(_result: &EngineResult) -> UsedFeatures {
++    unreachable!("AOT compiler is not built for wasm")
++}
++
++#[cfg(target_family = "wasm")]
++#[cold]
++pub(crate) fn bun_aot_image(_result: &EngineResult) -> Option<&[u8]> {
++    None
++}
++
++#[cfg(target_family = "wasm")]
++#[cold]
++pub(crate) fn bun_aot_image_mut_and_symbols(
++    _result: &mut EngineResult,
++) -> (Option<&mut [u8]>, &[u8]) {
++    (None, &[])
++}
++
++#[cfg(target_family = "wasm")]
++#[cold]
++pub(crate) fn bun_aot_entry_module_ids(_result: &EngineResult) -> &[EngineModuleId] {
++    &[]
++}
++
++#[cfg(target_family = "wasm")]
++#[cold]
++pub(crate) fn bun_aot_new_statistics() -> Statistics {
++    Statistics(crate::Opaque::new(()))
++}
++
++#[cfg(target_family = "wasm")]
++#[cold]
++pub(crate) fn bun_aot_statistic(_statistics: &Statistics, _id: StatisticId) -> u64 {
++    0
++}
++
++#[cfg(target_family = "wasm")]
++#[inline]
++pub fn bun_aot_log_time_outside_stages(_name: &str) {}
++
++#[cfg(target_family = "wasm")]
++#[inline]
++pub fn bun_aot_log_part_outside_stages(_name: &str) {}
++
++#[cfg(target_family = "wasm")]
++#[cold]
++pub(crate) fn bun_aot_new_report_line(_kind: ExplainSet, _text: Vec<u8>) -> ReportEntry {
++    ReportEntry(crate::Opaque::new(()))
++}
++
++#[cfg(target_family = "wasm")]
++#[cold]
++pub fn bun_aot_write_summary(_input: &ReportInput<'_>, _has_colors: bool, _out: &mut Vec<u8>) {}
++
++#[cfg(target_family = "wasm")]
++#[cold]
++pub fn bun_aot_write_developer_options(_options: &AotOptions, _out: &mut Vec<u8>) {}
++
++#[cfg(target_family = "wasm")]
++#[cold]
++pub fn bun_aot_collect_report_entries(
++    _input: &ReportInput<'_>,
++    _kinds: ExplainSet,
++) -> Vec<ReportEntry> {
++    Vec::new()
++}
++
++#[cfg(target_family = "wasm")]
++#[cold]
++pub fn bun_aot_report_entries_to_messages(
++    _texts: &SourceTexts,
++    _entries: &[ReportEntry],
++) -> Vec<ReportMessage> {
++    Vec::new()
++}
++
++#[cfg(target_family = "wasm")]
++#[cold]
++pub fn bun_aot_write_obfuscation_map(
++    _engine: &EngineResult,
++    _texts: &SourceTexts,
++    _file_name: &[u8],
++    _debug_id: Option<&[u8]>,
++) -> Result<Vec<u8>, SourceChanged> {
++    Ok(Vec::new())
++}
++
++#[cfg(target_family = "wasm")]
++#[cold]
++pub fn bun_aot_globals_that_a_window_replaces() -> Vec<u32> {
++    Vec::new()
++}
++
++#[cfg(target_family = "wasm")]
++#[cold]
++pub fn bun_aot_lists_laid_anew_between_test_files() -> Vec<u32> {
++    Vec::new()
++}
++
++#[cfg(target_family = "wasm")]
++#[cold]
++pub fn bun_aot_imports_vitest(_path: &[u8], _text: &[u8]) -> bool {
++    false
++}
++
++#[cfg(target_family = "wasm")]
++#[cold]
++pub fn bun_aot_name_values_of_unlinked_files<'a>(
++    _files: &'a Files<'_>,
++) -> Box<dyn NamedValues + 'a> {
++    unreachable!("AOT compiler is not built for wasm")
++}
+diff --git a/src/aot/lib.rs b/src/aot/lib.rs
+index c866dbcff..7d86f7bee 100644
+--- a/src/aot/lib.rs
++++ b/src/aot/lib.rs
+@@ -12,7 +12,7 @@ pub mod engine;
+ pub mod ir;
+ pub mod known_helpers;
+ pub mod link;
+-#[cfg(not(test))]
++#[cfg(not(any(test, target_family = "wasm")))]
+ mod linked;
+ pub mod load;
+ pub mod lower;
 diff --git a/src/ast/b.rs b/src/ast/b.rs
 index 590699fe5..88ade0001 100644
 --- a/src/ast/b.rs
@@ -1252,7 +1508,7 @@ index 8e84b5d86..5e7009988 100644
  fn is_in_own_segment(address: usize) -> bool {
      use bun_sys::macho::{
 diff --git a/src/crash_handler/lib.rs b/src/crash_handler/lib.rs
-index 96edf31ea..fe0f6dd48 100644
+index 96edf31ea..26e77f84b 100644
 --- a/src/crash_handler/lib.rs
 +++ b/src/crash_handler/lib.rs
 @@ -231,15 +231,24 @@ pub mod debug {
@@ -1310,7 +1566,67 @@ index 96edf31ea..fe0f6dd48 100644
      }
  
      #[cfg(target_vendor = "apple")]
-@@ -2530,6 +2547,11 @@ mod draft {
+@@ -1880,10 +1897,59 @@ mod draft {
+         std::panic::set_hook(Box::new(rust_panic_hook));
+     }
+ 
++    /// Chronolog OS: only the place and the message, without the trace string and the report to bun.report.
++    /// It ends with SIGABRT and not with a trap, which would lose what was written.
++    #[cfg(target_os = "wasi")]
++    #[cold]
++    #[inline(never)]
++    fn rust_panic_hook(info: &std::panic::PanicHookInfo<'_>) {
++        fn write_stderr(bytes: &[u8]) {
++            if !bytes.is_empty() {
++                // SAFETY: fd 2 is stderr; `bytes` is a valid readable slice.
++                unsafe {
++                    libc::write(2, bytes.as_ptr().cast(), bytes.len());
++                }
++            }
++        }
++        fn write_u32(mut n: u32) {
++            let mut buf = [0u8; 10];
++            let mut i = buf.len();
++            loop {
++                i -= 1;
++                buf[i] = b'0' + (n % 10) as u8;
++                n /= 10;
++                if n == 0 {
++                    break;
++                }
++            }
++            write_stderr(&buf[i..]);
++        }
++
++        write_stderr(b"bun panic");
++        if let Some(loc) = info.location() {
++            write_stderr(b" at ");
++            write_stderr(loc.file().as_bytes());
++            write_stderr(b":");
++            write_u32(loc.line());
++        }
++        let payload = info.payload();
++        if let Some(s) = payload.downcast_ref::<&'static str>() {
++            write_stderr(b": ");
++            write_stderr(s.as_bytes());
++        } else if let Some(s) = payload.downcast_ref::<std::string::String>() {
++            write_stderr(b": ");
++            write_stderr(s.as_bytes());
++        }
++        write_stderr(b"\n");
++        // SAFETY: it does not return.
++        unsafe { libc::abort() }
++    }
++
+     /// `std::panic` hook: emit the same trace-string + auto-report as the fatal
+     /// `crash_handler()` path, then **abort**.
+     /// With `panic = "abort"` no unwind starts after this hook returns, so there
+     /// are no `catch_unwind` boundaries to reach.
++    #[cfg(not(target_os = "wasi"))]
+     #[cold]
+     #[inline(never)]
+     fn rust_panic_hook(info: &std::panic::PanicHookInfo<'_>) {
+@@ -2530,6 +2596,11 @@ mod draft {
      impl Platform {
          // Rust cannot concat ident names at const time without a proc-macro; spell out the cfg matrix.
          const CURRENT: u8 = {
@@ -1322,7 +1638,7 @@ index 96edf31ea..fe0f6dd48 100644
              #[cfg(all(target_os = "linux", not(target_env = "musl"), target_arch = "x86_64"))]
              {
                  b'l'
-@@ -2703,7 +2725,12 @@ mod draft {
+@@ -2703,7 +2774,12 @@ mod draft {
                  let _ = name_bytes;
                  return None;
              }
@@ -1604,6 +1920,33 @@ index 6c4313131..a58e55b77 100644
  
  impl HeapNode for EventLoopTimer {
      #[inline]
+diff --git a/src/executable/Cargo.toml b/src/executable/Cargo.toml
+index 057a1319a..a821ad5f6 100644
+--- a/src/executable/Cargo.toml
++++ b/src/executable/Cargo.toml
+@@ -10,8 +10,11 @@ bench = false
+ doctest = false
+ 
+ [dependencies]
+-bun_aot = { workspace = true, features = ["linked_names", "linked_archive"] }
+ bun_runtime = { path = "../runtime" }
+ 
++# Chronolog OS: `bun_aot` emits native machine code that cannot run on WebAssembly.
++[target.'cfg(not(target_family = "wasm"))'.dependencies]
++bun_aot = { workspace = true, features = ["linked_names", "linked_archive"] }
++
+ [lints]
+ workspace = true
+diff --git a/src/executable/lib.rs b/src/executable/lib.rs
+index cd7d255ab..4a07b2ea5 100644
+--- a/src/executable/lib.rs
++++ b/src/executable/lib.rs
+@@ -1,4 +1,5 @@
+ #![forbid(unsafe_code)]
+ 
++#[cfg(not(target_family = "wasm"))]
+ use bun_aot as _;
+ use bun_runtime as _;
 diff --git a/src/global_allocator/Cargo.toml b/src/global_allocator/Cargo.toml
 index 3d865fe6e..605b9ec12 100644
 --- a/src/global_allocator/Cargo.toml
@@ -4154,10 +4497,10 @@ index c8951f7e1..2e9699a06 100644
          pattern: JsLocal<'a, JSString>,
 diff --git a/src/jsc/bindings/AOTAbsent.cpp b/src/jsc/bindings/AOTAbsent.cpp
 new file mode 100644
-index 000000000..038cf3680
+index 000000000..223c66149
 --- /dev/null
 +++ b/src/jsc/bindings/AOTAbsent.cpp
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,70 @@
 +// Built in place of what runs compiled code and the debugger (BunCompiledModules.cpp, BunAOTRuntime.cpp,
 +// BunDebugger.cpp), for the functions that a program run from its source calls: each answers as it does when nothing is
 +// compiled and nothing debugs. What is not here or in an answer of `AOTAbsent.h` fails and says its name.
@@ -4219,6 +4562,9 @@ index 000000000..038cf3680
 +extern "C" void Bun__AOT__adoptPagesForNewThread(void*) { }
 +extern "C" void Bun__AOT__releaseUnusedPagesOfThread() { }
 +extern "C" bool Bun__AOT__tryThrowWithoutError(JSC::JSGlobalObject*) { return false; }
++extern "C" bool Bun__AOT__hasCompiler() { return false; }
++extern "C" size_t Bun__AOT__describeWhereThisThreadStopped(uint8_t*, size_t) { return 0; }
++extern "C" size_t Bun__AOT__describeWhatThreadsAreCompiling(uint8_t*, size_t) { return 0; }
 +// JavaScript cannot listen for a signal of a child that no call here starts
 +extern "C" void Bun__registerSignalsForForwarding() { }
 +extern "C" void Bun__unregisterSignalsForForwarding() { }
@@ -6280,7 +6626,7 @@ index 88615913c..8517bb739 100644
  
  // Overload for `StringImpl*` so callers like `toEncodedSlice(string.impl())` resolve here
 diff --git a/src/jsc/bindings/highway_brotli.cpp b/src/jsc/bindings/highway_brotli.cpp
-index a50969dfc..a9f43f048 100644
+index a50969dfc..051551bf3 100644
 --- a/src/jsc/bindings/highway_brotli.cpp
 +++ b/src/jsc/bindings/highway_brotli.cpp
 @@ -292,7 +292,9 @@ static HWY_INLINE uint32_t BitsOf(U8x32 mask)
@@ -6293,7 +6639,21 @@ index a50969dfc..a9f43f048 100644
      return __builtin_reduce_add(As<U16x8>(vtrn1q_u8(As<uint8x16_t>(low), As<uint8x16_t>(high))) & (U16x8 { 1, 2, 4, 8, 16, 32, 64, 128 } * 0x101));
  }
  #else
-@@ -545,7 +547,9 @@ static void BrotliFindMatches(const uint8_t* HWY_RESTRICT ring, size_t size, con
+@@ -300,8 +302,13 @@ static HWY_INLINE uint32_t BitsOf(I16x8 low, I16x8 high)
+ {
+     return As<uint16_t>(__builtin_convertvector(__builtin_shufflevector(low, high, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15), Lanes<bool, 16>));
+ }
++#if HWY_ARCH_WASM
++// clang 23.1 swaps the halves of a mask of 32 lanes that come from two vectors
++static HWY_INLINE uint32_t BitsOf(U8x32 mask) { return wasm_i8x16_bitmask(As<v128_t>(U8x16(mask.lo))) | uint32_t { wasm_i8x16_bitmask(As<v128_t>(U8x16(mask.hi))) } << 16; }
++#else
+ static HWY_INLINE uint32_t BitsOf(U8x32 mask) { return As<uint32_t>(__builtin_convertvector(mask, Lanes<bool, 32>)); }
+ #endif
++#endif
+ 
+ static HWY_INLINE U8x32 Differ(const uint8_t* a, const uint8_t* b) { return As<U8x32>(Load<U8x32>(a) != Load<U8x32>(b)); }
+ static HWY_INLINE uint32_t Differences(const uint8_t* a, const uint8_t* b) { return BitsOf(Differ(a, b)); }
+@@ -545,7 +552,9 @@ static void BrotliFindMatches(const uint8_t* HWY_RESTRICT ring, size_t size, con
              // The upper half of a sum of masks has the bits of both.
              const auto is_either = [&](U32x8 it, U32x8 a, U32x8 b) HWY_ATTR {
                  U32x8 first = As<U32x8>(it == a), second = As<U32x8>(it == b);
@@ -6304,7 +6664,7 @@ index a50969dfc..a9f43f048 100644
              };
              const auto swapped = [](auto pairs) HWY_ATTR { return __builtin_shufflevector(pairs, pairs, 1, 0, 3, 2, 5, 4, 7, 6); };
 diff --git a/src/jsc/bindings/highway_brotli_quick.cpp b/src/jsc/bindings/highway_brotli_quick.cpp
-index 5f967e5f4..ee6ef2d2c 100644
+index 5f967e5f4..c123cc0f0 100644
 --- a/src/jsc/bindings/highway_brotli_quick.cpp
 +++ b/src/jsc/bindings/highway_brotli_quick.cpp
 @@ -381,7 +381,9 @@ template<typename T> static HWY_INLINE void Put(void* to, T value) { memcpy(to,
@@ -6350,6 +6710,64 @@ index 5f967e5f4..ee6ef2d2c 100644
  #else
              const int16x8_t two = vreinterpretq_s16_u8(hn::TableLookupBytes(bytes, choice.indices[i]).raw), factor = vdupq_n_s16(factors >> 16 * i);
              sums[0].raw = vreinterpretq_u32_s32(vmlal_s16(vreinterpretq_s32_u32(sums[0].raw), vget_low_s16(two), vget_low_s16(factor)));
+@@ -2287,7 +2299,7 @@ static HWY_NOINLINE size_t BitsOf(const uint8_t* bytes, size_t count)
+ }
+ 
+ // Counts the literals, or a sample, and returns how many. Zero if `literals` like them take `most` bits.
+-static HWY_NOINLINE size_t CountItems(const uint16_t* items, size_t count, size_t literals, size_t most, WriteScratch& scratch)
++static HWY_NOINLINE size_t CountItems(const uint16_t* items, size_t count, uint64_t literals, uint64_t most, WriteScratch& scratch)
+ {
+     const DU16 d;
+     const DU32 d32;
+@@ -3264,7 +3276,7 @@ static HWY_NOINLINE void WriteCode(uint32_t* counts, size_t size, size_t flatten
+     }
+     if (used <= 1) {
+         const size_t symbol = used ? symbols[0] : 0;
+-        codes[symbol] = extra_bits ? extra_bits[symbol] - symbol : 0;
++        codes[symbol] = extra_bits ? uint64_t { extra_bits[symbol] } - symbol : 0;
+         writer.Write(4 + symbol_bits, 1 | symbol << 4);
+         out = writer;
+         return;
+@@ -3550,7 +3562,7 @@ static HWY_NOINLINE void CountByContext(const uint8_t* lut, uint32_t* literals,
+     hn::Vec<DU8> rows[8];
+     for (size_t i = 0; i < 8; ++i)
+         rows[i] = hn::LoadDup128(d8, lut + 16 * i) | hn::LoadDup128(d8, lut + 256 + 16 * i);
+-#if HWY_ARCH_X86
++#if HWY_ARCH_X86 || HWY_ARCH_WASM // whose lookups take the low four bits of an index below 128
+     for (size_t i = 7; i; --i)
+         rows[i] ^= rows[i - 1];
+ #endif
+@@ -3748,7 +3760,7 @@ static HWY_NOINLINE size_t Translate(uint64_t* codes, size_t count, const uint64
+     return bits;
+ }
+ 
+-static HWY_INLINE size_t Write(const Settings& settings, const Memory& memory, State& state, WriteScratch& scratch, size_t most, uint8_t* out, size_t position)
++static HWY_INLINE size_t Write(const Settings& settings, const Memory& memory, State& state, WriteScratch& scratch, uint64_t most, uint8_t* out, size_t position)
+ {
+     const size_t count = state.settled.literals, postfix = settings.postfix_bits[state.kind];
+     uint32_t* const literals = memory.literals;
+@@ -3773,7 +3785,7 @@ static HWY_INLINE size_t Write(const Settings& settings, const Memory& memory, S
+     };
+     if (state.has_items) {
+         finish_items();
+-        if (!CountItems(items, item_count, count * 100, most, scratch))
++        if (!CountItems(items, item_count, uint64_t { count } * 100, most, scratch))
+             return position;
+     } else if (has_contexts) {
+         (state.is_binary ? CountByContext<true> : CountByContext<false>)(lut, literals, count, scratch);
+@@ -3829,9 +3841,10 @@ static HWY_INLINE size_t Write(const Settings& settings, const Memory& memory, S
+ // What follows the header of the meta-block that is ready, which has `length` bytes. Nothing if they hardly shrink.
+ static size_t BrotliQuickWrite(const Settings& settings, const Memory& memory, State& state, Scratch& scratch, size_t length, uint8_t* out, size_t position)
+ {
+-    const size_t count = state.settled.literals, most = length * settings.max_size;
++    const size_t count = state.settled.literals;
++    const uint64_t most = uint64_t { length } * settings.max_size;
+     uint32_t* const literals = memory.literals;
+-    if (count < 4096 || count * 800 < most || state.has_items || BitsOf<4>(reinterpret_cast<const uint8_t*>(literals) + 2, count) * 100 < most)
++    if (count < 4096 || uint64_t { count } * 800 < most || state.has_items || uint64_t { BitsOf<4>(reinterpret_cast<const uint8_t*>(literals) + 2, count) } * 100 < most)
+         position = Write(settings, memory, state, scratch.write, most, out, position);
+     state.now.commands -= state.settled.commands;
+     state.now.literals -= count;
 diff --git a/src/jsc/bindings/highway_checksums.cpp b/src/jsc/bindings/highway_checksums.cpp
 index cd9e4e16c..1183488bf 100644
 --- a/src/jsc/bindings/highway_checksums.cpp
@@ -6378,7 +6796,7 @@ index cd9e4e16c..1183488bf 100644
              sum = hn::Xor(sum, products);
          }
 diff --git a/src/jsc/bindings/highway_deflate.cpp b/src/jsc/bindings/highway_deflate.cpp
-index ae941ee05..ef2eff504 100644
+index ae941ee05..e5d4560a0 100644
 --- a/src/jsc/bindings/highway_deflate.cpp
 +++ b/src/jsc/bindings/highway_deflate.cpp
 @@ -197,8 +197,10 @@ struct BitState {
@@ -6403,6 +6821,24 @@ index ae941ee05..ef2eff504 100644
              return both;
          };
          const auto four = [&](size_t lane) BUN_INLINED { return vpminq_u8(vpminq_u8(compare(lane), compare(lane + 1)), vpminq_u8(compare(lane + 2), compare(lane + 3))); };
+@@ -1702,7 +1706,7 @@ static HWY_NOINLINE void Spread(size_t from, size_t to, Ladder& ladder)
+     uint64_t longest = ladder.longest[from - 1];
+     for (size_t at = from; at < to; at++) {
+         ladder.longest[at] = longest = std::max(longest, ladder.longest[at]);
+-        const uint32_t both = __builtin_unpredictable(longest < (at + topRung) << 32) ? ~0u : ~longest;
++        const uint32_t both = __builtin_unpredictable(longest < uint64_t { at + topRung } << 32) ? ~0u : ~longest;
+         const auto top = hn::InsertLane(hn::Zero(hn::Full128<uint32_t>()), 0, both);
+         symbols = hn::Min(hn::CombineShiftRightBytes<1>(sixteen, hn::And(hn::BitCast(sixteen, top), hn::Set(sixteen, 31)), symbols), hn::Load(sixteen, ladder.symbols[at]));
+         low = hn::Min(hn::CombineShiftRightLanes<1>(eight, high, low), hn::Load(eight, ladder.distances[at]));
+@@ -1828,7 +1832,7 @@ static HWY_NOINLINE void FindPath(const uint8_t* bytes, size_t from, size_t to,
+             at--;
+             const int32_t least = hn::ReduceMin(eight, hn::Min(hn::SaturatedAdd(low, hn::Load(eight, prepared[0][i])), hn::SaturatedAdd(high, hn::Load(eight, prepared[1][i]))));
+             int32_t withMatch = least & ~15, len = least % 16 + 3;
+-            if (const uint64_t longest = ladder.longest[at]; longest >= (at + topRung + 1) << 32) {
++            if (const uint64_t longest = ladder.longest[at]; longest >= uint64_t { at + topRung + 1 } << 32) {
+                 // The lanes are for the 8 longest.
+                 const size_t first = std::min<size_t>((longest >> 32) - at, maxMatch) - 7;
+                 auto sums = hn::Set(du32, UINT32_MAX);
 diff --git a/src/jsc/bindings/highway_inflate.cpp b/src/jsc/bindings/highway_inflate.cpp
 index 048231c2e..0195f95c0 100644
 --- a/src/jsc/bindings/highway_inflate.cpp
@@ -6458,7 +6894,7 @@ index 048231c2e..0195f95c0 100644
 +}
 +#endif
 diff --git a/src/jsc/bindings/highway_zstd_ladder.cpp b/src/jsc/bindings/highway_zstd_ladder.cpp
-index 0df8fab01..aceec9375 100644
+index 0df8fab01..3379b4242 100644
 --- a/src/jsc/bindings/highway_zstd_ladder.cpp
 +++ b/src/jsc/bindings/highway_zstd_ladder.cpp
 @@ -192,7 +192,7 @@ template<class T> static HWY_INLINE T Load(const void* from)
@@ -6483,11 +6919,57 @@ index 0df8fab01..aceec9375 100644
      holds = As<T>(std::array { low, high });
  #endif
      return holds;
+@@ -229,6 +233,11 @@ template<class T, size_t N> static HWY_INLINE uint32_t BitsOf(Lanes<T, N> mask)
+     const uint8x16_t twos = vpaddq_u8(low, high), fours = vpaddq_u8(twos, twos);
+     return As<U32x4>(vpaddq_u8(fours, fours))[0];
+ #else
++#if HWY_ARCH_WASM
++    // clang 23.1 swaps the halves of a mask of 32 lanes that come from two vectors
++    if constexpr (N == 32)
++        return wasm_i8x16_bitmask(As<v128_t>(As<U8x32>(mask).lo)) | uint32_t { wasm_i8x16_bitmask(As<v128_t>(As<U8x32>(mask).hi)) } << 16;
++#endif
+     return As<std::conditional_t<N == 32, uint32_t, uint8_t>>(__builtin_convertvector(mask, Lanes<bool, N>));
+ #endif
+ }
+@@ -1691,7 +1700,9 @@ static HWY_NOINLINE size_t Link(const Chunk& c, ptrdiff_t floor, ptrdiff_t from,
+         __builtin_prefetch(source(lane.at, lane.distance));
+     };
+     const auto step_slowly = [&](Lane& lane) HWY_ATTR -> ptrdiff_t {
+-        const ptrdiff_t at = lane.at, distance = lane.distance;
++        const ptrdiff_t at = lane.at;
++        // An invalid distance is ~0u, which a ptrdiff_t of 32 bits would take for -1.
++        const int64_t distance = lane.distance;
+         if (distance > at + margin + 32 + older_len)
+             return at + (lane.distance == ~0u);
+         l.found_ends[lane.out] = at + MatchLen(r, c.origin + at, distance, ceiling - at), l.found_same[lane.out] = 0, l.found_distances[lane.out] = distance;
+@@ -1709,7 +1720,8 @@ static HWY_NOINLINE size_t Link(const Chunk& c, ptrdiff_t floor, ptrdiff_t from,
+     }
+     while (live != lanes) {
+         for (Lane* lane = lanes; lane < live; lane++) {
+-            const ptrdiff_t at = lane->at, distance = lane->distance;
++            const ptrdiff_t at = lane->at;
++            const int64_t distance = lane->distance;
+             bool is_inside = distance <= at + margin;
+             if (kHasOlder)
+                 is_inside |= (distance >= at + margin + 64) & (distance <= at + margin + older_len) & (at + margin >= 0);
 diff --git a/src/jsc/bindings/highway_zstd_stages.cpp b/src/jsc/bindings/highway_zstd_stages.cpp
-index 1f7804ed9..19d1087fc 100644
+index 1f7804ed9..958e30ff3 100644
 --- a/src/jsc/bindings/highway_zstd_stages.cpp
 +++ b/src/jsc/bindings/highway_zstd_stages.cpp
-@@ -290,9 +290,13 @@ template<class T, size_t N> static HWY_INLINE Lanes<T, N> Mask(auto holds)
+@@ -279,7 +279,12 @@ static HWY_INLINE uint32_t Bits(I8x32 of) { return Bits(of, of); }
+ static HWY_INLINE auto Signs(std::same_as<I8x32> auto... of) { return Bits(I8x32(of >> 7)...); }
+ #else
+ static HWY_INLINE uint32_t Signs(I32x8 of) { return As<uint8_t>(To<Lanes<bool, 8>>(of < 0)); }
++#if HWY_ARCH_WASM
++// clang 23.1 swaps the halves of a mask of 32 lanes that come from two vectors
++static HWY_INLINE uint32_t Signs(I8x32 of) { return wasm_i8x16_bitmask(As<v128_t>(I8x16(of.lo))) | uint32_t { wasm_i8x16_bitmask(As<v128_t>(I8x16(of.hi))) } << 16; }
++#else
+ static HWY_INLINE uint32_t Signs(I8x32 of) { return As<uint32_t>(To<Lanes<bool, 32>>(of < 0)); }
++#endif
+ static HWY_INLINE uint64_t Signs(I8x32 low, I8x32 high) { return Signs(low) | uint64_t { Signs(high) } << 32; }
+ static HWY_INLINE auto Bits(auto... of) { return Signs(of...); }
+ #endif
+@@ -290,9 +295,13 @@ template<class T, size_t N> static HWY_INLINE Lanes<T, N> Mask(auto holds)
      auto parts = As<std::array<decltype(V<uint8_t>::raw), sizeof(holds) / sizeof(V<uint8_t>)>>(holds);
      for (auto& part : parts) {
  #if HWY_ARCH_ARM_A64
@@ -6501,7 +6983,7 @@ index 1f7804ed9..19d1087fc 100644
  #endif
      }
      return As<Lanes<T, N>>(parts);
-@@ -390,6 +394,23 @@ static HWY_INLINE I16x16 NumberPairs(I8x32 marks)
+@@ -390,6 +399,23 @@ static HWY_INLINE I16x16 NumberPairs(I8x32 marks)
      const auto numbers = As<U8x32>(Tabulate<32>([](size_t i) { return uint8_t(i + 1); }));
      return Natively<I16x16>(numbers, marks, [](auto a, auto b) HWY_ATTR { return hn::SatWidenMulPairwiseAdd(D<int16_t>(), a, b); });
  }
@@ -6525,7 +7007,7 @@ index 1f7804ed9..19d1087fc 100644
  #endif
  
  #if HWY_TARGET == HWY_AVX2
-@@ -397,7 +418,9 @@ static HWY_INLINE I16x16 NumberPairs(I8x32 marks)
+@@ -397,7 +423,9 @@ static HWY_INLINE I16x16 NumberPairs(I8x32 marks)
  static HWY_INLINE U32x8 Thirds(U32x8 a, U32x8 b, U32x8 c)
  {
      U32x8 all = __builtin_shufflevector(__builtin_shufflevector(a, b, 0, 9, 2, 3, 12, 5, 6, 15), c, 0, 1, 10, 3, 4, 13, 6, 7);
@@ -6535,7 +7017,7 @@ index 1f7804ed9..19d1087fc 100644
      return all;
  }
  #endif
-@@ -419,7 +442,9 @@ static HWY_INLINE void StoreSequences(uint8_t* to, U32x8 a, U32x8 b, U32x8 c)
+@@ -419,7 +447,9 @@ static HWY_INLINE void StoreSequences(uint8_t* to, U32x8 a, U32x8 b, U32x8 c)
  {
  #if HWY_TARGET == HWY_AVX2
      a = a.s03614725, b = b.s50361472, c = c.s25036147;
@@ -6545,7 +7027,7 @@ index 1f7804ed9..19d1087fc 100644
      Store(to, Thirds(a, b, c));
      Store(to + 32, Thirds(c, a, b));
      Store(to + 64, Thirds(b, c, a));
-@@ -1999,7 +2024,9 @@ static size_t WriteLiterals(const uint8_t* symbols, size_t len, const uint64_t*
+@@ -1999,7 +2029,9 @@ static size_t WriteLiterals(const uint8_t* symbols, size_t len, const uint64_t*
              at = Opaque(at - kGroup), fourth = Opaque(fourth - kGroup);
              for (size_t i = kGroup; i--;) {
                  U64x4 a = codes[at[i]], b = codes[at[each + i]], c = codes[at[2 * each + i]], d = codes[fourth[i]];

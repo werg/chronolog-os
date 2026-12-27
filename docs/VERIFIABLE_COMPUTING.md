@@ -43,9 +43,11 @@ The money is in a [`chronolog-ledger`](https://github.com/werg/chronolog-ledger)
 | | How |
 |---|---|
 | **Read** a balance, an entry or a contract's state | A run is *shown* rows of the ledger: the rows and the proof that its signers signed them come with the command, every device checks them before the program starts, and they are part of the run's inputs. So the run record has them |
-| **Pay** | A program writes a request. The page shows it with the ledger's own review, made from the bytes that are signed, and the person signs with their key. A program never has a person's key, and its own words are shown as its words |
+| **Pay** | A program writes a request. The page shows it with the ledger's own review, made from the bytes that are signed, and the person signs with their key. Its own words are shown as its words. A program can also hold a key of its own and sign with it, without a request |
 | **Pay without being asked each time** | The program's device gets a right in the person's account: up to so much a day, or only to these. The ledger enforces it |
 | **Be paid for a result** | The checkers named in a contract run the record again and note what came out. The contract pays when enough of them noted the same |
+
+A key that a program holds is as private as the place it lies in: in a private page or window only those with access can read it, and in a shared OS every member can, because files and memory are on the log.
 
 ### How a program reads the ledger
 
@@ -104,7 +106,7 @@ Somebody who doubts it runs the job and compares. The first leaf that differs is
 
 ## 5. Agents
 
-An agent is a program or a person's helper that acts in the OS under an account. What it may do is decided **before** something counts and by every device alike, and never by a certificate afterwards: the OS refuses the run, the ledger refuses the payment. So a rule can't be passed by whoever controls the agent's machine.
+The sandbox is the limit. Inside it an agent may do anything, and there are no rules for agents of their own.
 
 ## 6. Evidence from outside
 
@@ -121,5 +123,4 @@ Two things can't be run again: what a web server answered, and what an enclave c
 | The page's side with the ledger's client, its review and limits, and a package with the ledger's helpers for programs | §2: not built |
 | Origins | §3: the last command of a file is known ([provenance.ts](../packages/wasm-os/src/provenance.ts)); the chain is not built |
 | Trees of steps | §4: not built |
-| Rules for agents | §5: accounts, permissions and the OS's policy are there; limits by amount are the ledger's |
 | Quotes and TLS proofs | §6: not built |

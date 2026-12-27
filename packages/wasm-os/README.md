@@ -569,7 +569,7 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/preview` | Verify staged branch outputs and construct a preview tree (`readPreviewTree`) |
 | `@chronolog/wasm-os/friendly-errors` | Browser-safe plain words for every code the OS can surface (`explainFailure`), the time and memory limits, and real suggestions for a missing command or Python module |
 | `@chronolog/wasm-os/requests` | What programs ask a person to do with their own key: `openRequests` and `answerRequest` |
-| `@chronolog/wasm-os/outside` | HTTP for programs that ask for it through `/dev/http`, as real Node does: `createOutside(app, { owner, approve, vault, ... })` makes the requests on this device and writes the answers onto the log as they come |
+| `@chronolog/wasm-os/outside` | HTTP for programs that ask for it through `/dev/http`, as real Node does: `createOutside(app, { owner, approve, vault, ... })` makes the requests on this device and writes the answers onto the log as they come. With a `vault` the program holds placeholders for keys and tokens, without one the values |
 | `@chronolog/wasm-os/vault` | Keys that programs use without having them: `keepSecret` gives a placeholder, and `outside` puts the key in its place for the sites it is for |
 | `@chronolog/wasm-os/device-store` | `deviceStore(name)`: what stays on this device, such as the vault, in IndexedDB |
 | `@chronolog/wasm-os/drive-watch` | `createDriveWatch(app, { mine })` wakes programs that watch the drive (`fs.watch`, inotify) when somebody changes what they watch |

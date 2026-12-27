@@ -1,0 +1,27 @@
+--- a/hwy/ops/wasm_128-inl.h
++++ b/hwy/ops/wasm_128-inl.h
+@@ -2691,20 +2691,15 @@
+ template <typename T, size_t N, typename TI, size_t NI>
+ HWY_API Vec128<TI, NI> TableLookupBytes(const Vec128<T, N> bytes,
+                                         const Vec128<TI, NI> from) {
+-  return Vec128<TI, NI>{wasm_i8x16_swizzle(bytes.raw, from.raw)};
++  // As Intel's PSHUFB, which looks at the low four bits and at the highest one
++  return Vec128<TI, NI>{wasm_i8x16_swizzle(
++      bytes.raw, wasm_v128_and(from.raw, wasm_i8x16_const_splat(-113)))};
+ }
+ 
+ template <typename T, size_t N, typename TI, size_t NI>
+ HWY_API Vec128<TI, NI> TableLookupBytesOr0(const Vec128<T, N> bytes,
+                                            const Vec128<TI, NI> from) {
+-  const DFromV<decltype(from)> d;
+-  // Mask size must match vector type, so cast everything to this type.
+-  Repartition<int8_t, decltype(d)> di8;
+-  Repartition<int8_t, DFromV<decltype(bytes)>> d_bytes8;
+-  const auto msb = BitCast(di8, from) < Zero(di8);
+-  const auto lookup =
+-      TableLookupBytes(BitCast(d_bytes8, bytes), BitCast(di8, from));
+-  return BitCast(d, IfThenZeroElse(msb, lookup));
++  return TableLookupBytes(bytes, from);
+ }
+ 
+ // ------------------------------ Hard-coded shuffles

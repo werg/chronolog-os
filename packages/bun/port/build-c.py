@@ -20,7 +20,11 @@ common = target + [
     '-mllvm', '-wasm-use-legacy-eh=false', '-mllvm', '-wasm-enable-sjlj', '-Wno-everything',
     '-D_GNU_SOURCE', '-D_BSD_SOURCE', '-D_WASI_EMULATED_MMAN', '-D_WASI_EMULATED_SIGNAL',
     '-D_WASI_EMULATED_PROCESS_CLOCKS', '-D_WASI_EMULATED_GETPID', '-DNDEBUG',
+    # Without vectors, Highway's kernels emulate them. The compiler makes none of loops by itself: that takes more code.
+    '-msimd128', '-fno-vectorize', '-fno-slp-vectorize',
 ]
+# Cold C/C++ libraries (SQLite, BoringSSL) are compiled for size; hot runtime/bindings/highway stay at -O2.
+common_size = ['-Os' if f == '-O2' else f for f in common]
 system = ['-isystem', f'{here}/epoll/include', '-isystem', env['POSIX_INCLUDE']]
 
 bun_defines = [
@@ -51,7 +55,9 @@ def sources(group):
         # The V8 C++ ABI that native addons import: it is the 64-bit one, and no addon can be loaded here
         files = [f for f in files if '/bindings/v8/' not in f and not f.startswith('src/jsc/bindings/v8/')]
         # What runs a program compiled ahead of time: there is none without JavaScriptCore's compiler
-        files = [f for f in files if os.path.basename(f) not in ('BunAOTCompile.cpp', 'BunAOTRuntime.cpp', 'BunCompiledModules.cpp', 'quic.cpp', 'node_quic_shim.c')]
+        files = [f for f in files if os.path.basename(f) not in (
+            'AOTTextCoding.cpp', 'BunAOTCompile.cpp', 'BunAOTRuntime.cpp', 'BunCompiledEntryPoint.cpp',
+            'BunCompiledModules.cpp', 'quic.cpp', 'node_quic_shim.c')]
         # The debugger and its agents (JavaScriptCore is built without the remote inspector), the sampling profiler, the
         # views of a web page, and what only Bun's own tests call
         files = [f for f in files if not re.fullmatch(r'BunDebugger\.cpp|Inspector\w*\.cpp|BunCPUProfiler\.cpp|ChromeBackend\.cpp|InternalForTesting\.cpp', os.path.basename(f))]
@@ -59,7 +65,7 @@ def sources(group):
     if group == 'boringssl':
         root = f'{vendor}/boringssl'
         manifest = json.load(open(f'{root}/gen/sources.json'))
-        flags = common + ['-fno-rtti', '-DOPENSSL_NO_ASM', f'-I{root}/include'] + system
+        flags = common_size + ['-fno-rtti', '-DOPENSSL_NO_ASM', f'-I{root}/include'] + system
         return [(f'{root}/{f}', flags) for part in ('bcm', 'crypto', 'ssl', 'decrepit') for f in manifest[part]['srcs']]
     if group == 'wasm':
         # packages/nodejs' WebAssembly, with JavaScriptCore as its engine. Traps and exceptions of a module are C++
@@ -80,7 +86,7 @@ def sources(group):
         defines = ('ENABLE_COLUMN_METADATA', 'ENABLE_RTREE', 'ENABLE_FTS3', 'ENABLE_FTS3_PARENTHESIS', 'ENABLE_FTS5', 'ENABLE_JSON1',
                    'ENABLE_MATH_FUNCTIONS', 'ENABLE_UPDATE_DELETE_LIMIT', 'UDL_CAPABLE_PARSER', 'ENABLE_SESSION',
                    'ENABLE_PREUPDATE_HOOK', 'ENABLE_DBSTAT_VTAB', 'ENABLE_GEOPOLY', 'ENABLE_RBU', 'ENABLE_PERCENTILE')
-        flags = common + [f'-DSQLITE_{d}=1' for d in defines] + ['-DSQLITE_MAX_VARIABLE_NUMBER=250000'] + system
+        flags = common_size + [f'-DSQLITE_{d}=1' for d in defines] + ['-DSQLITE_MAX_VARIABLE_NUMBER=250000'] + system
         return [(f'{port}/src/jsc/bindings/sqlite/sqlite3.c', flags)]
     sys.exit(f'no group {group}')
 
@@ -92,19 +98,19 @@ def stamps(out, *also):
     return [[name, s.st_mtime_ns, s.st_size] for name, s in ((name, os.stat(name)) for name in [out, *read, *also])]
 
 
-def up_to_date(out, *also):
-    """Whether what `out` was made of is as it was then. A changed file need not be a newer one (a copy keeps its time),
+def up_to_date(command, out, *also):
+    """Whether what `out` was made of, and the command, are as they were then. A changed file need not be a newer one (a copy keeps its time),
     and Clang refuses a precompiled header over any change, so this compares for equality."""
     try:
         with open(f'{out}.stamp') as f:
-            return json.load(f) == stamps(out, *also)
+            return json.load(f) == [command, stamps(out, *also)]
     except (OSError, ValueError):
         return False
 
 
-def made(out, *also):
+def made(command, out, *also):
     with open(f'{out}.stamp', 'w') as f:
-        json.dump(stamps(out, *also), f)
+        json.dump([command, stamps(out, *also)], f)
 
 
 def compile_one(item):
@@ -118,26 +124,26 @@ def compile_one(item):
     if cxx and (group == 'bun' or source.endswith('webassembly-jsc.cpp')):
         flags = flags + pch
         also = pch[1:]  # the -MF list of an object does not name the precompiled header
-    if up_to_date(out, *also):
-        return None
     cmd = [f"{sdk}/bin/clang++" if cxx else f"{sdk}/bin/clang", f"-std={'gnu++23' if cxx else 'gnu17'}",
            *[f for f in flags if cxx or f != '-fno-rtti'], '-MD', '-MF', f'{out}.d', '-c', source, '-o', out]
+    if up_to_date(cmd, out, *also):
+        return None
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode:
         return (group, source, r.stderr)
-    made(out, *also)
+    made(cmd, out, *also)
 
 
 def precompiled_header():
     """Bun's build includes root-pch.h in every C++ file of its own, and they count on it."""
     out = f'{work}/obj/root.pch'
     header = f'{port}/src/jsc/bindings/root-pch.h'
-    if not up_to_date(out):
-        cmd = [f'{sdk}/bin/clang++', '-std=gnu++23', *bun_flags, '-fpch-instantiate-templates', '-x', 'c++-header', header, '-MD', '-MF', f'{out}.d', '-o', out]
+    cmd = [f'{sdk}/bin/clang++', '-std=gnu++23', *bun_flags, '-fpch-instantiate-templates', '-x', 'c++-header', header, '-MD', '-MF', f'{out}.d', '-o', out]
+    if not up_to_date(cmd, out):
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode:
             sys.exit('root-pch.h:\n' + r.stderr[:6000])
-        made(out)
+        made(cmd, out)
     return ['-include-pch', out]
 
 

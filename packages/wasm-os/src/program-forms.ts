@@ -32,6 +32,9 @@ export const PYTHON_LIMITS = Object.freeze({ maxMemoryBytes: 2 * 1024 ** 3, maxF
 /** The limits of the image's Node.js. Memory that a program does not use costs nothing. TypeScript needs over 100 MiB for the smallest program. */
 export const NODE_LIMITS = Object.freeze({ maxMemoryBytes: 2 * 1024 ** 3 })
 
+/** The limits of the image's Bun. */
+export const BUN_LIMITS = Object.freeze({ maxMemoryBytes: 2 * 1024 ** 3 })
+
 // The shell's own memory, of which it takes what it uses: `tar`, `sort` and others are part of it. It has no fuel budget of its own: every command it starts runs within it.
 // With it every OS run has a limited program, which Chronolog proves once its process proofs
 // commit packages' limits (upstream DX20).

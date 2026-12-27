@@ -42,6 +42,8 @@ export const TOOL_JOBS = Object.freeze([
 
 /** Jobs of the image's Node.js (node-image.ts): an image that has `npx` has it, and its `node` is Node itself. */
 const NODE_IMAGE_JOBS = new Set(['node', 'npm', 'npx'])
+/** Bun is in the image as a job only. */
+const BUN_IMAGE_JOBS = new Set(['bun', 'bunx'])
 
 const HELP_FLAGS = new Set(['-h', '--help', '-V', '--version', 'help'])
 const NPM_NETWORK_SUBCMDS = new Set(['install', 'i', 'add'])
@@ -116,7 +118,7 @@ export function classifyEffectCommand(line: string, availableJobs: Set<string> |
   const own = (name: string) => name.includes('/') ? !/^\/(?:pkg|bin|usr\/bin)\/[^/]+$/u.test(name) : commands !== null && !commands.has(name) && !jobs.has(name)
   if (jobs.has('sh')) {
     const live = argv && first !== undefined ? [first].find(own)
-      : commandNames(line).find(name => own(name) || (jobs.has(name) && (NODE_IMAGE_JOBS.has(name) || effectsForJob(name).includes('http'))))
+      : commandNames(line).find(name => own(name) || (jobs.has(name) && (NODE_IMAGE_JOBS.has(name) || BUN_IMAGE_JOBS.has(name) || effectsForJob(name).includes('http'))))
     if (live !== undefined) return { mode: 'job', effects: ['tty', 'http', 'compute'], program: live, argv: ['sh', '-c', line], reason: `${live} runs on the terminal and can ask for the network.` }
   }
   if (!argv || first === undefined) {
@@ -140,6 +142,10 @@ export function classifyEffectCommand(line: string, availableJobs: Set<string> |
       }
     }
     return { mode: 'oneshot', effects: [], program: prog, argv, reason: null }
+  }
+
+  if (BUN_IMAGE_JOBS.has(prog) && jobs.has(prog)) {
+    return { mode: 'job', effects: ['tty', 'http', 'compute'], program: prog, argv, reason: `${prog} runs as a job, and can ask for the network.` }
   }
 
   // Node.js in a terminal: its output comes as it is written, it hears the person, and it may ask for the network.

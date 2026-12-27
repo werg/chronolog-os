@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""spill.py in.wasm out.wasm [crates]: make a WebAssembly program's native stack scannable by a conservative GC.
+"""spill.py in.wasm out.wasm [crates] [exempt]: make a WebAssembly program's native stack scannable by a conservative GC.
 
 A collector that scans linear memory cannot see wasm locals or the operand stack. Before every call this puts
-into a frame on the linear (C) stack every i32, i64 and f64 that the caller still holds and that may be a pointer:
+into a frame on the linear (C) stack every i32, i64, f64 and vector that the caller still holds and that may be a pointer:
 the locals that are live after the call, and the whole operand stack, the call's arguments included. Stack values
 under a block/loop/if/try_table are stored when it is entered. A pointer is held whole or as half of an i64; the
 frame slots are 8 bytes, so a scan of 32-bit words sees both.
@@ -19,12 +19,30 @@ arithmetic on these is not a pointer.
 every type in them, so a function whose name has none of these crates stores nothing. What it was given is in the frame of
 the caller that knew what it was. It keeps the frame, which bounds recursion.
 
+`exempt` names exact function symbols from native C/C++ libraries that can never hold a JavaScript value, extracted at
+link time via `llvm-nm` (port/link/exempt.py) with collisions against non-exempt objects subtracted. Each exempted
+library keeps its recursion stack-guard frame while omitting GC pointer spill stores:
+- ICU (`libicui18n.a`, `libicuuc.a`, `libicudata.a`): operates purely on UTF-16/UTF-8 character buffers, locale/calendar
+  structs, and read-only data tables with no JavaScript callbacks; JSC/Bun callers extract raw character pointers before
+  entering ICU and spill their own frames.
+- SQLite (`obj/sqlite/*.o`): pure C database engine operating on page buffers, B-tree/VDBE structs, and opaque `void*`
+  user-data contexts; any custom JS SQL function, aggregate, collation, or hook trampoline lives in Bun's C++/Rust
+  wrapper (`src/jsc/bindings/sqlite/`), which is NOT exempt and spills its live pointers, while JS objects attached to
+  SQLite contexts are rooted via `JSC::Strong`/`WriteBarrier`.
+- BoringSSL (`obj/boringssl/*.o`): pure C/C++ crypto and TLS engine operating on byte buffers, ASN.1/X.509 structs, and
+  `BIO`/`SSL`/`EVP` state; any TLS callback (BIO, SNI/ALPN, verify, keylog) lives in Bun's usockets/crypto wrappers,
+  which are NOT exempt and still spill their live pointers.
+
+Pass `-` for `crates` when supplying `exempt` without a crate list.
+
 Needs the export __stack_pointer. Functions that set up the stack pointer themselves are left alone."""
 import re, sys, time
 
 I32, I64, F32, F64, V128 = 0x7F, 0x7E, 0x7D, 0x7C, 0x7B
 FUNCREF, EXTERNREF, EXNREF = 0x70, 0x6F, 0x69
-SPILLED = (I32, I64, F64)
+# A vector may hold two pointers: compilers copy 16 bytes at once with one
+SPILLED = (I32, I64, F64, V128)
+def width(t): return 2 if t == V128 else 1
 NO_FRAME = {'_start', '_initialize', 'wasi_thread_start', '__wasi_thread_start', '__wasm_init_memory', '__wasm_init_tls',
             '__wasm_init_tls_memory', '__wasm_call_ctors', '__wasm_apply_data_relocs', '__wasm_apply_global_relocs'}
 
@@ -68,6 +86,29 @@ _num(0xB2, 0xB6, 1, F32, False); _num(0xB7, 0xBB, 1, F64, False); _num(0xBC, 0xB
 _num(0xBE, 0xBE, 1, F32, False); _num(0xBF, 0xBF, 1, F64, True); _num(0xC0, 0xC1, 1, I32, False); _num(0xC2, 0xC4, 1, I64, False)
 LOADS = {0x28: I32, 0x29: I64, 0x2A: F32, 0x2B: F64, 0x2C: I32, 0x2D: I32, 0x2E: I32, 0x2F: I32, 0x30: I64, 0x31: I64, 0x32: I64, 0x33: I64, 0x34: I64, 0x35: I64}
 ATOMIC_T = (I32, I64, I32, I32, I64, I64, I64)
+
+# 0xFD, the vector instructions, whose result is a vector unless said otherwise
+def _codes(*ranges): return {o for lo, hi in ranges for o in range(lo, hi + 1)}
+V_LOADS = _codes((0x00, 0x0A), (0x5C, 0x5D))
+V_LANE_LOADS, V_LANE_STORES = _codes((0x54, 0x57)), _codes((0x58, 0x5B))
+V_EXTRACT = {0x15: I32, 0x16: I32, 0x18: I32, 0x19: I32, 0x1B: I32, 0x1D: I64, 0x1F: F32, 0x21: F64}
+V_REPLACE = (0x17, 0x1A, 0x1C, 0x1E, 0x20, 0x22)
+V_ASK = (0x53, 0x63, 0x64, 0x83, 0x84, 0xA3, 0xA4, 0xC3, 0xC4)  # answer an i32
+V_OF_ONE = _codes((0x0F, 0x14), (0x4D, 0x4D), (0x5E, 0x62), (0x67, 0x6A), (0x74, 0x75), (0x7A, 0x7A), (0x7C, 0x7F), (0x80, 0x81), (0x87, 0x8A),
+                  (0x94, 0x94), (0xA0, 0xA1), (0xA7, 0xAA), (0xC0, 0xC1), (0xC7, 0xCA), (0xE0, 0xE1), (0xE3, 0xE3), (0xEC, 0xED), (0xEF, 0xEF), (0xF8, 0xFF))
+
+def vector(b, i):
+    """The instruction after 0xFD: its number, and where the next one begins."""
+    sub, i = uleb(b, i)
+    if sub > 0xFF: raise ValueError('0xFD %d' % sub)
+    if sub <= 0x0B or 0x54 <= sub <= 0x5D:
+        a = b[i]; i = skip_leb(b, i)
+        if a & 0x40: i = skip_leb(b, i)
+        i = skip_leb(b, i)
+        if 0x54 <= sub <= 0x5B: i += 1
+    elif sub in (0x0C, 0x0D): i += 16
+    elif 0x15 <= sub <= 0x22: i += 1
+    return sub, i
 
 class Module:
     def __init__(self, data):
@@ -181,6 +222,18 @@ def is_plain_rust(name, holding):
     crates = set(re.findall(r'(?<![\w:])([a-z]\w*)::', name))
     return not crates & holding and any(crate in ('core', 'alloc', 'hashbrown') or crate.startswith('bun_') for crate in crates)
 
+EXEMPT_NEVER_PREFIXES = ('std::', '_ZNSt', '_ZNKSt', '_ZSt', 'operator new', 'operator delete', '__cxa_')
+
+def is_exempt_library(name, exempt):
+    """Whether `name` is an exact function symbol from an exempt native library (ICU, SQLite, BoringSSL)."""
+    if not name or not exempt: return False
+    if 'std::__' in name or name.startswith(EXEMPT_NEVER_PREFIXES): return False
+    return name in exempt
+
+def read_exempt(path):
+    with open(path, encoding='utf8') as f:
+        return {line.strip() for line in f if line.strip() and not line.lstrip().startswith('#')}
+
 def instrument(mod, type_index, body, stats, collects, stores):
     params, results = mod.types[type_index]
     n, i = uleb(body, 0)
@@ -235,7 +288,7 @@ def instrument(mod, type_index, body, stats, collects, stores):
         del stack[f.height:]; f.dead = True
         bb = new_bb()  # unreachable code
     def live_now(): return not ctrl[-1].dead
-    def slots_of(entries): return sum(1 for t, o in entries if o and t in SPILLED)
+    def slots_of(entries): return sum(width(t) for t, o in entries if o and t in SPILLED)
     def exceptional(from_bb):
         for f in ctrl:
             for depth_target in f.catches: succ[from_bb].append(depth_target)
@@ -395,6 +448,19 @@ def instrument(mod, type_index, body, stats, collects, stores):
             elif sub == 16: i = skip_leb(body, i); push(I32, 0)
             elif sub == 17: i = skip_leb(body, i); pop(3)
             else: raise ValueError('0xFC %d' % sub)
+        elif op == 0xFD:
+            sub, i = vector(body, i)
+            if sub in V_LOADS: pop(); push(V128)
+            elif sub == 0x0B or sub in V_LANE_STORES: pop(2)
+            elif sub == 0x0C: push(V128, 0)
+            elif sub in V_LANE_LOADS: pop(2); push(V128)
+            elif sub in V_EXTRACT:
+                origin = pop()[0][1]; push(V_EXTRACT[sub], origin if sub in (0x1B, 0x1D, 0x21) else 0)
+            elif sub in V_ASK: pop(); push(I32, 0)
+            else:
+                origin = 0
+                for g in pop(1 if sub in V_OF_ONE else 3 if sub == 0x52 else 2): origin |= g[1]
+                push(V128, origin)
         elif op == 0xFE:
             sub, i = uleb(body, i)
             if sub == 3: i += 1; continue
@@ -484,18 +550,17 @@ def instrument(mod, type_index, body, stats, collects, stores):
         while len(pool) <= k:
             pool.append(fp + len(extra_locals)); extra_locals.append(t)
         return pool[k]
-    STORE = {I32: b'\x36\x02', I64: b'\x37\x03', F64: b'\x39\x03'}
+    STORE = {I32: b'\x36\x02', I64: b'\x37\x03', F64: b'\x39\x03', V128: b'\xfd\x0b\x03'}
     get_fp = b'\x20' + enc(fp)
     # first the slots of the operand stack, then one for each local that is ever stored
     stack_slots = 0
     for entries, base in [f_entries for f_entries, frame in opens.values() if frame.has_call] + [(c[2], c[3]) for c in calls]:
-        stack_slots = max(stack_slots, base + sum(map(may_point, entries)))
-    local_slot = {}
+        stack_slots = max(stack_slots, base + sum(width(entry[0]) for entry in entries if may_point(entry)))
+    local_slot, max_slots = {}, stack_slots
     for live in wanted_at:
         while live:
             x = (live & -live).bit_length() - 1; live &= live - 1
-            if x not in local_slot: local_slot[x] = stack_slots + len(local_slot)
-    max_slots = stack_slots + len(local_slot)
+            if x not in local_slot: local_slot[x] = max_slots; max_slots += width(local_types[x])
 
     def store(entries, base, live):
         """Code that stores the operand stack entries of the current block from slot `base`, then the locals `live`."""
@@ -514,7 +579,7 @@ def instrument(mod, type_index, body, stats, collects, stores):
             for x, k in zip(reversed(held), range(low, len(entries))):
                 t = entries[k][0]
                 if may_point(entries[k]):
-                    out += get_fp + b'\x20' + enc(x) + STORE[t] + enc(slot * 8); slot += 1
+                    out += get_fp + b'\x20' + enc(x) + STORE[t] + enc(slot * 8); slot += width(t)
                 out += b'\x20' + enc(x)
         while live:
             x = (live & -live).bit_length() - 1; live &= live - 1
@@ -610,18 +675,16 @@ def skip_instruction(b, i):
         sub, i = uleb(b, i)
         for _ in range({8: 2, 9: 1, 10: 2, 11: 1, 12: 2, 13: 1, 14: 2, 15: 1, 16: 1, 17: 1}.get(sub, 0)): i = skip_leb(b, i)
         return i
+    if op == 0xFD: return vector(b, i)[1]
     if op == 0xFE:
         sub, i = uleb(b, i)
         return i + 1 if sub == 3 else memarg(i)
     return i
 
-def main():
-    start = time.time()
-    data = open(sys.argv[1], 'rb').read()
+def process_module(data, holding=None, exempt=None):
     mod = Module(data)
     mod.types_changed = False
-    stats = {'calls': 0, 'framed': 0, 'max_slots': 0, 'plain': 0}
-    holding = set(open(sys.argv[3]).read().split()) if len(sys.argv) > 3 else None
+    stats = {'calls': 0, 'framed': 0, 'max_slots': 0, 'plain': 0, 'exempt': 0, 'collecting': 0, 'functions': 0}
     for section in mod.sections:
         if section[0] != 10: continue
         s = section[1]
@@ -638,9 +701,11 @@ def main():
             name = mod.names.get(index, '')
             if name not in NO_FRAME:
                 plain = holding is not None and is_plain_rust(name, holding)
+                exempt_fn = not plain and is_exempt_library(name, exempt)
                 stats['plain'] += plain
+                stats['exempt'] += exempt_fn
                 try:
-                    body = instrument(mod, mod.func_types[index], body, stats, collects, not plain)
+                    body = instrument(mod, mod.func_types[index], body, stats, collects, not (plain or exempt_fn))
                 except Exception as e:
                     raise SystemExit('spill.py: function %d %s: %r' % (index, name, e))
             out += enc(len(body)) + body
@@ -650,11 +715,23 @@ def main():
         for section in mod.sections:
             if section[0] == 1:
                 section[1] = enc(len(mod.types)) + b''.join(b'\x60' + enc(len(p)) + bytes(p) + enc(len(r)) + bytes(r) for p, r in mod.types)
+    out_bytes = bytearray(data[:8])
+    for sid, s in mod.sections:
+        out_bytes += bytes([sid]) + enc(len(s)) + s
+    return bytes(out_bytes), stats
+
+def main():
+    start = time.time()
+    data = open(sys.argv[1], 'rb').read()
+    crates_arg = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] != '-' else None
+    exempt_arg = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4] != '-' else None
+    holding = set(open(crates_arg, encoding='utf8').read().split()) if crates_arg else None
+    exempt = read_exempt(exempt_arg) if exempt_arg else None
+    out_bytes, stats = process_module(data, holding=holding, exempt=exempt)
     with open(sys.argv[2], 'wb') as f:
-        f.write(data[:8])
-        for sid, s in mod.sections: f.write(bytes([sid]) + enc(len(s)) + s)
-    print('spill.py: %(functions)d functions, %(collecting)d may collect, %(plain)d hold no cell, %(framed)d with a frame, %(calls)d calls stored for, at most %(max_slots)d slots' % stats,
-          '%d -> %d bytes, %.0f s' % (len(data), sum(len(s) + 6 for _, s in mod.sections) + 8, time.time() - start))
+        f.write(out_bytes)
+    print('spill.py: %(functions)d functions, %(collecting)d may collect, %(plain)d hold no cell, %(exempt)d exempt library, %(framed)d with a frame, %(calls)d calls stored for, at most %(max_slots)d slots' % stats,
+          '%d -> %d bytes, %.0f s' % (len(data), len(out_bytes), time.time() - start))
 
 if __name__ == '__main__':
     main()
