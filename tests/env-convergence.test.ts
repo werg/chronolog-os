@@ -44,7 +44,12 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
       capabilities: { vfsAllow: ['/mnt/work/'], topicWrites: [], fuelBudget: 50000 } } },
   }, { cas: sourceCas })
   let submits = 0
-  const counted = Object.create(app, { submit: { value: (request: Parameters<typeof app.submit>[0]) => { ++submits; return app.submit(request) } } }) as typeof app
+  const submit = (request: Parameters<typeof app.submit>[0]) => { ++submits; return app.submit(request) }
+  const counted = new Proxy(app, { get(of, key) {
+    if (key === 'submit') return submit
+    const value: unknown = Reflect.get(of, key, of)
+    return typeof value === 'function' ? value.bind(of) : value
+  } })
   const before = await diffEnv(app, { lock })
   assert.deepEqual(before.updates.map(u => u.topic), ['os/dev', 'db', 'procs'])
   assert.ok(present(before.task).writes.includes('vfs'), 'the drive takes the seeds in the same write')

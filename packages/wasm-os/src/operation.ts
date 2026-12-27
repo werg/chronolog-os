@@ -362,7 +362,7 @@ export async function write(app: { submit(submission: OsSubmission): Promise<Sub
   const operationId = asked.operationId ?? 'os.' + globalThis.crypto.randomUUID()
   const op = await submitOperation(app, { ...asked, operationId })
   const done = 'materialized' in op ? await observeOperation(op) : null
-  const outcomes = 'outcomes' in op ? op.outcomes : []
+  const outcomes = (done as { outcomes?: Written['outcomes'] } | null)?.outcomes ?? ('outcomes' in op ? op.outcomes : [])
   const accepted = done !== null ? done.outcome === 'accepted' : outcomes.length > 0 && outcomes.every(at => at.outcome === 'accepted')
   const reason = accepted ? null : refusalReason({ rejectionCode: done?.rejectionCode, outcomes }) ?? 'refused'
   return { op, operationId, opId: done?.opId ?? null, stored: done !== null || op.stored !== false, accepted, outcome: accepted ? 'accepted' : 'rejected', reason, rejectionCode: accepted ? null : done?.rejectionCode ?? reason, outcomes }
