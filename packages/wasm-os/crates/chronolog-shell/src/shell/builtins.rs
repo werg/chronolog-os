@@ -1,4 +1,5 @@
 //! State scoped to one interpreter, and the builtins that read it.
+use super::sdk;
 use crate::input::Input;
 use super::Shell;
 use crate::coreutils;
@@ -14,7 +15,7 @@ pub(super) fn identifier(name: &str) -> bool {
 }
 
 /// What `set -o` turns on.
-pub(super) const SET_OPTIONS: [&str; 7] = ["allexport", "errexit", "errtrace", "noglob", "nounset", "pipefail", "xtrace"];
+pub(super) const SET_OPTIONS: [&str; 9] = ["allexport", "errexit", "errtrace", "monitor", "noclobber", "noglob", "nounset", "pipefail", "xtrace"];
 
 /// The `set -o` name of a one-letter option.
 fn flag_name(letter: char) -> Option<&'static str> {
@@ -25,8 +26,16 @@ fn flag_name(letter: char) -> Option<&'static str> {
         'f' => "noglob",
         'a' => "allexport",
         'E' => "errtrace",
+        'm' => "monitor",
+        'C' => "noclobber",
         _ => return None,
     })
+}
+
+/// Puts the terminal back into the mode it had.
+struct Restore(i32, sdk::TtyMode);
+impl Drop for Restore {
+    fn drop(&mut self) { sdk::tty_set(self.0, &self.1, false); }
 }
 
 impl Shell {
@@ -37,6 +46,8 @@ impl Shell {
         child.exit_trap = None;
         if !child.errtrace { child.error_trap = None; }
         child.inherited_traps();
+        child.is_process = false;
+        child.of_own = false;
         child.substitution_status = None;
         child.command_string = false;
         child.late = Rc::default();
@@ -83,6 +94,7 @@ impl Shell {
             files.finish(&outer, stdout, stderr);
         }
         self.settle_jobs(stdout, stderr);
+        self.settle_controlled(stdout, stderr);
         self.exit_requested.unwrap_or(status)
     }
 
@@ -151,6 +163,8 @@ impl Shell {
             "allexport" => &mut self.allexport,
             "errexit" => &mut self.errexit,
             "errtrace" => &mut self.errtrace,
+            "monitor" => &mut self.monitor,
+            "noclobber" => &mut self.noclobber,
             "noglob" => &mut self.noglob,
             "nounset" => &mut self.nounset,
             "pipefail" => &mut self.pipefail,
@@ -168,10 +182,16 @@ impl Shell {
     /// `sh [options] -c commands [name [args...]]`, or commands from `stdin` (also `-s [args...]`).
     /// `self.arg0` is the name it was started by.
     pub fn invoke(&mut self, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        if args.len() == 1 && args[0] == "--version" {
+            let _ = writeln!(stdout, "{}", crate::support::version("sh"));
+            return 0;
+        }
         let (mut commands, mut from_stdin) = (false, false);
         // As bash has it when it is started as `sh`
         self.shopts.inherit_errexit = self.arg0.rsplit('/').next() != Some("bash");
         let mut i = 0;
+        let mut session = super::interactive::Options { login: self.arg0.starts_with('-'), ..Default::default() };
+        let mut asked = false;
         while let Some(arg) = args.get(i).map(String::as_str) {
             if arg == "--" || arg == "-" {
                 i += 1;
@@ -182,15 +202,26 @@ impl Shell {
                 break;
             }
             i += 1;
-            // There are no startup files to read or skip
-            if matches!(arg, "--login" | "--noprofile" | "--norc") {
+            match arg {
+                "--login" => session.login = true,
+                "--noprofile" => session.noprofile = true,
+                "--norc" => session.norc = true,
+                "--rcfile" | "--init-file" => {
+                    session.rcfile = args.get(i).cloned();
+                    i += 1;
+                }
+                "--posix" | "--noediting" => {}
+                _ => {}
+            }
+            if matches!(arg, "--login" | "--noprofile" | "--norc" | "--rcfile" | "--init-file" | "--posix" | "--noediting") {
                 continue;
             }
             for ch in arg[1..].chars() {
                 let known = match ch {
                     'c' if enabled => { commands = true; true }
                     's' if enabled => { from_stdin = true; true }
-                    'l' if enabled => true,
+                    'l' if enabled => { session.login = true; true }
+                    'i' if enabled => { asked = true; true }
                     'o' => {
                         i += 1;
                         args.get(i - 1).is_some_and(|name| self.set_option(name, enabled))
@@ -209,6 +240,19 @@ impl Shell {
             }
         }
         let operands = args.get(i..).unwrap_or_default();
+        let terminal = std::io::IsTerminal::is_terminal(&std::io::stdin()) && std::io::IsTerminal::is_terminal(&std::io::stderr());
+        // Only the shell that is this program's own may take the terminal
+        let alone = self.is_process && !self.captured;
+        if std::io::IsTerminal::is_terminal(&std::io::stdout()) || std::io::IsTerminal::is_terminal(&std::io::stderr()) { self.ctl.seen.set(cfg!(target_os = "wasi")); }
+        if alone && (asked || !commands && (operands.is_empty() || from_stdin) && terminal && std::io::IsTerminal::is_terminal(&std::io::stdin())) {
+            if commands {
+                session.command = operands.first().cloned();
+                self.pos_args = operands.get(2..).unwrap_or_default().to_vec();
+            } else {
+                self.pos_args = operands.to_vec();
+            }
+            return self.interact(session, stdin, stdout, stderr);
+        }
         if commands {
             let Some(script) = operands.first() else {
                 let _ = writeln!(stderr, "sh: -c: option requires an argument");
@@ -221,6 +265,7 @@ impl Shell {
         }
         let Some(file) = operands.first().filter(|_| !from_stdin) else {
             self.pos_args = operands.to_vec();
+            self.reads_input = true;
             let script = String::from_utf8_lossy(stdin).into_owned();
             stdin.settle();
             return self.run_script(&script, &Input::none(), stdout, stderr);
@@ -250,7 +295,10 @@ impl Shell {
 
     /// `$-`
     pub(super) fn flags(&self) -> String {
-        [('a', self.allexport), ('e', self.errexit), ('f', self.noglob), ('u', self.nounset), ('x', self.xtrace), ('E', self.errtrace)].iter().filter(|(_, on)| *on).map(|(c, _)| c).collect()
+        // Commands are always remembered by name (`h`) and braces expanded (`B`)
+        [('a', self.allexport), ('e', self.errexit), ('f', self.noglob), ('h', true), ('i', self.ctl.interactive.get()), ('m', self.monitor), ('n', false),
+            ('u', self.nounset), ('x', self.xtrace), ('B', true), ('C', self.noclobber), ('E', self.errtrace), ('c', self.command_string), ('s', self.reads_input && !self.command_string)]
+            .iter().filter(|(_, on)| *on).map(|(c, _)| c).collect()
     }
 
     pub(super) fn options(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
@@ -420,9 +468,10 @@ impl Shell {
         0
     }
 
-    /// `read [-r] [-p prompt] [-d delimiter] [-a array] [name...]`
-    pub(super) fn read_line(&mut self, args: &[String], stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> i32 {
-        let (mut raw, mut delimiter, mut array, mut from, mut most) = (false, b'\n', None, None, usize::MAX);
+    /// `read [-r] [-p prompt] [-d delimiter] [-n characters] [-t seconds] [-u descriptor] [-a array] [name...]`
+    pub(super) fn read_line(&mut self, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        let (mut raw, mut delimiter, mut array, mut from, mut most, mut within) = (false, b'\n', None, None, usize::MAX, None);
+        let (mut silent, mut prompt) = (false, String::new());
         let mut i = 0;
         while let Some(arg) = args.get(i).filter(|a| a.len() > 1 && a.starts_with('-')) {
             i += 1;
@@ -430,6 +479,7 @@ impl Shell {
             for (at, flag) in arg[1..].char_indices() {
                 if matches!(flag, 'r' | 's') {
                     raw |= flag == 'r';
+                    silent |= flag == 's';
                     continue;
                 }
                 let mut value = arg[at + 2..].to_string();
@@ -438,10 +488,16 @@ impl Shell {
                     i += 1;
                 }
                 match flag {
-                    // No terminal shows the prompt
-                    'p' => {}
+                    'p' => prompt = value,
                     'd' => delimiter = value.bytes().next().unwrap_or(0),
                     'a' => array = Some(value),
+                    't' => match value.parse::<f64>() {
+                        Ok(seconds) if seconds >= 0.0 => within = Some(seconds),
+                        _ => {
+                            let _ = writeln!(stderr, "sh: read: {value}: invalid timeout specification");
+                            return 1;
+                        }
+                    },
                     'n' => match value.parse() {
                         Ok(n) => most = n,
                         Err(_) => {
@@ -470,7 +526,28 @@ impl Shell {
             return 2;
         }
         // `-u` reads its descriptor's file instead of the input
+        let shells = stdin;
         let stdin = from.as_ref().unwrap_or(stdin);
+        // `-t 0` only asks
+        if within == Some(0.0) { return i32::from(stdin.ready(Some(0.0)) == Some(false)); }
+        // At a terminal the prompt is shown, and `-s` and `-n` set its mode while this reads
+        let tty = stdin.fd().filter(|_| from.is_none() && self.ctl.seen.get());
+        let mode = tty.and_then(|tty| sdk::tty_get(tty).map(|mode| (tty, mode)));
+        let _restore = mode.map(|(tty, mode)| {
+            self.write_out(stdout, stderr);
+            let _ = std::io::stderr().write_all(prompt.as_bytes()).and_then(|()| std::io::stderr().flush());
+            let mut own = mode;
+            if silent { own.lflag &= !(sdk::ECHO | sdk::ECHONL); }
+            if most != usize::MAX || delimiter != b'\n' {
+                own.lflag &= !sdk::ICANON;
+                own.cc[sdk::VMIN] = 1;
+                own.cc[sdk::VTIME] = 0;
+            }
+            sdk::tty_set(tty, &own, false);
+            Restore(tty, mode)
+        });
+        let began = std::time::Instant::now();
+        let mut late = false;
         // Characters a backslash quoted separate nothing
         let mut text: Vec<(u8, bool)> = Vec::new();
         let mut ended = false;
@@ -479,7 +556,29 @@ impl Shell {
         let bytewise = locale.is_some_and(|value| matches!(&*value, "C" | "POSIX"));
         // How many bytes the character still has that the last one began
         let mut more = 0u32;
+        // What there is to say goes out before this waits for more input
+        if !stdout.is_empty() && stdin.fd().is_some() && stdin.ready(Some(0.0)) == Some(false) { self.write_out(stdout, stderr); }
         while most > 0 || more > 0 {
+            if within.is_some() || self.is_process && !self.traps.is_empty() || self.ctl.interactive.get() {
+                match stdin.ready(within.map(|seconds| seconds - began.elapsed().as_secs_f64())) {
+                    Some(true) => {}
+                    Some(false) => {
+                        late = true;
+                        break;
+                    }
+                    // Its trap runs now, and then it reads on. Where it cannot be told what is there, reading does.
+                    None => {
+                        let taken = self.take_signals(shells, stdout, stderr);
+                        // Ctrl-C ends it
+                        if self.ctl.interrupted.get() { return 130; }
+                        if taken.is_some() {
+                            self.write_out(stdout, stderr);
+                            if self.exit_requested.is_some() { return 1; }
+                            continue;
+                        }
+                    }
+                }
+            }
             let Some(b) = stdin.next() else { break };
             if b == 0 && delimiter != 0 { continue; }
             if more > 0 && b & 0xc0 != 0x80 {
@@ -505,9 +604,11 @@ impl Shell {
             }
         }
         ended |= most == 0;
+        // As if SIGALRM had ended it
+        let failed = if late { 142 } else { i32::from(!ended) };
         let string = |part: &[(u8, bool)]| String::from_utf8_lossy(&part.iter().map(|(b, _)| *b).collect::<Vec<_>>()).into_owned();
         if names.is_empty() && array.is_none() {
-            return i32::from(!self.assign_or_say("REPLY", string(&text), stderr) || !ended);
+            return if self.assign_or_say("REPLY", string(&text), stderr) { failed } else { 1 };
         }
         let ifs = self.env.get("IFS").cloned().unwrap_or_else(|| " \t\n".into());
         let separates = |(b, quoted): (u8, bool)| !quoted && ifs.as_bytes().contains(&b);
@@ -538,7 +639,7 @@ impl Shell {
             }
             self.forget(&array);
             Rc::make_mut(&mut self.arrays).insert(array, items);
-            return i32::from(!ended);
+            return failed;
         }
         for (index, name) in names.iter().enumerate() {
             let value = if index + 1 < names.len() { field(&mut rest) } else {
@@ -549,6 +650,6 @@ impl Shell {
             };
             if !self.assign_or_say(name, value, stderr) { return 1; }
         }
-        i32::from(!ended)
+        failed
     }
 }

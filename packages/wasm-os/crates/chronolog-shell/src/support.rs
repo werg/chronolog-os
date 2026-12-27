@@ -23,6 +23,14 @@ pub fn take_unsupported() -> bool {
 }
 
 thread_local! {
+    /// The columns of the terminal that the builtin that runs now writes to, where it does.
+    static TERMINAL: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+pub fn set_terminal(columns: Option<usize>) { TERMINAL.set(columns) }
+pub fn terminal() -> Option<usize> { TERMINAL.get() }
+
+thread_local! {
     /// `yes` wrote all it writes, and a pipeline has yet to see whether its reader wanted more.
     static ENDLESS: Cell<bool> = const { Cell::new(false) };
 }
@@ -41,6 +49,17 @@ pub fn program_first(cmd: &str, args: &[String]) -> bool {
     }
 }
 
+/// What a command says to `--version`: whose it is, and for some, which version it is written after,
+/// since who starts them compares that.
+pub fn version(cmd: &str) -> String {
+    match cmd {
+        "rg" => "ripgrep 14.1.1 (chronolog-shell)".into(),
+        "jq" => "jq-1.7.1-chronolog".into(),
+        "sh" | "bash" | "dash" | "ash" => "bash (chronolog-shell), version 5.3.0(1)-release".into(),
+        _ => format!("{cmd} (chronolog-shell)"),
+    }
+}
+
 /// Whether `/pkg/<name>` is this shell under a command's name, as the OS image has `/pkg/ls` for
 /// programs that start `ls` themselves. To start it from here would be this program once more.
 pub fn is_shell_name(name: &str) -> bool {
@@ -56,7 +75,10 @@ pub fn short_options<'a>(cmd: &str, args: &'a [String]) -> Cow<'a, [String]> {
     let known: &[(&str, &str)] = match cmd {
         "cat" => &[("number", "-n"), ("number-nonblank", "-b"), ("squeeze-blank", "-s"), ("show-all", "-A"), ("show-ends", "-E"), ("show-tabs", "-T"), ("show-nonprinting", "-v")],
         "ls" => &[("quote-name", "-Q"), ("size", "-s"), ("kibibytes", "-k"), ("no-group", "-o"), ("all", "-a"), ("almost-all", "-A"), ("recursive", "-R"), ("reverse", "-r"), ("human-readable", "-h"), ("directory", "-d"),
-            ("inode", "-i"), ("dereference", "-L"), ("classify", "-F"), ("color", ""), ("color=", "")],
+            ("inode", "-i"), ("dereference", "-L"), ("classify", "-F"), ("width=", "-w"), ("tabsize=", "-T"), ("literal", "-N"),
+            // Letters that nobody types
+            ("color", "-\x01"), ("color=", "-\x02")],
+        "mkfifo" | "mknod" => &[("mode=", "-m")],
         "mkdir" => &[("parents", "-p"), ("verbose", "-v"), ("mode=", "-m")],
         "rm" => &[("recursive", "-r"), ("force", "-f"), ("verbose", "-v"), ("dir", "-d")],
         "rmdir" => &[("parents", "-p"), ("verbose", "-v"), ("ignore-fail-on-non-empty", "-I")],
@@ -114,11 +136,15 @@ pub fn short_options<'a>(cmd: &str, args: &'a [String]) -> Cow<'a, [String]> {
         "column" => &[("table", "-t"), ("separator=", "-s"), ("output-separator=", "-o")],
         "od" => &[("address-radix=", "-A"), ("format=", "-t"), ("skip-bytes=", "-j"), ("read-bytes=", "-N"), ("width=", "-w"),
             ("output-duplicates", "-v")],
+        "xxd" => &[("plain", "-p"), ("ps", "-p"), ("postscript", "-p"), ("revert", "-r"), ("bits", "-b"), ("include", "-i"), ("len=", "-l"), ("seek=", "-s"), ("cols=", "-c")],
+        "hexdump" | "hd" => &[("canonical", "-C"), ("length=", "-n"), ("skip=", "-s"), ("no-squeezing", "-v")],
         "shuf" => &[("echo", "-e"), ("input-range=", "-i"), ("head-count=", "-n"), ("output=", "-o"), ("repeat", "-r"), ("zero-terminated", "-z")],
         "base64" => &[("decode", "-d"), ("ignore-garbage", "-i"), ("wrap=", "-w")],
         "basename" => &[("multiple", "-a"), ("suffix=", "-s")],
         "seq" => &[("separator=", "-s"), ("equal-width", "-w"), ("format=", "-f")],
-        "diff" => &[("unified", "-u"), ("unified=", "-U"), ("brief", "-q"), ("report-identical-files", "-s")],
+        "diff" => &[("unified", "-u"), ("unified=", "-U"), ("brief", "-q"), ("report-identical-files", "-s"), ("recursive", "-r"), ("new-file", "-N"),
+            ("exclude=", "-x"), ("label=", "-L"), ("text", "-a"), ("ignore-case", "-i"), ("ignore-space-change", "-b"), ("ignore-all-space", "-w"),
+            ("ignore-blank-lines", "-B"), ("ignore-trailing-space", "-Z"), ("show-c-function", "-p")],
         "cmp" => &[("silent", "-s"), ("quiet", "-s")],
         "jq" => &[("raw-output", "-r"), ("compact-output", "-c")],
         "xargs" => &[("null", "-0"), ("no-run-if-empty", "-r"), ("max-args=", "-n"), ("max-procs=", "-P"), ("max-lines=", "-L"), ("replace=", "-I"),

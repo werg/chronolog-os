@@ -126,9 +126,29 @@ struct Grep {
     most: Option<usize>,
 }
 
+/// Where a search is in its input.
+#[derive(Default)]
+struct Sought {
+    /// Lines that were looked at, and those that matched.
+    line: usize,
+    matched: usize,
+    /// The next line that is not shown yet, and how far the lines after a match go.
+    next: usize,
+    until: usize,
+    /// The lines that were not shown and may stand before a match.
+    held: std::collections::VecDeque<(usize, String)>,
+}
+
 impl Grep {
     /// The matching lines of `data`, and how many there are.
     fn search(&self, data: &[u8], name: Option<&str>, regex: &Regex, stdout: &mut Vec<u8>) -> usize {
+        let mut sought = Sought::default();
+        self.go_on(&mut sought, data, name, regex, stdout);
+        self.close(&sought, name, stdout)
+    }
+
+    /// Look at the next lines of an input. None for more, or how many bytes were not needed.
+    fn go_on(&self, sought: &mut Sought, data: &[u8], name: Option<&str>, regex: &Regex, stdout: &mut Vec<u8>) -> Option<usize> {
         let text = String::from_utf8_lossy(data);
         let show = !self.quiet && !self.count && !self.files_with && !self.files_without;
         let label = |out: &mut Vec<u8>, line: usize, mark: char| {
@@ -136,23 +156,32 @@ impl Grep {
             if self.numbers { let _ = write!(out, "{line}{mark}"); }
         };
         let context = self.before > 0 || self.after > 0;
-        let lines: Vec<&str> = if context { text.lines().collect() } else { Vec::new() };
-        let mut matched = 0;
-        // The next line that is not shown yet, and how far the lines after a match go
-        let (mut next, mut until) = (0, 0);
-        for (i, line) in text.lines().enumerate() {
-            if self.most.is_some_and(|most| matched >= most) && i >= until { break; }
-            let hit = self.most.is_none_or(|most| matched < most) && regex.is_match(line) != self.invert;
+        let decides = self.quiet || self.files_with || self.files_without;
+        // Whether no line after those looked at counts
+        let done = |sought: &Sought| decides && sought.matched > 0 || self.most.is_some_and(|most| sought.matched >= most && sought.line >= sought.until);
+        let mut at = 0;
+        // Where the last line that `-m` counts ends
+        let mut full = None;
+        for whole in text.split_inclusive('\n') {
+            if done(sought) { break; }
+            at += whole.len();
+            let line = whole.strip_suffix('\n').map_or(whole, |l| l.strip_suffix('\r').unwrap_or(l));
+            let i = sought.line;
+            sought.line += 1;
+            let hit = self.most.is_none_or(|most| sought.matched < most) && regex.is_match(line) != self.invert;
             if !hit {
-                if show && i < until {
+                if show && i < sought.until {
                     label(stdout, i + 1, '-');
                     let _ = writeln!(stdout, "{line}");
-                    next = i + 1;
+                    sought.next = i + 1;
+                } else if show && self.before > 0 {
+                    if sought.held.len() == self.before { sought.held.pop_front(); }
+                    sought.held.push_back((i, line.to_string()));
                 }
                 continue;
             }
-            matched += 1;
-            if self.quiet || self.files_with || self.files_without { break; }
+            sought.matched += 1;
+            if self.most == Some(sought.matched) { full = Some(at); }
             if !show { continue; }
             if self.only {
                 for found in regex.find_iter(line).filter(|m| !m.is_empty() && !self.invert) {
@@ -162,17 +191,24 @@ impl Grep {
                 continue;
             }
             if context {
-                let from = i.saturating_sub(self.before).max(next);
-                if from > next && matched > 1 { let _ = writeln!(stdout, "--"); }
-                for (at, line) in lines.iter().enumerate().take(i).skip(from) {
+                let from = i.saturating_sub(self.before).max(sought.next);
+                if from > sought.next && sought.matched > 1 { let _ = writeln!(stdout, "--"); }
+                for (at, line) in sought.held.drain(..).filter(|(at, _)| *at >= from) {
                     label(stdout, at + 1, '-');
                     let _ = writeln!(stdout, "{line}");
                 }
-                (next, until) = (i + 1, i + 1 + self.after);
+                (sought.next, sought.until) = (i + 1, i + 1 + self.after);
             }
             label(stdout, i + 1, ':');
             let _ = writeln!(stdout, "{line}");
         }
+        // `String::from_utf8_lossy` may be longer than what it was made of
+        done(sought).then(|| (text.len() - full.unwrap_or(at)).min(data.len()))
+    }
+
+    /// What is said once the input has ended, and how many lines matched.
+    fn close(&self, sought: &Sought, name: Option<&str>, stdout: &mut Vec<u8>) -> usize {
+        let matched = sought.matched;
         if self.quiet { return matched; }
         if (self.files_with && matched > 0) || (self.files_without && matched == 0) {
             let _ = writeln!(stdout, "{}", name.unwrap_or("(standard input)"));
@@ -193,8 +229,11 @@ struct Choice {
 }
 
 impl Choice {
-    fn search(&self, shown: &str, path: &str, out: &mut Vec<(String, String)>) {
+    /// `below`: found in a directory, not named.
+    fn search(&self, shown: &str, path: &str, below: bool, out: &mut Vec<(String, String)>) {
         let Ok(meta) = fs::metadata(path) else { return };
+        // A FIFO is read only where it is named
+        if below && !(meta.is_dir() || meta.is_file()) { return; }
         let any = |globs: &[crate::glob::Glob], name: &str| globs.iter().any(|glob| glob.matches(name));
         if !meta.is_dir() {
             let name = path.rsplit('/').next().unwrap_or(path);
@@ -205,10 +244,10 @@ impl Choice {
         let mut names: Vec<String> = entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         for name in &names {
-            let below = |base: &str| format!("{}/{name}", base.trim_end_matches('/'));
-            let path = below(path);
+            let under = |base: &str| if base.is_empty() { name.clone() } else { format!("{}/{name}", base.trim_end_matches('/')) };
+            let path = under(path);
             if any(&self.skipped, name) && fs::metadata(&path).is_ok_and(|m| m.is_dir()) { continue; }
-            self.search(&if shown == "." { name.clone() } else { below(shown) }, &path, out);
+            self.search(&under(shown), &path, true, out);
         }
     }
 }
@@ -276,21 +315,26 @@ pub fn grep(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
         matched
     };
     if operands.is_empty() && !recursive {
-        let matched = find(stdin, None, "(standard input)", stdout, stderr);
-        // It stops after the last line that it selects
-        let most = if search.quiet || search.files_with || search.files_without { Some(1) } else { search.most };
-        if let Some(most) = most.filter(|most| *most > 0 && matched >= *most) {
-            let text = String::from_utf8_lossy(stdin);
-            let lines = text.split_inclusive('\n').scan(0, |at, line| {
-                *at += line.len();
-                Some((*at, line.trim_end_matches(['\n', '\r'])))
-            });
-            let end = lines.filter(|(_, line)| regex.is_match(line) != search.invert).nth(most - 1).map_or(text.len(), |(end, _)| end);
-            stdin.leave(text.len() - end);
-        }
+        // What is no text is told of once, and then only counted
+        let (mut sought, mut binary) = (Sought::default(), false);
+        let checks = !has('a') && (shows || has('I'));
+        crate::stream::lines(stdin, b'\n', stdout, &mut |data, stdout| {
+            binary |= checks && data.contains(&0);
+            if !binary { return search.go_on(&mut sought, data, None, &regex, stdout); }
+            if has('I') { return Some(0); }
+            let before = sought.matched;
+            let left = silent.go_on(&mut sought, data, None, &regex, stdout);
+            if sought.matched > before {
+                let _ = writeln!(stderr, "grep: (standard input): binary file matches");
+                return Some(0);
+            }
+            left
+        });
+        let matched = if binary { sought.matched } else { search.close(&sought, None, stdout) };
         return i32::from(matched == 0);
     }
-    if operands.is_empty() { operands.push(".".into()); }
+    // Without a directory it is this one, and names are bare
+    if operands.is_empty() { operands.push("".into()); }
     let choice = Choice { include, exclude, skipped };
     let mut files = Vec::new();
     let mut rc = 0;
@@ -299,7 +343,7 @@ pub fn grep(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
         let path = resolve_path(cwd, &operand);
         match fs::metadata(&path) {
             _ if operand == "-" => files.push((operand, path)),
-            Ok(_) if recursive => choice.search(&operand, &path, &mut files),
+            Ok(_) if recursive => choice.search(&operand, &path, false, &mut files),
             Ok(meta) if meta.is_dir() => rc = if has('s') { 2 } else { failed(stderr, &format!("{operand}: Is a directory")) },
             Ok(_) => files.push((operand, path)),
             Err(_) => rc = if has('s') { 2 } else { failed(stderr, &format!("{operand}: No such file or directory")) },
@@ -320,7 +364,12 @@ pub fn grep(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
 }
 
 pub fn rg(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    match crate::search::run(args, cwd, &mut stdin.reader(), stdout, stderr) {
+    let ran = if stdin.live() {
+        crate::search::run(args, cwd, &mut Coming { input: stdin, begun: Vec::new() }, true, &mut Live(stdout), stderr)
+    } else {
+        crate::search::run(args, cwd, &mut stdin.reader(), false, stdout, stderr)
+    };
+    match ran {
         Ok(code) => code,
         Err(stop) => {
             let message = match stop {
@@ -330,6 +379,36 @@ pub fn rg(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stder
             let _ = writeln!(stderr, "rg: {}", unsupported(message));
             2
         }
+    }
+}
+
+/// A live input as `rg` reads it: what has come, and nothing is waited for beyond that.
+struct Coming<'a> {
+    input: &'a Input,
+    begun: Vec<u8>,
+}
+
+impl Read for Coming<'_> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.begun.is_empty() { self.input.piece(&mut self.begun); }
+        let read = self.begun.as_slice().read(out)?;
+        self.begun.drain(..read);
+        Ok(read)
+    }
+}
+
+/// Output that goes out when it is flushed, as far as it leads somewhere.
+struct Live<'a>(&'a mut Vec<u8>);
+
+impl Write for Live<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        crate::stream::emit(self.0);
+        Ok(())
     }
 }
 
@@ -515,9 +594,11 @@ pub fn sort(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
     let last = |a: &&str, b: &&str| if has('u') || has('s') { Ordering::Equal } else if order.reverse { b.cmp(a) } else { a.cmp(b) };
     let compare = |a: &&str, b: &&str| by_keys(a, b).then_with(|| last(a, b));
     if has('c') || has('C') {
-        return match lines.windows(2).find(|pair| compare(&pair[0], &pair[1]) == Ordering::Greater) {
-            Some(pair) => {
-                if has('c') { fail(&format!("disorder: {}", pair[1])); }
+        // With -u, equal ones are out of order too
+        let wrong = |order| order == Ordering::Greater || order == Ordering::Equal && has('u');
+        return match lines.windows(2).enumerate().find(|(_, pair)| wrong(compare(&pair[0], &pair[1]))) {
+            Some((at, pair)) => {
+                if has('c') { fail(&format!("{}:{}: disorder: {}", files.first().map_or("-", |f| f.as_str()), at + 2, pair[1])); }
                 1
             }
             None => 0,
@@ -548,10 +629,6 @@ pub fn uniq(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
         }
     };
     let has = |flag: char| found.iter().any(|(c, _)| *c == flag);
-    let data = match read_inputs(&files[..files.len().min(1)], cwd, stdin, stderr, "uniq") {
-        Ok(data) => data,
-        Err(rc) => return rc,
-    };
     let mut sizes = [0, 0, usize::MAX];
     for (flag, value) in found.iter().filter(|(c, _)| "fsw".contains(*c)) {
         let Ok(size) = value.parse() else {
@@ -570,21 +647,46 @@ pub fn uniq(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
         let kept: String = rest.chars().skip(sizes[1]).take(sizes[2]).collect();
         if has('i') { kept.to_lowercase() } else { kept }
     };
-    let text = String::from_utf8_lossy(&data);
     let end = if has('z') { '\0' } else { '\n' };
-    let mut out = Vec::new();
-    let mut show = |line: Option<&str>, count: usize| {
-        let Some(line) = line.filter(|_| !(has('d') && count < 2) && !(has('u') && count > 1)) else { return };
+    let show = |out: &mut Vec<u8>, line: &str, count: usize| {
+        if has('d') && count < 2 || has('u') && count > 1 { return; }
         let _ = if has('c') { write!(out, "{count:>7} {line}{end}") } else { write!(out, "{line}{end}") };
     };
-    let lines: Vec<&str> = text.split_terminator(end).collect();
     let whole = !has('i') && sizes == [0, 0, usize::MAX];
-    for group in lines.chunk_by(|a, b| if whole { a == b } else { part(a) == part(b) }) {
-        // -D: all of them
-        if has('D') {
-            if group.len() > 1 { group.iter().for_each(|line| show(Some(line), 2)); }
-        } else { show(group.first().copied(), group.len()); }
+    // The first line of the group that is open, and how many it has
+    let mut group: Option<(String, usize)> = None;
+    let mut each = |data: &[u8], out: &mut Vec<u8>| {
+        for line in String::from_utf8_lossy(data).split_terminator(end) {
+            match &mut group {
+                Some((first, count)) if if whole { first == line } else { part(first) == part(line) } => {
+                    // -D: all of them
+                    if has('D') {
+                        if *count == 1 { show(out, first, 2); }
+                        show(out, line, 2);
+                    }
+                    *count += 1;
+                }
+                _ => {
+                    let new = Some((line.to_string(), 1));
+                    if let Some((first, count)) = std::mem::replace(&mut group, new) {
+                        if !has('D') { show(out, &first, count); }
+                    }
+                }
+            }
+        }
+        None
+    };
+    let mut out = Vec::new();
+    let streams = files.len() < 2 && crate::stream::takes(stdin, &files);
+    if streams {
+        crate::stream::lines(stdin, end as u8, stdout, &mut each);
+    } else {
+        match read_inputs(&files[..files.len().min(1)], cwd, stdin, stderr, "uniq") {
+            Ok(data) => { each(&data, &mut out); }
+            Err(rc) => return rc,
+        }
     }
+    if let Some((first, count)) = group.filter(|_| !has('D')) { show(if streams { &mut *stdout } else { &mut out }, &first, count); }
     let Some(to) = files.get(1) else {
         stdout.extend(out);
         return 0;
@@ -682,28 +784,43 @@ pub fn tr(args: &[String], stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec
         if translates { Some(*sets[1].get(at).or(sets[1].last()).unwrap_or(&c)) } else { Some(c) }
     };
     let ascii: Vec<Option<char>> = (0..128u8).map(|b| change(char::from(b))).collect();
-    // Text of ASCII alone, as most is: a byte for each byte
-    if !has('s') && stdin.is_ascii() && ascii.iter().flatten().all(char::is_ascii) {
-        if ascii.iter().all(Option::is_some) {
-            let table: Vec<u8> = ascii.iter().flatten().map(|c| *c as u8).collect();
-            stdout.extend(stdin.iter().map(|b| table[usize::from(*b)]));
-        } else {
-            stdout.extend(stdin.iter().filter_map(|b| ascii[usize::from(*b)]).map(|c| c as u8));
-        }
-        return 0;
-    }
     let squeezed: BTreeSet<char> = if has('s') { sets[sets.len() - 1].iter().copied().collect() } else { BTreeSet::new() };
     // With one set, `-cs` squeezes what is not in it
     let squeezes = |c: char| has('s') && (squeezed.contains(&c) != (complement && sets.len() == 1));
     let mut before = None;
-    let mut buf = [0; 4];
-    for c in String::from_utf8_lossy(stdin).chars() {
-        let to = if c.is_ascii() { ascii[c as usize] } else { change(c) };
-        let Some(to) = to else { continue };
-        if before == Some(to) && squeezes(to) { continue; }
-        before = Some(to);
-        stdout.extend(to.encode_utf8(&mut buf).bytes());
-    }
+    // A character that a piece ends in the middle of
+    let mut begun = Vec::new();
+    let live = stdin.live();
+    crate::stream::pieces(stdin, stdout, &mut |piece, stdout| {
+        // Text of ASCII alone, as most is: a byte for each byte
+        if !has('s') && begun.is_empty() && piece.is_ascii() && ascii.iter().flatten().all(char::is_ascii) {
+            if ascii.iter().all(Option::is_some) {
+                let table: Vec<u8> = ascii.iter().flatten().map(|c| *c as u8).collect();
+                stdout.extend(piece.iter().map(|b| table[usize::from(*b)]));
+            } else {
+                stdout.extend(piece.iter().filter_map(|b| ascii[usize::from(*b)]).map(|c| c as u8));
+            }
+            return None;
+        }
+        let mut data = std::mem::take(&mut begun);
+        data.extend_from_slice(piece);
+        if live {
+            // The last character may not be all there
+            if let Err(e) = std::str::from_utf8(&data) {
+                if e.error_len().is_none() { begun = data.split_off(e.valid_up_to()); }
+            }
+        }
+        let mut buf = [0; 4];
+        for c in String::from_utf8_lossy(&data).chars() {
+            let to = if c.is_ascii() { ascii[c as usize] } else { change(c) };
+            let Some(to) = to else { continue };
+            if before == Some(to) && squeezes(to) { continue; }
+            before = Some(to);
+            stdout.extend(to.encode_utf8(&mut buf).bytes());
+        }
+        None
+    });
+    stdout.extend_from_slice(String::from_utf8_lossy(&begun).as_bytes());
     0
 }
 
@@ -734,25 +851,31 @@ pub fn cut(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stde
     let Some(ranges) = ranges(list) else { return fail(&format!("invalid list '{list}'")) };
     let holds = |i: usize| ranges.iter().any(|(from, to)| (*from..=*to).contains(&i)) != complement;
     let only_delimited = found.iter().any(|(c, _)| *c == 's');
-    let data = match read_inputs(&files, cwd, stdin, stderr, "cut") {
-        Ok(data) => data,
-        Err(rc) => return rc,
-    };
     let join = joined.unwrap_or_else(|| delimiter.to_string());
     let end = if value("z").is_some() { '\0' } else { '\n' };
-    for line in String::from_utf8_lossy(&data).split_terminator(end) {
-        let line = if end == '\n' { line.strip_suffix('\r').unwrap_or(line) } else { line };
-        if *kind != 'f' {
-            let kept: String = line.chars().enumerate().filter(|(i, _)| holds(i + 1)).map(|(_, c)| c).collect();
-            let _ = write!(stdout, "{kept}{end}");
-        } else if line.contains(delimiter) {
-            let kept: Vec<&str> = line.split(delimiter).enumerate().filter(|(i, _)| holds(i + 1)).map(|(_, f)| f).collect();
-            let _ = write!(stdout, "{}{end}", kept.join(&join));
-        } else if !only_delimited {
-            let _ = write!(stdout, "{line}{end}");
+    let mut each = |data: &[u8], stdout: &mut Vec<u8>| {
+        for line in String::from_utf8_lossy(data).split_terminator(end) {
+            let line = if end == '\n' { line.strip_suffix('\r').unwrap_or(line) } else { line };
+            if *kind != 'f' {
+                let kept: String = line.chars().enumerate().filter(|(i, _)| holds(i + 1)).map(|(_, c)| c).collect();
+                let _ = write!(stdout, "{kept}{end}");
+            } else if line.contains(delimiter) {
+                let kept: Vec<&str> = line.split(delimiter).enumerate().filter(|(i, _)| holds(i + 1)).map(|(_, f)| f).collect();
+                let _ = write!(stdout, "{}{end}", kept.join(&join));
+            } else if !only_delimited {
+                let _ = write!(stdout, "{line}{end}");
+            }
         }
+        None
+    };
+    if crate::stream::takes(stdin, &files) {
+        crate::stream::lines(stdin, end as u8, stdout, &mut each);
+        return 0;
     }
-    0
+    match read_inputs(&files, cwd, stdin, stderr, "cut") {
+        Ok(data) => { each(&data, stdout); 0 }
+        Err(rc) => rc,
+    }
 }
 
 /// `paste [-s] [-d list]`
@@ -767,6 +890,30 @@ pub fn paste(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, st
     let marks = found.iter().rev().find(|(c, _)| *c == 'd').map_or("\t".into(), |(_, v)| String::from_utf8_lossy(&escapes(v, Escapes::Quotes).0).into_owned());
     let marks: Vec<char> = marks.chars().collect();
     if files.is_empty() { files.push("-".into()); }
+    // Lines of a live input alone, so many side by side: a row is written once it has them
+    if !found.iter().any(|(c, _)| *c == 's') && files.iter().all(|f| f == "-") && stdin.live() {
+        let mut column = 0;
+        let row_end = |column: usize, out: &mut Vec<u8>| {
+            for i in column..files.len() {
+                if let Some(mark) = (i > 0 && !marks.is_empty()).then(|| marks[(i - 1) % marks.len()]) { let _ = write!(out, "{mark}"); }
+            }
+            out.push(b'\n');
+        };
+        crate::stream::lines(stdin, b'\n', stdout, &mut |data, out| {
+            for line in String::from_utf8_lossy(data).lines() {
+                if let Some(mark) = (column > 0 && !marks.is_empty()).then(|| marks[(column - 1) % marks.len()]) { let _ = write!(out, "{mark}"); }
+                let _ = write!(out, "{line}");
+                column += 1;
+                if column == files.len() {
+                    out.push(b'\n');
+                    column = 0;
+                }
+            }
+            None
+        });
+        if column > 0 { row_end(column, stdout); }
+        return 0;
+    }
     let mut texts = Vec::new();
     // Each `-` takes its turn of the input's lines
     let dashes = files.iter().filter(|f| *f == "-").count();
@@ -817,28 +964,35 @@ pub fn lines(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut 
     if !matches!(body, "a" | "t" | "n") { return fail(&unsupported("unsupported numbering")); }
     if !matches!(form, "ln" | "rn" | "rz") { return fail(&format!("invalid line numbering format: '{form}'")); }
     let (width, separator) = (width.clamp(1, 1024), String::from_utf8_lossy(&escapes(value('s', "\t"), Escapes::Quotes).0).into_owned());
+    let mut each = |data: &[u8], stdout: &mut Vec<u8>| {
+        for line in String::from_utf8_lossy(data).lines() {
+            if body == "n" || line.is_empty() && body != "a" {
+                let _ = writeln!(stdout, "{:len$}{line}", "", len = width + separator.chars().count());
+                continue;
+            }
+            let _ = match form {
+                "ln" => writeln!(stdout, "{n:<width$}{separator}{line}"),
+                "rn" => writeln!(stdout, "{n:>width$}{separator}{line}"),
+                _ => writeln!(stdout, "{n:0>width$}{separator}{line}"),
+            };
+            n = n.saturating_add(step);
+        }
+        None
+    };
+    if cmd == "nl" && crate::stream::takes(stdin, &files) {
+        crate::stream::lines(stdin, b'\n', stdout, &mut each);
+        return 0;
+    }
     let data = match read_inputs(&files, cwd, stdin, stderr, cmd) {
         Ok(data) => data,
         Err(rc) => return rc,
     };
-    let text = String::from_utf8_lossy(&data);
     if cmd == "tac" {
         // A last line without its end is joined to the one before it
-        for line in text.split_inclusive('\n').rev() { stdout.extend(line.bytes()); }
+        for line in String::from_utf8_lossy(&data).split_inclusive('\n').rev() { stdout.extend(line.bytes()); }
         return 0;
     }
-    for line in text.lines() {
-        if body == "n" || line.is_empty() && body != "a" {
-            let _ = writeln!(stdout, "{:len$}{line}", "", len = width + separator.chars().count());
-            continue;
-        }
-        let _ = match form {
-            "ln" => writeln!(stdout, "{n:<width$}{separator}{line}"),
-            "rn" => writeln!(stdout, "{n:>width$}{separator}{line}"),
-            _ => writeln!(stdout, "{n:0>width$}{separator}{line}"),
-        };
-        n = n.saturating_add(step);
-    }
+    each(&data, stdout);
     0
 }
 
@@ -913,6 +1067,38 @@ pub fn ends(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut V
     let inputs = if files.is_empty() { vec!["-".to_string()] } else { files };
     for (i, file) in inputs.iter().enumerate() {
         // `/dev/zero` and `/dev/urandom` have no end
+        // Of an input that is still coming, `head` and `tail -n +N` take what they need as it comes
+        let counts_from_start = if cmd == "head" { !count.starts_with('-') } else { count.starts_with('+') };
+        if file == "-" && counts_from_start && stdin.live() {
+            if (inputs.len() > 1 || verbose) && !quiet {
+                if i > 0 { stdout.push(b'\n'); }
+                let _ = writeln!(stdout, "==> standard input <==");
+            }
+            // How many lines or bytes are still to be passed or taken
+            let mut left = if cmd == "head" { n } else { n.saturating_sub(1) };
+            if cmd == "head" && left == 0 { continue; }
+            crate::stream::pieces(stdin, stdout, &mut |piece, stdout| {
+                let end = match unit {
+                    'c' => {
+                        let taken = left.min(piece.len());
+                        left -= taken;
+                        taken
+                    }
+                    _ if left == 0 => 0,
+                    _ => piece.iter().position(|&b| {
+                        left -= usize::from(b == ends_line);
+                        left == 0
+                    }).map_or(piece.len(), |at| at + 1),
+                };
+                if cmd == "tail" {
+                    stdout.extend_from_slice(&piece[end..]);
+                    return None;
+                }
+                stdout.extend_from_slice(&piece[..end]);
+                (left == 0).then(|| piece.len() - end)
+            });
+            continue;
+        }
         let some = crate::coreutils::source(cwd, file).ok().filter(|_| cmd == "head" && unit == 'c' && !count.starts_with('-') && file != "-");
         let mut first = Vec::new();
         let data = if some.is_some_and(|f| f.take(n as u64).read_to_end(&mut first).is_ok()) { first.into() } else {
@@ -952,7 +1138,42 @@ pub fn ends(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut V
             _ => &data[from_end(n)..],
         });
     }
-    rc
+    let follows = cmd == "tail" && found.iter().any(|(c, _)| matches!(c, 'f' | 'F'));
+    // What is named by a path goes on: what is written to it from here on is shown
+    let followed: Vec<(String, String)> = inputs.iter().filter(|file| follows && *file != "-")
+        .map(|file| (file.clone(), resolve_path(cwd, file))).filter(|(_, path)| fs::metadata(path).is_ok_and(|m| m.is_file())).collect();
+    if followed.is_empty() { return rc; }
+    follow(&followed, (inputs.len() > 1 || verbose) && !quiet, stdout, stderr)
+}
+
+/// `tail -f`: ends only as a signal ends it, or when its reader is gone.
+fn follow(files: &[(String, String)], headed: bool, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> ! {
+    let length = |path: &str| fs::metadata(path).map_or(0, |m| m.len());
+    let mut at: Vec<u64> = files.iter().map(|(_, path)| length(path)).collect();
+    let mut last = files.len() - 1;
+    loop {
+        crate::stream::emit(stdout);
+        crate::stream::emit(stderr);
+        chronolog_proc_sdk::sleep(1.0, false);
+        crate::stream::end_without_reader();
+        for (index, (name, path)) in files.iter().enumerate() {
+            let length = length(path);
+            if length < at[index] {
+                let _ = writeln!(stderr, "tail: {name}: file truncated");
+                at[index] = 0;
+            }
+            if length == at[index] { continue; }
+            let mut more = Vec::new();
+            let read = fs::File::open(path).and_then(|mut file| {
+                std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(at[index]))?;
+                file.read_to_end(&mut more)
+            });
+            if read.is_err() { continue; }
+            at[index] += more.len() as u64;
+            if headed && std::mem::replace(&mut last, index) != index { let _ = write!(stdout, "\n==> {name} <==\n"); }
+            stdout.append(&mut more);
+        }
+    }
 }
 
 /// The year, month and day so many days after 1970-01-01.
@@ -992,6 +1213,11 @@ pub fn date(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: 
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     let (mut at, mut nanos) = (now.as_secs() as i64, now.subsec_nanos());
     let mut format = "%a %b %e %T %Z %Y".to_string();
+    // `-ud text` is `-u -d text`, and the value of a long option may come apart from it
+    let args: Vec<String> = args.iter().flat_map(|arg| match arg.strip_prefix("-u") {
+        Some(rest) if !rest.is_empty() => vec!["-u".to_string(), format!("-{rest}")],
+        _ => vec![match arg.as_str() { "--date" => "-d".into(), "--reference" => "-r".into(), _ => arg.clone() }],
+    }).collect();
     let utc = args.iter().any(|a| matches!(a.as_str(), "-u" | "--utc" | "--universal"));
     let zone = if utc { Zone::utc() } else { Zone::of(env) };
     let mut args = args.iter();

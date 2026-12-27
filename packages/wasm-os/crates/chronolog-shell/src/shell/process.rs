@@ -1,6 +1,6 @@
 //! The commands about processes: those that run another one, locks, limits and `yes`.
 use crate::input::Input;
-use super::Shell;
+use super::{sdk, Shell};
 use crate::coreutils::resolve_path;
 use crate::support::{endless, unsupported};
 use std::fs;
@@ -203,14 +203,28 @@ impl Shell {
         0
     }
 
-    /// `yes [word...]` into a pipe. Each stage of a pipeline runs to its end, so it writes 1 MiB
+    /// `yes [word...]`. Where the stages of a pipeline run one after the other it writes 1 MiB
     /// and no more; the pipeline then tells a reader that closed (141) from one that may want more.
     pub(super) fn yes(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        let line = format!("{}\n", if args.is_empty() { "y".into() } else { args.join(" ") });
+        // In a process of its own it writes until its reader is gone or somebody ends it, as `timeout` does
+        if self.ctl.forked.get() && self.ctl.direct.get() {
+            let chunk = line.repeat(4096 / line.len() + 1);
+            // A reader holds it back; into a file or nothing it would only burn the run's fuel, while no time passes
+            let pause = if crate::stream::is_redirected(stdout) { 0.001 } else { 0.0 };
+            loop {
+                stdout.extend_from_slice(chunk.as_bytes());
+                crate::stream::emit(stdout);
+                // Collected by somebody: it has to end
+                if !stdout.is_empty() { break; }
+                sdk::sleep(pause, false);
+            }
+            stdout.clear();
+        }
         if !self.piped {
             let _ = writeln!(stderr, "yes: not supported without a pipe to write to: its output has no end");
             return 1;
         }
-        let line = format!("{}\n", if args.is_empty() { "y".into() } else { args.join(" ") });
         for _ in 0..YES_BYTES.div_ceil(line.len()) { stdout.extend_from_slice(line.as_bytes()); }
         endless();
         1

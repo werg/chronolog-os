@@ -4,6 +4,8 @@ use std::{collections::HashMap, env, fs, path::Path};
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    // The runtime hands a signal from the terminal to this (`raise` in src/main.rs)
+    if env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|arch| arch == "wasm32") { println!("cargo:rustc-link-arg-bins=--export=raise"); }
     let out = env::var("OUT_DIR").expect("cargo sets OUT_DIR");
     fs::write(Path::new(&out).join("zones.bin"), zones()).expect("OUT_DIR is writable");
 }

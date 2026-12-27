@@ -3,11 +3,11 @@
 //! of the shell's own that nothing waits for, so a `sleep ... &` is still running until the shell has
 //! slept or waited past it. A signal reaches the shell itself and the programs beside it.
 use crate::input::Input;
-use crate::coreutils::access_names;
+use crate::coreutils::{access_names, resolve_path};
 use crate::support::unsupported;
 use std::time::{Duration, Instant};
 use chronolog_proc_sdk as sdk;
-use super::beside::{Beside, Slot, AT_ONCE};
+use super::beside::{Beside, Slot, JOBS_AT_ONCE};
 use super::{Shell, Token};
 use std::io::Write;
 use std::rc::Rc;
@@ -27,8 +27,10 @@ pub(super) struct Job {
 }
 
 /// The signals a script may name.
-const SIGNALS: [(i32, &str); 12] = [(1, "HUP"), (2, "INT"), (3, "QUIT"), (6, "ABRT"), (9, "KILL"), (10, "USR1"), (12, "USR2"),
-    (13, "PIPE"), (14, "ALRM"), (15, "TERM"), (18, "CONT"), (19, "STOP")];
+const SIGNALS: [(i32, &str); 31] = [(1, "HUP"), (2, "INT"), (3, "QUIT"), (4, "ILL"), (5, "TRAP"), (6, "ABRT"), (7, "BUS"), (8, "FPE"),
+    (9, "KILL"), (10, "USR1"), (11, "SEGV"), (12, "USR2"), (13, "PIPE"), (14, "ALRM"), (15, "TERM"), (16, "STKFLT"), (17, "CHLD"),
+    (18, "CONT"), (19, "STOP"), (20, "TSTP"), (21, "TTIN"), (22, "TTOU"), (23, "URG"), (24, "XCPU"), (25, "XFSZ"), (26, "VTALRM"),
+    (27, "PROF"), (28, "WINCH"), (29, "IO"), (30, "PWR"), (31, "SYS")];
 
 /// A signal by its number or name; 0 asks only whether the process is there.
 fn signal(word: &str) -> Option<i32> {
@@ -62,6 +64,9 @@ pub(super) fn own_ids() -> [i32; 2] {
 }
 
 impl Shell {
+    /// `$$` and `$PPID`: those of the shell that this one is a part of.
+    pub(super) fn ids(&self) -> [i32; 2] { self.of.unwrap_or_else(own_ids) }
+
     /// Keep the job that `tokens` were, which ran with `status`.
     pub(super) fn started(&mut self, tokens: &[Token], status: i32, beside: Option<Rc<Beside>>, stdin: &Rc<Input>, stderr: &mut Vec<u8>) {
         let own = self.background.len() as i32 + if sdk::process_ids().is_some() { PAST_PROCESSES } else { 2 };
@@ -102,20 +107,33 @@ impl Shell {
 
     /// Before one more program is started beside the shell.
     pub(super) fn make_room(&mut self, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
-        let running: Vec<usize> = (0..self.background.len())
-            .filter(|&index| self.background[index].beside.as_ref().is_some_and(|beside| beside.runs())).collect();
-        if running.len() >= AT_ONCE { self.settle(running[0], stdout, stderr); }
+        let mut step = 0.001;
+        loop {
+            let running = self.background.iter().filter(|job| job.beside.as_ref().is_some_and(|beside| beside.runs())).count();
+            if running < JOBS_AT_ONCE { return; }
+            // Until any of them ends: the first may be a server that never does
+            self.write_out(stdout, stderr);
+            sdk::sleep(step, false);
+            step = f64::min(step * 1.5, 0.1);
+        }
     }
 
     /// Let that much time go by. The run's clock goes by the work that others do meanwhile, and jumps ahead
     /// once they all wait.
-    pub(super) fn nap(&mut self, seconds: f64) {
-        if seconds <= 0.0 { return; }
+    pub(super) fn nap(&mut self, seconds: f64) { self.nap_or_signal(seconds, false); }
+
+    /// The same; with `ends` a signal that the shell takes ends it: whether the time went by.
+    fn nap_or_signal(&mut self, seconds: f64, ends: bool) -> bool {
+        if seconds <= 0.0 { return true; }
+        let from = Instant::now();
+        let mut whole = true;
         let waits = cfg!(target_os = "wasi") && !self.apart;
         if waits || self.background.iter().any(|job| job.beside.as_ref().is_some_and(|beside| beside.runs())) {
-            std::thread::sleep(Duration::from_secs_f64(seconds.min(1e6)));
+            whole = sdk::sleep(seconds.min(1e6), ends);
         }
+        let seconds = if whole { seconds } else { from.elapsed().as_secs_f64() };
         if waits { self.slept.set(self.slept.get() + seconds); } else { self.clock += seconds; }
+        whole
     }
 
     /// The seconds slept so far, waited for or counted.
@@ -182,9 +200,26 @@ impl Shell {
         child.deadline = [self.deadline, ends].into_iter().flatten().min();
         let slot = Slot::waited();
         if ends.is_some() { child.beside = Some(slot.clone()); }
-        let status = child.dispatch(command, rest, stdin, stdout, stderr);
+        // One of the shell's own commands that may wait, at a FIFO, for input or for a file to grow, is ended as a process too
+        let waits = ends.is_some() && (self.fifos.get() || rest.iter().any(|word| {
+            let path = resolve_path(&self.cwd, word);
+            std::fs::metadata(&path).is_ok_and(|meta| crate::access::is_fifo(&meta, &path))
+        }) || super::control::follows(args[at + 1..].iter().map(String::as_str)) || command == "yes" || stdin.live())
+            && self.find_program(command).is_none_or(|found| !std::path::Path::new(&found).is_file());
+        let words: Vec<&str> = args[at + 1..].iter().map(String::as_str).collect();
+        let part = waits.then(|| {
+            self.write_out(stdout, stderr);
+            let collects: *const Vec<u8> = stdout;
+            self.as_process(&words, self.shares(stdout, stderr), stdin, |child, out, err| {
+                crate::stream::moved(collects, out);
+                // `yes` may go on for ever: this process is ended
+                if command == "yes" { child.ctl.forked.set(true); }
+                child.dispatch(command, rest, stdin, out, err)
+            })
+        }).flatten();
+        let status = if part.is_some() { 0 } else { child.dispatch(command, rest, stdin, stdout, stderr) };
         self.clock = child.clock;
-        if let Some(beside) = slot.take() {
+        if let Some(beside) = part.or_else(|| slot.take()) {
             // It is looked at often enough that a short program does not wait for the next time
             let (mut slept, mut step, mut late) = (0.0, 0.001, false);
             while beside.runs() {
@@ -195,7 +230,7 @@ impl Shell {
                 if late && slept >= limit + kill_after { beside.kill(9); }
                 step = f64::min(step * 1.5, 1.0);
                 let next = if late { step } else { step.min(limit - slept) };
-                std::thread::sleep(Duration::from_secs_f64(next));
+                sdk::sleep(next, false);
                 slept += next;
             }
             let status = child.ended(&beside, stdout, stderr);
@@ -271,11 +306,16 @@ impl Shell {
         for target in targets {
             let pid = target.parse::<i32>().ok();
             if pid == Some(own_ids()[0]) {
-                self.signalled(number, stdin, stdout, stderr);
+                // Of a subshell this is the shell around it, which finds it once the subshell has ended
+                if number == 19 { sdk::kill(own_ids()[0], number); }
+                else if self.is_process || self.of_own { self.signalled(number, stdin, stdout, stderr); }
+                else if number != 0 { sdk::leave_signal(number); }
                 continue;
             }
             let now = self.now();
-            let found = if target == "0" {
+            let found = if let Some(sent) = self.kill_job(target, number) {
+                sent
+            } else if target == "0" {
                 for job in &mut self.background {
                     if let Some(beside) = &job.beside { beside.kill(number); }
                     if number != 0 && job.ends > now { (job.status, job.ends) = (128 + number, now); }
@@ -287,7 +327,7 @@ impl Shell {
                 if let (true, Some(beside)) = (runs, &job.beside) {
                     beside.kill(number)
                 } else if job.ends > now {
-                    if !matches!(number, 0 | 18 | 19) { (job.status, job.ends) = (128 + number, now); }
+                    if number != 0 && !sdk::harmless(number) && !sdk::stops(number) { (job.status, job.ends) = (128 + number, now); }
                     true
                 } else {
                     // One that ended and was not waited for takes a signal, but is not there
@@ -298,7 +338,10 @@ impl Shell {
                 pid.is_some_and(|pid| pid > 0 && sdk::kill(pid, number))
             };
             if !found {
-                let _ = writeln!(stderr, "sh: kill: ({target}) - No such process");
+                let _ = match target.starts_with('%') {
+                    true => writeln!(stderr, "sh: kill: {target}: no such job"),
+                    false => writeln!(stderr, "sh: kill: ({target}) - No such process"),
+                };
                 rc = 1;
             }
         }
@@ -307,27 +350,76 @@ impl Shell {
 
     /// The shell got the signal `number`: its trap runs, or it ends.
     fn signalled(&mut self, number: i32, stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
-        if matches!(number, 0 | 18 | 19) { return; }
+        if number == 0 { return; }
         let Some(action) = self.traps.get(&number).cloned() else {
+            if sdk::harmless(number) { return; }
+            if self.ctl.interactive.get() {
+                // It ends what runs, and the other ones the shell does nothing about
+                if number == super::control::SIGINT { self.ctl.interrupted.set(true); }
+                if matches!(number, 2 | 3 | 15) || sdk::stops(number) { return; }
+            }
+            if sdk::stops(number) {
+                sdk::kill(own_ids()[0], 19);
+                return;
+            }
             // Nothing runs after KILL
             if number == 9 { self.exit_trap = None; }
+            self.ctl.exits.set(true);
             self.exit_requested = Some(128 + number);
             return;
         };
         if action.is_empty() { return; }
         // Not again while it runs
         Rc::make_mut(&mut self.traps).remove(&number);
+        // What it runs does not change `$?`
+        let status = self.last_status;
         self.eval(&action, stdin, stdout, stderr);
+        self.last_status = status;
         Rc::make_mut(&mut self.traps).entry(number).or_insert(action);
     }
 
+    /// Say which signals this shell takes, where it is a process.
+    pub(super) fn tell_signals(&self) {
+        if !self.is_process { return; }
+        let (mut taken, mut ignored) = (0, 0);
+        if self.ctl.interactive.get() {
+            (taken, ignored) = (1 << (super::control::SIGINT - 1), 1 << 2 | 1 << 14);
+            if self.ctl.terminal.get().is_some() { ignored |= 1 << 19 | 1 << 20 | 1 << 21; }
+            if self.ctl.editing.get() { taken |= 1 << 27; }
+        }
+        for (number, action) in self.traps.iter() { *(if action.is_empty() { &mut ignored } else { &mut taken }) |= 1u64 << (number - 1); }
+        sdk::take_signals(taken, ignored);
+    }
+
+    /// Do what the traps say for the signals that came: the last of them.
+    pub(super) fn take_signals(&mut self, stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> Option<i32> {
+        // Also in a part of an interactive shell that is no process of its own, Ctrl-C ends what runs
+        if self.ctl.interactive.get() && !self.traps.contains_key(&2) && sdk::pending(2) {
+            sdk::forget(2);
+            // After the terminal's `^C`
+            if !self.ctl.interrupted.replace(true) { let _ = writeln!(stderr); }
+        }
+        if !self.is_process { return None; }
+        let mut last = None;
+        while self.exit_requested.is_none() {
+            let Some(number) = sdk::next_signal() else { break };
+            self.signalled(number, stdin, stdout, stderr);
+            last = Some(number);
+        }
+        last
+    }
+
     /// `wait [-n] [pid | %job...]`: the status is the last operand's.
-    pub(super) fn wait(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    pub(super) fn wait(&mut self, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        if self.monitor { return self.wait_jobs(args, stdin, stdout, stderr); }
         let next = args.first().is_some_and(|a| a == "-n");
         let ids = &args[usize::from(next)..];
         if ids.is_empty() {
             if !next {
-                for index in 0..self.background.len() { self.waited_for(index, stdout, stderr); }
+                for index in 0..self.background.len() {
+                    let status = self.waited_for(index, stdin, stdout, stderr);
+                    if !self.background[index].waited { return status; }
+                }
                 return 0;
             }
             // One that has ended comes before one that still runs
@@ -336,12 +428,12 @@ impl Shell {
                 let (a, b) = (ends(a), ends(b));
                 a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))
             });
-            return first.map_or(127, |index| self.waited_for(index, stdout, stderr));
+            return first.map_or(127, |index| self.waited_for(index, stdin, stdout, stderr));
         }
         let mut status = 0;
         for id in ids {
             status = match self.job(id) {
-                Some(index) => self.waited_for(index, stdout, stderr),
+                Some(index) => self.waited_for(index, stdin, stdout, stderr),
                 None => {
                     let _ = writeln!(stderr, "sh: wait: {id} is not a child of this shell");
                     127
@@ -351,19 +443,29 @@ impl Shell {
         status
     }
 
-    fn waited_for(&mut self, index: usize, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    /// A signal that has a trap ends the wait; the job is then still to be waited for.
+    fn waited_for(&mut self, index: usize, stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        if let Some(beside) = self.background[index].beside.clone() {
+            self.write_out(stdout, stderr);
+            if !beside.wait_end() { return self.take_signals(stdin, stdout, stderr).map_or(0, |number| 128 + number); }
+        }
         self.settle(index, stdout, stderr);
         let Job { status, ends, .. } = self.background[index];
         self.background[index].waited = true;
         if ends.is_finite() {
             self.write_out(stdout, stderr);
-            self.nap(ends - self.now());
+            if !self.nap_or_signal(ends - self.now(), true) {
+                self.background[index].waited = false;
+                return self.take_signals(stdin, stdout, stderr).map_or(0, |number| 128 + number);
+            }
         }
         status
     }
 
     /// `jobs [-p]`: those still running.
-    pub(super) fn jobs(&mut self, args: &[String], stdout: &mut Vec<u8>) -> i32 {
+    pub(super) fn jobs(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        // A subshell has the list of the shell around it
+        if self.monitor || !self.ctl.jobs.borrow().list.is_empty() { return self.list_jobs(args, stdout, stderr); }
         let running: Vec<usize> = (0..self.background.len()).filter(|&index| self.runs(index)).collect();
         for (at, &index) in running.iter().enumerate() {
             let _ = if args.first().is_some_and(|a| a == "-p") {
@@ -376,8 +478,33 @@ impl Shell {
         0
     }
 
+    /// `fg [job]` and `bg [job]` in a shell with `set -m`. No job here is ever stopped, so one that is to go on does.
+    pub(super) fn bring_on(&mut self, cmd: &str, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        if !self.monitor {
+            let _ = writeln!(stderr, "sh: {cmd}: no job control");
+            return 1;
+        }
+        if !self.ctl.jobs.borrow().list.is_empty() || self.background.is_empty() { return self.bring_job(cmd, args, stdout, stderr); }
+        let running = |shell: &Self, index: usize| shell.runs(index);
+        let index = match args.first() {
+            Some(word) => self.job(word),
+            None => (0..self.background.len()).rev().find(|&index| running(self, index)),
+        };
+        let Some(index) = index.filter(|&index| running(self, index)) else {
+            let _ = writeln!(stderr, "sh: {cmd}: {}: no such job", args.first().map_or("current", String::as_str));
+            return 1;
+        };
+        if cmd == "bg" {
+            let _ = writeln!(stderr, "sh: bg: job {} already in background", index + 1);
+            return 0;
+        }
+        let _ = writeln!(stdout, "{}", self.background[index].text);
+        self.waited_for(index, stdin, stdout, stderr)
+    }
+
     /// `disown [-ar] [%job | pid...]`: the job is no longer the shell's to list or wait for.
     pub(super) fn disown(&mut self, args: &[String], stderr: &mut Vec<u8>) -> i32 {
+        if self.monitor { return self.disown_jobs(args, stderr); }
         let named: Vec<&String> = args.iter().filter(|a| !matches!(a.as_str(), "-a" | "-r" | "-h")).collect();
         // `-h` only keeps a hangup from it, and none comes
         if args.iter().any(|a| a == "-h") { return 0; }
@@ -434,9 +561,11 @@ impl Shell {
             let _ = writeln!(stderr, "{cmd}: invalid regular expression");
             return 2;
         };
+        self.poll_jobs();
         let found: Vec<(i32, String)> = self.background.iter().enumerate()
             .filter(|(index, _)| self.runs(*index))
             .map(|(_, job)| (job.pid, job.text.clone()))
+            .chain(self.listed_processes().into_iter().map(|(pid, _, text)| (pid, text)))
             .filter(|(_, text)| regex.is_match(if full { text } else { text.split(' ').next().unwrap_or(text) }))
             .collect();
         for (pid, text) in &found {
@@ -525,6 +654,8 @@ impl Shell {
         processes.extend(self.background.iter().enumerate()
             .filter(|(index, _)| self.runs(*index))
             .map(|(_, job)| (job.pid, own, if job.beside.is_some() { "R" } else { "S" }, job.text.clone())));
+        self.poll_jobs();
+        processes.extend(self.listed_processes().into_iter().map(|(pid, state, text)| (pid, own, state, text)));
         let last = if sdk::process_ids().is_some() { PAST_PROCESSES } else { 2 } + self.background.len() as i32;
         processes.push((last, own, "R", std::iter::once("ps").chain(args.iter().map(String::as_str)).collect::<Vec<_>>().join(" ")));
         if let Some(pids) = &pids { processes.retain(|p| pids.contains(&p.0)); }
@@ -589,6 +720,7 @@ impl Shell {
                 None => { Rc::make_mut(&mut self.traps).remove(&number); }
             }
         }
+        self.tell_signals();
         0
     }
 

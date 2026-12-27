@@ -358,6 +358,10 @@ struct Search<'a> {
     all: Stats,
     /// Over the files that matched, which is what `--json` sums.
     told: Stats,
+    /// The lines before those of the piece that is searched, of an input that comes in pieces.
+    base: usize,
+    /// `-m`: how many more lines may match in it.
+    most: Option<usize>,
 }
 
 /// The lines that match, the places in each line that do, and how many matches and matching lines.
@@ -371,7 +375,7 @@ impl Search<'_> {
     /// With `-U` a match may cover several lines.
     fn hits(&self, text: &str, lines: &[&str]) -> Hits {
         let options = self.options;
-        let most = options.most.unwrap_or(usize::MAX);
+        let most = self.most.unwrap_or(usize::MAX);
         let mut spans = vec![Vec::new(); lines.len()];
         let mut matched = vec![false; lines.len()];
         let mut matches = 0;
@@ -436,7 +440,7 @@ impl Search<'_> {
         let end = |i: usize| (start(i) + lines[i].len() + 1).min(text.len());
         let hits = self.hits(&text, &lines);
         let searched = match hits.at.last() {
-            Some(&last) if options.most == Some(hits.at.len()) => end(last),
+            Some(&last) if self.most == Some(hits.at.len()) => end(last),
             _ => text.len(),
         };
         self.all.searched += searched;
@@ -574,7 +578,7 @@ impl Search<'_> {
                     prefix.push(options.after_path(mark));
                 }
                 if numbers {
-                    prefix.push_str(&paint(options.color, LINE, &(i + 1).to_string()));
+                    prefix.push_str(&paint(options.color, LINE, &(self.base + i + 1).to_string()));
                     prefix.push(mark);
                 }
                 if let Some(column) = column.filter(|_| options.column || options.vimgrep) {
@@ -685,6 +689,21 @@ impl Search<'_> {
     }
 }
 
+/// Append what `from` has now to `into`; false at its end.
+fn read_some(from: &mut dyn Read, into: &mut Vec<u8>) -> bool {
+    let mut piece = [0; 16_384];
+    loop {
+        match from.read(&mut piece) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            read => {
+                let read = read.unwrap_or(0);
+                into.extend_from_slice(&piece[..read]);
+                return read > 0;
+            }
+        }
+    }
+}
+
 fn why(error: &io::Error) -> String {
     // WASI numbers its errors otherwise
     match error.kind() {
@@ -698,7 +717,8 @@ fn explain(path: &str, error: &io::Error) -> String {
 }
 
 /// Runs `rg` with `args` in `cwd`, and returns its exit status.
-pub fn run(args: &[String], cwd: &str, stdin: &mut dyn Read, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, Stop> {
+/// `live`: the input is still coming, and is searched as it does where the options allow it.
+pub fn run(args: &[String], cwd: &str, stdin: &mut dyn Read, live: bool, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, Stop> {
     let fail = |message: &str, err: &mut dyn Write| {
         let _ = writeln!(err, "rg: {message}");
         Ok(2)
@@ -778,15 +798,21 @@ pub fn run(args: &[String], cwd: &str, stdin: &mut dyn Read, out: &mut dyn Write
     let regex = RegexBuilder::new(&pattern).case_insensitive(ignore_case)
         .multi_line(options.multiline).dot_matches_new_line(options.dotall).build()
         .map_err(|e| Stop::Unsupported(format!("invalid regex '{pattern}': {e}")))?;
-    let mut search = Search { options: &options, regex, grouped: false, all: Stats::default(), told: Stats::default() };
+    let mut search = Search { options: &options, regex, grouped: false, all: Stats::default(), told: Stats::default(), base: 0, most: options.most };
     let mut out = Counted { to: out, bytes: 0 };
 
-    if operands.is_empty() {
+    let bare = operands.is_empty();
+    // Lines alone can be told of as they come; what counts them, or shows those around, waits for all
+    let streams = live && !input_read && !options.list && !options.multiline && !options.stats && options.mode == Mode::Lines
+        && options.before.unwrap_or(options.context) == 0 && options.after.unwrap_or(options.context) == 0
+        && (bare || operands == ["-"]);
+    if bare {
         if !options.list && !input_read {
-            let _ = stdin.read_to_end(&mut input);
+            // Of pieces the first tells whether anything comes
+            if streams { read_some(stdin, &mut input); } else { let _ = stdin.read_to_end(&mut input); }
         }
         operands.push(if input.is_empty() { "." } else { "-" }.to_string());
-    } else if operands.iter().any(|path| path == "-") {
+    } else if operands.iter().any(|path| path == "-") && !streams {
         let _ = stdin.read_to_end(&mut input);
     }
     // Lines are shown with their file's name unless one file is all that was asked for
@@ -803,7 +829,22 @@ pub fn run(args: &[String], cwd: &str, stdin: &mut dyn Read, out: &mut dyn Write
     // What `--sortr` holds back until every path is known
     let mut later: Vec<(WalkEntry, Origin)> = Vec::new();
     for operand in &operands {
-        if operand == "-" && !options.list {
+        if operand == "-" && streams {
+            let mut ended = bare && input.is_empty();
+            loop {
+                let whole = if ended { input.len() } else { input.iter().rposition(|&b| b == b'\n').map_or(0, |at| at + 1) };
+                if whole > 0 {
+                    let before = search.all.lines;
+                    matched |= search.file(&input[..whole], names.then_some("<stdin>"), Origin::Input, &mut out);
+                    search.most = search.most.map(|most| most.saturating_sub(search.all.lines - before));
+                    search.base += input[..whole].iter().filter(|&&b| b == b'\n').count();
+                    input.drain(..whole);
+                    let _ = out.flush();
+                }
+                if ended || options.quiet && matched || search.most == Some(0) { break; }
+                ended = !read_some(stdin, &mut input);
+            }
+        } else if operand == "-" && !options.list {
             let name = names || matches!(options.mode, Mode::Files | Mode::Without);
             matched |= search.file(&input, name.then_some("<stdin>"), Origin::Input, &mut out);
         } else {
@@ -822,10 +863,10 @@ pub fn run(args: &[String], cwd: &str, stdin: &mut dyn Read, out: &mut dyn Write
                     continue;
                 }
             };
-            for entry in walk(&abs, operand, cwd, &options.walk) {
-                // What is found under `.` is shown bare, and told of with `./`
+            for entry in walk(&abs, if operand == "." && !bare { "./" } else { operand }, cwd, &options.walk) {
+                // What is found without a path to look in is shown bare, and told of with `./`
                 let told = |path: &str| {
-                    if operand == "." || operand == "./" { format!("./{path}") } else { path.to_string() }
+                    if bare { format!("./{path}") } else { path.to_string() }
                 };
                 if let Some(above) = &entry.loop_to {
                     let above = if above == "./" { above.clone() } else { told(above) };

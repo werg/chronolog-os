@@ -268,7 +268,7 @@ pub fn walk(abs: &str, shown: &str, cwd: &str, opts: &WalkOptions) -> Vec<WalkEn
         });
         return out;
     }
-    let prefix = if shown == "." || shown == "./" {
+    let prefix = if shown == "." {
         String::new()
     } else if shown.ends_with('/') {
         format!("{}/", shown.trim_end_matches('/'))
@@ -276,7 +276,7 @@ pub fn walk(abs: &str, shown: &str, cwd: &str, opts: &WalkOptions) -> Vec<WalkEn
         format!("{shown}/")
     };
     let rules = if opts.no_ignore || opts.no_ignore_parent { Vec::new() } else { parent_rules(abs) };
-    let top = if prefix.is_empty() { "./".to_string() } else { prefix.trim_end_matches('/').to_string() };
+    let top = if matches!(prefix.as_str(), "" | "./") { "./".to_string() } else { prefix.trim_end_matches('/').to_string() };
     let mut walk = Walk { prefix, cwd: cwd.trim_end_matches('/'), opts, above: vec![(destination(abs), top)] };
     walk.dir(abs.trim_end_matches('/'), "", 1, &rules, &mut out);
     out
@@ -344,6 +344,8 @@ impl Walk<'_> {
                 }
             }
             let is_dir = md.is_dir();
+            // Only one that is named is read of FIFOs and the like, for which a read may wait for ever
+            if !(is_dir || md.is_file() || md.is_symlink()) { continue; }
             let display = format!("{}{child_rel}", self.prefix);
             let target = display.strip_prefix("./").unwrap_or(&display);
             let target = target

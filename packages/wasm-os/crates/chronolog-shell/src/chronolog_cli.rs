@@ -45,6 +45,7 @@ pub fn run(
         "sql" => cmd_sql(&args[1..], stdout, stderr),
         "exec" => cmd_exec(&args[1..], stdout, stderr),
         "query" => cmd_query(&args[1..], stdout, stderr),
+        "shown" => cmd_shown(&args[1..], env.get("CHRONOLOG_SHOWN").map_or("[]", String::as_str), stdout, stderr),
         "source" => cmd_source(&args[1..], stdout, stderr),
         "cas" => cmd_cas(&args[1..], stdin, stdout, stderr),
         "pkg" => pkg::run(&args[1..], cwd, env, std::fs::read_to_string(pkg::LIST).ok().as_deref(), stdout, stderr),
@@ -229,6 +230,43 @@ fn format_sql_table(val: &Value, stdout: &mut Vec<u8>) {
             let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(val).unwrap_or_default());
         }
     }
+}
+
+/// Rows of another domain (shown-rows.ts), one JSON value a line. Those that didn't come with the
+/// command are asked for: then nothing of the run applies, and it is started again with them.
+fn cmd_shown(args: &[String], shown: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let (Some(domain), true) = (args.first(), args.len() > 1) else {
+        let _ = writeln!(stderr, "chronolog shown: usage: chronolog shown <domain> <path as JSON>...   (a step of bytes: {{\"hex\": \"..\"}})");
+        return 2;
+    };
+    let Ok(parts) = serde_json::from_str::<Vec<Value>>(shown) else {
+        let _ = writeln!(stderr, "chronolog shown: CHRONOLOG_SHOWN is not what the OS sets");
+        return 1;
+    };
+    let rows: Vec<&Value> = parts
+        .iter()
+        .filter(|part| part["of"] == json!(["self", domain]) || part["of"] == json!(domain))
+        .filter_map(|part| part["rows"].as_array())
+        .flatten()
+        .collect();
+    let mut code = 0;
+    for text in &args[1..] {
+        let Ok(Value::Array(path)) = serde_json::from_str::<Value>(text) else {
+            let _ = writeln!(stderr, "chronolog shown: not a path: {text}");
+            return 2;
+        };
+        // As the log names a step: bytes by their lowercase hex
+        let named = Value::Array(path.iter().map(|step| step.get("hex").unwrap_or(step).clone()).collect());
+        if let Some(row) = rows.iter().find(|row| row["path"] == named) {
+            let _ = writeln!(stdout, "{}", row["value"]);
+        } else if let Err(e) = sdk::stage_topic_write("chronolog/shown", "want", &json!({ "domain": domain, "path": path })) {
+            let _ = writeln!(stderr, "chronolog shown: {domain} is not offered to this command ({e})");
+            return 1;
+        } else {
+            code = 1;
+        }
+    }
+    code
 }
 
 fn cmd_query(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {

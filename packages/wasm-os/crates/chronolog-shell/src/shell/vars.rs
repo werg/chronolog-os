@@ -18,11 +18,15 @@ enum Mark {
     Readonly,
     /// `declare -i`: what it is given is calculated.
     Integer,
+    /// `declare -l`: what it is given gets small letters.
+    Lower,
+    /// `declare -u`: capitals.
+    Upper,
     /// Declared, whether or not it has a value.
     Declared,
 }
 
-const MARKS: [Mark; 5] = [Mark::Hidden, Mark::Later, Mark::Readonly, Mark::Integer, Mark::Declared];
+const MARKS: [Mark; 7] = [Mark::Hidden, Mark::Later, Mark::Readonly, Mark::Integer, Mark::Lower, Mark::Upper, Mark::Declared];
 
 /// How many `declare -n` lead from one to the next before they count as a circle.
 const MAX_REFERENCES: usize = 32;
@@ -69,6 +73,29 @@ pub(super) fn version() -> BTreeMap<String, BTreeMap<usize, String>> {
         ("BASH_VERSION".to_string(), array(&["5.3.0(1)-release"])),
         ("BASH_VERSINFO".to_string(), array(&["5", "3", "0", "1", "release", "wasm32-unknown-wasi"])),
     ].into()
+}
+
+/// A word that assigns to an array: what is in the parentheses (`items`), or what one element gets.
+pub(super) struct ArrayWord<'a> {
+    name: &'a str,
+    element: Option<&'a str>,
+    append: bool,
+    rhs: &'a str,
+    items: Option<&'a str>,
+}
+
+pub(super) fn array_word(raw: &str) -> Option<ArrayWord<'_>> {
+    // A key may have a `=` of its own
+    let from = raw.find(['[', '=']).filter(|at| raw[*at..].starts_with('[')).and_then(|at| Some(at + super::expand::close_bracket(&raw[at..])?)).unwrap_or(0);
+    let equals = from + raw[from..].find('=')?;
+    let (lhs, rhs) = (&raw[..equals], &raw[equals + 1..]);
+    let (lhs, append) = lhs.strip_suffix('+').map_or((lhs, false), |lhs| (lhs, true));
+    let (name, element) = lhs.strip_suffix(']').and_then(|s| s.split_once('[')).map_or((lhs, None), |(name, key)| (name, Some(key)));
+    let items = match element {
+        Some(_) => None,
+        None => Some(rhs.strip_prefix('(')?.strip_suffix(')')?),
+    };
+    identifier(name).then_some(ArrayWord { name, element, append, rhs, items })
 }
 
 /// A value as `declare -p` writes it, for a script to read again.
@@ -146,8 +173,25 @@ impl Shell {
 
     /// What `name` is given when `value` is assigned to it.
     fn calculated(&mut self, name: &str, value: String) -> Result<String, String> {
-        if !self.marked(Mark::Integer, name) { return Ok(value); }
-        self.calculate(&value).map(|n| n.to_string()).map_err(|e| format!("{value}: {e}"))
+        if self.marked(Mark::Integer, name) { return self.calculate(&value).map(|n| n.to_string()).map_err(|e| format!("{value}: {e}")); }
+        Ok(if self.marked(Mark::Upper, name) { value.to_uppercase() } else if self.marked(Mark::Lower, name) { value.to_lowercase() } else { value })
+    }
+
+    /// Whether `calculated` may give `name` something else than what is assigned.
+    fn calculates(&self, name: &str) -> bool {
+        [Mark::Integer, Mark::Lower, Mark::Upper].into_iter().any(|mark| self.marked(mark, name))
+    }
+
+    /// `-i`, `-l` and `-u`, and with `+` their end. Both cases at once are neither.
+    fn mark_values(&mut self, name: &str, flags: &[String]) {
+        let has = |sign, letter| flags.iter().any(|f| f.starts_with(sign) && f.contains(letter));
+        for (letter, mark, other) in [('i', Mark::Integer, None), ('l', Mark::Lower, Some(('u', Mark::Upper))), ('u', Mark::Upper, Some(('l', Mark::Lower)))] {
+            if has('-', letter) {
+                self.mark(mark, name, !other.is_some_and(|(letter, _)| has('-', letter)));
+                if let Some((_, other)) = other { self.mark(other, name, false); }
+            }
+            if has('+', letter) { self.mark(mark, name, false); }
+        }
     }
 
     /// What `name+=value` assigns.
@@ -289,7 +333,7 @@ impl Shell {
         let has = |letter| flags.iter().any(|f| f.starts_with('-') && f.contains(letter));
         // The builtin says why
         if self.is_local(command, has('g')) && !self.localize(name) { return false; }
-        if has('i') { self.mark(Mark::Integer, name, true); }
+        self.mark_values(name, flags);
         !has('A') || self.make_assoc(command, name, stderr)
     }
 
@@ -337,7 +381,7 @@ impl Shell {
         };
         if value.is_none() && reference.is_none() && !self.marked(Mark::Declared, name) && !self.marked(Mark::Later, name) { return None; }
         let exported = self.is_exported(name) || self.marked(Mark::Later, name);
-        let flags = [("i", self.marked(Mark::Integer, name)), ("n", reference.is_some()), ("r", self.is_readonly(name)), ("x", exported)];
+        let flags = [("i", self.marked(Mark::Integer, name)), ("n", reference.is_some()), ("r", self.is_readonly(name)), ("x", exported), ("l", self.marked(Mark::Lower, name)), ("u", self.marked(Mark::Upper, name))];
         let flags: String = std::iter::once(kind).chain(flags.iter().filter(|(_, on)| *on).map(|(flag, _)| *flag)).collect();
         Some(format!("declare -{} {name}{}", if flags.is_empty() { "-" } else { &flags }, value.map(|v| format!("={v}")).unwrap_or_default()))
     }
@@ -385,10 +429,6 @@ impl Shell {
             let _ = writeln!(stderr, "sh: local: can only be used in a function");
             return 1;
         }
-        if has('-', 'l') || has('-', 'u') {
-            let _ = writeln!(stderr, "sh: {command}: changing the case of what is assigned is not supported here");
-            return 2;
-        }
         if has('-', 'f') || has('-', 'F') {
             // Of a function's attributes there is the one that a shell this one starts has it as well
             if command == "export" && !names.is_empty() || has('-', 'x') {
@@ -425,7 +465,7 @@ impl Shell {
                 let wanted = |name: &str| (!export || self.is_exported(name) || self.marked(Mark::Later, name))
                     && (!(command == "readonly" || has('-', 'r')) || self.is_readonly(name))
                     && (!has('-', 'a') || self.arrays.contains_key(name)) && (!has('-', 'A') || self.assocs.contains_key(name))
-                    && (!has('-', 'i') || self.marked(Mark::Integer, name)) && (command == "export" || !has('-', 'n') || self.is_reference(name));
+                    && [('i', Mark::Integer), ('l', Mark::Lower), ('u', Mark::Upper)].into_iter().all(|(letter, mark)| !has('-', letter) || self.marked(mark, name)) && (command == "export" || !has('-', 'n') || self.is_reference(name));
                 for name in self.declared_names().into_iter().filter(|name| wanted(name)) {
                     if let Some(line) = self.declaration(name) { let _ = writeln!(stdout, "{line}"); }
                 }
@@ -477,8 +517,7 @@ impl Shell {
                 continue;
             }
             self.mark(Mark::Declared, name, true);
-            if has('-', 'i') { self.mark(Mark::Integer, name, true); }
-            if has('+', 'i') { self.mark(Mark::Integer, name, false); }
+            self.mark_values(name, flags);
             if let Some(Err(e)) = value.map(|value| self.assign(name, value.to_string())) {
                 let _ = writeln!(stderr, "sh: {command}: {e}");
                 rc = 1;
@@ -531,18 +570,7 @@ impl Shell {
 
     /// `name=(...)`, `name+=(...)`, `name[key]=value` and `name[key]+=value`; None for another word.
     pub(super) fn array_assign(&mut self, raw: &str, stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> Option<i32> {
-        // A key may have a `=` of its own
-        let from = raw.find(['[', '=']).filter(|at| raw[*at..].starts_with('[')).and_then(|at| Some(at + super::expand::close_bracket(&raw[at..])?)).unwrap_or(0);
-        let equals = from + raw[from..].find('=')?;
-        let (lhs, rhs) = (&raw[..equals], &raw[equals + 1..]);
-        let (lhs, append) = lhs.strip_suffix('+').map_or((lhs, false), |lhs| (lhs, true));
-        let element = lhs.strip_suffix(']').and_then(|s| s.split_once('['));
-        let name = element.map_or(lhs, |(name, _)| name);
-        let items = match element {
-            Some(_) => None,
-            None => Some(rhs.strip_prefix('(')?.strip_suffix(')')?),
-        };
-        if !identifier(name) { return None; }
+        let ArrayWord { name, element, append, rhs, items } = array_word(raw)?;
         let target = self.target(name);
         let name = target.as_deref().unwrap_or(name);
         if self.is_readonly(name) {
@@ -550,19 +578,19 @@ impl Shell {
             return Some(1);
         }
         let assoc = self.assocs.contains_key(name);
-        if let Some((_, key)) = element {
+        if let Some(key) = element {
             let index = if assoc { None } else {
                 let Some(index) = self.index(name, key, stdin, stderr) else { return Some(1) };
                 Some(index)
             };
             let key = if assoc { self.expand_single(key, stdin, stderr) } else { String::new() };
             let mut value = self.expand_single(rhs, stdin, stderr);
-            if self.marked(Mark::Integer, name) {
+            if self.calculates(name) {
                 let old = match index {
                     Some(index) => self.arrays.get(name).and_then(|a| a.get(&index)),
                     None => self.assocs.get(name).and_then(|a| a.get(&key)),
                 };
-                if append { value = format!("({}) + ({value})", old.map_or("0", String::as_str)); }
+                if append && self.marked(Mark::Integer, name) { value = format!("({}) + ({value})", old.map_or("0", String::as_str)); }
                 match self.calculated(name, value) {
                     Ok(number) => value = number,
                     Err(e) => {
@@ -625,7 +653,7 @@ impl Shell {
                 }
             }
         }
-        if self.marked(Mark::Integer, name) {
+        if self.calculates(name) {
             for value in array.values_mut().chain(keyed.values_mut()) {
                 match self.calculated(name, std::mem::take(value)) {
                     Ok(number) => *value = number,

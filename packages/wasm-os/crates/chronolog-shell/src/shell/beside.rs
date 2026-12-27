@@ -2,6 +2,7 @@
 //! goes on at once, and the programs compute at the same time where the run has workers. What one
 //! wrote is passed on when the shell waits for it, so a script's output does not depend on their speed.
 use super::{fds, finished, sdk, syntax, Shell, Token};
+use crate::coreutils::resolve_path;
 use crate::input::Input;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -10,6 +11,8 @@ use std::rc::Rc;
 
 /// The most that run at a time. Each holds its memory, and a run's is limited.
 pub(super) const AT_ONCE: usize = 8;
+/// The most jobs of a script that run at a time; one more waits until one of them has ended.
+pub(super) const JOBS_AT_ONCE: usize = 32;
 
 /// The shell's own commands that start one other command and end as it does.
 pub(super) const PASSES_ON: [&str; 3] = ["nice", "nohup", "setsid"];
@@ -50,6 +53,16 @@ impl Beside {
         self.running.borrow_mut().as_mut().is_some_and(|running| !running.ended())
     }
 
+    /// Wait for its end, or for a signal that the shell takes: whether it has ended.
+    pub(super) fn wait_end(&self) -> bool {
+        self.running.borrow_mut().as_mut().is_none_or(|running| running.wait_end(true).unwrap_or(true))
+    }
+
+    /// Its program and where its output goes, for another to keep.
+    pub(super) fn leave(&self) -> Option<(sdk::Running, [Rc<fds::OpenFile>; 2])> {
+        self.running.take().map(|running| (running, self.to.clone()))
+    }
+
     pub(super) fn kill(&self, signal: i32) -> bool {
         self.running.borrow().as_ref().is_some_and(|running| running.kill(signal))
     }
@@ -64,10 +77,68 @@ pub(super) fn lone_command(tokens: &[Token]) -> bool {
 }
 
 impl Shell {
+    /// Whether the list `tokens` may wait at a FIFO, whose other end is a later command's to open: this shell has made
+    /// one, or a word names one. What it does in turn with the shell would then wait for ever.
+    pub(super) fn meets_fifo(&self, tokens: &[Token], stdin: &Rc<Input>) -> bool {
+        if self.fifos.get() { return true; }
+        let mut look = self.child();
+        tokens.iter().any(|token| matches!(token, Token::Word(word) if !word.contains(['(', '`']) && {
+            let path = resolve_path(&self.cwd, &look.expand_single(word, stdin, &mut Vec::new()));
+            std::fs::symlink_metadata(&path).is_ok_and(|meta| crate::access::is_fifo(&meta, &path))
+        }))
+    }
+
+    /// Whether the background list `tokens` is for a process of its own: it does more than start one program or do one
+    /// thing that ends at once.
+    pub(super) fn goes_apart(&self, tokens: &[Token]) -> bool {
+        if !lone_command(tokens) { return true; }
+        let Some(Token::Word(name)) = tokens.first() else { return true };
+        self.functions.contains_key(name) || matches!(name.as_str(), "eval" | "." | "source" | "wait" | "timeout" | "yes")
+            || super::control::follows(tokens.iter().filter_map(|token| if let Token::Word(word) = token { Some(word.as_str()) } else { None }))
+    }
+
+    /// Run the list `tokens` as a process of its own, beside this one. None where there can be none.
+    pub(super) fn split(&self, tokens: &[Token], shares: [bool; 2], stdin: &Rc<Input>) -> Option<Rc<Beside>> {
+        let words: Vec<&str> = tokens.iter().filter_map(|token| if let Token::Word(word) = token { Some(word.as_str()) } else { None }).collect();
+        let sole = matches!(tokens.first(), Some(Token::Group(_))) && !tokens.iter().any(|token| matches!(token, Token::Pipe | Token::AndIf | Token::OrIf));
+        self.as_process(&words, shares, stdin, |child, out, err| {
+            child.sole = sole;
+            child.exec_list(tokens, &mut 0, &[], stdin, out, err)
+        })
+    }
+
+    /// The same for what `run` does, which `words` tell of.
+    pub(super) fn as_process(&self, words: &[&str], shares: [bool; 2], stdin: &Rc<Input>, run: impl FnOnce(&mut Self, &mut Vec<u8>, &mut Vec<u8>) -> i32) -> Option<Rc<Beside>> {
+        let ids = self.ids();
+        let Some(running) = sdk::fork(shares).ok()? else {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let mut child = self.child();
+            child.apart = false;
+            child.of = Some(ids);
+            child.owns(&out, &err);
+            let status = run(&mut child, &mut out, &mut err);
+            let status = child.finish(status, stdin, &mut out, &mut err);
+            child.write_out(&mut out, &mut err);
+            std::process::exit(status);
+        };
+        Some(Rc::new(Beside {
+            pid: running.pid(),
+            running: RefCell::new(Some(running)),
+            status: Cell::new(0),
+            name: words.first().copied().unwrap_or("sh").into(),
+            text: words.join(" "),
+            reads: None,
+            to: self.to.clone(),
+        }))
+    }
+
     /// Start the program at `path` and leave it in `slot`. It has no terminal to ask anything of.
     pub(super) fn go_beside(&self, slot: &Slot, name: &str, path: &str, argv: &[String], mut env: BTreeMap<String, String>, stdin: &Rc<Input>) -> Result<(), String> {
-        env.remove("CHRONOLOG_TERMINAL");
-        let running = sdk::start_path(path, argv, &env, &self.cwd, stdin.for_program())?;
+        let (mut io, files) = if self.ctl.direct.get() { self.own_descriptors() } else { Default::default() };
+        if self.controls() && !slot.waited { io.group = Some(0); }
+        if io.out.is_none() { env.remove("CHRONOLOG_TERMINAL"); }
+        let running = sdk::start_with(path, argv, &env, &self.cwd, stdin.for_program(), io)?;
+        drop(files);
         *slot.left.borrow_mut() = Some(Rc::new(Beside {
             pid: running.pid(),
             running: RefCell::new(Some(running)),
@@ -86,7 +157,11 @@ impl Shell {
         self.write_out(stdout, stderr);
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let status = match running.wait() {
-            Ok(result) => finished(&beside.name, result, beside.reads.as_deref().unwrap_or(&Input::none()), &mut out, &mut err),
+            Ok(mut result) => {
+                // Of a job that was ended this way nothing is said
+                if beside.reads.is_none() { result.signal = result.signal.filter(|signal| ![2, 13, 15].contains(signal)); }
+                finished(&beside.name, result, beside.reads.as_deref().unwrap_or(&Input::none()), &mut out, &mut err)
+            }
             Err(why) => {
                 let _ = writeln!(err, "sh: {}: {why}", beside.name);
                 126

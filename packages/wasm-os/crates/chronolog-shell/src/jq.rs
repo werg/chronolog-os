@@ -4,7 +4,7 @@ use crate::coreutils::{read_inputs, Given};
 use crate::support::unsupported;
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeMap, Serializer};
-use std::io::Write;
+use std::io::{Read, Write};
 
 /// JSON with its keys in the order they are written, as jq keeps them.
 enum Json {
@@ -143,12 +143,21 @@ pub fn run(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stde
         let _ = writeln!(stderr, "jq: {}", unsupported(format!("unsupported filter '{filter}'")));
         return 3;
     };
-    let data = match read_inputs(&given.names, cwd, stdin, stderr, "jq") {
-        Ok(data) => data,
-        Err(_) => return 2,
-    };
     let mut rc = 0;
-    for value in serde_json::Deserializer::from_slice(&data).into_iter::<Json>() {
+    // Of an input that is still coming, one document after the other
+    let live = crate::stream::takes(stdin, &given.names);
+    let data = if live { Default::default() } else {
+        match read_inputs(&given.names, cwd, stdin, stderr, "jq") {
+            Ok(data) => data,
+            Err(_) => return 2,
+        }
+    };
+    let values: Box<dyn Iterator<Item = serde_json::Result<Json>> + '_> = if live {
+        Box::new(serde_json::Deserializer::from_reader(Coming { input: stdin, bytes: Vec::new(), at: 0 }).into_iter::<Json>())
+    } else {
+        Box::new(serde_json::Deserializer::from_slice(&data).into_iter::<Json>())
+    };
+    for value in values {
         let value = match value {
             Ok(value) => value,
             Err(e) => {
@@ -169,6 +178,27 @@ pub fn run(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stde
                 rc = 5;
             }
         }
+        if live { crate::stream::emit(stdout); }
     }
     rc
+}
+
+/// What has come of an input, for who reads it byte by byte.
+struct Coming<'a> {
+    input: &'a Input,
+    bytes: Vec<u8>,
+    at: usize,
+}
+
+impl Read for Coming<'_> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.at == self.bytes.len() {
+            self.bytes.clear();
+            self.at = 0;
+            self.input.piece(&mut self.bytes);
+        }
+        let read = (&self.bytes[self.at..]).read(out)?;
+        self.at += read;
+        Ok(read)
+    }
 }

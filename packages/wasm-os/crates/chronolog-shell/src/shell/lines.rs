@@ -80,10 +80,26 @@ impl Shell {
         let now = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         Some(match name {
             "LINENO" => self.line().max(1).to_string(),
+            "BASHPID" => super::jobs::own_ids()[0].to_string(),
+            "BASH_COMMAND" => self.trapped.clone(),
             "RANDOM" => self.random.next().to_string(),
             "SECONDS" => ((self.now() + self.seconds_from).floor() as i64).to_string(),
             "EPOCHSECONDS" => now().as_secs().to_string(),
             "EPOCHREALTIME" => format!("{}.{:06}", now().as_secs(), now().subsec_micros()),
+            _ => return None,
+        })
+    }
+
+    /// What a variable that nobody set has in every shell. The system is the one `uname` names.
+    pub(super) fn standard(&self, name: &str) -> Option<String> {
+        Some(match name {
+            "EUID" => self.env.get("UID").map_or("1001", String::as_str).into(),
+            "HOSTNAME" => crate::unix::HOSTNAME.into(),
+            "HOSTTYPE" => "wasm32".into(),
+            "MACHTYPE" => "wasm32-unknown-wasi".into(),
+            "OSTYPE" => "linux-gnu".into(),
+            "OPTIND" | "SHLVL" => "1".into(),
+            "PS4" => "+ ".into(),
             _ => return None,
         })
     }
@@ -97,7 +113,7 @@ impl Shell {
                 self.random.last.set(0);
             }
             "SECONDS" => self.seconds_from = number() as f64 - self.now(),
-            "LINENO" | "EPOCHSECONDS" | "EPOCHREALTIME" => {}
+            "LINENO" | "EPOCHSECONDS" | "EPOCHREALTIME" | "BASHPID" => {}
             _ => return false,
         }
         true
@@ -129,11 +145,13 @@ impl Shell {
     }
 
     /// A command failed that nothing tests: the trap for it runs, in a function only with `set -E`.
-    pub(super) fn failed(&mut self, status: i32, stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+    pub(super) fn failed(&mut self, status: i32, command: &[Token], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
         if !self.errtrace && !self.local_scopes.is_empty() || self.stopped() { return; }
         // Not again while it runs
         let Some(action) = self.error_trap.take() else { return };
+        self.trapped = command.iter().map(|token| super::syntax::text_of(token, &mut String::new())).collect::<Vec<_>>().join(" ");
         self.eval(&action, stdin, stdout, stderr);
+        self.trapped.clear();
         self.last_status = status;
         self.error_trap.get_or_insert(action);
     }

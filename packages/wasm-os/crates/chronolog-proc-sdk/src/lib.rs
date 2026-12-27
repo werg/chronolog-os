@@ -4,6 +4,7 @@
 //! Zero 9P, zero vsock, zero subprocesses: every call invokes the host jet or
 //! log query/staging surface directly across linear memory.
 
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use serde_json::{json, Value};
 
 pub mod content_list;
@@ -82,7 +83,45 @@ extern "C" {
     fn ext_proc_kill(pid: i32, signal: i32) -> i32;
     #[link_name = "proc_ids"]
     fn ext_proc_ids(out: i32) -> i32;
+    #[link_name = "dup2"]
+    fn ext_dup2(from: i32, to: i32) -> i32;
+    #[link_name = "fork"]
+    fn ext_fork(flags: i32, pid_out: i32) -> i32;
+    #[link_name = "fifo_opened"]
+    fn ext_fifo_opened(fd: i32) -> i32;
+    #[link_name = "sig_catch"]
+    fn ext_sig_catch(low: i32, high: i32) -> i32;
+    #[link_name = "sig_next"]
+    fn ext_sig_next(out: i32) -> i32;
+    #[link_name = "tty_get"]
+    fn ext_tty_get(fd: i32, record: i32) -> i32;
+    #[link_name = "tty_set"]
+    fn ext_tty_set(fd: i32, action: i32, record: i32) -> i32;
+    #[link_name = "tty_group"]
+    fn ext_tty_group(fd: i32, out: i32) -> i32;
+    #[link_name = "tty_set_group"]
+    fn ext_tty_set_group(fd: i32, group: i32) -> i32;
+    #[link_name = "tty_info"]
+    fn ext_tty_info(fd: i32, out: i32) -> i32;
+    #[link_name = "tty_size_set"]
+    fn ext_tty_size_set(fd: i32, cols: i32, rows: i32) -> i32;
+    #[link_name = "proc_group"]
+    fn ext_proc_group(pid: i32, out: i32) -> i32;
+    #[link_name = "setpgid"]
+    fn ext_setpgid(pid: i32, group: i32) -> i32;
 }
+
+#[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "wasi_snapshot_preview1")]
+extern "C" {
+    #[link_name = "poll_oneoff"]
+    fn wasi_poll(subscriptions: i32, events: i32, count: i32, found: i32) -> i32;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn ext_dup2(_from: i32, _to: i32) -> i32 { 52 }
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn ext_fork(_flags: i32, _out: i32) -> i32 { 52 }
 
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn ext_pipe(_fds: i32) -> i32 { 52 }
@@ -94,6 +133,127 @@ unsafe fn ext_waitpid(_pid: i32, _out: i32, _options: i32) -> i32 { 52 }
 unsafe fn ext_proc_kill(_pid: i32, _signal: i32) -> i32 { 52 }
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn ext_proc_ids(_out: i32) -> i32 { 52 }
+
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn ext_tty_get(_fd: i32, _record: i32) -> i32 { 59 }
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn ext_tty_set(_fd: i32, _action: i32, _record: i32) -> i32 { 59 }
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn ext_tty_group(_fd: i32, _out: i32) -> i32 { 59 }
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn ext_tty_info(_fd: i32, _out: i32) -> i32 { 59 }
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn ext_tty_size_set(_fd: i32, _cols: i32, _rows: i32) -> i32 { 59 }
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn ext_tty_set_group(_fd: i32, _group: i32) -> i32 { 59 }
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn ext_proc_group(_pid: i32, _out: i32) -> i32 { 52 }
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn ext_setpgid(_pid: i32, _group: i32) -> i32 { 52 }
+
+/// A terminal's mode, as `tty_get` and `tty_set` have it, with Linux's flags; and its size.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TtyMode {
+    pub iflag: u32,
+    pub oflag: u32,
+    pub cflag: u32,
+    pub lflag: u32,
+    pub cc: [u8; 32],
+    pub cols: u16,
+    pub rows: u16,
+}
+
+pub const ISIG: u32 = 0o1;
+pub const ICANON: u32 = 0o2;
+pub const ECHO: u32 = 0o10;
+pub const ECHONL: u32 = 0o100;
+pub const IEXTEN: u32 = 0o100000;
+pub const ICRNL: u32 = 0o400;
+pub const INLCR: u32 = 0o100;
+pub const IGNCR: u32 = 0o200;
+pub const IXON: u32 = 0o2000;
+pub const VTIME: usize = 5;
+pub const VMIN: usize = 6;
+
+/// The mode of the terminal at `fd`; None where that is none.
+pub fn tty_get(fd: i32) -> Option<TtyMode> {
+    let mut mode = TtyMode::default();
+    (unsafe { ext_tty_get(fd, &mut mode as *mut TtyMode as i32) } == 0).then_some(mode)
+}
+
+/// Set it, discarding unread input with `flush`.
+pub fn tty_set(fd: i32, mode: &TtyMode, flush: bool) -> bool {
+    loop {
+        match unsafe { ext_tty_set(fd, if flush { 2 } else { 1 }, mode as *const TtyMode as i32) } {
+            // It stopped this process from the background, and is made again
+            27 => { fetch_signals(); }
+            rc => return rc == 0,
+        }
+    }
+}
+
+/// The process group in the foreground of the terminal at `fd`.
+/// What the terminal at `fd` is called.
+pub fn tty_name(fd: i32) -> Option<String> {
+    let mut out = [0u32; 2];
+    if unsafe { ext_tty_info(fd, out.as_mut_ptr() as i32) } != 0 { return None; }
+    Some(if out[0] == u32::MAX { "/dev/tty".into() } else if out[1] != 0 { "/dev/ptmx".into() } else { format!("/dev/pts/{}", out[0]) })
+}
+
+/// Give a terminal this size. The job's own is its window's, and takes only the size it has.
+pub fn tty_set_size(fd: i32, cols: u16, rows: u16) -> bool {
+    (unsafe { ext_tty_size_set(fd, i32::from(cols), i32::from(rows)) } == 0)
+        || tty_get(fd).is_some_and(|mode| mode.cols == cols && mode.rows == rows)
+}
+
+pub fn tty_group(fd: i32) -> Option<i32> {
+    let mut group = 0;
+    (unsafe { ext_tty_group(fd, &mut group as *mut i32 as i32) } == 0).then_some(group)
+}
+
+pub fn tty_set_group(fd: i32, group: i32) -> bool {
+    loop {
+        match unsafe { ext_tty_set_group(fd, group) } {
+            27 => { fetch_signals(); }
+            rc => return rc == 0,
+        }
+    }
+}
+
+/// This process's group.
+pub fn process_group() -> Option<i32> {
+    let mut out = [0i32; 2];
+    (unsafe { ext_proc_group(0, out.as_mut_ptr() as i32) } == 0).then_some(out[0])
+}
+
+/// Put a process (0: this one) into a group (0: one of its own).
+pub fn set_process_group(pid: i32, group: i32) -> bool {
+    unsafe { ext_setpgid(pid, group) == 0 }
+}
+
+/// A pipe, each end closed when dropped.
+pub fn pipe() -> Result<(std::fs::File, std::fs::File), String> { pipe_pair() }
+
+/// Make `to` another descriptor for what `from` is.
+pub fn dup2(from: i32, to: i32) -> bool {
+    unsafe { ext_dup2(from, to) == 0 }
+}
+
+/// Whether the signal `number` came and nothing has taken it yet.
+pub fn pending(number: i32) -> bool {
+    if TAKEN.load(Relaxed) != 0 { fetch_signals(); }
+    CAME.load(Relaxed) & (1 << (number - 1)) != 0
+}
+
+/// Forget that the signal `number` came: whether it had.
+pub fn forget(number: i32) -> bool {
+    let bit = 1u64 << (number - 1);
+    CAME.fetch_and(!bit, Relaxed) & bit != 0
+}
+
+/// Which signals end or stop a program that does not take them: the stop signals.
+pub fn stops(number: i32) -> bool { matches!(number, 19..=22) }
 
 const INITIAL_BUF: usize = 8192;
 
@@ -502,6 +662,8 @@ pub enum Stdin<'a> {
     Bytes(&'a [u8]),
     /// From where the open file is, and the program can seek in it.
     File(std::fs::File),
+    /// The end of a pipe, which both read from.
+    Shared(&'a std::fs::File),
     /// This program's own, which both read from the same place on.
     Own,
 }
@@ -512,13 +674,16 @@ enum Given {
     Spool(#[allow(dead_code)] Spool, std::fs::File),
     /// And where the program began in it.
     File(std::fs::File, u64),
+    /// Its number.
+    Shared(i32),
     Own,
 }
 
 impl Given {
-    fn file(&self) -> Option<&std::fs::File> {
+    fn fd(&self) -> Option<i32> {
         match self {
-            Self::Pipe(file, _) | Self::Spool(_, file) | Self::File(file, _) => Some(file),
+            Self::Pipe(file, _) | Self::Spool(_, file) | Self::File(file, _) => Some(raw(file)),
+            Self::Shared(fd) => Some(*fd),
             Self::Own => None,
         }
     }
@@ -535,7 +700,7 @@ impl Given {
             }
             Self::Spool(_, mut file) => file.stream_position().ok().map(|at| at as usize),
             Self::File(mut file, from) => file.stream_position().ok()?.checked_sub(from).map(|read| read as usize),
-            Self::Own => None,
+            Self::Shared(_) | Self::Own => None,
         }
     }
 }
@@ -564,10 +729,128 @@ pub fn kill(pid: i32, signal: i32) -> bool {
     unsafe { ext_proc_kill(pid, signal) == 0 }
 }
 
+/// The signals this program takes, those of them it does nothing about, and those that came: bit n-1 for signal n.
+static TAKEN: AtomicU64 = AtomicU64::new(0);
+static IGNORED: AtomicU64 = AtomicU64::new(0);
+static CAME: AtomicU64 = AtomicU64::new(0);
+
+/// Take the signals `taken` from here on, and of these do nothing about `ignored`. Any other does what it does by itself.
+pub fn take_signals(taken: u64, ignored: u64) {
+    TAKEN.store(taken | ignored, Relaxed);
+    IGNORED.store(ignored, Relaxed);
+    #[cfg(target_arch = "wasm32")]
+    unsafe { ext_sig_catch((taken | ignored) as i32, ((taken | ignored) >> 32) as i32); }
+}
+
+/// The signal `number` came. It is called wherever the program may just be, so it only notes it.
+pub fn signal_came(number: i32) {
+    if !(1..=64).contains(&number) { return; }
+    let bit = 1u64 << (number - 1);
+    if IGNORED.load(Relaxed) & bit != 0 { return; }
+    if TAKEN.load(Relaxed) & bit != 0 { CAME.fetch_or(bit, Relaxed); }
+    // SIGSTOP stops it as the terminal's signal would
+    else if stops(number) { if let Some([own, _]) = process_ids() { kill(own, 19); } }
+    else if !harmless(number) { die(number); }
+}
+
+/// Whether a signal that nobody takes changes nothing: CHLD, CONT, URG and WINCH. The stop signals do (`stops`).
+pub fn harmless(number: i32) -> bool { matches!(number, 17 | 18 | 23 | 28) }
+
+/// Take from the runtime what came. Until then nothing that this program does waits. Whether there was any.
+fn fetch_signals() -> bool {
+    #[allow(unused_mut)]
+    let mut any = false;
+    #[cfg(target_arch = "wasm32")]
+    loop {
+        let mut number = 0i32;
+        if unsafe { ext_sig_next(&mut number as *mut i32 as i32) } != 0 || number <= 0 { break; }
+        signal_came(number);
+        any = true;
+    }
+    any
+}
+
+/// The next signal that came and is taken.
+pub fn next_signal() -> Option<i32> {
+    if TAKEN.load(Relaxed) != 0 { fetch_signals(); }
+    let came = CAME.load(Relaxed);
+    if came == 0 { return None; }
+    CAME.store(came & (came - 1), Relaxed);
+    Some(came.trailing_zeros() as i32 + 1)
+}
+
+/// A signal for this program from itself, which it finds with `next_signal` also when it does not take it.
+pub fn leave_signal(number: i32) {
+    if (1..=64).contains(&number) { CAME.fetch_or(1 << (number - 1), Relaxed); }
+}
+
+/// Reads as `R` does; a signal that comes meanwhile is noted and does not end it.
+pub struct Patient<R>(pub R);
+
+impl<R: std::io::Read> std::io::Read for Patient<R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            match self.0.read(out) {
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && fetch_signals() => {}
+                other => return other,
+            }
+        }
+    }
+}
+
+/// Sleep. With `ends` a signal that this program takes ends it: whether the time went by.
+pub fn sleep(seconds: f64, ends: bool) -> bool {
+    let from = std::time::Instant::now();
+    loop {
+        if ends && CAME.load(Relaxed) != 0 { return false; }
+        let left = seconds - from.elapsed().as_secs_f64();
+        if left <= 0.0 { return true; }
+        #[cfg(not(target_arch = "wasm32"))]
+        std::thread::sleep(std::time::Duration::from_secs_f64(left));
+        #[cfg(target_arch = "wasm32")]
+        {
+            // One subscription to the monotonic clock: its id at 16, the time from now at 24
+            let (mut subscription, mut event, mut found) = ([0u64; 6], [0u64; 4], 0i32);
+            subscription[2] = 1;
+            subscription[3] = (left * 1e9).ceil() as u64;
+            let rc = unsafe { wasi_poll(subscription.as_ptr() as i32, event.as_mut_ptr() as i32, 1, &mut found as *mut i32 as i32) };
+            if rc != 0 && !(rc == ERRNO_AGAIN && fetch_signals()) { return true; }
+        }
+    }
+}
+
 /// End this program by a signal, as one that does not take it.
 pub fn die(signal: i32) -> ! {
     if let Some([own, _]) = process_ids() { kill(own, signal); }
     std::process::exit(128 + signal)
+}
+
+/// What `Running::change` tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// waitpid's status of its end.
+    Ended(i32),
+    /// The signal that stopped it.
+    Stopped(i32),
+    Continued,
+}
+
+impl Change {
+    pub fn of(status: i32) -> Self {
+        if status == 0xffff { Self::Continued }
+        else if status & 0xff == 0x7f { Self::Stopped((status >> 8) & 0xff) }
+        else { Self::Ended(status) }
+    }
+}
+
+/// Where the standard outputs of a started program go, and its process group.
+#[derive(Clone, Copy, Default)]
+pub struct Io {
+    /// This program's descriptor that is its 1 and 2; without one they are files that `Running::wait` reads.
+    pub out: Option<i32>,
+    pub err: Option<i32>,
+    /// A group that is there, or 0 for one of its own.
+    pub group: Option<i32>,
 }
 
 /// A program that was started and runs beside this one.
@@ -595,22 +878,50 @@ impl Running {
 
     pub fn pid(&self) -> i32 { self.pid }
 
+    /// What became of it since it was last asked: with `waits` once something has, else at once. A signal that
+    /// this program takes ends the wait with None.
+    pub fn change(&mut self, waits: bool) -> Result<Option<Change>, String> {
+        if let Some(status) = self.status { return Ok(Some(Change::of(status))); }
+        // WUNTRACED and WCONTINUED, and WNOHANG
+        let options = 2 | if waits { 0 } else { 1 | 8 };
+        let mut status = 0i32;
+        match unsafe { ext_waitpid(self.pid, &mut status as *mut i32 as i32, options) } {
+            0 => {
+                let change = Change::of(status);
+                if matches!(change, Change::Ended(_)) { self.status = Some(status); }
+                Ok(Some(change))
+            }
+            ERRNO_AGAIN => {
+                if waits { fetch_signals(); }
+                Ok(None)
+            }
+            rc => Err(format!("errno:{rc}")),
+        }
+    }
+
     /// Send it a signal: whether it took it.
     pub fn kill(&self, signal: i32) -> bool {
         kill(self.pid, signal)
     }
 
+    /// Wait for its end. With `ends` a signal that this program takes ends the wait: whether it did not.
+    pub fn wait_end(&mut self, ends: bool) -> Result<bool, String> {
+        while self.status.is_none() {
+            if ends && CAME.load(Relaxed) != 0 { return Ok(false); }
+            let mut status = 0i32;
+            match unsafe { ext_waitpid(self.pid, &mut status as *mut i32 as i32, 0) } {
+                0 => self.status = Some(status),
+                ERRNO_AGAIN if fetch_signals() => {}
+                rc => return Err(format!("errno:{rc}")),
+            }
+        }
+        Ok(true)
+    }
+
     /// Wait for its end: its status and all it wrote.
     pub fn wait(mut self) -> Result<SpawnResult, String> {
-        let status = match self.status {
-            Some(status) => status,
-            None => {
-                let mut status = 0i32;
-                let rc = unsafe { ext_waitpid(self.pid, &mut status as *mut i32 as i32, 0) };
-                if rc != 0 { return Err(format!("errno:{rc}")) }
-                status
-            }
-        };
+        self.wait_end(false)?;
+        let status = self.status.unwrap_or(0);
         let stdout = self.out.read().map_err(|e| format!("spawn_stdout:{e}"))?;
         let stderr = self.err.read().map_err(|e| format!("spawn_stderr:{e}"))?;
         // waitpid's status: the exit code in the second byte, or the signal in the low seven bits.
@@ -631,12 +942,25 @@ pub fn start_path(
     cwd: &str,
     stdin: Stdin,
 ) -> Result<Running, String> {
+    start_with(path, args, env, cwd, stdin, Io::default())
+}
+
+/// `start_path` for a program that has what `io` says.
+pub fn start_with(
+    path: &str,
+    args: &[String],
+    env: &std::collections::BTreeMap<String, String>,
+    cwd: &str,
+    stdin: Stdin,
+    io: Io,
+) -> Result<Running, String> {
     use std::io::Write;
     let given = match stdin {
         Stdin::File(mut file) => {
             let from = std::io::Seek::stream_position(&mut file).unwrap_or(0);
             Given::File(file, from)
         }
+        Stdin::Shared(file) => Given::Shared(raw(file)),
         Stdin::Own => Given::Own,
         // Nobody writes to the child once it runs, so all its input waits there first
         Stdin::Bytes(bytes) if bytes.len() <= PIPE_ROOM => {
@@ -659,13 +983,19 @@ pub fn start_path(
     let mut envs = Vec::new();
     for (k, v) in env { envs.extend_from_slice(k.as_bytes()); envs.push(b'='); envs.extend_from_slice(v.as_bytes()); envs.push(0); }
     let mut actions: Vec<i32> = Vec::new();
-    if let Some(file) = given.file() { actions.extend([1, raw(file), 0, 2, raw(file), 0]); }
+    if let Some(fd) = given.fd() { actions.extend([1, fd, 0, 2, fd, 0]); }
+    let mut outputs = [[1, io.out.unwrap_or_else(|| raw(&out.file)), 1], [1, io.err.unwrap_or_else(|| raw(&err.file)), 2]];
+    // `2>&1 >file`: what is 1 now goes to 2 before 1 is another
+    if outputs[1][1] == 1 && outputs[0][1] != 1 { outputs.swap(0, 1); }
+    actions.extend(outputs.as_flattened());
     actions.extend([
-        1, raw(&out.file), 1, 1, raw(&err.file), 2,
         2, raw(&out.file), 0, 2, raw(&err.file), 0,
         3, envs.as_ptr() as i32, envs.len() as i32,
         4, cwd.as_ptr() as i32, cwd.len() as i32,
     ]);
+    for fd in [io.out, io.err].into_iter().flatten().filter(|fd| *fd > 2) { actions.extend([2, fd, 0]); }
+    if io.out.is_some() && io.out == io.err && io.out.is_some_and(|fd| fd > 2) { actions.truncate(actions.len() - 3); }
+    if let Some(group) = io.group { actions.extend([6, group, 0]); }
     let mut pid = 0i32;
     let rc = unsafe {
         ext_posix_spawn(path.as_ptr() as i32, path.len() as i32, argv.as_ptr() as i32, argv.len() as i32,
@@ -673,6 +1003,33 @@ pub fn start_path(
     };
     if rc != 0 { return Err(format!("errno:{rc}")) }
     Ok(Running { pid, status: None, out, err, given })
+}
+
+/// Go on as two processes: the copy gets None. Of its two outputs, those that `shares` does not say are this program's own
+/// are files that the other one's `Running::wait` reads.
+pub fn fork(shares: [bool; 2]) -> Result<Option<Running>, String> {
+    let failed = |e: std::io::Error| format!("fork:{e}");
+    let (out, err) = (Spool::new().map_err(failed)?, Spool::new().map_err(failed)?);
+    let mut pid = 0i32;
+    let rc = unsafe { ext_fork(0, &mut pid as *mut i32 as i32) };
+    if rc != 0 { return Err(format!("errno:{rc}")) }
+    if pid != 0 { return Ok(Some(Running { pid, status: None, out, err, given: Given::Own })) }
+    CAME.store(0, Relaxed);
+    for (spool, fd, shared) in [(out, 1, shares[0]), (err, 2, shares[1])] {
+        if !shared { unsafe { ext_dup2(raw(&spool.file), fd) }; }
+        drop(fd_file(raw(&spool.file)));
+        // Its path is the other process's to remove
+        std::mem::forget(spool);
+    }
+    Ok(None)
+}
+
+/// Wait until the FIFO `file` has somebody at its other end, as opening one does elsewhere.
+pub fn fifo_opened(file: &std::fs::File) {
+    #[cfg(target_arch = "wasm32")]
+    while unsafe { ext_fifo_opened(raw(file)) } == ERRNO_AGAIN && fetch_signals() {}
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = file;
 }
 
 /// The most of a stream that an answer to `spawn` holds.

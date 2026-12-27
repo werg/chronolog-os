@@ -14,6 +14,8 @@ enum Rule {
     /// The whole path, as the walk shows it.
     Regex(regex::Regex),
     Kind(Vec<char>),
+    /// `-xtype`: of what a link leads to, and of the link where that is nothing.
+    KindBehind(Vec<char>),
     Size(std::cmp::Ordering, u64, u64),
     Empty,
     Newer(std::time::SystemTime),
@@ -164,6 +166,7 @@ impl Parser<'_> {
                 Rule::Format(pieces)
             }
             "-type" => Rule::Kind(self.next(&option)?.chars().filter(|c| *c != ',').collect()),
+            "-xtype" => Rule::KindBehind(self.next(&option)?.chars().filter(|c| *c != ',').collect()),
             "-maxdepth" => {
                 let n = self.next(&option)?;
                 self.max = count(n)?;
@@ -273,9 +276,9 @@ impl Walk {
     }
 }
 
-fn kind_of(meta: &fs::Metadata) -> char {
+fn kind_of(meta: &fs::Metadata, path: &str) -> char {
     let kind = meta.file_type();
-    if kind.is_dir() { 'd' } else if kind.is_symlink() { 'l' } else if kind.is_file() { 'f' } else { 'c' }
+    if kind.is_dir() { 'd' } else if kind.is_symlink() { 'l' } else if kind.is_file() { 'f' } else if crate::access::is_fifo(meta, path) { 'p' } else { 'c' }
 }
 
 /// What `-printf` writes for `%letter`.
@@ -291,7 +294,7 @@ fn described(item: &Item, letter: char, walk: &Walk) -> String {
         's' => item.meta.len().to_string(),
         'd' => item.depth.to_string(),
         'm' => format!("{:o}", if item.meta.is_symlink() { 0o777 } else { walk.mode(item.path) }),
-        'y' => kind_of(item.meta).into(),
+        'y' => kind_of(item.meta, item.path).into(),
         'l' => fs::read_link(item.path).map(|to| to.display().to_string()).unwrap_or_default(),
         'D' => identity().0.to_string(),
         'i' => identity().1.to_string(),
@@ -396,7 +399,11 @@ impl Shell {
                 true
             }
             Rule::Kind(kinds) => {
-                kinds.contains(&kind_of(item.meta))
+                kinds.contains(&kind_of(item.meta, item.path))
+            }
+            Rule::KindBehind(kinds) => {
+                let behind = fs::metadata(item.path);
+                kinds.contains(&kind_of(behind.as_ref().unwrap_or(item.meta), item.path))
             }
             Rule::Size(order, n, unit) => item.meta.len().div_ceil(*unit).cmp(n) == *order,
             Rule::Empty if item.meta.is_dir() => fs::read_dir(item.path).is_ok_and(|mut d| d.next().is_none()),

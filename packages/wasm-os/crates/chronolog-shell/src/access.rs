@@ -40,6 +40,24 @@ pub fn set_mode(path: &str, mode: u32) -> Result<(), String> {
     system::set_mode(&follow(path).ok_or("No such file or directory")?.0, mode)
 }
 
+/// Whether what `meta` describes, at the absolute `path`, is a FIFO.
+pub fn is_fifo(meta: &fs::Metadata, path: &str) -> bool {
+    !(meta.is_file() || meta.is_dir() || meta.is_symlink()) && system::is_fifo(path)
+}
+
+/// The FIFO at the absolute `path`, open once somebody has its other end; None for anything else.
+pub fn open_fifo(path: &str, reads: bool, writes: bool) -> io::Result<Option<fs::File>> {
+    if !fs::metadata(path).is_ok_and(|meta| is_fifo(&meta, path)) { return Ok(None); }
+    let file = fs::OpenOptions::new().read(reads).write(writes).open(path)?;
+    if !(reads && writes) { chronolog_proc_sdk::fifo_opened(&file); }
+    Ok(Some(file))
+}
+
+/// Make a FIFO at the absolute `path`, which no file has yet.
+pub fn make_fifo(path: &str, mode: u32) -> io::Result<()> {
+    system::make_fifo(path, mode)
+}
+
 /// Give copies the modes of the files they were made from: all of a mode, or only that a file is
 /// executable.
 pub fn copied(pairs: &[(String, String)], all: bool) -> Result<(), String> {
@@ -89,6 +107,7 @@ mod system {
     extern "C" {
         fn path_stat(dir: i32, follow: i32, path: *const u8, len: usize, out: *mut u8) -> i32;
         fn path_chmod(dir: i32, path: *const u8, len: usize, mode: u32) -> i32;
+        fn path_mkfifo(dir: i32, path: *const u8, len: usize, mode: u32) -> i32;
     }
 
     /// Descriptor 3 is `/`.
@@ -97,11 +116,28 @@ mod system {
     #[repr(C, align(8))]
     struct Stat { filestat: [u8; 64], mode: u32 }
 
-    pub fn mode(path: &str) -> Option<u32> {
+    fn stat(path: &str) -> Option<Stat> {
         let mut stat = Stat { filestat: [0; 64], mode: 0 };
         // SAFETY: the call reads the path and writes the 68 bytes of a `Stat`
         let errno = unsafe { path_stat(ROOT, 1, path.as_ptr(), path.len(), (&raw mut stat).cast()) };
-        (errno == 0).then_some(stat.mode & 0o7777)
+        (errno == 0).then_some(stat)
+    }
+
+    pub fn mode(path: &str) -> Option<u32> {
+        stat(path).map(|stat| stat.mode & 0o7777)
+    }
+
+    /// The byte after the two numbers of a `filestat` is the file's type. WASI has none for a FIFO, which is of the unknown one.
+    pub fn is_fifo(path: &str) -> bool {
+        stat(path).is_some_and(|stat| stat.filestat[16] == 0)
+    }
+
+    pub fn make_fifo(path: &str, mode: u32) -> std::io::Result<()> {
+        // SAFETY: the call reads the path
+        match unsafe { path_mkfifo(ROOT, path.as_ptr(), path.len(), mode) } {
+            0 => Ok(()),
+            errno => Err(std::io::Error::from_raw_os_error(errno)),
+        }
     }
 
     pub fn set_mode(path: &str, mode: u32) -> Result<(), String> {
@@ -124,6 +160,18 @@ mod system {
 
     pub fn mode(path: &str) -> Option<u32> {
         fs::metadata(path).ok().map(|m| m.permissions().mode() & 0o7777)
+    }
+
+    pub fn is_fifo(path: &str) -> bool {
+        fs::metadata(path).is_ok_and(|m| std::os::unix::fs::FileTypeExt::is_fifo(&m.file_type()))
+    }
+
+    pub fn make_fifo(path: &str, mode: u32) -> std::io::Result<()> {
+        extern "C" { fn mkfifo(path: *const std::ffi::c_char, mode: u32) -> i32; }
+        let name = std::ffi::CString::new(path)?;
+        // SAFETY: the call reads the path
+        if unsafe { mkfifo(name.as_ptr(), mode) } != 0 { return Err(std::io::Error::last_os_error()); }
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))
     }
 
     pub fn set_mode(path: &str, mode: u32) -> Result<(), String> {

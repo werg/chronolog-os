@@ -784,12 +784,38 @@ fn a_substitution_keeps_errexit_only_with_inherit_errexit() {
     ]);
 }
 
+/// `declare -l` and `-u`
+#[test]
+fn a_variable_keeps_its_case() {
+    as_bash("a_variable_keeps_its_case", &[
+        ("declare -u u=abc; declare -l l=ABC; declare -p u l; u+=de; echo $u; declare -l u; echo $u; u=XY; echo $u; declare -p u; declare -ul x=aB; declare -p x", 0,
+            "declare -u u=\"ABC\"\ndeclare -l l=\"abc\"\nABCDE\nABCDE\nxy\ndeclare -l u=\"xy\"\ndeclare -- x=\"aB\"\n"),
+        ("declare -au a=(ab cd); a+=(ef); a[1]=zz; a[1]+=y; echo ${a[@]}; declare +u a; a[0]=q; echo ${a[@]}; declare -Au m=([k]=v); m[k]+=w; echo ${m[k]}", 0,
+            "AB ZZY EF\nq ZZY EF\nVW\n"),
+        ("declare -iu n=3+4; n+=1; declare -p n; f() { local -u v=in; echo $v; }; v=out; f; echo $v; v=more; echo $v; declare -lx e=AB; declare -p e; env | grep ^e=; declare -l | tail -n 1", 0,
+            "declare -iu n=\"8\"\nIN\nout\nmore\ndeclare -xl e=\"ab\"\ne=ab\ndeclare -xl e=\"ab\"\n"),
+    ]);
+}
+
+/// `shopt -s lastpipe`
+#[test]
+fn the_last_command_of_a_pipeline_runs_in_the_shell_only_with_lastpipe() {
+    as_bash("the_last_command_of_a_pipeline_runs_in_the_shell_only_with_lastpipe", &[
+        (r#"printf 'a\nb\n' | while read -r l; do last=$l; done; echo "[$last]"; echo x | read v; echo "[$v]""#, 0, "[]\n[]\n"),
+        (r#"shopt -s lastpipe; printf 'a\nb\n' | while read -r l; do last=$l; done; echo "[$last]"; echo x | tr x y | read v; echo "[$v] ${PIPESTATUS[*]}""#, 0, "[b]\n[y] 0 0 0\n"),
+        (r#"shopt -s lastpipe; false | true; echo ${PIPESTATUS[*]}; echo in | { cat; echo err >&2; } 2>&1 | mapfile -t l; echo ${#l[@]} ${l[1]}; cd /; echo | cd /tmp; pwd"#, 0, "1 0\n2 err\n/tmp\n"),
+        ("shopt -s lastpipe; echo | exit 3; echo never", 3, ""),
+        ("echo | exit 3; echo $?", 0, "3\n"),
+    ]);
+}
+
 /// An unknown option is refused, and those beside it still count.
 #[test]
 fn shopt_lists_sets_and_refuses_what_it_does_not_have() {
     as_bash("shopt_lists_sets_and_refuses_what_it_does_not_have", &[
         ("shopt nullglob dotglob; echo $?; shopt -s nullglob; shopt -p nullglob dotglob; echo $?; shopt -q nullglob; echo $?; shopt -q nullglob dotglob; echo $?", 0, "nullglob            \toff\ndotglob             \toff\n1\nshopt -s nullglob\nshopt -u dotglob\n1\n0\n1\n"),
         (r#"shopt -s nosuchoption nullglob 2>&1 | sed "s/.*shopt/shopt/"; shopt -s nosuchoption nullglob 2> /dev/null; echo $?; shopt nullglob"#, 0, "shopt: nosuchoption: invalid shell option name\n1\nnullglob            \ton\n"),
+        ("shopt -u promptvars; shopt -s histappend checkwinsize; echo $?; shopt promptvars histappend; shopt -s sourcepath; shopt -u failglob; echo $?; shopt -p | grep -c .", 0, "0\npromptvars          \toff\nhistappend          \ton\n0\n57\n"),
         ("set -u; shopt -qo nounset; echo $?; shopt -o errexit; shopt -po nounset; shopt -so nosuch 2> /dev/null; shopt -su nullglob 2> /dev/null; echo $?; shopt -x 2> /dev/null; echo $?", 0, "0\nerrexit             \toff\nset -o nounset\n1\n2\n"),
     ]);
 }
