@@ -150,6 +150,9 @@ void EdgeDecorateErrorStack(napi_env env, napi_value error) {
 open('src/edge_errors_binding.cc','w').write(s)
 L='src/edge_module_loader.cc'
 sub(L,('    return nullptr;  // Preserve the syntax error.\n','    EdgeDecorateErrorStack(env);\n    return nullptr;  // Preserve the syntax error.\n'),
+('      return nullptr;  // Preserve the compile error.\n','      EdgeDecorateErrorStack(env);\n      return nullptr;  // Preserve the compile error.\n'),
+('  if (compile_status != napi_ok || out == nullptr) {\n    return nullptr;','  if (compile_status != napi_ok || out == nullptr) {\n    EdgeDecorateErrorStack(env);\n    return nullptr;'),
+('    if (can_parse_as_esm) SayHowToLoadAsModule(env, filename);\n','    EdgeDecorateErrorStack(env);\n    if (can_parse_as_esm) SayHowToLoadAsModule(env, filename);\n'),
 ('                                                    host_defined_option_id,\n                                                    &result);\n  if (st != napi_ok || result == nullptr) {\n    return nullptr;','                                                    host_defined_option_id,\n                                                    &result);\n  if (st != napi_ok || result == nullptr) {\n    if (display_errors) EdgeDecorateErrorStack(env);\n    return nullptr;'))
 B='src/internal_binding/binding_module_wrap.cc'; s=open(B).read()
 i=s.index('std::string GetFirstSourceLine('); j=s.index('void SetNamedValue(napi_env env,',i); s=s[:i]+s[j:]

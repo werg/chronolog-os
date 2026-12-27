@@ -139,5 +139,14 @@ const says = name => spawnSync(process.execPath, [path.join(dir, name)], { encod
 assert.match(says('lines.mjs'), /lines\.mjs:3\n {2}b } from "\.\/a\.mjs";\n {2}\^\n[^]*SyntaxError: The requested module '\.\/a\.mjs' does not provide an export named 'b'/)
 assert.match(says('pass.mjs'), /pass\.mjs:1\n[^]*'\.\/a\.mjs' does not provide an export named 'nope'/)
 assert.match(says('common.mjs'), /Named export 'z' not found\. The requested module '\.\/c\.cjs' is a CommonJS module[^]*import pkg from '\.\/c\.cjs';\nconst { z: q } = pkg;/)
+// The stack of a file that does not compile begins with its line, once, also where the program prints it; an error that a module throws stays as it is
+const bad = path.join(dir, 'bad.cjs'), throws = path.join(dir, 'throws.cjs')
+fs.writeFileSync(bad, 'let a;\nvar foo bar;\n'); fs.writeFileSync(throws, 'throw new Error("own")\n')
+const stackOf = run => { try { run() } catch (error) { return error.stack } return 'no error' }
+const place = /^[^\n]*bad\.cjs:2\nvar foo bar;\n {8}\^+\n\nSyntaxError: Unexpected identifier 'bar'\n/
+assert.match(stackOf(() => require(bad)), place)
+assert.match(stackOf(() => vm.compileFunction('let a;\nvar foo bar;', [], { filename: 'bad.cjs' })), place)
+assert.match(stackOf(() => require(throws)), /^Error: own\n/)
+assert.strictEqual(says('bad.cjs').split('var foo bar;').length, 2)
 fs.rmSync(dir, { recursive: true })
 console.log(`${cases.length} syntax errors ok`)
