@@ -1,9 +1,12 @@
 /* SPDX-License-Identifier: MIT */
-/* fchdir, which WASI lacks: a descriptor does not tell its path there. So a program that calls it notes the path of all
- * that it opens to read (openat.c), and the working directory becomes the path whose directory the descriptor still is. */
+/* What a descriptor's path is, which WASI does not tell. A program that asks, by fchdir or by the link /proc/self/fd/<n>
+ * (readlink.c), notes the path of all that it opens (openat.c), and an answer is a noted path that still leads to what the
+ * descriptor has open. The notes are the process's memory: a child of fork has them, a program that exec or spawn starts
+ * has none for what it inherited. */
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,6 +45,32 @@ void __chronolog_opened(int fd, int at, const char *path) {
   }
   pthread_mutex_unlock(&lock);
   errno = saved;
+}
+
+/* The path of `name` without links and "..", if it still leads to what `to` describes */
+static int leads(const char *name, const struct stat *to, char full[PATH_MAX]) {
+  struct stat st;
+  return name && realpath(name, full) && !stat(full, &st) && st.st_dev == to->st_dev && st.st_ino == to->st_ino;
+}
+
+/* ENOENT for a descriptor that is not open, has no path (a pipe, a socket), or whose file was removed or renamed */
+int __chronolog_fd_path(int fd, char *buf, size_t size) {
+  int saved = errno;
+  struct stat to;
+  if (fd < 0 || fstat(fd, &to)) { errno = ENOENT; return -1; }
+  char full[PATH_MAX];
+  int found = 0;
+  pthread_mutex_lock(&lock);
+  if (fd < count) found = leads(names[fd], &to, full);
+  /* A duplicate has the path of the first */
+  for (int i = 0; !found && i < count; i++) found = leads(names[i], &to, full);
+  pthread_mutex_unlock(&lock);
+  if (!found) { errno = ENOENT; return -1; }
+  size_t length = strlen(full);
+  if (length >= size) { errno = ENAMETOOLONG; return -1; }
+  memcpy(buf, full, length + 1);
+  errno = saved;
+  return 0;
 }
 
 static int goes(const char *name, const struct stat *to) {

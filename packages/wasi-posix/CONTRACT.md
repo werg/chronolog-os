@@ -32,6 +32,10 @@ wasm32-unknown-wasip1-cc -isystem $POSIX/include ... -L$POSIX/lib -lchronolog-po
   function here does what this system can do or fails with an errno ("What is missing").
 - `fchdir` finds a directory by the path it was opened by, or that another descriptor of it was opened by: WASI does not
   tell a descriptor's path. `ENOENT` where that directory has another name now.
+- `readlink` of `/proc/self/fd/<n>` and `/dev/fd/<n>` answers the path of what descriptor `n` has open, where the program
+  links `__chronolog_fd_path` in (a reference to it is enough; `fchdir` brings it too) and the kernel has no such link.
+  `ENOENT` for a descriptor that is closed, a pipe or socket, a file removed or renamed since, and one inherited through
+  `exec` or `posix_spawn`: the noted paths are the process's memory, which only `fork` passes on.
 - `malloc` keeps blocks of up to 512 bytes by their size, and the others are dlmalloc's. A program with a `malloc` of its own keeps it.
 - `struct rusage` is whole; `getrusage`, `wait3` and `wait4` set what is not measured to 0. `getrusage` needs
   `-lwasi-emulated-process-clocks`, as wasi-libc's does.

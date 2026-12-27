@@ -1,6 +1,5 @@
 // What the link of Bun for Chronolog OS has no library for. Each either does what is true without the part, or says what
 // is missing; absent.py makes the rest, which only fail.
-#include <dlfcn.h>
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -39,10 +38,6 @@ void mi_process_info(size_t *elapsed, size_t *user, size_t *system, size_t *rss,
 }
 
 // no shared libraries
-void *dlopen(const char *path, int mode) { (void)path; (void)mode; return NULL; }
-void *dlsym(void *library, const char *name) { (void)library; (void)name; return NULL; }
-int dlclose(void *library) { (void)library; return -1; }
-char *dlerror(void) { return "Chronolog OS loads no shared libraries"; }
 
 // uSockets falls back to epoll_wait
 ssize_t sys_epoll_pwait2(int epfd, void *events, int most, const struct timespec *timeout, const void *mask)

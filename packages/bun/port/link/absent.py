@@ -72,7 +72,8 @@ while pos < len(data):
         break
     pos = end
 
-wanted = sorted(imports)
+# dlopen and its siblings are the kernel's: the program keeps their imports
+wanted = sorted(set(imports) - {'dlopen', 'dlsym', 'dlclose', 'dlerror'})
 with open(names_file, 'w') as f:
     f.write(''.join(n + '\n' for n in wanted))
 with open(out, 'w') as f:

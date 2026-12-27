@@ -16,6 +16,7 @@ Source/bmalloc/bmalloc/VMAllocate.h           the same (resizable ArrayBuffers t
 Source/JavaScriptCore/llint/LowLevelInterpreter.cpp  the C loop pushed pointer-sized words where the frame layout has machine registers
 Source/JavaScriptCore/runtime/Options.cpp     no concurrent collector, one marker, polled traps; size_t options parse
 Source/JavaScriptCore/runtime/JSCBytecodeCacheVersion.cpp  no <link.h>
+Source/JavaScriptCore/runtime/JSModuleEnvironment.{h,cpp}  import slots are 8 bytes: with 4, every import after the first read the first's module
 Source/JavaScriptCore/runtime/StackFrame.h    the size assertion is the 64-bit layout's
 Source/JavaScriptCore/heap/HeapSnapshotBuilder.h     the same
 Source/JavaScriptCore/heap/ReservedRangeHeap.cpp     MarkedBlockCage links against it; with 32-bit addresses there is no cage
@@ -436,3 +437,35 @@ index cc4bdada..6e0de9d9 100644
          if (APPLE)
              set(WTF_OS_MACOS 1)
          elseif (CMAKE_SYSTEM_NAME MATCHES "Linux")
+diff --git a/Source/JavaScriptCore/runtime/JSModuleEnvironment.cpp b/Source/JavaScriptCore/runtime/JSModuleEnvironment.cpp
+index c3f88d8c..d95bc3ba 100644
+--- a/Source/JavaScriptCore/runtime/JSModuleEnvironment.cpp
++++ b/Source/JavaScriptCore/runtime/JSModuleEnvironment.cpp
+@@ -74,7 +74,7 @@ inline JSModuleEnvironment::JSModuleEnvironment(VM& vm, Structure* structure, JS
+     moduleRecordSlot().setWithoutWriteBarrier(moduleRecord);
+     importSlotCountSlot() = importSlotCount;
+     for (unsigned i = 0; i < importSlotCount; ++i)
+-        importSlot(i).clear();
++        *std::bit_cast<uint64_t*>(&importSlot(i)) = 0;
+ }
+ 
+ JSModuleEnvironment* JSModuleEnvironment::fillImportSlot(JSGlobalObject* globalObject, JSScope* scope, unsigned depth, ScopeOffset slot)
+diff --git a/Source/JavaScriptCore/runtime/JSModuleEnvironment.h b/Source/JavaScriptCore/runtime/JSModuleEnvironment.h
+index 4125087c..cca3695e 100644
+--- a/Source/JavaScriptCore/runtime/JSModuleEnvironment.h
++++ b/Source/JavaScriptCore/runtime/JSModuleEnvironment.h
+@@ -68,9 +68,13 @@ public:
+         return offsetOfModuleRecord(symbolTable) + sizeof(WriteBarrier<AbstractModuleRecord>);
+     }
+ 
++    // op_resolve_scope reads a slot as it reads a variable, so it is as large as one where a pointer is not: the
++    // pointer in the lower half, zero above it.
++    static constexpr size_t importSlotSize = sizeof(WriteBarrier<Unknown>);
++
+     static size_t offsetOfImportSlot(SymbolTable* symbolTable, unsigned index)
+     {
+-        return offsetOfImportSlotCount(symbolTable) + sizeof(uintptr_t) + sizeof(WriteBarrier<JSModuleEnvironment>) * index;
++        return offsetOfImportSlotCount(symbolTable) + sizeof(uintptr_t) + importSlotSize * index;
+     }
+ 
+     // An import slot addressed like a variable of this environment, past the symbol table's own.

@@ -25,7 +25,7 @@ __attribute__((weak)) rlim_t __chronolog_rlimit_cur(int resource);
 
 __attribute__((weak)) void __chronolog_created_mode(int fd, mode_t mode);
 int __chronolog_umask(void);
-/* Linked in with fchdir. */
+/* Linked in with fchdir and with what reads /proc/self/fd (fchdir.c). */
 __attribute__((weak)) void __chronolog_opened(int fd, int at, const char *path);
 
 #define WRITES (__WASI_RIGHTS_FD_DATASYNC | __WASI_RIGHTS_FD_WRITE | __WASI_RIGHTS_FD_ALLOCATE | __WASI_RIGHTS_FD_FILESTAT_SET_SIZE)
@@ -73,7 +73,7 @@ int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int flags) {
   if (!(flags & O_NOCTTY) && !strncmp(path + (*path == '/'), "dev/pts/", 8)) __chronolog_ext_tty_control((int)made, 1);
   if (masked) __chronolog_created_mode((int)made, 0666 & ~(mode_t)__chronolog_umask());
 #endif
-  if (__chronolog_opened && !(mode & O_WRONLY)) __chronolog_opened((int)made, fd, path);
+  if (__chronolog_opened) __chronolog_opened((int)made, fd, path);
   return (int)made;
 }
 int __wrap___wasilibc_nocwd_openat_nomode(int fd, const char *path, int flags) __attribute__((alias("__wasilibc_nocwd_openat_nomode")));

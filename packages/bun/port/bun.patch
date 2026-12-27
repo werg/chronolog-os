@@ -4475,7 +4475,7 @@ index 701ec3f1f..e698e2312 100644
  
  // The key is NUL followed by this name, because no specifier or plugin result can resolve to a key that contains NUL.
 diff --git a/src/jsc/bindings/BunProcess.cpp b/src/jsc/bindings/BunProcess.cpp
-index fd8dd2349..5cf9aaca8 100644
+index fd8dd2349..988be52ce 100644
 --- a/src/jsc/bindings/BunProcess.cpp
 +++ b/src/jsc/bindings/BunProcess.cpp
 @@ -224,6 +224,8 @@ static JSValue constructArch(VM& vm, JSObject* processObject)
@@ -4508,28 +4508,63 @@ index fd8dd2349..5cf9aaca8 100644
  }
  
  static JSValue constructVersions(VM& vm, JSObject* processObject)
-@@ -498,6 +505,12 @@ JSC_DEFINE_HOST_FUNCTION_WITH_ATTRIBUTES(Process_functionDlopen, __attribute__((
-     auto scope = DECLARE_THROW_SCOPE(JSC::getVM(globalObject));
-     auto& vm = JSC::getVM(globalObject);
+@@ -782,7 +789,14 @@ JSC_DEFINE_HOST_FUNCTION_WITH_ATTRIBUTES(Process_functionDlopen, __attribute__((
  
-+#if OS(WASI)
-+    // A native addon is a module of its own, and nothing loads one into this program yet
-+    UNUSED_PARAM(callFrame);
-+    UNUSED_PARAM(vm);
-+    return ERR::DLOPEN_DISABLED(scope, globalObject, "Native addons cannot be loaded on Chronolog OS yet."_s);
+     // TODO(@190n) look for node_register_module_vXYZ according to BuildOptions.reported_nodejs_version
+     // and the table at https://github.com/nodejs/node/blob/main/doc/abi_version_registry.json
+-    auto napi_register_module_v1 = reinterpret_cast<napi_value (*)(napi_env, napi_value)>(dlsym(library.get(), "napi_register_module_v1"));
++    auto napi_register_module_v1 = reinterpret_cast<napi_value (*)(napi_env, napi_value)>(dlsym(library.get(),
++#if CPU(WASM32)
++        // What NAPI_MODULE calls the entry point in an addon built for WebAssembly
++        "napi_register_wasm_v1"
 +#else
-     if (!Bun__VM__allowAddons(globalObject->bunVM())) {
-         return ERR::DLOPEN_DISABLED(scope, globalObject, "Cannot load native addon because loading addons is disabled."_s);
-     }
-@@ -855,6 +868,7 @@ JSC_DEFINE_HOST_FUNCTION_WITH_ATTRIBUTES(Process_functionDlopen, __attribute__((
-     }
- 
-     return JSValue::encode(resultValue);
++        "napi_register_module_v1"
 +#endif
- }
++        ));
  
- JSC_DEFINE_HOST_FUNCTION(Process_functionUmask, (JSGlobalObject * globalObject, CallFrame* callFrame))
-@@ -1722,7 +1736,7 @@ static void onDidChangeListeners(EventEmitter& eventEmitter, const Identifier& e
+     auto node_api_module_get_api_version_v1 = reinterpret_cast<int32_t (*)()>(dlsym(library.get(), "node_api_module_get_api_version_v1"));
+ 
+@@ -792,7 +806,7 @@ JSC_DEFINE_HOST_FUNCTION_WITH_ATTRIBUTES(Process_functionDlopen, __attribute__((
+ 
+     if (!napi_register_module_v1) {
+         if (!scope.exception()) [[likely]] {
+-            JSC::throwTypeError(globalObject, scope, "symbol 'napi_register_module_v1' not found in native module. Is this a Node API (napi) module?"_s);
++            JSC::throwTypeError(globalObject, scope, "symbol 'napi_register_module_v1' (napi_register_wasm_v1 for WebAssembly) not found in native module. Is this a Node API (napi) module?"_s);
+         }
+         return {};
+     }
+@@ -806,8 +820,6 @@ JSC_DEFINE_HOST_FUNCTION_WITH_ATTRIBUTES(Process_functionDlopen, __attribute__((
+ 
+     NapiHandleScope handleScope(globalObject);
+ 
+-    EncodedJSValue exportsValue = JSC::JSValue::encode(exports);
+-
+     auto filename_cstr = toFileURI(byteCast<char>(utf8.span()));
+ 
+     napi_module nmodule {
+@@ -820,18 +832,16 @@ JSC_DEFINE_HOST_FUNCTION_WITH_ATTRIBUTES(Process_functionDlopen, __attribute__((
+         .reserved = {},
+     };
+ 
+-    static_assert(sizeof(napi_value) == sizeof(EncodedJSValue), "EncodedJSValue must be reinterpretable as a pointer");
+-
+     auto env = globalObject->makeNapiEnv(nmodule);
+     env->filename = WTF::move(filename_cstr);
+ 
+-    auto encoded = reinterpret_cast<EncodedJSValue>(napi_register_module_v1(env.ptr(), reinterpret_cast<napi_value>(exportsValue)));
++    napi_value returned = napi_register_module_v1(env.ptr(), ::toNapi(exports, globalObject));
+     env->throwPendingException();
+     RETURN_IF_EXCEPTION(scope, {});
+-    JSC::JSValue resultValue = encoded == 0 ? exports : JSValue::decode(encoded);
++    JSC::JSValue resultValue = returned ? ::toJS(returned) : exports;
+ 
+     if (auto resultObject = resultValue.getObject()) {
+-#if OS(DARWIN) || OS(LINUX) || OS(FREEBSD)
++#if OS(DARWIN) || OS(LINUX) || OS(FREEBSD) || OS(WASI)
+         // If this is a native bundler plugin we want to store the handle from dlopen
+         // as we are going to call `dlsym()` on it later to get the plugin implementation.
+         const char** pointer_to_plugin_name = (const char**)dlsym(handle, "BUN_PLUGIN_NAME");
+@@ -1722,7 +1732,7 @@ static void onDidChangeListeners(EventEmitter& eventEmitter, const Identifier& e
              int listenerCount = listenerCountForSignal(eventEmitter, eventName, signalNumber);
              // Mirror the count for the watcher thread's --watch-kill-signal check.
              Bun__onSignalListenerCountChanged(signalNumber, listenerCount);
@@ -4538,7 +4573,7 @@ index fd8dd2349..5cf9aaca8 100644
              // SIGKILL and SIGSTOP cannot be handled, and JSC needs its own signal handler to
              // suspend and resume the JS thread which we must not override.
              if (signalNumber != SIGKILL && signalNumber != SIGSTOP && signalNumber != g_wtfConfig.sigThreadSuspendResume && !(eventEmitter.scriptExecutionContext()->globalObject()->vm().hasCompiledCode() && signalNumber == SIGTRAP && Bun__AOT__isRecordingOrder())) {
-@@ -3212,7 +3226,7 @@ __attribute__((minsize)) static JSValue constructProcessConfigObject(VM& vm, JSO
+@@ -3212,7 +3222,7 @@ __attribute__((minsize)) static JSValue constructProcessConfigObject(VM& vm, JSO
  #if CPU(ARM64)
      putDirectNamed(vm, variables, "arm_fpu"_s, JSC::jsString(vm, String("neon"_s)));
  #endif
@@ -4547,7 +4582,7 @@ index fd8dd2349..5cf9aaca8 100644
      putDirectNamed(vm, variables, "control_flow_guard"_s, JSC::jsBoolean(false));
      putDirectNamed(vm, variables, "coverage"_s, JSC::jsBoolean(false));
      putDirectNamed(vm, variables, "dcheck_always_on"_s, JSC::jsNumber(0));
-@@ -3235,9 +3249,12 @@ __attribute__((minsize)) static JSValue constructProcessConfigObject(VM& vm, JSO
+@@ -3235,9 +3245,12 @@ __attribute__((minsize)) static JSValue constructProcessConfigObject(VM& vm, JSO
  #if CPU(X86_64)
      putDirectNamed(vm, variables, "host_arch"_s, JSC::jsString(vm, String("x64"_s)));
      putDirectNamed(vm, variables, "target_arch"_s, JSC::jsString(vm, String("x64"_s)));
@@ -4561,7 +4596,7 @@ index fd8dd2349..5cf9aaca8 100644
  #else
  #error "Unsupported architecture"
  #endif
-@@ -5222,6 +5239,11 @@ JSC_DEFINE_HOST_FUNCTION(Process_functionThreadCpuUsage, (JSC::JSGlobalObject *
+@@ -5222,6 +5235,11 @@ JSC_DEFINE_HOST_FUNCTION(Process_functionThreadCpuUsage, (JSC::JSGlobalObject *
      }
      user = 1e6 * threadUsage.ru_utime.tv_sec + threadUsage.ru_utime.tv_usec;
      system = 1e6 * threadUsage.ru_stime.tv_sec + threadUsage.ru_stime.tv_usec;
@@ -4573,7 +4608,7 @@ index fd8dd2349..5cf9aaca8 100644
  #else
      CpuUsage threadUsage;
      if (int err = Bun__Process__getThreadCpuUsage(&threadUsage)) {
-@@ -5327,6 +5349,10 @@ err:
+@@ -5327,6 +5345,10 @@ err:
          return errno;
      *rss = static_cast<size_t>(kinfo.ki_rssize) * static_cast<size_t>(getpagesize());
      return 0;
@@ -4584,7 +4619,7 @@ index fd8dd2349..5cf9aaca8 100644
  #else
  #error "Unknown platform"
  #endif
-@@ -6435,3 +6461,12 @@ void Process::finishCreation(JSC::VM& vm)
+@@ -6435,3 +6457,12 @@ void Process::finishCreation(JSC::VM& vm)
  }
  
  } // namespace Bun
@@ -5714,7 +5749,7 @@ index 5caedee6f..fcfc3ba41 100644
 +extern "C" uint32_t JSC__JSWebAssemblyModule__module__words(uint64_t a0) { return Bun::CellWords::call<uint32_t>(Bun::JSC__JSWebAssemblyModule__module, a0); }
 +#endif
 diff --git a/src/jsc/bindings/ZigGlobalObject.cpp b/src/jsc/bindings/ZigGlobalObject.cpp
-index cedbd9ee5..ccee861aa 100644
+index cedbd9ee5..58250a568 100644
 --- a/src/jsc/bindings/ZigGlobalObject.cpp
 +++ b/src/jsc/bindings/ZigGlobalObject.cpp
 @@ -344,8 +344,12 @@ extern "C" void JSCInitialize(const char* envp[], size_t envc, void (*onCrash)(F
@@ -5875,7 +5910,17 @@ index cedbd9ee5..ccee861aa 100644
      globalObject->vm().queueMicrotask(WTF::move(task));
  }
  
-@@ -5667,3 +5699,9 @@ JSC::Structure* structureForNewTarget(JSC::JSGlobalObject* lexicalGlobalObject,
+@@ -5376,6 +5408,9 @@ JSFunction* GlobalObject::thenable(Zig::FFIFunction handler)
+ 
+ Ref<NapiEnv> GlobalObject::makeNapiEnv(const napi_module& mod)
+ {
++    // Made here because it cannot be made when it is needed: during a sweep
++    if (!m_napiUnscopedHandles)
++        m_napiUnscopedHandles.set(vm(), this, Bun::HandleScopeImpl::create(vm(), HandleScopeImplStructure(), nullptr));
+     m_napiEnvs.append(NapiEnv::create(this, mod));
+     return m_napiEnvs.last();
+ }
+@@ -5667,3 +5702,9 @@ JSC::Structure* structureForNewTarget(JSC::JSGlobalObject* lexicalGlobalObject,
      RETURN_IF_EXCEPTION(scope, nullptr);
      RELEASE_AND_RETURN(scope, JSC::InternalFunction::createSubclassStructure(lexicalGlobalObject, newTarget.getObject(), (newTargetGlobalObject->*classStructure).get(newTargetGlobalObject)));
  }
@@ -5885,6 +5930,18 @@ index cedbd9ee5..ccee861aa 100644
 +#include "CellWords.h"
 +extern "C" void Zig__GlobalObject__setGlobalScope__words(uint32_t a0, uint64_t a1) { return Bun::CellWords::call<void>(Zig__GlobalObject__setGlobalScope, a0, a1); }
 +#endif
+diff --git a/src/jsc/bindings/ZigGlobalObject.h b/src/jsc/bindings/ZigGlobalObject.h
+index 56d296ee2..f80672503 100644
+--- a/src/jsc/bindings/ZigGlobalObject.h
++++ b/src/jsc/bindings/ZigGlobalObject.h
+@@ -411,6 +411,7 @@ public:
+     /* created. You must not pass any napi_values back to a NAPI function without putting them in the */     \
+     /* handle scope, as the NAPI function may move them off the stack, and they would then be collected. */  \
+     V(public, JSC::WriteBarrier<Bun::HandleScopeImpl>, m_currentHandleScopeImpl)                             \
++    V(public, JSC::WriteBarrier<Bun::HandleScopeImpl>, m_napiUnscopedHandles)                                \
+                                                                                                              \
+     /* src/jsc/webcore/GlobalScope.rs creates it. */                                                         \
+     V(public, WriteBarrier<JSObject>, m_globalScope)                                                         \
 diff --git a/src/jsc/bindings/ZigSourceProvider.cpp b/src/jsc/bindings/ZigSourceProvider.cpp
 index 80d50601f..6aacd032c 100644
 --- a/src/jsc/bindings/ZigSourceProvider.cpp
@@ -6364,7 +6421,7 @@ index 1f7804ed9..19d1087fc 100644
              }
          }
 diff --git a/src/jsc/bindings/napi.cpp b/src/jsc/bindings/napi.cpp
-index 78c87fe3b..7606829a9 100644
+index 78c87fe3b..7287b99c9 100644
 --- a/src/jsc/bindings/napi.cpp
 +++ b/src/jsc/bindings/napi.cpp
 @@ -1710,8 +1710,8 @@ static NEVER_INLINE void throwBufferTooLarge(napi_env env)
@@ -6378,6 +6435,242 @@ index 78c87fe3b..7606829a9 100644
  }
  
  // Node also runs finalize_cb on this failure. Bun doesn't, because node-addon-api would then free its finalizer data twice.
+@@ -3183,9 +3183,18 @@ extern "C" napi_status napi_new_instance(napi_env env, napi_value constructor,
+     }
+ 
+     JSC::MarkedArgumentBuffer args;
++#if CPU(ADDRESS32)
++    for (size_t i = 0; i < argc; i++)
++        NAPI_RETURN_EARLY_IF_FALSE(env, argv[i], napi_invalid_arg);
++    args.fill(vm, argc, [&](JSValue* buffer) {
++        for (size_t i = 0; i < argc; i++)
++            buffer[i] = toJS(argv[i]);
++    });
++#else
+     args.fill(vm, argc, [&](JSValue* buffer) {
+         gcSafeMemcpy<JSValue>(buffer, reinterpret_cast<const JSValue*>(argv), sizeof(JSValue) * argc);
+     });
++#endif
+ 
+     auto value = construct(globalObject, constructorValue, constructData, args);
+     NAPI_RETURN_IF_EXCEPTION(env);
+@@ -3251,9 +3260,18 @@ extern "C" napi_status napi_call_function(napi_env env, napi_value recv,
+     JSC::VM& vm = JSC::getVM(globalObject);
+ 
+     JSC::MarkedArgumentBuffer args;
++#if CPU(ADDRESS32)
++    for (size_t i = 0; i < argc; i++)
++        NAPI_RETURN_EARLY_IF_FALSE(env, argv[i], napi_invalid_arg);
++    args.fill(vm, argc, [&](JSValue* buffer) {
++        for (size_t i = 0; i < argc; i++)
++            buffer[i] = toJS(argv[i]);
++    });
++#else
+     args.fill(vm, argc, [&](JSValue* buffer) {
+         gcSafeMemcpy<JSValue>(buffer, reinterpret_cast<const JSValue*>(argv), sizeof(JSValue) * argc);
+     });
++#endif
+ 
+     JSValue thisValue = toJS(recv);
+     if (thisValue.isEmpty()) {
+diff --git a/src/jsc/bindings/napi.h b/src/jsc/bindings/napi.h
+index fc47c1fd5..c3b7f71c3 100644
+--- a/src/jsc/bindings/napi.h
++++ b/src/jsc/bindings/napi.h
+@@ -761,7 +761,14 @@ using namespace JSC;
+ 
+ static inline JSValue toJS(napi_value val)
+ {
++#if CPU(ADDRESS32)
++    // A napi_value is the address of a handle scope's slot; null is the empty value
++    if (!val)
++        return {};
++    return JSC::JSValue::decode(*reinterpret_cast<const JSC::EncodedJSValue*>(val));
++#else
+     return JSC::JSValue::decode(reinterpret_cast<JSC::EncodedJSValue>(val));
++#endif
+ }
+ 
+ static inline Zig::GlobalObject* toJS(napi_env val)
+@@ -771,12 +778,16 @@ static inline Zig::GlobalObject* toJS(napi_env val)
+ 
+ static inline napi_value toNapi(JSC::JSValue val, Zig::GlobalObject* globalObject)
+ {
++#if CPU(ADDRESS32)
++    return reinterpret_cast<napi_value>(const_cast<JSC::EncodedJSValue*>(Bun::appendToCurrentScope(globalObject, val)));
++#else
+     if (val.isCell()) {
+         if (auto* scope = globalObject->m_currentHandleScopeImpl.get()) {
+             scope->append(val);
+         }
+     }
+     return reinterpret_cast<napi_value>(JSC::JSValue::encode(val));
++#endif
+ }
+ 
+ class NapiRef {
+diff --git a/src/jsc/bindings/napi_handle_scope.cpp b/src/jsc/bindings/napi_handle_scope.cpp
+index ef0b5f63b..4eed96f71 100644
+--- a/src/jsc/bindings/napi_handle_scope.cpp
++++ b/src/jsc/bindings/napi_handle_scope.cpp
+@@ -22,7 +22,7 @@ HandleScopeImpl::HandleScopeImpl(JSC::VM& vm, JSC::Structure* structure, HandleS
+     , m_parent(parent)
+     , m_escapeSlot(nullptr)
+ {
+-    if (escapable) {
++    if (escapable && parent) {
+         m_escapeSlot = parent->reserveSlot();
+     }
+ }
+@@ -64,21 +64,36 @@ void HandleScopeImpl::visitChildrenImpl(JSCell* cell, Visitor& visitor)
+ 
+ DEFINE_VISIT_CHILDREN(HandleScopeImpl);
+ 
+-void HandleScopeImpl::append(JSC::JSValue val)
++const JSC::EncodedJSValue* HandleScopeImpl::append(JSC::JSValue val)
+ {
+     WTF::Locker locker { cellLock() };
+     m_storage.append(Slot(vm(), this, val));
++    return reinterpret_cast<const JSC::EncodedJSValue*>(&m_storage.last());
+ }
+ 
+-bool HandleScopeImpl::escape(JSC::JSValue val)
++const JSC::EncodedJSValue* HandleScopeImpl::appendUnscoped(JSC::JSValue val)
++{
++    constexpr unsigned kept = 64;
++    WTF::Locker locker { cellLock() };
++    if (m_storage.size() < kept) {
++        m_storage.append(Slot(vm(), this, val));
++        return reinterpret_cast<const JSC::EncodedJSValue*>(&m_storage.last());
++    }
++    Slot& slot = m_storage[m_nextUnscoped++ % kept];
++    slot.set(vm(), this, val);
++    return reinterpret_cast<const JSC::EncodedJSValue*>(&slot);
++}
++
++const JSC::EncodedJSValue* HandleScopeImpl::escape(JSC::JSValue val)
+ {
+     if (!m_escapeSlot) {
+-        return false;
++        return nullptr;
+     }
+ 
+-    m_escapeSlot->set(vm(), m_parent, val);
++    auto* slot = m_escapeSlot;
++    slot->set(vm(), m_parent, val);
+     m_escapeSlot = nullptr;
+-    return true;
++    return reinterpret_cast<const JSC::EncodedJSValue*>(slot);
+ }
+ 
+ HandleScopeImpl::Slot* HandleScopeImpl::reserveSlot()
+@@ -189,20 +204,23 @@ extern "C" void HandleScopeImpl__close(Zig::GlobalObject* globalObject, HandleSc
+     return HandleScopeImpl::close(globalObject, current);
+ }
+ 
+-extern "C" void NapiHandleScope__append(napi_env env, JSC::EncodedJSValue value)
++const JSC::EncodedJSValue* appendToCurrentScope(Zig::GlobalObject* globalObject, JSC::JSValue value)
+ {
+-    // Match toNapi() in napi.h: non-cell values need no rooting, and the
+-    // current handle scope is null when a finalizer runs immediately during
+-    // sweep (HandleScopeImpl::open returns nullptr while the mutator is
+-    // sweeping).
+-    JSC::JSValue v = JSC::JSValue::decode(value);
+-    if (!v.isCell())
+-        return;
+-    if (auto* scope = env->globalObject()->m_currentHandleScopeImpl.get())
+-        scope->append(v);
++    if (value.isEmpty())
++        return nullptr;
++    // No scope is open when a finalizer runs immediately during sweep (HandleScopeImpl::open returns
++    // nullptr while the mutator is sweeping) with none around it.
++    if (auto* scope = globalObject->m_currentHandleScopeImpl.get())
++        return scope->append(value);
++    return globalObject->m_napiUnscopedHandles.get()->appendUnscoped(value);
++}
++
++extern "C" const JSC::EncodedJSValue* NapiHandleScope__append(napi_env env, JSC::EncodedJSValue value)
++{
++    return appendToCurrentScope(env->globalObject(), JSC::JSValue::decode(value));
+ }
+ 
+-extern "C" bool NapiHandleScope__escape(HandleScopeImpl* handleScope, JSC::EncodedJSValue value)
++extern "C" const JSC::EncodedJSValue* NapiHandleScope__escape(HandleScopeImpl* handleScope, JSC::EncodedJSValue value)
+ {
+     return handleScope->escape(JSC::JSValue::decode(value));
+ }
+diff --git a/src/jsc/bindings/napi_handle_scope.h b/src/jsc/bindings/napi_handle_scope.h
+index bceff8b31..120886e6c 100644
+--- a/src/jsc/bindings/napi_handle_scope.h
++++ b/src/jsc/bindings/napi_handle_scope.h
+@@ -2,6 +2,7 @@
+ 
+ #include "BunClientData.h"
+ #include "root.h"
++#include <wtf/SegmentedVector.h>
+ 
+ typedef struct NapiEnv* napi_env;
+ 
+@@ -16,7 +17,8 @@ namespace Bun {
+ 
+ // An open handle scope, shared by Node-API and the V8 API. GlobalObject::m_currentHandleScopeImpl
+ // is the innermost one. It keeps alive the napi_values appended to it (a napi_value is the JSValue
+-// itself, so plain write barriers are enough) and the V8 handles created inside it (in a
++// itself, or on a 32-bit address space, where a JSValue does not fit a pointer, the address of the slot
++// that holds it: slots therefore never move while their scope is open) and the V8 handles created inside it (in a
+ // HandleScopeBuffer, attached on first use). NapiHandleScope, napi_open_handle_scope and
+ // v8::HandleScope all wrap open() and close().
+ class HandleScopeImpl : public JSC::JSCell {
+@@ -57,12 +59,14 @@ public:
+     // `current` must be the innermost open scope.
+     static void close(Zig::GlobalObject* globalObject, HandleScopeImpl* current);
+ 
+-    // Keeps a napi_value alive until this scope closes.
+-    void append(JSC::JSValue val);
++    // Keeps a value alive until this scope closes, in a slot whose address does not change.
++    const JSC::EncodedJSValue* append(JSC::JSValue val);
++    // For the scope that serves a value made while no scope is open: it keeps only the latest ones.
++    const JSC::EncodedJSValue* appendUnscoped(JSC::JSValue val);
+     HandleScopeImpl* parent() const { return m_parent; }
+-    // Returns false if this handle scope is not escapable or if it is but escape() has already
+-    // been called
+-    bool escape(JSC::JSValue val);
++    // Returns the slot in the parent, or null if this handle scope is not escapable or if it is
++    // but escape() has already been called
++    const JSC::EncodedJSValue* escape(JSC::JSValue val);
+ 
+     // Returns null until the first V8 call inside this scope attaches a buffer.
+     v8::shim::HandleScopeBuffer* v8Handles() const { return m_v8Handles.get(); }
+@@ -72,7 +76,9 @@ private:
+     using Slot = JSC::WriteBarrier<JSC::Unknown>;
+ 
+     HandleScopeImpl* m_parent;
+-    WTF::Vector<Slot, 16> m_storage;
++    static_assert(sizeof(Slot) == sizeof(JSC::EncodedJSValue));
++    WTF::SegmentedVector<Slot, 16> m_storage;
++    unsigned m_nextUnscoped { 0 };
+     Slot* m_escapeSlot;
+     std::unique_ptr<v8::shim::HandleScopeBuffer> m_v8Handles;
+ 
+@@ -101,12 +107,13 @@ extern "C" void NapiHandleScope__close(napi_env env, HandleScopeImpl* current);
+ extern "C" HandleScopeImpl* HandleScopeImpl__open(Zig::GlobalObject* globalObject);
+ extern "C" void HandleScopeImpl__close(Zig::GlobalObject* globalObject, HandleScopeImpl* current);
+ 
+-// Store a value in the innermost open scope
+-extern "C" void NapiHandleScope__append(napi_env env, JSC::EncodedJSValue value);
++// Store a value in the innermost open scope. Returns its slot, or null for the empty value.
++extern "C" const JSC::EncodedJSValue* NapiHandleScope__append(napi_env env, JSC::EncodedJSValue value);
++const JSC::EncodedJSValue* appendToCurrentScope(Zig::GlobalObject*, JSC::JSValue);
+ 
+ // Put a value from the current handle scope into its escape slot reserved in the outer handle
+-// scope. Returns false if the current handle scope is not escapable or if escape has already been
+-// called on it.
+-extern "C" bool NapiHandleScope__escape(HandleScopeImpl* handle_scope, JSC::EncodedJSValue value);
++// scope. Returns that slot, or null if the current handle scope is not escapable or if escape has
++// already been called on it.
++extern "C" const JSC::EncodedJSValue* NapiHandleScope__escape(HandleScopeImpl* handle_scope, JSC::EncodedJSValue value);
+ 
+ } // namespace Bun
 diff --git a/src/jsc/bindings/root-pch.h b/src/jsc/bindings/root-pch.h
 index d4614fee3..33eed0685 100644
 --- a/src/jsc/bindings/root-pch.h
@@ -7642,28 +7935,157 @@ index d35cbbcbc..97ed7ffb6 100644
                  #[cfg(target_os = "macos")]
                  () => b"dylib",
 diff --git a/src/runtime/napi/napi_body.rs b/src/runtime/napi/napi_body.rs
-index 74e0265d5..432403022 100644
+index 74e0265d5..978ba03e6 100644
 --- a/src/runtime/napi/napi_body.rs
 +++ b/src/runtime/napi/napi_body.rs
-@@ -306,7 +306,7 @@ unsafe extern "C" {
+@@ -306,8 +306,8 @@ unsafe extern "C" {
      pub(super) fn NapiHandleScope__open(env: *mut NapiEnv, escapable: bool)
      -> *mut NapiHandleScope;
      pub(super) fn NapiHandleScope__close(env: *mut NapiEnv, current: *mut NapiHandleScope);
 -    fn NapiHandleScope__append(env: *mut NapiEnv, value: usize);
-+    fn NapiHandleScope__append(env: *mut NapiEnv, value: u64);
-     safe fn NapiHandleScope__escape(handle_scope: &NapiHandleScope, value: JSValue) -> bool;
+-    safe fn NapiHandleScope__escape(handle_scope: &NapiHandleScope, value: JSValue) -> bool;
++    fn NapiHandleScope__append(env: *mut NapiEnv, value: u64) -> *const u64;
++    safe fn NapiHandleScope__escape(handle_scope: &NapiHandleScope, value: JSValue) -> *const u64;
  }
  
-@@ -404,7 +404,7 @@ pub(crate) struct napi_value(i64);
+ #[derive(Debug, thiserror::Error, strum::IntoStaticStr)]
+@@ -334,19 +334,21 @@ impl NapiHandleScope {
+     /// Place a value in the handle scope. Must be done while returning any JS value into NAPI
+     /// callbacks, as the value must remain alive as long as the handle scope is active, even if the
+     /// native module doesn't keep it visible on the stack.
+-    fn append(env: &NapiEnv, value: JSValue) {
++    /// Returns the slot that holds it, which is null for the empty value.
++    fn append(env: &NapiEnv, value: JSValue) -> *const u64 {
+         // SAFETY: env is valid; C++ appends to the current scope (interior mutability).
+         unsafe { NapiHandleScope__append(env.as_mut_ptr(), value.encoded()) }
+     }
  
+     /// Move a value from the current handle scope (which must be escapable) to the reserved escape
+     /// slot in the parent handle scope, allowing that value to outlive the current handle scope.
+-    /// Returns an error if escape() has already been called on this handle scope.
+-    fn escape(&self, value: JSValue) -> Result<(), EscapeError> {
+-        if !NapiHandleScope__escape(self, value) {
++    /// Returns that slot, or an error if escape() has already been called on this handle scope.
++    fn escape(&self, value: JSValue) -> Result<*const u64, EscapeError> {
++        let slot = NapiHandleScope__escape(self, value);
++        if slot.is_null() {
+             return Err(EscapeError::EscapeCalledTwice);
+         }
+-        Ok(())
++        Ok(slot)
+     }
+ }
+ 
+@@ -398,13 +400,35 @@ type AddonBox<T> = ManuallyDrop<Box<T>>;
+ 
+ /// To ensure napi_values are not collected prematurely after being returned into a native module,
+ /// you must use these functions rather than convert between napi_value and jsc::JSValue directly
++/// An addon sees a pointer. It is the value itself where a JSValue fits one, and on a 32-bit address
++/// space the address of the handle scope's slot that holds it. Null is the empty value in both.
+ #[repr(transparent)]
+ #[derive(Copy, Clone)]
+-pub(crate) struct napi_value(i64);
++pub(crate) struct napi_value(
++    #[cfg(target_pointer_width = "32")] *const u64,
++    #[cfg(not(target_pointer_width = "32"))] i64,
++);
+ 
++#[cfg(target_pointer_width = "32")]
  impl napi_value {
++    pub(crate) const NULL: napi_value = napi_value(ptr::null());
++
      pub(crate) fn get(self) -> JSValue {
 -        JSValue::from_encoded(self.0 as usize)
++        // SAFETY: a napi_value that is not null is the slot of an open handle scope (Node-API's rule).
++        JSValue::from_encoded(unsafe { self.0.as_ref() }.copied().unwrap_or(0))
++    }
++
++    pub(crate) fn create(env: &NapiEnv, val: JSValue) -> napi_value {
++        napi_value(NapiHandleScope::append(env, val))
++    }
++}
++
++#[cfg(not(target_pointer_width = "32"))]
++impl napi_value {
++    pub(crate) const NULL: napi_value = napi_value(0);
++
++    pub(crate) fn get(self) -> JSValue {
 +        JSValue::from_encoded(self.0 as u64)
      }
  
      pub(crate) fn create(env: &NapiEnv, val: JSValue) -> napi_value {
-@@ -4307,7 +4307,8 @@ pub(crate) fn fix_dead_code_elimination() {
+@@ -1360,20 +1384,24 @@ unsafe extern "C" fn napi_make_callback(
+     }
+ 
+     let this_value = recv;
+-    let args_slice: &[JSValue] = if arg_count > 0 {
+-        // SAFETY: napi_value is repr(transparent) over i64, same as JSValue; the
+-        // arg_count > 0 && args.is_null() case returned napi_invalid_arg above,
++    let args: &[napi_value] = if arg_count > 0 {
++        // SAFETY: the arg_count > 0 && args.is_null() case returned napi_invalid_arg above,
+         // and caller guarantees [args, args+arg_count) is valid.
+-        unsafe { bun_core::ffi::slice(args.cast::<JSValue>(), arg_count) }
++        unsafe { bun_core::ffi::slice(args, arg_count) }
+     } else {
+         &[]
+     };
++    // The handle scopes that hold them keep these alive
++    let args_slice: Vec<JSValue> = args.iter().map(|value| value.get()).collect();
++    if args_slice.iter().any(|value| value.is_empty()) {
++        return env.invalid_arg();
++    }
+ 
+     // Node.js returns napi_pending_exception iff the callback threw, leaves the
+     // exception pending for napi_is_exception_pending / napi_get_and_clear_last_exception,
+     // and does not write *result in that case. A callback that *returns* an Error
+     // without throwing is napi_ok.
+-    let res = match func.call(env.to_js(), this_value, args_slice) {
++    let res = match func.call(env.to_js(), this_value, &args_slice) {
+         Ok(v) => v,
+         Err(_) => return env.pending_exception(),
+     };
+@@ -1426,10 +1454,20 @@ extern "C" fn napi_escape_handle(
+     let Some(scope) = scope_ else {
+         return env.invalid_arg();
+     };
+-    if scope.escape(escapee.get()).is_err() {
++    let value = escapee.get();
++    if value.is_empty() {
++        return env.invalid_arg();
++    }
++    let Ok(slot) = scope.escape(value) else {
+         return NapiEnv::set_last_error(Some(env), NapiStatus::escape_called_twice);
++    };
++    #[cfg(target_pointer_width = "32")]
++    result.write(napi_value(slot));
++    #[cfg(not(target_pointer_width = "32"))]
++    {
++        let _ = slot;
++        result.write(escapee);
+     }
+-    result.write(escapee);
+     env.ok()
+ }
+ 
+@@ -2920,7 +2958,7 @@ impl ThreadSafeFunction {
+         // No func at creation => null js_callback (Node), not encoded undefined.
+         let js = match target.callback.get() {
+             Some(v) => napi_value::create(env, v),
+-            None => napi_value(0),
++            None => napi_value::NULL,
+         };
+         env.complete_in_context(js_side.context, || {
+             // SAFETY: the addon's callback, with its context and an item it queued.
+@@ -2940,7 +2978,7 @@ impl ThreadSafeFunction {
+         };
+         while let Some(item) = items.read_item() {
+             // SAFETY: as in `deliver`.
+-            unsafe { call_js(ptr::null_mut(), napi_value(0), self.ctx, item) };
++            unsafe { call_js(ptr::null_mut(), napi_value::NULL, self.ctx, item) };
+         }
+     }
+ 
+@@ -4307,7 +4345,8 @@ pub(crate) fn fix_dead_code_elimination() {
      // V8API
      // Hand-maintained for the same reason as the uv list above (no reflection
      // over extern blocks) — keep in sync with the `v8_api` module.
@@ -7673,7 +8095,7 @@ index 74e0265d5..432403022 100644
      {
          use v8_api::*;
          keep_symbols!(
-@@ -4711,6 +4712,7 @@ pub(crate) fn fix_dead_code_elimination() {
+@@ -4711,6 +4750,7 @@ pub(crate) fn fix_dead_code_elimination() {
      );
      #[cfg(all(
          not(windows),
@@ -8742,7 +9164,7 @@ index fa53f22c3..6dccf1b75 100644
                  debug_assert!(self.native() >= 0);
                  match sys::get_errno(sys::safe_libc::close(self.native())) {
 diff --git a/src/sys/lib.rs b/src/sys/lib.rs
-index 7bac54363..4cdd8b2f5 100644
+index 7bac54363..f5cb8a00d 100644
 --- a/src/sys/lib.rs
 +++ b/src/sys/lib.rs
 @@ -333,7 +333,7 @@ pub mod dir_iterator {
@@ -9106,7 +9528,42 @@ index 7bac54363..4cdd8b2f5 100644
  pub mod linux {
      // Empty on non-Linux; callers gate on `cfg(target_os = "linux")` (or
      // `linux | android` for the Linux-kernel surface).
-@@ -7041,6 +7165,8 @@ pub mod net {
+@@ -6370,7 +6494,7 @@ fn linux_kernel_is_freebsd() -> bool {
+ }
+ 
+ /// `<prefix><fd number>`, NUL-terminated in `buf`.
+-#[cfg(any(target_os = "linux", target_os = "android"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+ fn fd_path_z<'a>(prefix: &[u8], fd: Fd, buf: &'a mut [u8; 32]) -> &'a ZStr {
+     buf[..prefix.len()].copy_from_slice(prefix);
+     let end = prefix.len() + bun_core::fmt::print_int(&mut buf[prefix.len()..], fd.native());
+@@ -6428,6 +6552,17 @@ pub fn get_fd_path<'a>(fd: Fd, out: &'a mut bun_paths::PathBuffer) -> Maybe<&'a
+             }
+         }
+     }
++    #[cfg(target_os = "wasi")]
++    {
++        // Chronolog OS's C library answers the link where the program has what notes the paths, which this name
++        // links in (packages/wasi-posix fchdir.c)
++        unsafe extern "C" {
++            fn __chronolog_fd_path(fd: c_int, buf: *mut core::ffi::c_char, size: usize) -> c_int;
++        }
++        core::hint::black_box(__chronolog_fd_path as unsafe extern "C" fn(c_int, *mut core::ffi::c_char, usize) -> c_int);
++        let len = readlink(fd_path_z(b"/proc/self/fd/", fd, &mut [0u8; 32]), &mut out.0)?;
++        return Ok(&mut out.0[..len]);
++    }
+     #[cfg(target_os = "macos")]
+     {
+         const { assert!(bun_paths::MAX_PATH_BYTES >= libc::MAXPATHLEN as usize) };
+@@ -6485,6 +6620,7 @@ pub fn get_fd_path<'a>(fd: Fd, out: &'a mut bun_paths::PathBuffer) -> Maybe<&'a
+         target_os = "android",
+         target_os = "macos",
+         target_os = "freebsd",
++        target_os = "wasi",
+         windows
+     )))]
+     {
+@@ -7041,6 +7177,8 @@ pub mod net {
      // the `ZEROED` initializer — Rust accepts outer attributes on struct-
      // expression fields, so a single body suffices on all targets.
      #[repr(C)]
@@ -9115,7 +9572,7 @@ index 7bac54363..4cdd8b2f5 100644
      #[derive(Copy, Clone)]
      pub struct sockaddr_in {
          #[cfg(any(target_os = "macos", target_os = "freebsd"))]
-@@ -7062,6 +7188,8 @@ pub mod net {
+@@ -7062,6 +7200,8 @@ pub mod net {
      }
  
      #[repr(C)]
@@ -9124,7 +9581,7 @@ index 7bac54363..4cdd8b2f5 100644
      #[derive(Copy, Clone)]
      pub struct sockaddr_in6 {
          #[cfg(any(target_os = "macos", target_os = "freebsd"))]
-@@ -7071,6 +7199,9 @@ pub mod net {
+@@ -7071,6 +7211,9 @@ pub mod net {
          pub flowinfo: u32,
          pub addr: [u8; 16],
          pub scope_id: u32,
@@ -9134,7 +9591,7 @@ index 7bac54363..4cdd8b2f5 100644
      }
      impl sockaddr_in6 {
          pub const ZEROED: Self = Self {
-@@ -7081,6 +7212,8 @@ pub mod net {
+@@ -7081,6 +7224,8 @@ pub mod net {
              flowinfo: 0,
              addr: [0; 16],
              scope_id: 0,
@@ -9143,7 +9600,7 @@ index 7bac54363..4cdd8b2f5 100644
          };
      }
      bun_core::impl_pod!(sockaddr_in, sockaddr_in6);
-@@ -7473,6 +7606,12 @@ pub mod net {
+@@ -7473,6 +7618,12 @@ pub mod net {
              /// The bytes from `sll_addr` / `LLADDR()` on. `None` unless the family is `AF_PACKET` / `AF_LINK`.
              pub fn link_layer_address(self) -> Option<&'a [u8]> {
                  let bytes = self.address_bytes()?;
@@ -9156,7 +9613,7 @@ index 7bac54363..4cdd8b2f5 100644
                  #[cfg(any(target_os = "linux", target_os = "android"))]
                  {
                      let family: libc::sa_family_t = bun_core::read_prefix(bytes)?;
-@@ -7512,6 +7651,12 @@ pub mod net {
+@@ -7512,6 +7663,12 @@ pub mod net {
                  libc::AF_PACKET => size_of::<libc::sockaddr_ll>(),
                  _ => size_of::<sockaddr>(),
              };
@@ -9169,7 +9626,7 @@ index 7bac54363..4cdd8b2f5 100644
              // SAFETY: every sockaddr starts with `sa_len`. A netmask can be shorter than the struct of its family.
              #[cfg(any(target_os = "macos", target_os = "freebsd"))]
              let len = usize::from(unsafe { (*addr).sa_len });
-@@ -7528,7 +7673,7 @@ pub mod elf {
+@@ -7528,7 +7685,7 @@ pub mod elf {
  
      /// Result of [`find_loaded_module`]: the loaded ELF object whose `PT_LOAD`
      /// segment spans a given address.
@@ -9178,7 +9635,7 @@ index 7bac54363..4cdd8b2f5 100644
      pub struct LoadedModule {
          /// `dlpi_addr` — link-map base address (subtract from the lookup address
          /// to get an image-relative offset).
-@@ -7543,7 +7688,7 @@ pub mod elf {
+@@ -7543,7 +7700,7 @@ pub mod elf {
          pub program_header_count: usize,
      }
  
@@ -9187,7 +9644,7 @@ index 7bac54363..4cdd8b2f5 100644
      impl LoadedModule {
          /// Empty for the main program.
          ///
-@@ -7562,7 +7707,7 @@ pub mod elf {
+@@ -7562,7 +7719,7 @@ pub mod elf {
      /// Walk loaded ELF objects via `dl_iterate_phdr`, returning the one whose
      /// `PT_LOAD` segment contains `address` (matched by address, so it does not
      /// depend on how a libc names or orders the main program).
@@ -9196,7 +9653,7 @@ index 7bac54363..4cdd8b2f5 100644
      pub fn find_loaded_module(address: usize) -> Option<LoadedModule> {
          use core::ffi::{c_int, c_void};
  
-@@ -7622,7 +7767,7 @@ pub mod elf {
+@@ -7622,7 +7779,7 @@ pub mod elf {
      }
  
      /// The object that this code is in, and its program headers.
@@ -9205,7 +9662,7 @@ index 7bac54363..4cdd8b2f5 100644
      pub fn find_own_module() -> Option<(LoadedModule, &'static [libc::Elf64_Phdr])> {
          static OWN: u8 = 0;
          let own = find_loaded_module((&raw const OWN).addr())?;
-@@ -8119,7 +8264,12 @@ pub(crate) fn renameat_concurrently_without_fallback(
+@@ -8119,7 +8276,12 @@ pub(crate) fn renameat_concurrently_without_fallback(
  /// `eventfd(initval, flags)` — kernel notification fd. Linux native (Android
  /// included since API 8); FreeBSD 13+ gained a Linux-compatible `eventfd(2)`
  /// via the `libc` shim.

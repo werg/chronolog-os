@@ -70,6 +70,9 @@ A terminal child is a copy of the program's memory, which costs more than a spaw
 
 JavaScriptCore is the CMake build of `build-jsc.sh` with `USE_BUN_EVENT_LOOP`.
 
+`port/test/imports*.ts` check that a module's second and later static imports read their own modules: with
+JavaScriptCore's 4-byte import slots they read the first one's (`webkit.patch`, `JSModuleEnvironment`).
+
 ### What is missing fails when it is reached
 
 `link.sh` puts a function for every name no library has (`<work dir>/link/absent.txt`, 326 names) that prints
@@ -79,8 +82,7 @@ compiled", "nothing debugs"). Not there:
 
 - compiled programs (AOT, `bun build --compile --aot`), the debugger and inspector, CPU and sampling profilers
 - web views, `Bun.secrets`, `bun:internal-for-testing`, HTTP/3 and `node:quic`, TinyCC and FFI
-- native addons and the V8 C++ API: `process.dlopen` throws `ERR_DLOPEN_DISABLED`
-- shared libraries (`dlopen` answers that there are none)
+- native addons written against the V8 C++ API (Node-API addons load)
 - the CPU time of one thread
 
 ### Target
@@ -122,11 +124,33 @@ Linux-only arms of Bun need `wasi` added one by one.
 - Crash reports: no symbols, no registers, and bun.report refuses them (no platform letter).
 - Extended attributes (none), hardware addresses of interfaces, `getifaddrs` (the C library returns none), telling
   file systems apart. Path resolution beneath a folder goes component by component.
-- N-API: `napi_value` is a pointer in C and cannot hold a 64-bit value. It compiles; no addon can be loaded, and
-  what calls it has not been made to say so yet.
 - `os.loadavg()` is zeros, as on Windows; `os.uptime()` is the kernel's monotonic clock.
 - A `usize` option of the generated bindings ends at 2^32-1; `buffer.kMaxLength` is 2^31-1.
 - The AOT compiler's account of a process's time (`BUN_JSC_logAOTPhaseTimes`).
+
+### Native addons (Node-API)
+
+A build of an addon that loads into the sandbox's Node loads into Bun, unchanged: `link.sh` links Bun as
+[`packages/nodejs`](../nodejs/) links Node, with the kernel's `dlopen` and the names that `packages/nodejs/names.ts`
+lists (Chronolog's `docs/WASI_DYNAMIC_LINKING.md`). Built for WebAssembly, an addon's entry point is
+`napi_register_wasm_v1` (`node_api.h` names it), and that is the name Bun looks up there.
+
+A `napi_value` is 32 bits to the addon and a `JSValue` has 64, so it is the address of a slot of the open handle scope,
+which the collector visits (`napi_handle_scope.cpp`). Slots do not move while their scope is open. Null is no value at
+all, apart from the slot that holds a JavaScript `null`. A side module's frames hold such addresses and never a
+`JSValue`, so `spill.py` has nothing to do for them. A value made while no scope is open goes into a ring of 64 slots.
+
+`test/addon.c` and `test/addon.ts` check values, calls, classes, exceptions, handles across scopes and collections,
+references, a load that fails, and work on another thread. Build the addon in the OS
+(`cc -shared -O2 -I<the folder of node_api.h> addon.c -o addon.node`) and run `addon.ts` beside it.
+
+### The path of a descriptor
+
+`bun build`, `bun install` and others ask which file a descriptor is open on. Bun asks as on Linux,
+`readlink("/proc/self/fd/<n>")`; the kernel has no `/proc/self/fd`, so the C library answers from the names that `open`
+noted ([`packages/wasi-posix`](../wasi-posix/CONTRACT.md), `__chronolog_fd_path`). `ENOENT`, never a wrong path, for a
+closed descriptor, a pipe, a file removed or renamed since, and **a descriptor inherited through `exec` or
+`posix_spawn`**: the notes are the memory of the process that opened it (`fork` copies them).
 
 ### `epoll` and `eventfd` (`port/epoll/`)
 
@@ -154,7 +178,7 @@ Known differences from Linux (also at the top of `epoll.c`):
 
 ### Still to do
 
-1. N-API: `napi_value` as a pointer to a slot of the open handle scope, which the collector visits (decided, not begun).
+1. WebAssembly.
 2. Bun's own tests; the functions of `absent.txt` that ordinary programs can reach.
 3. `epoll`: stays a shim over `poll`; a registration that needs an edge on top of unread bytes becomes level-triggered
    (none found yet).

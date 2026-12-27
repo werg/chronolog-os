@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Links Bun for Chronolog OS: link.sh <work dir>, after `port.sh … staticlib` and build-c.py. Writes <work dir>/bun.names.wasm
 # (before spill.py) and, when it links, <work dir>/bun.wasm.
-# Wants SDK, POSIX (the built C library: build/ and include/), JSC_BUILD, ICU (lib/), RUST_LIB (libbun_executable.a).
+# Wants SDK, POSIX (the built C library: build/ and include/), JSC_BUILD, ICU (lib/), RUST_LIB (libbun_executable.a), and Node 24
+# as NODE or `node`.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 : "${SDK:?}" "${POSIX:?}" "${JSC_BUILD:?}" "${ICU:?}" "${RUST_LIB:?}"
@@ -18,12 +19,21 @@ $C -c "$HERE/link/absent.c" -o "$W/link/absent.o"
 $C -c "$HERE/link/spawn.c" -o "$W/link/spawn.o"
 python3 "$HERE/link/data.py" "$W/port/build/release-codegen/codegen" "$W/link/data.s"
 "$SDK/bin/clang" $TARGET -c "$W/link/data.s" -o "$W/link/data.o"
+# Native addons are loaded as packages/nodejs loads them, so that one build of an addon serves both: the kernel's dlopen, and the same
+# names given to it (packages/nodejs/names.ts takes Node-API's and libuv's from the archives of a directory: Bun's own here)
+rm -rf "$W/link/api" && mkdir -p "$W/link/api"
+"$SDK/bin/llvm-ar" rcsT "$W/link/api/bun.a" "$W"/obj/bun/*.o
+ln -s "$RUST_LIB" "$W/link/api/rust.a"
+printf 'dlopen\ndlsym\ndlclose\ndlerror\n' > "$W/link/dl.txt"
+"${NODE:-node}" "$HERE/../../nodejs/names.ts" "$SDK/bin/llvm-nm" "$SDK/share/wasi-sysroot" \
+  "$(ls "$SDK"/lib/clang/*/lib/wasm32-unknown-wasip1-threads/libclang_rt.builtins.a)" "$POSIX/build/libchronolog-posix.a" \
+  "$W/link/api" "$W/link/names.txt"
 WRAP=$(printf ',--wrap=%s' close dup2 read write readv writev recv recvfrom recvmsg send sendto sendmsg accept accept4)
 
 link() {
   "$SDK/bin/clang++" $TARGET $EH \
     -Wl,--import-memory,--export-memory,--max-memory=4294967296,--export=__stack_pointer,-z,stack-size=8388608,--stack-first$WRAP \
-    -Wl,--error-limit=0 \
+    -Wl,--error-limit=0,--allow-undefined-file="$W/link/dl.txt",@"$W/link/names.txt" \
     "$W"/obj/bun/*.o "$W"/link/epoll.o "$W"/link/absent.o "$W"/link/spawn.o "$W"/link/data.o \
     "$RUST_LIB" "$W"/obj/boringssl/*.o "$W"/obj/highway/*.o "$W"/obj/sqlite/*.o \
     "$JSC_BUILD"/lib/libJavaScriptCore.a "$JSC_BUILD"/lib/libWTF.a "$JSC_BUILD"/lib/libbmalloc.a \
