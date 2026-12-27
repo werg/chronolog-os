@@ -9,7 +9,7 @@
   "maxMemoryBytes": 2147483648
  },
  "files": {
-  "bin/mrustc.wasm": "ae6cbd1df41313c9b87428936fe2937d432e3a541dbc5b058df742c326b68f7a",
+  "bin/mrustc.wasm": "1b27c428a6aa8bf1d1e00a67879948ec7e3092d497ae246049f2960e8ed47467",
   "lib/THIRD_PARTY_NOTICES.txt": "7d13083a19d42d8b046c287f21666cc285a2e3004cef1510cc7d46efc9bfd113",
   "lib/liballoc.rlib": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "lib/liballoc.rlib.a": "a409d49854df82d74ddceb46704436207dc1ad48de90a7d634d0bb78d47f9188",
