@@ -32,6 +32,9 @@ it holds and may be a pointer; a local is stored only where its slot may not hav
 `--spill-pointers` was not used, as it covers neither pointers held in `i64` nor the operand stack without `--flatten`,
 which does not do exceptions. Without the pass, a collection at every allocation traps; with it, it passes.
 
+ICU, SQLite and BoringSSL never hold a JavaScript value, so their functions are left as they are (`port/link/exempt.py`
+lists them from the object files). A name that another object also defines isn't exempt.
+
 The same frames bound recursion: `StackCheck` sees linear memory only, so a calling function takes linear stack by its
 number of locals, and deep recursion throws a `RangeError` before the host engine's own stack ends.
 
@@ -55,12 +58,18 @@ image ships done: run with `-n 2` and quote the second run (a benchmark loop 1.8
 - Of Bun's own tests, a sample of 390 files: 9,547 pass, 881 fail, 672 are skipped. That was before the last fixes to
   `fs.cp` and to files as bodies. Most failures are in `Bun.spawn`, module resolution and TLS.
 - `port/test/wrappers.ts`: 14 of 14, by the program that `bun.yml` built.
-- **Known faults:** `bun build` with macros or with plugins in JavaScript can panic with `index out of bounds`; a file
-  compressed with zstd can be one that nothing decompresses.
+- `port/test/compress.ts`: what native Bun compresses and what this one compresses are the same bytes, in each format at
+  each level it tries.
+- **Known fault:** `bun build` with macros or with plugins in JavaScript can panic with `index out of bounds`.
 
-`bun.wasm` has 128 MB. The first run pays 30 to 45 s for the host engine to prepare it, a second `console.log(1)` takes
-under 0.1 s. `link/bun.map` says where the bytes are. The cold crates (type checker, linter, formatter, AOT, installer,
-bundler, CSS) are built for size (`port/Cargo.toml` in `bun.patch`).
+`bun.wasm` has 112 MB. The first run pays 30 to 45 s for the host engine to prepare it, a second `console.log(1)` takes
+under 0.1 s. `link/bun.map` says where the bytes are. The cold crates (type checker, linter, formatter, installer,
+bundler, CSS) are built for size (`port/Cargo.toml` in `bun.patch`), as are SQLite and BoringSSL (`build-c.py`), and the
+AOT compiler isn't built. A panic says `bun panic at <file>:<line>: <message>` and ends with 134.
+
+The C++ is built with vector instructions, but Clang doesn't make any of loops by itself: that is more code. Clang 23.1
+reads a comparison of half a vector as one of the whole vector, and Highway's table lookups used bytes that are out of
+range. `bun.patch` and `port/patches/highway/` go around both, and `compress.ts` fails without them.
 
 ### Child processes
 

@@ -73,9 +73,6 @@ int recvmmsg(int fd, struct mmsghdr *messages, unsigned count, unsigned flags, s
 // no debugger to tell
 void BunDebugger__willHotReload(void) { }
 
-// The names of the built-in functions that compiled code calls: nothing is compiled, and the table is empty.
-_Alignas(16) const unsigned char builtinTableTextNames[200000];
-
 // Data that Bun's build puts in with assembly, or that lives in a file that is not built here
 // no feature has been cut out of this program (trim/removable_features/state.rs)
 _Alignas(8) const unsigned char Bun__removableFeatureState[536] = "BUNFEAT";

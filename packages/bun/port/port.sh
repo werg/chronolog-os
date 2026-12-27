@@ -37,10 +37,11 @@ fetch() {  # name in ../sources.json: <work dir>/<name>.tar.gz, unless it is the
 vendor() {  # name in ../sources.json: what Bun's build fetches and patches
   local d=$BUN_SRC/vendor/$1 p
   fetch "$1"
+  HASH=$({ cat "$HERE/patches/$1"/*.patch 2>/dev/null || true; } | sha256sum | cut -c1-16)-$HASH   # our own patches count too
   [ -e "$d/.port-$HASH" ] && return
   rm -rf "$d"; mkdir -p "$d"
   tar -C "$d" --strip-components=1 -xzf "$W/$1.tar.gz"
-  for p in "$BUN_SRC/patches/$1"/*.patch; do [ ! -e "$p" ] || patch -d "$d" -p1 -s < "$p"; done
+  for p in "$BUN_SRC/patches/$1"/*.patch "$HERE/patches/$1"/*.patch; do [ ! -e "$p" ] || patch -d "$d" -p1 -s < "$p"; done
   touch "$d/.port-$HASH"
 }
 deps() { vendor boringssl; vendor highway; vendor nodejs; }  # the C and C++ that Bun's build fetches, and Node's headers
@@ -70,7 +71,7 @@ check() {
 staticlib() {  # all of Bun's Rust as one archive: <work dir>/target/wasm32-wasip1-threads/release/libbun_executable.a
   # `check` does not see what only fails when code is generated (assertions in generic code): this does.
   # Two jobs: with four, the compiler did not stay within 8 GB.
-  (cd "$W/port" && BUN_PORT=$W/port BUN_CODEGEN_DIR=$CODEGEN CARGO_TARGET_DIR=$W/target RUSTC_WRAPPER=$HERE/wrap.sh RUSTFLAGS=--cap-lints=warn \
+  (cd "$W/port" && BUN_PORT=$W/port BUN_CODEGEN_DIR=$CODEGEN CARGO_TARGET_DIR=$W/target RUSTC_WRAPPER=$HERE/wrap.sh RUSTFLAGS="--cap-lints=warn -Zlocation-detail=file,line" \
     CARGO_BUILD_JOBS=2 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_DEBUG=0 \
     CC_wasm32_wasip1_threads=$SDK/bin/clang CXX_wasm32_wasip1_threads=$SDK/bin/clang++ AR_wasm32_wasip1_threads=$SDK/bin/llvm-ar \
     CFLAGS_wasm32_wasip1_threads="--sysroot=$SDK/share/wasi-sysroot -pthread -isystem $POSIX_INCLUDE" \

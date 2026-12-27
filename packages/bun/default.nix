@@ -84,7 +84,7 @@ let
     '';
   };
   generated = step "bun-generated" [ pkgs.rust-bindgen-unwrapped pkgs.rustfmt pkgs.perl ]
-    [ ./sources.json ./port/port.sh ./port/bun.patch ./port/libc.patch ./port/hand.rs ./port/wrapper.h ./port/used.txt ./port/gen-aot.ts ./port/gen-libc.py ./port/gen-verify.py ./port/epoll/include ] ''
+    [ ./sources.json ./port/port.sh ./port/bun.patch ./port/patches ./port/libc.patch ./port/hand.rs ./port/wrapper.h ./port/used.txt ./port/gen-aot.ts ./port/gen-libc.py ./port/gen-verify.py ./port/epoll/include ] ''
       cp -r --no-preserve=mode ${bun} bun
       cp -r ${packages} cache; chmod -R u+w cache; export BUN_INSTALL_CACHE_DIR=$PWD/cache
       (cd bun && bun install --frozen-lockfile)
