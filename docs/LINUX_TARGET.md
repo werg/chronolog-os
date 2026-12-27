@@ -57,6 +57,10 @@ times and file sizes. For 32 bits, `long` has 32 bits; for 64-bit pointers (part
 the C library becomes musl, unchanged but for one directory for our processor, and `packages/wasi-posix` becomes the implementation of its system calls.
 What stays ours is what musl does in assembly: starting threads, `fork`, `setjmp`, signals between two calls, dynamic loading.
 
+**Before `main`** the C library goes to the directory in `PWD`, once for all programs; the files that do this per program today go away. It draws no random
+numbers and asks for neither the time nor the operation's id: a program's first step is shared by everyone who starts it only as long as it looks at none of them. So
+`AT_RANDOM`, the stack guard's value and malloc's secret are derived when they are first used, or are constant.
+
 **The trial comes first**, with musl's own tests and ten programs of the image. musl replaces wasi-libc if
 
 - all of today's tests of `wasi-posix` pass, with `fork`, threads and signals,
@@ -80,7 +84,9 @@ documentation. Language ports don't write their own.
 - **Memory:** `MAP_FIXED`, `mremap`, and `madvise(MADV_DONTNEED)`, after which the memory reads as zero: allocators count on it once they believe that this is Linux.
   Pages have 64 KiB, as on some ARM and POWER systems. File maps also accept offsets in steps of 4 KiB, since many programs have that number written down.
 - **`ENOSYS`, on purpose:** `io_uring`, `clone3`, `userfaultfd`, `perf_event_open`, `bpf`. Programs have a second way for each of them.
-- **Refused, with a reason:** seccomp filters, `ptrace`, memory that is both written and executed.
+- **For containers, in the table from the beginning:** `clone` with namespaces, `unshare`, `setns`, `mount`, `umount2`, `pivot_root`, `chroot`, the rest of `prctl`, `capget`, `capset`, `sethostname`.
+  Until the kernel has them they answer `ENOSYS`, or `EINVAL` where only a flag is missing.
+- **Refused, with a reason:** seccomp filters (also those of `bwrap --seccomp`), `ptrace`, memory that is both written and executed.
 
 Every call has a test that also runs on Linux and compares the answers, the errors included, across a stop and restore.
 
