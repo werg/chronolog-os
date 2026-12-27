@@ -155,6 +155,7 @@ The [curated base image](docs/NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpk
 - [`cposix/v1`](docs/CPOSIX.md): deterministic POSIX semantics.
 - [Verifiable computing](docs/VERIFIABLE_COMPUTING.md): records of runs that anybody can run again or prove.
 - [Zero-knowledge process proofs](docs/ZK_PROCESSES.md).
+- [What comes next](docs/NEXT_WORK.md): the spec for Bun, large programs, terminals in browsers, Go and Podman, and evidence.
 
 **Building and packaging**
 - [Content-addressed builds](docs/NIX_DERIVATION_ARCHITECTURE.md), [POSIX programs](docs/POSIX_ON_WASM.md), [Python wheels](docs/PYTHON_WHEELS.md) and [Node.js](docs/NODEJS.md).
