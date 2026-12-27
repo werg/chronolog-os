@@ -75,7 +75,8 @@ section of the file. Our Bun can run that JavaScript itself.
 - **Linux has a table for this** (`binfmt_misc`): a file's first bytes name the program that starts it. From Chronolog 0.11.0 on
   the kernel starts `#!` scripts itself, and it gets such a table from the OS image. It has one row at first: Linux executables go to a small launcher.
 - **The launcher** looks for Bun's section. If it is there, it starts our `bun` with that file, its arguments and environment. If not, it
-  ends with 126 and says which processor the program is for. An emulator can take that place later (4.5).
+  starts the WebAssembly build of the same program from the OS's catalogue if there is one (ripgrep, fd, esbuild), at the version it
+  has, and says so once. Without one it ends with 126 and says which processor the file is for.
 - The table belongs to the image, so all replicas agree on it. A process can't change it.
 - Compiled bytecode in the file is ignored, and the source beside it is used. A file with bytecode only is refused by name.
 - Native addons and helper programs inside the file are Linux binaries. For each of the five programs, list what it carries and what
@@ -211,19 +212,21 @@ browser tests. Pushing Tendriller's main deploys it, so that is a separate decis
 
 ### Where it stands
 
-Only investigated. Today's Go programs (`wasip1`) run here with the same output as elsewhere, but can't start processes, and their network is
-a pretence. What we found in Go 1.27.5:
+Only investigated. **Everything in this part is compiled to WebAssembly from its source.** Today's Go programs (`wasip1`) run here with the same
+output as elsewhere, but can't start processes, and their network is a pretence. What we found:
 
-- **Go's WebAssembly has 8-byte pointers, our C has 4-byte ones, and cgo refuses to work for it.** No Go program with C parts can be built
-  without a new Go architecture.
+- **Pointers of 4 bytes come with Go 1.28** (`wasip1/wasm32`; its first release candidate is out). Go had 8-byte pointers on WebAssembly before, which
+  didn't fit C compiled to WebAssembly. What is still missing for Go programs with C parts is the connection between the two (4.5).
 - A real port needs threads. With one, `cmd.Output()` hangs as soon as the child fills a pipe.
-- Of the 160 Linux calls that Go's library can reach, 56 are there, 21 partly, 19 planned and 64 missing. Go manages without many of those.
-- Widely used packages such as `x/sys/unix` have one file for each processor and none for this one. The toolchain has to bring them.
+- Of the 160 Linux calls that Go's library can reach, 56 are there, 21 partly, 19 planned and 64 missing. Go manages without many of those. Counted in
+  Go 1.27.5; count again in 1.28.
+- Widely used packages such as `x/sys/unix` have one file for each processor and none for `linux` on WebAssembly. The toolchain has to bring them.
 
 ### 4.1 First: what does Podman need?
 
-Before any port, list every package in Podman, conmon and crun that needs C, and whether Podman builds without cgo and with what missing. That
-is reading only, and it decides whether Podman itself is reachable or only its parts. *The result goes into this section.*
+Podman's own build says that it "does not work" without cgo "except in some very specific cases", and only its remote client is built that way. It uses C
+for SQLite, among others. List every package in it that needs C, and which of them its build can leave out. That is reading only, and it gives the order
+for 4.5. *The result goes into this section.*
 
 ### 4.2 Kernel calls
 
@@ -236,14 +239,14 @@ and compared with Linux in random plays, but not connected to the kernel yet. Tw
 They come in one round with Chronolog's kernel changes. Bun's own `epoll` is deleted then. Each call is tested against Linux with the same program, across
 a stop and restore, and on a second replica.
 
-### 4.3 The Go port: `GOOS=linux GOARCH=wasm`
+### 4.3 The Go port: `GOOS=linux GOARCH=wasm32`
 
-- **Processor:** Go's 64-bit WebAssembly, with `CGO_ENABLED=0`.
-- **Calls:** one table from Linux's call numbers to our kernel, with the numbers and layouts of x86-64. An emulator can use the same table (4.5).
+- **Processor:** Go 1.28's `wasm32`, as it is. We add the system, not the processor.
+- **Calls:** one table from Linux's call numbers to our kernel. Structures are laid out as in our own C headers, so that Go and C parts agree on them.
 - **Threads:** real kernel threads, `GOMAXPROCS=1`. A loop without calls can't be interrupted, as in all of Go's WebAssembly; document it.
 - **Processes:** `posix_spawn` where Go's request allows it, `fork` for the rest.
 - **HTTP to other hosts** goes through `/dev/http` at Go's transport, so the person is asked as for any program. Loopback stays sockets.
-- Size, estimated from the sources: about 1,500 lines in Go, 1,500 to 2,500 for the table, and 8,000 copied ones. Threads and signals carry the risk.
+- Size, estimated from the sources of 1.27.5: about 1,500 lines in Go, 1,500 to 2,500 for the table, and 8,000 copied ones. Threads and signals carry the risk.
 
 *Done when,* unmodified:
 
@@ -257,17 +260,21 @@ a stop and restore, and on a second replica.
 The Go compiler and linker run as programs of the OS, with the build cache on the drive and modules from the proxy, checked against Go's checksum database. *Done
 when* `go build` of `gh` in the sandbox gives the same bytes as the same toolchain outside.
 
-### 4.5 Programs with cgo, and finished Linux programs
+### 4.5 Go programs with C parts (cgo)
 
-Two ways, to be decided after 4.1 and 4.3:
+Go 1.28 has no cgo for WebAssembly. Its linker writes only finished programs and can't take in C objects. We don't have to change that, because the OS can
+already load libraries into a running program, as Node.js does with addons and Python with extensions:
 
-| | For | Against |
-|---|---|---|
-| **An emulator for x86-64** (Blink) over the table of 4.3 | Runs finished programs as they are, also Codex and other Rust tools | Slow until hot code is translated; it lacks some calls containers need |
-| **A new Go architecture with 4-byte pointers** | Real cgo at full speed | The largest piece of work in this document, and ours to maintain |
+- The C parts of a Go program become one library, built with the sandbox's clang and sharing the Go program's memory and function table.
+- `cgo` writes the glue for it. A call into C is a call of an imported function, on a C stack of its own. A callback goes through the function table.
+- Memory has one owner. Go's heap and the C library's `malloc` both ask it for more.
+- A callback from C into Go must not pause the goroutine in the middle of C code, since Go unwinds its stack to pause. It runs on the thread that called, as on Linux.
 
-I recommend the emulator: it helps every program that exists only for Linux, not Go alone. Start with a measurement: `go version` and a cgo program with
-SQLite under it, with time and fuel.
+Three trials, in this order, before anything larger: a call with a structure, a callback, and `go-sqlite3` with its own tests. *Done when* `go-sqlite3` passes them,
+and an unmodified program that uses it builds with `CGO_ENABLED=1`.
+
+**No emulator.** Programs with source are compiled: Codex and other Rust tools too. What was compiled with Bun runs in our Bun (1.3). A program that
+exists only as a finished Linux executable doesn't run, and says so.
 
 ### 4.6 The C parts
 
@@ -283,8 +290,8 @@ calls. Bubblewrap is the first user, since it needs the least and Codex and Clau
 - `crun create`, `state`, `start`, `kill`, `delete` work on a bundle, with the same result on a second replica.
 - `podman --version` and `podman info` run, or 4.1 names exactly what stands in the way.
 
-**Not part of this:** seccomp filters (refused, since there are no Linux calls to filter), cgroup limits, several users, bridges and port maps, images for other processors
-without the emulator, a service that imitates Podman's.
+**Not part of this:** seccomp filters (refused, since there are no Linux calls to filter), cgroup limits, several users, bridges and port maps, container images
+made for other processors, a service that imitates Podman's.
 
 ---
 
@@ -384,7 +391,6 @@ An answer that only a member's device fetched stays what it is today: a receipt 
 
 | | When | Recommendation |
 |---|---|---|
-| Emulator or a new Go architecture (4.5) | after 4.1 and 4.3 | the emulator |
 | Renting a machine with secure hardware for 5.3 | when the verifier passes with published samples | ask then, with the price |
 | Deploying Tendriller with the network questions (3) | when 3.2 has passed | deploy |
 | Go before or after 5 | after part 2 | 5.1 and 5.2 first, since they are smaller and their base is written |
@@ -394,4 +400,5 @@ An answer that only a member's device fetched stays what it is today: a receipt 
 - **Bun as a job only** costs more than a single command in log entries. Then the form for single commands has to shrink instead.
 - **The nine tenths in part 2** were taken from one unfinished install. 2.1 has to confirm them before anything is rebuilt.
 - **Compiled programs** may carry only bytecode, or need an addon that exists for Linux alone. Then 1.3 helps fewer of the five than expected.
-- **Threads in Go** may cost so much that programs need the emulator's budget anyway. 4.3's first test program shows that early.
+- **Go 1.28's `wasm32` is new.** Its release may bring changes, and nobody has run it with threads. 4.3's first test program shows early whether that holds.
+- **Callbacks in cgo** are the least certain point of part 4. The second trial in 4.5 decides it.
