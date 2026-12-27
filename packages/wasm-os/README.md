@@ -30,8 +30,17 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
-### After 0.16.1
+### From 0.16.1 to 0.17.0
 
+0.17.0 needs Chronolog 0.9.0 or a later 0.x, and goes with `@chronolog/wasm-os-tools` 0.13.0, `@chronolog/wasm-os-apps` 0.10.0 and
+`@chronolog/wasm-os-nixpkgs` 0.8.0. Take all of them together, and make pages and their OS anew.
+
+- Each process tree is a topic of its own with its own reducer, and whoever may use the OS starts one without an admin.
+- A process can run live: it answers at once on the devices of those who use it, unsigned, and the log gets what they did in stretches,
+  which every device can run again. Freedoom and Life are such programs of the OS now, with 35 steps a second; the separate runner is gone.
+- A command goes out before it runs. Who waits for its result gets it when it is there.
+- The shell has job control and an interactive mode, and programs have pseudo-terminals, named pipes and file watches.
+- Members install shared commands from the terminal without a vote, for names that nobody has taken. An OS bound with `installs: 'administrators'` asks as before.
 - Proofs of runs name a run statement (`chronolog-wasi-process-proof/v3`). Earlier proofs are refused: prove again what was proved.
   `chronolog zk verify` and `zk check` print the run as its certificate shows it, and `--place` says what a proof is for.
 - `attestBuild` and `rebuildAndAttest` take no signing identity: a builder says what they rebuilt with a command of their own, and
