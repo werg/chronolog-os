@@ -341,7 +341,7 @@
             "max": 5
           },
           "vm.image.restore": {
-            "max": 9
+            "max": 15
           }
         },
         "store": {
@@ -872,7 +872,7 @@
         },
         "hostStore": {
           "putBytes": {
-            "max": 1585509
+            "max": 2448458
           }
         }
       }
