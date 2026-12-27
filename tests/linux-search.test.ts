@@ -81,7 +81,8 @@ EOF
     const lines = rgJson.result.stdout.trim().split('\n').map(l => JSON.parse(l))
     assert.deepEqual(lines.map(e => e.type), ['begin', 'match', 'match', 'end', 'begin', 'match', 'end', 'summary'])
     const events = lines.filter(e => e.type === 'match')
-    assert.deepEqual(events.map(e => e.data.path.text), ['src/alpha.ts', 'src/alpha.ts', 'src/beta.rs'])
+    // With `.` as the path, names begin with it, as ripgrep 14 shows them
+    assert.deepEqual(events.map(e => e.data.path.text), ['./src/alpha.ts', './src/alpha.ts', './src/beta.rs'])
     assert.equal(events[0].data.line_number, 2)
     assert.equal(events[0].data.submatches[0].match.text, 'bonus')
 
@@ -92,8 +93,8 @@ EOF
       cmd: `rg -n -C 1 -g '*.ts' bonus .`,
     })
     assert.equal(rgCtx.result?.exitCode, 0, rgCtx.result?.stderr)
-    assert.ok(rgCtx.result.stdout.includes('src/alpha.ts-1-export function computeScore'))
-    assert.ok(rgCtx.result.stdout.includes('src/alpha.ts:2:  const bonus = 10;'))
+    assert.ok(rgCtx.result.stdout.includes('./src/alpha.ts-1-export function computeScore'))
+    assert.ok(rgCtx.result.stdout.includes('./src/alpha.ts:2:  const bonus = 10;'))
     assert.ok(!rgCtx.result.stdout.includes('beta.rs'))
     assert.ok(!rgCtx.result.stdout.includes('dist/'))
 
@@ -141,7 +142,7 @@ for f in .hidden.ts src/deep/d.ts src/gen/g.ts src/deep/s.tmp src/keep.log; do e
       ['-n -i EXPORT src', 0, 'src/alpha.ts:1:export function computeScore(x: number) {\n', ''],
       ['export src nope', 2, 'src/alpha.ts:export function computeScore(x: number) {\n', gone],
       ['bonus zero', 0, 'binary file matches (found "\\0" byte around offset 5)\n', ''],
-      ['-l --hidden ref .', 0, '.git/HEAD\n', ''],
+      ['-l --hidden ref .', 0, './.git/HEAD\n', ''],
       ['-t rust -c bonus', 0, 'src/beta.rs:1\n', ''],
       ['-tts -uu -l 999', 0, 'dist/ignored.ts\n', ''],
     ] as const)) {
