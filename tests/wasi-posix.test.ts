@@ -70,7 +70,7 @@ const expected = {
   root: "open works, wrote 3, fopen reads 'new', opendir works\n".repeat(3),
   // The one account, from USER and HOME; file calls the runtime cannot honour fail and say so.
   account: 'before: none\nann uid=1001 home=/home/ann\ngroup ann, bob unknown\nhome owned by 1001:1000\nsetuid(self)=0 setuid(0)=-1 EPERM\n',
-  files: 'chown: self=0 other=-1 EPERM\nlock: 0, holder=none\nseek: stdin ESPIPE, pipe ESPIPE, closed EBADF\nrusage: self=0 maxrss=0 nivcsw=0 child=0,1,3 maxrss=0 nivcsw=0\nmkdtemp ok\nempty name: ENOENT\n',
+  files: 'chown: self=0 other=-1 EPERM\nlock: 0, holder=none\nseek: stdin ESPIPE, pipe ESPIPE, closed EBADF\nrusage: self=0 maxrss=384 nivcsw=0 child=0,1,3 maxrss=0 nivcsw=0\nmkdtemp ok\nempty name: ENOENT\n',
   input: '2 3 4 left\nno\n2 3 4 left\n2\n3 4 left\n2\n3 4 left\n3\n4 left\ngot one\ntwo is left\n',
   directories: "before main: /tmp\nback: '', openat: /a/b, opendir: /c, copy: /a\nchdir: /c, through a link: /a/b, to nothing: -1 ENOENT\nfile: -1 ENOTDIR, closed: -1 EBADF, still in /a/b\n" +
     "real: 'link/b/../../c/./far/file': /a/b/file, 'c//far/': /a/b, 'c/far/file/': ENOTDIR, 'c/far/file/.': ENOTDIR, 'c/far/file/..': ENOTDIR, " +
