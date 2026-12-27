@@ -309,7 +309,7 @@ waits until the log makes the claim final and returns the log ID, topic, publish
 An identical, unrevoked release from that publisher returns `changed: false`.
 A different graph at the same version is a conflict. Update the starter
 version and review a fresh lock before publishing changed bytes. This
-command does not sign a build attestation or confer auditor approval.
+command does not say that anybody rebuilt or audited the package.
 
 ### Use an operator-managed OCI mirror
 

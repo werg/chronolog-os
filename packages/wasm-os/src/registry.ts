@@ -2,7 +2,7 @@
 //!
 //! Every `/pkg/<name>` Wasm OS tool is stored as a standard `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`,
 //! with optional `tool: { bin, libRoot, env, description }`) and published into a signed
-//! `chronolog/registry` log (SQLite + FTS5 full-text search, ML-DSA-65 build/audit attestations,
+//! `chronolog/registry` log (SQLite + FTS5 full-text search, what builders and auditors said,
 //! revocation, and `$builders` mount approval).
 //!
 //! A static RISC-V Linux command (`runtime: 'linux-rv64-static'`) is a `chronolog-tree/v1` holding
@@ -17,7 +17,7 @@ import { casRef, decodeTreeNode, parseCasRef, readBlobDag, seedStandardModules }
 import { assertMount, copyDags, ensurePackages } from './converge.ts'
 import { installOsPackage } from './os.ts'
 import { readDriveRange } from './drive-read.ts'
-import { attestationMessage, buildAttestationPayload, releaseRevoked, verifyRelease } from './release-trust.ts'
+import { releaseRevoked, verifyRelease } from './release-trust.ts'
 import { putWasiToolPackage } from './wasi-package.ts'
 
 export { verifyRelease } from './release-trust.ts'
@@ -323,27 +323,22 @@ export async function installFromRegistry(targetApp: Session, {
 
 export interface AttestBuildOptions {
   operationId?: string
-  identity: { signingSeed: Uint8Array, publicKeyHex: string }
   outputRef: string
   drvRef: string
   runtime: string
-  narHash?: string | null
   topic?: string
   domain?: string
   onSettled?: ((settled: { status: 'confirmed' } | { status: 'refused', code: string } | { status: 'unsettled', error: unknown }) => void) | null
 }
 /**
- * Record, in the registry log, that `identity` rebuilt recipe `drvRef` and produced package
- * `outputRef` (a signed `chronolog-attestation/v1` build statement the reducer verifies). Only
- * attest after an independent rebuild matched; verifyRelease counts these toward a quorum.
+ * Say in the registry log that you rebuilt recipe `drvRef` and got package `outputRef`. It is an ordinary
+ * command, and counts as the word of whoever `registryApp` writes as. Only say so after a rebuild of
+ * your own matched; verifyRelease counts these toward a quorum.
  */
-export async function attestBuild(registryApp: Session, { operationId, identity, outputRef, drvRef, runtime, narHash = null, topic = 'packages', domain = 'registry', onSettled = null }: AttestBuildOptions) {
-  const { signMLDSA65Sync } = await import('@chronolog/peer-session')
-  const payload = buildAttestationPayload({ outputRef, drvRef, runtime, narHash })
-  const signature = Buffer.from(signMLDSA65Sync(identity.signingSeed, attestationMessage(payload))).toString('hex')
+export async function attestBuild(registryApp: Session, { operationId, outputRef, drvRef, runtime, topic = 'packages', domain = 'registry', onSettled = null }: AttestBuildOptions) {
   const op = await submitOperation(registryApp, { domain, operationId, content: [outputRef, drvRef].filter(Boolean).map(parseCasRef), updates: [{ topic, command: 'attest',
-    input: { command: 'attest', arguments: { attestation: { payload, signer: identity.publicKeyHex, signature } } } }] })
-  // A refused attestation (bad signature) fails here at once. An accepted one counts toward a
+    input: { command: 'attest', arguments: { kind: 'build', outputRef, drvRef, runtime } } }] })
+  // One that the registry refuses fails here at once. An accepted one counts toward a
   // quorum here at once and on peers once they sync; `settlement` reports whether the log kept it.
   const local = await observeOperation(op)
   if (local.outcome !== 'accepted') throw new Error(`REGISTRY_ATTEST_REFUSED:${local.rejectionCode ?? 'refused'}`)
@@ -354,7 +349,7 @@ export async function attestBuild(registryApp: Session, { operationId, identity,
     if (typeof onSettled === 'function') onSettled(result)
     return result
   })
-  return { payload, signer: identity.publicKeyHex, status: 'pending', settlement }
+  return { status: 'pending', settlement }
 }
 
 export interface RootInstallRequestOptions {

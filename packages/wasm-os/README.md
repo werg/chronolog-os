@@ -30,6 +30,13 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### After 0.16.1
+
+- Proofs of runs name a run statement (`chronolog-wasi-process-proof/v3`). Earlier proofs are refused: prove again what was proved.
+  `chronolog zk verify` and `zk check` print the run as its certificate shows it, and `--place` says what a proof is for.
+- `attestBuild` and `rebuildAndAttest` take no signing identity: a builder says what they rebuilt with a command of their own, and
+  needs to be a writer of the registry. `attestationMessage`, `buildAttestationPayload` and `ATTESTATION_FORMAT` are gone.
+
 ### From 0.16.0 to 0.16.1
 
 0.16.1 goes with `@chronolog/wasm-os-nixpkgs` 0.7.1. Take both together.
@@ -483,7 +490,7 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/pkg-build` | Browser-safe: build a package from its Nix recipe in the OS and install it (`buildPackage`), or serve the terminal's `pkg build` (`servePackageBuilds`) |
 | `@chronolog/wasm-os/install-built` | Install digest-approved WASI commands from a public drive (`installOsPackageFromVfs`) |
 | `@chronolog/wasm-os/build-claims` | Browser-safe `chronolog-build/cc/v1` compile claim helpers (`ccBuildSpec`, `buildOutputRef`) |
-| `@chronolog/wasm-os/release-trust` | Browser-safe `verifyRelease`: trusted publishers and a quorum of signed rebuild attestations |
+| `@chronolog/wasm-os/release-trust` | Browser-safe `verifyRelease`: trusted publishers and a quorum of builders who rebuilt it |
 | `@chronolog/wasm-os/verify` | Browser-safe cohesive verification entrypoint re-exporting `build-claims`, `release-trust`, `provenance`, `timeline`, `fork`, `friendly-errors`, `preview`, and `operation` |
 | `@chronolog/wasm-os/provenance` | Browser-safe file and run provenance queries (`runProvenance`, `pathProvenance`, `fileHistory`) |
 | `@chronolog/wasm-os/fork` | O(1) `forkComputer` (VFS + SQL + Git + suspended `proc-tree`) |

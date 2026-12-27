@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Browser-safe: which registry releases to install. A release is a fact in a signed
-// `chronolog/registry` log; a build attestation is a `chronolog-attestation/v1` statement, signed
-// with ML-DSA-65 by a builder who rebuilt the release's recipe and got the same package, which the
-// registry reducer verifies before recording it. verifyRelease decides from that settled state:
-// it does no cryptography of its own and trusts nothing a cache or the caller asserts.
+// `chronolog/registry` log. A builder who rebuilt the release's recipe and got the same package says
+// so there with the command `attest`, and the registry keeps the id of whoever wrote it. verifyRelease
+// decides from that settled state: it does no cryptography of its own and trusts nothing a cache or
+// the caller asserts.
 
 import { canonicalJson } from './internal/util.ts'
 import { principalOf } from './principal.ts'
 
 export { canonicalJson }
 
-export const ATTESTATION_FORMAT = 'chronolog-attestation/v1'
 /** A trust list names a key or its id. */
 const KEY_OR_ID = /^(?:[0-9a-f]{64}|[0-9a-f]{3904})$/u
 
-/** One attestation as the registry records it. */
+/** What somebody said of a package, as the registry records it. `signer`: their id. */
 export type RegistryAttestation = { kind: 'build' | 'audit' | (string & {}), signer: string, verdict?: string, drvRef?: string | null, runtime?: string }
 /** A release as the `chronolog/registry` topic's `resolve` query returns it. */
 export interface RegistryEntry {
@@ -32,16 +31,6 @@ export interface RegistryEntry {
 /** Whom `verifyRelease` trusts. */
 export type ReleaseTrust = { publishers?: string[], builders?: string[], quorum?: number }
 export type ReleaseVerdict = { ok: boolean, reason: string | null, builders: string[] }
-
-/** The signed bytes of an attestation payload (the reducer's `chronolog/attestation/v1:` domain). */
-export function attestationMessage(payload: unknown) {
-  return new TextEncoder().encode('chronolog/attestation/v1:' + canonicalJson(payload))
-}
-
-/** A build attestation: `builder` rebuilt the recipe `drvRef` and produced package `outputRef`. */
-export function buildAttestationPayload({ outputRef, drvRef, runtime, narHash = null }: { outputRef: string, drvRef: string, runtime: string, narHash?: string | null }) {
-  return { format: ATTESTATION_FORMAT, kind: 'build', outputRef, drvRef, runtime, ...(narHash ? { narHash } : {}) }
-}
 
 /**
  * Whether a registry release must not be installed: revoked by its publisher, or audited as revoked
@@ -67,7 +56,6 @@ export function verifyRelease(release: RegistryEntry | null | undefined, { publi
   if (!publisherIds.has(release.publisher)) return reject('untrusted-publisher')
   const attestations = Array.isArray(release.attestations) ? release.attestations : []
   const trusted = new Set(builders.map(principalOf))
-  // An attestation carries the whole key that signed it
   const trusts = (a: RegistryAttestation) => trusted.has(principalOf(a.signer))
   if (release.revoked || attestations.some(a => a.kind === 'audit' && a.verdict === 'revoked' &&
     (trusts(a) || publisherIds.has(principalOf(a.signer))))) return reject('revoked')
