@@ -79,3 +79,18 @@ JSValue JS_NewStringLatin1(JSContext *ctx, const char *buf, size_t len)
     str8(str)[len] = '\0';
     return JS_MKPTR(JS_TAG_STRING, str);
 }
+
+/* The units of a string, one byte each or two (`wide`), as long as the value it gives isn't freed. */
+JSValue JS_GetStringUnits(JSContext *ctx, JSValueConst value, const void **at, size_t *length, bool *wide)
+{
+    JSValue text = js_force_tostring(ctx, value); /* a rope becomes one string */
+    JSString *p;
+
+    if (JS_IsException(text))
+        return text;
+    p = JS_VALUE_GET_STRING(text);
+    *wide = p->is_wide_char;
+    *at = p->is_wide_char ? (const void *)str16(p) : (const void *)str8(p);
+    *length = p->len;
+    return text;
+}

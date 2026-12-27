@@ -99,6 +99,9 @@ An addon is a shared library that `process.dlopen` loads into the program. node-
 (`cc -shared`), from the headers in `/pkg/node/lib/include/node` and the settings in `addons/common.gypi`. The addon brings no libc
 or libc++ of its own: it takes them, Node-API and libuv from the program, which exports the names that `names.ts` lists.
 
+`npm i bufferutil` (C) and `npm i bcrypt` (C++) build in the sandbox and work. They took 8 and 19 G of fuel, most of it the compiler's; a later start
+loads the finished library.
+
 ## Missing
 
 - A package in the OS image, and replacing `chronolog-js` with it.
