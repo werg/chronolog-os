@@ -72,6 +72,14 @@ p = sys.argv[1]; s = open(p).read(); a = "      await pacote.extract(res, node.p
 assert s.count(a) == s.count(b) == 1
 s = s.replace(a, "      const options = {\n").replace(b, "{ allowRemote: 'all' } : {}),\n      }\n      await require('../../../../../lib/twins.cjs')(node.path, () => pacote.extract(res, node.path, options), { extract: pacote.extract, options: this.options, warn: m => log.warn('twins', m) })\n")
 open(p, 'w').write(s)
+# As many descriptions and archives at a time as npm has connections: a queue without a limit of its own takes the number of processors less one
+for name, calls in ('build-ideal-tree.js', ('promiseCallLimit(queue)', 'promiseCallLimit(promises)')), ('reify.js', ('}), { rejectLate: true })\n    // then load their unpacked',)):
+    p = sys.argv[1].replace('reify.js', name); s = open(p).read()
+    for call in calls:
+        assert s.count(call) == 1, call
+        limit = 'limit: this.options.maxSockets || 15 }'
+        s = s.replace(call, call.replace('rejectLate: true }', 'rejectLate: true, ' + limit) if 'rejectLate' in call else call[:-1] + ', { ' + limit + ')')
+    open(p, 'w').write(s)
 E
 }
 library() {

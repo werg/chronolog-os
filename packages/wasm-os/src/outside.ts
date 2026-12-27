@@ -85,8 +85,8 @@ const WINDOW = 1024 * 1024
 const AHEAD = 8 * 1024 * 1024
 /** A head waits this long for what comes with it, and later parts so long for more. */
 const FIRST_MS = 20, NEXT_MS = 150, LATER_MS = 500, LATER_AFTER_MS = 10_000
-/** So many bytes do not wait. */
-const PROMPT_BYTES = 64 * 1024
+/** So many bytes do not wait. Fewer do: a step costs much the same for few as for many, and while it runs on this thread nothing comes in. */
+const PROMPT_BYTES = 512 * 1024
 const HEAD_BYTES = 12 * 1024
 const ISSUED_BYTES = 1024 * 1024
 const BODY_BLOB_BYTES = 4 * 1024 * 1024
@@ -402,15 +402,17 @@ export function createOutside(app: GatewayApp, {
   })
   const hasNews = (job: string) => !closing.signal.aborted && refusals.waits(job, '') === null && news(job).length > 0
 
-  const lastAt = new Map<string, number>()
+  /** When the last delivery to a job was done, and how long that took with its step. */
+  const last = new Map<string, { at: number, took: number }>()
   async function deliver(job: string) {
     for (;;) {
       const until = refusals.waits(job, '')
       if (until !== null) { await pause(job, Math.min(until - Date.now(), 60_000), () => false); if (!procs.has(job)) return; continue }
       const now = news(job)
       if (!now.length || closing.signal.aborted) return
-      const since = Date.now() - (lastAt.get(job) ?? 0), oldest = Math.min(...now.map(({ answer }) => answer.startedAt || Infinity))
-      const pace = Date.now() - oldest > LATER_AFTER_MS ? LATER_MS : NEXT_MS
+      const { at, took } = last.get(job) ?? { at: 0, took: 0 }, since = Date.now() - at, oldest = Math.min(...now.map(({ answer }) => answer.startedAt || Infinity))
+      // Waiting for a part of what a step takes costs little, and saves whole steps
+      const pace = Date.now() - oldest > LATER_AFTER_MS ? LATER_MS : Math.min(LATER_MS, Math.max(NEXT_MS, took / 2))
       // Nothing more is to come soon, or enough is there. While others are fetched, one that is done waits for them: they share the write
       const due = () => news(job).some(({ answer }) => answer.looseBytes >= PROMPT_BYTES) || (procs.get(job)?.exchanges ?? []).every(exchange => {
         const answer = answers.get(keyOf(job, exchange))
@@ -420,8 +422,9 @@ export function createOutside(app: GatewayApp, {
       if (closing.signal.aborted) return
       const proc = procs.get(job), arrived = await compose(job)
       if (!proc || !arrived.length) { if (!news(job).length) return; continue }
+      const began = Date.now()
       await write(job, proc, arrived)
-      lastAt.set(job, Date.now())
+      last.set(job, { at: Date.now(), took: Date.now() - began })
       await lookSoon()
     }
   }
