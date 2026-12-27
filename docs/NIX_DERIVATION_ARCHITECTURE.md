@@ -5,7 +5,7 @@ Choose a build route based on whose assertion the room can accept. Installing a 
 | Build | What peers accept | What they can check |
 | --- | --- | --- |
 | C or WAT in the OS | A Chronolog WASI derivation the room's reducer checked | Exact recipe, source digest, compiler and validator references, raw output digest, usage and intent |
-| nixpkgs conversion | A signed registry release, and signed rebuild attestations from builders the reader trusts | nixpkgs revision, attribute, overlay hash, `narHash` and package digest |
+| nixpkgs conversion | A signed registry release, and the word of builders the reader trusts who rebuilt it | nixpkgs revision, attribute, overlay hash, `narHash` and package digest |
 | Private web bundle | The authorized publisher’s encrypted release | Engine and version, hashes of app files before encryption, and source derivation when supplied |
 
 ## Default for an agent-managed private Tendril
@@ -347,6 +347,6 @@ The shell, `jq` (jaq with Chronolog bindings), `rg` and `fd` (one search crate),
 
 ## Trusting a release
 
-A registry release is a fact in a signed `chronolog/registry` log, so its publisher is the id of the key that signed it. A build attestation (`chronolog-attestation/v1`, kind `build`) states that a builder rebuilt the release's recipe (`drvRef`) and got the same package (`outputRef`) for the same runtime; the builder signs it with ML-DSA-65 and the registry reducer verifies the signature before recording it. `chronolog pkg attest <name> --channel core --session host.mjs` (`rebuildAndAttest`) rebuilds the recipe with Nix, compares the recipe, `narHash` and package reference with the release, and attests only on a match.
+A registry release is a fact in a signed `chronolog/registry` log, so its publisher is the id of the key that signed it. A builder who rebuilt the release's recipe (`drvRef`) and got the same package (`outputRef`) for the same runtime says so with the registry's command `attest` (kind `build`). It is an ordinary write in the log, so it counts as the word of whoever signed that entry, and who may not write to the registry says nothing there. `chronolog pkg attest <name> --channel core --session host.mjs` (`rebuildAndAttest`) rebuilds the recipe with Nix, compares the recipe, `narHash` and package reference with the release, and says so only on a match. It writes as the session that the host module opens.
 
-`verifyRelease(release, { publishers, builders, quorum })` from `@chronolog/wasm-os/release-trust` (browser-safe) accepts a settled `resolve` result only if a listed publisher signed it, it is not revoked, and at least `quorum` distinct listed builders attested a rebuild of the same recipe and runtime. It verifies nothing cryptographically itself: the log and the reducer already did. `installFromRegistry(..., { trust })` refuses a release that fails it (`REGISTRY_RELEASE_UNTRUSTED:<reason>`). Package bytes come from the registry log's own CAS, by digest, never from an HTTP mirror.
+`verifyRelease(release, { publishers, builders, quorum })` from `@chronolog/wasm-os/release-trust` (browser-safe) accepts a settled `resolve` result only if a listed publisher signed it, it is not revoked, and at least `quorum` distinct listed builders said they rebuilt the same recipe for the same runtime. It verifies nothing cryptographically itself: the log already did. `installFromRegistry(..., { trust })` refuses a release that fails it (`REGISTRY_RELEASE_UNTRUSTED:<reason>`). Package bytes come from the registry log's own CAS, by digest, never from an HTTP mirror.

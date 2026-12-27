@@ -62,9 +62,9 @@ export interface RebuildAndAttestOptions {
 }
 /**
  * Rebuild the recipe behind registry release `name` on this machine and, if the result matches,
- * attest it in the registry log as `identity` (a builder's signing identity).
+ * say so in the registry log, as whoever `registryApp` writes as.
  */
-export async function rebuildAndAttest(registryApp: Session, identity: import('../registry.ts').AttestBuildOptions['identity'], { name, version = null, topic = 'packages', domain = 'registry', flake, cwd }: RebuildAndAttestOptions = ({} as RebuildAndAttestOptions)) {
+export async function rebuildAndAttest(registryApp: Session, { name, version = null, topic = 'packages', domain = 'registry', flake, cwd }: RebuildAndAttestOptions = ({} as RebuildAndAttestOptions)) {
   const { attestBuild } = await import('../registry.ts')
   const { build, packageOutput, validateOutput } = await import('./convert.ts')
   const { ContentAddressedStore, MemoryBytesStore } = await import('@chronolog/peer-session/kernel')
@@ -80,7 +80,6 @@ export async function rebuildAndAttest(registryApp: Session, identity: import('.
   const rebuilt = await packageOutput(new ContentAddressedStore({ store: new MemoryBytesStore() }), built.outPath, { build: built, validation })
   const match = matchRelease(release, manifest, rebuilt)
   if (!match.ok) return { attested: false, mismatch: match.mismatch }
-  await attestBuild(registryApp, { identity, outputRef: release.pkgRef, drvRef: release.drvRef, runtime: release.runtime,
-    narHash: built.narHash, topic, domain })
+  await attestBuild(registryApp, { outputRef: release.pkgRef, drvRef: release.drvRef, runtime: release.runtime, topic, domain })
   return { attested: true, mismatch: [] }
 }

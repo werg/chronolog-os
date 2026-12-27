@@ -205,6 +205,7 @@ test('a command of an OS can be proved from its record', async t => {
   const recorded = present((await recordsOf(ada, done.of))[0])
   const file = join(tempDir(t, 'run-proof-'), 'run.json')
   writeFileSync(file, JSON.stringify(await exportRun(recorded, ada.cas)))
-  const statement = await runCli(['zk', 'check', '--run', file]) as { outcome: string, exitCode: number, io: string }
-  assert.deepEqual([statement.outcome, statement.exitCode, statement.io], ['exit', 0, 'posix/v1'])
+  const shown = await runCli(['zk', 'check', '--run', file]) as { args: string[], output: { exitCode: number, writes: object }, reads: { entries: object } }
+  assert.deepEqual([shown.args.slice(0, 2), shown.output.exitCode], [['sh', '-c'], 0])
+  assert.ok(JSON.stringify(shown.output).includes('/shared/sorted.txt'), 'and what it wrote to the drive')
 })

@@ -6,12 +6,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
-import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService, signMLDSA65Sync, type LogSubmission } from '@chronolog/peer-session'
+import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService, type LogSubmission } from '@chronolog/peer-session'
 type LogSubmissionUpdate = LogSubmission['updates'][number]
 import { MemoryBytesStore } from '@chronolog/records'
 import { packageOutput, validateOutput } from '../packages/wasm-os/src/nix/convert.ts'
 import { matchRelease, publishConverted, readPackageManifest } from '../packages/wasm-os/src/nix/publish.ts'
-import { ATTESTATION_FORMAT, attestationMessage, verifyRelease } from '../packages/wasm-os/src/release-trust.ts'
+import { principalOf } from '../packages/wasm-os/src/principal.ts'
+import { verifyRelease } from '../packages/wasm-os/src/release-trust.ts'
 import { openScratchLog, smokeWasi } from '../packages/wasm-os/src/nix/smoke.ts'
 import { bindOsServices, claimOsAccount, createOs, PREINSTALLED_DIR, requireImageFiles, runOnOs } from '../packages/wasm-os/src/os.ts'
 import { quickSettlement } from './helpers.ts'
@@ -193,40 +194,45 @@ test('a static rv64 release installs into the drive for reducer machines, never 
   assert.equal((await query({ query: 'stat', arguments: { path: '/pkg/hello/bin/hello' } }) as { mode: number }).mode & 0o777, 0o755, 'the command is executable on the drive')
 })
 
-test('a release is trusted only from a trusted publisher with a quorum of signed matching rebuilds', { timeout: 120_000 }, async t => {
-  const publisher = present((await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher'])).publisher)
+test('a release is trusted only from a trusted publisher with a quorum of matching rebuilds', { timeout: 120_000 }, async t => {
+  const log = await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher', 'alice', 'bob', 'mallory'])
+  const publisher = present(log.publisher), alice = present(log.alice), bob = present(log.bob), mallory = present(log.mallory)
   await createPackageRegistry(publisher)
   const { ref } = await putTreeDag(publisher.cas, { 'bin/hello': staticElf() }, 'public')
   const recipe = { format: 'chronolog-autoport-recipe/v1', nixpkgsRev: 'r', attr: 'hello', target: 'rv64', overlaySha256: 'o' }
   const drvRef = casRef((await putBlobDag(publisher.cas, new TextEncoder().encode(JSON.stringify({ recipe })), 'public')).hash)
   await publishRegistryPackage(publisher, { name: 'hello', version: '1', pkgRef: ref, runtime: 'linux-rv64-static', drvRef })
   const resolve = () => publisher.query<Parameters<typeof verifyRelease>[0]>('packages', { query: 'resolve', arguments: { name: 'hello' } })
-  const [alice, bob, mallory] = [createLogIdentity(), createLogIdentity(), createLogIdentity()]
   const trust = { publishers: [publisher.publicKeyHex], builders: [alice.publicKeyHex, bob.publicKeyHex], quorum: 2 }
 
   assert.equal(verifyRelease(await resolve(), { ...trust, publishers: [alice.publicKeyHex] }).reason, 'untrusted-publisher',
     'a release from an unlisted publisher is refused')
   assert.deepEqual(verifyRelease(await resolve(), trust), { ok: false, reason: 'rebuild-quorum', builders: [] },
     'a release without rebuilds is short of the quorum')
-  const attest = (identity: ReturnType<typeof createLogIdentity>, extra: Record<string, unknown> = {}) => attestBuild(publisher, { identity, outputRef: ref, drvRef, runtime: 'linux-rv64-static', ...extra })
+  const otherRecipe = casRef((await putBlobDag(bob.cas, new TextEncoder().encode('{}'), 'public')).hash)
+  // Each says it as themselves, with a command of their own
+  const settlements: Awaited<ReturnType<typeof attestBuild>>['settlement'][] = []
+  const attest = async (builder: LogApplicationSession, extra: Record<string, unknown> = {}) => {
+    await builder.sync()
+    settlements.push((await attestBuild(builder, { outputRef: ref, drvRef, runtime: 'linux-rv64-static', ...extra })).settlement)
+    await builder.sync()
+    await publisher.sync()
+  }
+  await attest(alice)
   await attest(alice)
   await attest(mallory)
-  const otherRecipe = casRef((await putBlobDag(publisher.cas, new TextEncoder().encode('{}'), 'public')).hash)
   await attest(bob, { drvRef: otherRecipe })
   await attest(bob, { runtime: 'wasi-proc-v3' })
   const partial = verifyRelease(await resolve(), trust)
-  assert.deepEqual([partial.ok, partial.builders], [false, [alice.publicKeyHex]],
+  assert.deepEqual([partial.ok, partial.builders], [false, [principalOf(alice.publicKeyHex)]],
     'only trusted builders who rebuilt the same recipe for the same runtime count')
-  const forged = attestBuild({ ...publisher, submit: async (request: Parameters<typeof publisher.submit>[0]) => {
-    const args = present((request.updates as unknown as readonly { input: { arguments: { attestation: { signer: string } } } }[])[0]).input.arguments
-    args.attestation.signer = bob.publicKeyHex
-    return publisher.submit(request)
-  }, caughtUp: () => publisher.caughtUp() } as unknown as typeof publisher, { identity: alice, outputRef: ref, drvRef, runtime: 'linux-rv64-static' })
-  await assert.rejects(forged, /REGISTRY_ATTEST_REFUSED:attestation_signature_failed/u, 'the registry verifies each attestation signature')
+  await assert.rejects(attestBuild(await log.replica(), { outputRef: ref, drvRef, runtime: 'linux-rv64-static' }), /REGISTRY_ATTEST_REFUSED:UNAUTHORIZED_WRITE/u,
+    'who may not write to the registry vouches for nothing in it')
   await assert.rejects(installFromRegistry(publisher, { registryApp: publisher, osName: 'dev', pkgName: 'hello', trust }),
     /REGISTRY_RELEASE_UNTRUSTED:rebuild-quorum/u, 'install refuses a release short of the rebuild quorum')
   await attest(bob)
-  assert.deepEqual(verifyRelease(await resolve(), trust), { ok: true, reason: null, builders: [alice.publicKeyHex, bob.publicKeyHex] })
+  assert.deepEqual(verifyRelease(await resolve(), trust), { ok: true, reason: null, builders: [alice, bob].map(app => principalOf(app.publicKeyHex)) })
+  for (const settled of await Promise.all(settlements)) assert.deepEqual(settled, { status: 'confirmed' })
 
   const release = present(await resolve())
   const manifest = { recipe, output: { narHash: 'sha256-x' } }
@@ -249,10 +255,7 @@ test('a root install request refuses a release that any audit marked revoked, as
   assert.deepEqual(request.argv, ['chronolog', 'pkg', 'install', 'cmark', cmark.pkgRef], 'an unaudited release can be put to a root vote')
 
   // Any registry writer may record an audit; the registry reducer marks the release revoked for it.
-  const auditor = createLogIdentity()
-  const payload = { format: ATTESTATION_FORMAT, kind: 'audit', outputRef: cmark.pkgRef, verdict: 'revoked' }
-  const signature = Buffer.from(signMLDSA65Sync(auditor.signingSeed, attestationMessage(payload))).toString('hex')
-  assert.equal(await settleOn(publisher, 'registry', [update('packages', 'attest', { attestation: { payload, signer: auditor.publicKeyHex, signature } })]), 'accepted')
+  assert.equal(await settleOn(publisher, 'registry', [update('packages', 'attest', { kind: 'audit', outputRef: cmark.pkgRef, verdict: 'revoked' })]), 'accepted')
   const versions = await publisher.query<{ revoked?: boolean }[]>('packages', { query: 'versions', arguments: { name: 'cmark' } })
   assert.equal(present(versions[0]).revoked, true, 'the registry lists the audited release as revoked')
   await assert.rejects(installFromRegistry(app, { registryApp: publisher, osName: 'dev', pkgName: 'cmark' }), /REGISTRY_PACKAGE_REVOKED:cmark@1/u)

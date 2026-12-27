@@ -26,6 +26,7 @@ import {
   ZK_CHAIN_PROOF_FORMAT,
   ZK_COMPILE_PROOF_FORMAT,
   ZK_PROOF_FORMAT,
+  type OpenRunFields,
 } from './zk.ts'
 import { readStarterPackageBytes } from './packages.ts'
 import { stoppedCommands, stopSummary, takeBackCommand } from './stopped.ts'
@@ -48,21 +49,22 @@ chronolog pkg import <oci://...|pypi:name==version|npm:name@range> --name mount 
 chronolog pkg publish --name starterMount --channel core --session host.mjs
 chronolog pkg convert <nixpkgs attr> [--target wasi|wasi-posix] [--channel core --session host.mjs]   (needs Nix)
 chronolog pkg check <nixpkgs attr>...                    (a guess without a build; needs Nix and a Chronolog OS checkout)
-chronolog pkg attest <release name> --channel core --session host.mjs   (rebuild, compare, sign)
+chronolog pkg attest <release name> --channel core --session host.mjs   (rebuild, compare, say so)
 chronolog os stopped --session host.mjs                  the commands the page stands still at, and who may take them back
 chronolog os take-back <fact id> --session host.mjs [--yes]   (drops that command for everyone; cannot be undone)
 chronolog run export <operation id> --session host.mjs [--os dev] [--out run.json]   (all that one command's run needs)
 chronolog run check <run.json> [--fuel N] [--session host.mjs]   (runs it again; --session: a store that has the OS image)
-chronolog zk prove [--jet] [--stdin file] [--env K=V]... [--fuel N] [--memory N] [--out proof.json]
-  [--work dir] [--prover path] [--po2 N] -- <module.wasm|starter-package> [args...]
-chronolog zk prove-sp1 [--prover-url url] [--token tok] [--allow-sp1-imports] [--stdin file]
-  [--env K=V]... [--fuel N] [--memory N] [--salt hex] [--out proof.json] -- <module.wasm|starter-package> [args...]
+chronolog zk prove [--jet] [--stdin file] [--env K=V]... [--fuel N] [--memory N] [--place hex] [--out proof.json]
+  [--salt hex --open field...] [--work dir] [--prover path] [--po2 N] -- <module.wasm|starter-package> [args...]
+  (--salt, 32 random bytes, hides the run but for the fields that --open names)
+chronolog zk prove-sp1 [--prover-url url] [--token tok] [--stdin file] [--env K=V]... [--fuel N] [--memory N]
+  [--place hex] [--out proof.json] -- <module.wasm|starter-package> [args...]
 chronolog zk health [--prover-url url] [--token tok]
-chronolog zk verify <bundle.json> [--jet-image hex]   (a proof of one run, of several, of a long run's steps, or of a compilation)
+chronolog zk verify <bundle.json> [--jet-image hex] [--place hex]   (a proof of one run, of several, of a long run's steps, or of a compilation)
   [--run run.json]                                       (whether it proves what this recorded run claims)
   (check, prove and prove-sp1 also take --run run.json, from "chronolog run export", in place of a program)
-chronolog zk check [--allow-sp1-imports] [--stdin file] [--env K=V]... [--fuel N] [--memory N] -- <module.wasm|starter-package> [args...]
-  (whether this run can be proved: runs it once, without the proving, and prints what a proof would say)
+chronolog zk check [--sp1] [--stdin file] [--env K=V]... [--fuel N] [--memory N] -- <module.wasm|starter-package> [args...]
+  (whether this run can be proved: runs it once, without the proving, and prints what a proof would say; --sp1: by an SP1 prover)
 Options: --manifest path --lock path --store path`
 const encode = (value: unknown) => JSON.stringify(value, null, 2) + '\n'
 const json = async (path: string) => JSON.parse(await readFile(path, 'utf8'))
@@ -84,6 +86,11 @@ function parsePositiveSafeInt(raw: string, flag: string): number {
     throw new Error(`ZK_CLI_INVALID_INT: --${flag} must be a positive safe integer (got "${raw}")`)
   }
   return num
+}
+
+function hexBytes(raw: string, flag: string): Uint8Array {
+  if (!/^(?:[0-9a-f]{2})*$/u.test(raw)) throw new Error(`ZK_CLI_INVALID_HEX: --${flag} must be bytes in lowercase hex (got "${raw}")`)
+  return new Uint8Array(Buffer.from(raw, 'hex'))
 }
 
 async function readZkCommandBytes(command: string): Promise<Uint8Array> {
@@ -114,8 +121,8 @@ async function runZk(args: string[]) {
       fuel: { type: 'string', default: '1000000000' }, memory: { type: 'string', default: String(16 * 1024 * 1024) },
       out: { type: 'string', default: 'proof.json' }, work: { type: 'string', default: '.chronolog/zk' },
       prover: { type: 'string' }, po2: { type: 'string' }, 'jet-image': { type: 'string' },
-      'prover-url': { type: 'string' }, token: { type: 'string' }, 'allow-sp1-imports': { type: 'boolean' },
-      salt: { type: 'string' }, run: { type: 'string' },
+      'prover-url': { type: 'string' }, token: { type: 'string' }, sp1: { type: 'boolean' },
+      salt: { type: 'string' }, open: { type: 'string', multiple: true }, place: { type: 'string' }, run: { type: 'string' },
       store: { type: 'string', default: '.chronolog/packages.sqlite' },
     },
   })
@@ -125,6 +132,7 @@ async function runZk(args: string[]) {
       ...(values.token !== undefined ? { bearerToken: values.token } : {}),
     }).health()
   }
+  const place = values.place === undefined ? {} : { place: hexBytes(values.place, 'place') }
   if (action === 'verify' && rest.length === 1 && rest[0] !== undefined) {
     const raw = await readFile(rest[0], 'utf8')
     let parsed: unknown
@@ -148,12 +156,12 @@ async function runZk(args: string[]) {
       return checked
     }
     if (format === ZK_PROOF_FORMAT) {
-      const { statement } = await verifyProcessProof(obj as object, { trustedJetImage: values['jet-image'] })
-      return statement
+      const { open: _open, hiding: _hiding, ...run } = await verifyProcessProof(obj as object, { trustedJetImage: values['jet-image'], ...place })
+      return run
     }
     if (format === ZK_BATCH_PROOF_FORMAT) {
-      const { statement, statements, aggregatorVk } = await verifyProcessBatchBundle(obj as object)
-      return { ...statement, aggregatorVk, statements }
+      const { statement, aggregatorVk } = await verifyProcessBatchBundle(obj as object)
+      return { ...statement, aggregatorVk }
     }
     if (format === ZK_CHAIN_PROOF_FORMAT) {
       const { statement } = await verifyProcessChainBundle(obj as object)
@@ -174,25 +182,22 @@ async function runZk(args: string[]) {
       maxFuel: parsePositiveSafeInt(values.fuel, 'fuel'), maxMemoryBytes: parsePositiveSafeInt(values.memory, 'memory'),
     }),
     ...(values.salt === undefined ? {} : { salt: wasiProcessSaltFromHex(values.salt) }),
+    ...place,
   }
-  const allowSp1HostImports = values['allow-sp1-imports'] === true
-  if (action === 'check') return checkProvable({ ...spec, allowSp1HostImports })
+  if (action === 'check') return checkProvable(spec, { sp1: values.sp1 === true })
   if (action === 'prove-sp1') {
-    const { bundle, statement, vkHex, vkFullHex, sp1 } = await proveProcessSp1({ ...spec, allowSp1HostImports, proverUrl: values['prover-url'], bearerToken: values.token })
+    const { bundle, run, vkHex, vkFullHex, sp1 } = await proveProcessSp1({ ...spec, proverUrl: values['prover-url'], bearerToken: values.token })
     const ref = await storeZkBundle(values.out, values.store, JSON.stringify(bundle) + '\n')
-    return { out: values.out, ref, statement, vkHex, ...(vkFullHex !== undefined ? { vkFullHex } : {}), sp1 }
+    return { out: values.out, ref, run, vkHex, ...(vkFullHex !== undefined ? { vkFullHex } : {}), sp1 }
   }
   const po2 = values.po2 === undefined ? undefined : parsePositiveSafeInt(values.po2, 'po2')
-  const { bundle, stats } = await proveProcess({
-    ...spec, jet: values.jet === true, workDir: values.work,
+  const { bundle, run, stats } = await proveProcess({
+    ...spec, ...(values.open === undefined ? {} : { open: values.open as unknown as OpenRunFields }), jet: values.jet === true, workDir: values.work,
     ...(values.prover === undefined ? {} : { prover: values.prover }), ...(po2 === undefined ? {} : { po2 }),
   })
   const text = JSON.stringify(bundle) + '\n'
   const ref = await storeZkBundle((values.out as string), (values.store as string), text)
-  const journalData = bundle.blobs[bundle.certificate.proof.journalRef]
-  if (journalData === undefined) throw new Error('ZK_JOURNAL_MISSING')
-  const journal = Buffer.from(journalData, 'base64').toString('utf8')
-  return { out: values.out, ref, statement: JSON.parse(journal), stats }
+  return { out: values.out, ref, run, stats }
 }
 
 /** A channel a host configures: the registry's app, or the app itself. */
@@ -206,8 +211,6 @@ export interface CliOwner {
   hostRoots?: readonly string[] // content roots the log's host holds whole (its nixpkgs catalogue)
   verifyPublishers?: import('./env.ts').LockEnvOptions['verifyPublishers']
   ociMirrors?: import('./env.ts').LockEnvOptions['ociMirrors']
-  builderIdentity?: { signingSeed?: Uint8Array }
-  identity?: { signingSeed?: Uint8Array }
   close?: () => unknown
 }
 /** Where a page stands still, and taking back the command it stands still at. */
@@ -485,10 +488,8 @@ async function nixPackage(action: string, attrs: string[], options: Record<strin
     const owner = await openSession?.()
     try {
       const channel = channelOf(owner)
-      const identity = owner?.builderIdentity ?? owner?.identity
-      if (!identity?.signingSeed) throw new Error('BUILDER_IDENTITY_REQUIRED')
       const { rebuildAndAttest } = await import('./nix/publish.ts')
-      return await rebuildAndAttest(channel.app ?? channel, (identity as Parameters<typeof rebuildAndAttest>[1]), { name: attr, topic: channel.topic ?? 'packages', ...converter })
+      return await rebuildAndAttest(channel.app ?? channel, { name: attr, topic: channel.topic ?? 'packages', ...converter })
     } finally {
       await owner?.close?.()
     }
