@@ -56,6 +56,7 @@ test('likelyReadOnlyShellCommand accepts common read-only dev commands and pipel
     'clang --version',
     'node -v',
     'node --version',
+    'npm --version',
     'sed --version',
     'sed -n "1,10p" /mnt/a.txt',
     'echo hi | sed "s/hi/bye/"',

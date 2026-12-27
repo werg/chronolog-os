@@ -31,7 +31,7 @@ export default Object.freeze({
   fdWrites: Object.freeze(['-x', '-X', '--exec', '--exec-batch']),
   /** Programs that only read when invoked solely with `--version` / `--help` (and tool-specific version flags). */
   versionTools: Object.freeze([
-    'python', 'python3', 'py', 'node', 'js', 'cc', 'clang', 'clang++', 'c++', 'gcc', 'g++',
+    'python', 'python3', 'py', 'node', 'npm', 'npx', 'js', 'cc', 'clang', 'clang++', 'c++', 'gcc', 'g++',
     'sqlite3', 'make', 'sed', 'awk', 'gawk', 'tar', 'gzip', 'gunzip', 'zstd', 'unzstd', 'xz',
     'lua', 'patch', 'wasm-tools', 'tree-sitter', 'wcc', 'rustc', 'cargo', 'oxc', 'nano', 'bc', 'git', 'rg', 'fd', 'jq', 'pkg', 'chronolog',
   ]),
