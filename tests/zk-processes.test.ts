@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Zero-knowledge process proofs (docs/ZK_PROCESSES.md). The fixture bundles hold receipts proved by
-// Chronolog's provers: `base64` (from the preinstalled image) on the pinned SP1 reference guest,
-// which is accepted, `notes.jet` on a jet of a Chronolog test program (not of this image), accepted
+// Chronolog's provers: `notes.reference` on the pinned SP1 reference guest, which is accepted,
+// `notes.jet` on a jet of a Chronolog test program (not of this image), accepted
 // when its image is trusted, and `pipeline`, a certificate of an earlier format, which is refused.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

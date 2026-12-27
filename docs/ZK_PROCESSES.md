@@ -192,13 +192,11 @@ process.
 
 ## Verification
 
-`node scripts/zk-fixtures.ts` writes the prover's inputs of the two SP1 fixtures and makes their bundles
-from what it answered; `npm run chronolog:check` says when a new guest needs that.
-
-- `tests/zk-processes.test.ts` checks that sound proofs — on the pinned reference guest (`base64`)
-  and on a jet (`notes.jet`) when its image is trusted — are accepted on the host, inside a process
+- `tests/zk-processes.test.ts` checks that sound proofs — on the pinned reference guest (`notes`, a program that
+  reads one file of a drive and writes another) and on a jet (`notes.jet`) when its image is trusted — are accepted on the host, inside a process
   (`zk verify`), and via `chronolog zk verify`, while a certificate of an earlier format (`pipeline`),
   an untrusted jet image, a changed run, and another program, input, stdout or place than expected are refused, along
   with the in-OS and host error paths.
+- `tests/run-record.test.ts` checks that such a proof confirms the record of its run without running it, and no other record.
 - `tests/zk-sp1-full.test.ts` covers SP1 Hypercube single/batch/chain/compile proofs, runs that take
   a proof, whose word on a translated program counts, and hidden runs.
