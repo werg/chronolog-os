@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import { gzipSync } from 'node:zlib'
-import { classifyEffectCommand } from '../packages/wasm-os/src/effect-jobs.ts'
+import { classifyEffectCommand, commandNames } from '../packages/wasm-os/src/effect-jobs.ts'
 import type { ApproveHttp } from '../packages/wasm-os/src/http.ts'
 import { createEgressGateway } from '../packages/wasm-os/src/http.ts'
 import { execOnOs, putJobProgram } from '../packages/wasm-os/src/jobs.ts'
@@ -55,6 +55,32 @@ test('classifyEffectCommand routes pure invocations to oneshot and external-effe
   // Missing job falls back to oneshot gracefully (un-upgraded OS)
   assert.equal(classifyEffectCommand('curl https://example.com', ['nano']).mode, 'oneshot')
   assert.equal(classifyEffectCommand('npm install marked', ['nano']).mode, 'oneshot')
+})
+
+test('the names that a shell line starts programs by', () => {
+  for (const [line, names] of [
+    ['npm run build | tee log', ['npm', 'tee']],
+    ['cd app && npm i; A=1 node x.js > out 2>&1', ['cd', 'npm', 'node']],
+    ['echo "npm; node" \'a|b\' c\\;d', ['echo']],
+    ['if test -f a; then ./run.sh; else (gemini -p hi); fi', ['test', './run.sh', 'gemini']],
+    ['time env X=1 pip install a # && curl b', ['pip']],
+    ['cat < npm > node', ['cat']],
+    ['"my tool" a & $EDITOR b', ['my tool']],
+    ['', []],
+  ] as [string, string[]][]) assert.deepEqual(commandNames(line), names, line)
+})
+
+test('where the shell is a job, a line with a program that is live, or not the OS\'s, runs live as a whole', () => {
+  const jobs = ['node', 'npm', 'npx', 'sh', 'nano', 'python3'], commands = new Set(['ls', 'grep', 'cat', 'tee', 'cd', 'echo', 'test'])
+  for (const line of ['npm run build | tee log', 'cd app && node x.js', 'gemini', './build.sh --fast', '~/.local/bin/tool', 'cat a | my-filter']) {
+    const { mode, argv, effects } = classifyEffectCommand(line, jobs, { commands })
+    assert.deepEqual([mode, argv, effects], ['job', ['sh', '-c', line], ['tty', 'http', 'compute']], line)
+  }
+  for (const line of ['ls -la', 'cat a | grep b > c', '/usr/bin/ls', 'echo npm; ls']) assert.equal(classifyEffectCommand(line, jobs, { commands }).mode, 'oneshot', line)
+  // A program of the image alone needs no shell around it, and without the shell's job all is as before
+  assert.deepEqual(classifyEffectCommand('nano a.txt', jobs, { commands }).argv, ['nano', 'a.txt'])
+  assert.equal(classifyEffectCommand('npm run build | tee log', ['npm', 'npx'], { commands }).mode, 'oneshot')
+  assert.equal(classifyEffectCommand('gemini', ['node'], { commands }).mode, 'oneshot')
 })
 
 test('on an image with Node.js itself, node, npm and npx run live', () => {

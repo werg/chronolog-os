@@ -29,6 +29,7 @@ import { isContinuationBuildOf } from '@chronolog/materializer'
 import { compileWasmContinuation, WASM_COMPILE_BUDGET, wasmCompileCost } from '@chronolog/peer-session/kernel'
 import { JOBS_FORMAT, PYTHON_EXECUTABLE, PYTHON_FUEL, PYTHON_LIMITS, pythonEnv } from '../packages/wasm-os/src/jobs.ts'
 import { continuationFile, readContinuationFile } from '../packages/wasm-os/src/continuation-file.ts'
+import { SHELL_LIMITS, SHELL_WASM_PATH } from '../packages/wasm-os/src/os.ts'
 import { NODE_PROGRAM, nodeImageIndex, type NodeImageIndex } from '../packages/wasm-os/src/node-image.ts'
 import { ownedTempDir } from './owned-temp-dir.ts'
 
@@ -120,6 +121,11 @@ export function nodeJobs(file: string, source: string) {
   return { node: { file, source, argv: ['node'], maxFuel: PYTHON_FUEL }, npm: alias('npm'), npx: alias('npx') }
 }
 
+/** The OS's shell on the terminal, as `sh` and `bash`: its prompt, and whatever a line of it starts. */
+export function shellJobs(file: string, source: string) {
+  return { sh: { file, source, argv: ['sh'], maxFuel: PYTHON_FUEL }, bash: { aliasOf: 'sh', argv: ['bash'], maxFuel: PYTHON_FUEL } }
+}
+
 /** The path of the interpreter the image ships at /pkg/python3 (scripts/build-python-image.ts puts it there). */
 function pythonInterpreter() {
   const shipped = join(root, 'artifacts', 'python3', 'bin', 'python3.wasm')
@@ -182,6 +188,11 @@ async function main() {
   {
     const file = 'jobs/cpython-python3.continuation.wasm'
     Object.assign(programs, pythonJobs(file, jobProgram('python3', file, pythonInterpreter(), PYTHON_JOB_LIMITS)))
+  }
+  // One that reads its terminal: an earlier shell runs lines only
+  if (isTerminalProgram(new Uint8Array(readFileSync(SHELL_WASM_PATH)), 'sh')) {
+    const file = 'jobs/sh.continuation.wasm'
+    Object.assign(programs, shellJobs(file, jobProgram('sh', file, SHELL_WASM_PATH, SHELL_LIMITS)))
   }
   if (existsSync(join(root, 'node.json'))) {
     const node = nodeImageIndex(JSON.parse(readFileSync(join(root, 'node.json'), 'utf8')) as NodeImageIndex), file = 'jobs/node.continuation.wasm'

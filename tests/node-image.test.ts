@@ -6,7 +6,7 @@ import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { NODE_IMAGE_REQUIRED, nodeImageIndex, nodeImagePackages } from '../packages/wasm-os/src/node-image.ts'
 import { buildNodeImage, firstNodeDifference } from '../scripts/build-node-image.ts'
-import { nodeJobs } from '../scripts/build-job-programs.ts'
+import { nodeJobs, shellJobs } from '../scripts/build-job-programs.ts'
 import { ownedTempDir } from '../scripts/owned-temp-dir.ts'
 
 /** A build folder as packages/nodejs/build.sh leaves it, with small files. */
@@ -46,8 +46,10 @@ test('a build that lacks a part, or names the machine that made it, is not packe
   assert.throws(() => buildNodeImage(from), /NODE_IMAGE_BUILD_PATH/u)
 })
 
-test('npm and npx are jobs of the same program under their own names', () => {
+test('npm and npx are jobs of Node.js under their own names, as bash is of the shell', () => {
   const jobs = nodeJobs('jobs/node.continuation.wasm', 'ab')
   assert.deepEqual([jobs.node.argv, jobs.npm.argv, jobs.npx.argv], [['node'], ['npm'], ['npx']])
   assert.deepEqual([jobs.npm.aliasOf, jobs.npx.aliasOf], ['node', 'node'])
+  const shell = shellJobs('jobs/sh.continuation.wasm', 'cd')
+  assert.deepEqual([shell.sh.argv, shell.bash.argv, shell.bash.aliasOf], [['sh'], ['bash'], 'sh'])
 })

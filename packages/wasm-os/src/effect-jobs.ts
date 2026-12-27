@@ -55,9 +55,35 @@ export function effectsForJob(program: unknown): readonly string[] {
     if (entry) return entry.effects
   }
   if (name === 'pip' || name === 'pip3') return Object.freeze(['http', 'compute'])
+  if (name === 'npx') return Object.freeze(['tty', 'http', 'compute'])
   if (name === 'python' || name === 'python3' || name === 'ipython') return Object.freeze(['tty', 'http', 'compute'])
   if (name === 'pytest') return Object.freeze(['compute'])
   return Object.freeze(['tty'])
+}
+
+/** Words of a shell line that are no commands themselves: a command can stand after them, or they run the one that does. */
+const BEFORE_COMMAND = new Set(['!', '{', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', 'fi', 'done', 'esac', '}', 'time', 'env', 'exec', 'command', 'nohup'])
+
+/**
+ * The names a shell line starts programs by, as far as they are written out in it: the first word of each command, also
+ * in a pipeline, a list or a subshell. A quoted name counts without its quotes. What only the shell can know (a name in a variable) is left out.
+ */
+export function commandNames(line: string): string[] {
+  const names: string[] = []
+  // A word with its quotes, a comment, or an operator. After `<` and `>` stands a file, no command
+  const parts = line.matchAll(/(?<file>[0-9&]*(?:<<<|<<-?|>>|>\||<>|[<>])&?\s*(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\|&;()<>])*)|(?<word>(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\|&;()<>])+)|(?<end>[|&;()\n]+)/gsu)
+  let start = true
+  for (const { groups } of parts) {
+    if (groups?.end !== undefined) start = true
+    const word = groups?.word
+    if (word?.startsWith('#')) break
+    if (word === undefined || !start) continue
+    if (/^[A-Za-z_][A-Za-z0-9_]*\+?=/u.test(word) || BEFORE_COMMAND.has(word)) continue
+    start = false
+    const name = word.replace(/['"\\]/gu, '')
+    if (name && !name.includes('$') && !name.includes('`')) names.push(name)
+  }
+  return names
 }
 
 /**
@@ -68,6 +94,10 @@ export function effectsForJob(program: unknown): readonly string[] {
  * local `git status`/`commit`/`diff`) stay on the fast `oneshot` lane, while network-bearing
  * invocations (`curl https://...`, `wget ...`, `npm install ...`, `git clone https://...`) and
  * interactive/long-running jobs route cleanly to the pausable `procs` lane.
+ *
+ * On an image whose shell is a job too (`sh`), a line that needs the shell runs live as well when one of its commands is a
+ * program that can ask for the network, a file (`./build.sh`, `~/.local/bin/tool`), or a name that is none of the OS's:
+ * `commands` says which it has. What a person installed for themselves is so started live, whatever it is.
  */
 export interface EffectCommand {
   mode: 'oneshot' | 'job'
@@ -77,15 +107,21 @@ export interface EffectCommand {
   reason: string | null
   terminal?: true // a one-shot run that may turn out to want the terminal: run `argv` with `terminal: true`, and as a job once that is refused as `os:needs_terminal`
 }
-export function classifyEffectCommand(line: string, availableJobs: Set<string> | readonly string[] | Record<string, unknown> | null = [], { parseArgv = foregroundArgv }: { parseArgv?: (line: string) => string[] | null } = {}): EffectCommand {
+export function classifyEffectCommand(line: string, availableJobs: Set<string> | readonly string[] | Record<string, unknown> | null = [], { parseArgv = foregroundArgv, commands = null }: { parseArgv?: (line: string) => string[] | null, commands?: ReadonlySet<string> | null } = {}): EffectCommand {
   const argv = parseArgv(line)
   const first = argv?.[0]
-  if (!argv || first === undefined) {
-    return { mode: 'oneshot', effects: [], program: null, argv: null, reason: null }
-  }
   const jobs = availableJobs instanceof Set
     ? availableJobs
     : new Set(Array.isArray(availableJobs) ? availableJobs : Object.keys(availableJobs ?? {}))
+  const own = (name: string) => name.includes('/') ? !/^\/(?:pkg|bin|usr\/bin)\/[^/]+$/u.test(name) : commands !== null && !commands.has(name) && !jobs.has(name)
+  if (jobs.has('sh')) {
+    const live = argv && first !== undefined ? [first].find(own)
+      : commandNames(line).find(name => own(name) || (jobs.has(name) && (NODE_IMAGE_JOBS.has(name) || effectsForJob(name).includes('http'))))
+    if (live !== undefined) return { mode: 'job', effects: ['tty', 'http', 'compute'], program: live, argv: ['sh', '-c', line], reason: `${live} runs on the terminal and can ask for the network.` }
+  }
+  if (!argv || first === undefined) {
+    return { mode: 'oneshot', effects: [], program: null, argv: null, reason: null }
+  }
   const prog = first.replace(/^\/pkg\//u, '')
   const rest = argv.slice(1)
   const isHelpOnly = rest.length > 0 && rest.every(arg => HELP_FLAGS.has(arg))
