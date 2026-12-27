@@ -11,6 +11,8 @@
 #include "internal.h"
 
 enum { PEEK = 1, DONT_WAIT = 2, MAX_RIGHTS = 253, NAME = CHRONOLOG_SOCKET_NAME };
+/* Beside how many descriptors came: others found no room */
+#define LOST (1u << 31)
 
 static ssize_t fail(int error) { errno = error; return -1; }
 
@@ -84,7 +86,7 @@ ssize_t recvmsg(int fd, struct msghdr *m, int flags) {
     } while (rc && __chronolog_sock_again(&wait, rc));
     if (rc) break;
     done += got[0];
-    nfds = got[3];
+    nfds = got[3] & ~LOST;
     /* As on Linux, even MSG_WAITALL ends with the message whose descriptors came */
     if (st.fs_filetype != __WASI_FILETYPE_SOCKET_STREAM || !(flags & MSG_WAITALL) || flags & MSG_PEEK || nfds || done == len || !got[0]) break;
   }
@@ -103,9 +105,9 @@ ssize_t recvmsg(int fd, struct msghdr *m, int flags) {
     if (got[2] > got[0]) m->msg_flags |= MSG_TRUNC;
     if (m->msg_name) __chronolog_sock_from(fd, name, got[1], m->msg_name, &m->msg_namelen);
   }
-  /* All that came have a number here. Those that the program has no room for are closed */
+  /* All in `fds` have a number here. Those that the program has no room for are closed */
   size_t room = m->msg_control && m->msg_controllen >= CMSG_LEN(0) ? (m->msg_controllen - CMSG_LEN(0)) / sizeof(int) : 0, keep = nfds < room ? nfds : room;
-  if (keep < nfds) m->msg_flags |= MSG_CTRUNC;
+  if (keep < nfds || got[3] & LOST) m->msg_flags |= MSG_CTRUNC;
   for (size_t i = keep; i < nfds; i++) close(fds[i]);
   for (size_t i = 0; i < keep; i++) __chronolog_sock_came(fds[i], flags & MSG_CMSG_CLOEXEC);
   if (keep) {

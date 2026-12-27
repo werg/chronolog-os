@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 /* A name of its own: wasi-libc has a ppoll, without the signal mask. */
-int ppoll(struct pollfd *, nfds_t, const struct timespec *, const sigset_t *) __asm__("__chronolog_ppoll");
+int ppoll(struct pollfd *, nfds_t, const struct timespec *, const sigset_t *) __asm__("__cposix_ppoll");
 #ifdef __cplusplus
 }
 #endif

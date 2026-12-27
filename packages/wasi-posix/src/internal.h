@@ -18,7 +18,8 @@ struct chronolog_tty {
 _Static_assert(sizeof(struct chronolog_tty) == 52, "chronolog-tty/v1 record");
 
 /* posix_spawn file actions, little-endian (op, a, b) triples applied in order. */
-enum { CHRONOLOG_ACTION_DUP2 = 1, CHRONOLOG_ACTION_CLOSE = 2, CHRONOLOG_ACTION_ENV = 3, CHRONOLOG_ACTION_CHDIR = 4 };
+enum { CHRONOLOG_ACTION_DUP2 = 1, CHRONOLOG_ACTION_CLOSE = 2, CHRONOLOG_ACTION_ENV = 3, CHRONOLOG_ACTION_CHDIR = 4,
+       /* `a`: a process group that is there, 0 for one of its own, -1 for a session of its own */ CHRONOLOG_ACTION_GROUP = 6 };
 struct chronolog_action { int32_t op, a, b; };
 
 int32_t __chronolog_ext_pipe(int32_t fds[2]) CHRONOLOG_EXT(pipe);
@@ -28,7 +29,7 @@ int32_t __chronolog_ext_spawn(const char *path, size_t path_len, const char *arg
 /* The calling process goes on as another program; it returns only when that could not start. */
 int32_t __chronolog_ext_exec(const char *path, size_t path_len, const char *argv, size_t argv_len,
                              const struct chronolog_action *actions, size_t count) CHRONOLOG_EXT(proc_exec);
-/* A signal for a process of this job, this one too; 0 asks whether it lives. */
+/* A signal for a process of this job, this one too, or for a group: its own (0), all others (-1), or that of -pid. 0 asks whether it lives. */
 int32_t __chronolog_ext_kill(int32_t pid, int32_t sig) CHRONOLOG_EXT(proc_kill);
 /* The signals that this process takes itself with sig_next: 1 to 32 and 33 to 64. The others end it. */
 int32_t __chronolog_ext_sig_catch(uint32_t low, uint32_t high) CHRONOLOG_EXT(sig_catch);
@@ -40,8 +41,26 @@ int32_t __chronolog_ext_tty_get(int32_t fd, struct chronolog_tty *tty) CHRONOLOG
 int32_t __chronolog_ext_tty_set(int32_t fd, int32_t action, const struct chronolog_tty *tty) CHRONOLOG_EXT(tty_set);
 int32_t __chronolog_ext_sig_next(int32_t *signo) CHRONOLOG_EXT(sig_next);
 int32_t __chronolog_ext_proc_ids(int32_t ids[2]) CHRONOLOG_EXT(proc_ids);
+/* The process group and session of a process, and the group at the terminal. A PID or group of 0 is one's own. */
+int32_t __chronolog_ext_proc_group(int32_t pid, int32_t place[2]) CHRONOLOG_EXT(proc_group);
+int32_t __chronolog_ext_setpgid(int32_t pid, int32_t group) CHRONOLOG_EXT(setpgid);
+int32_t __chronolog_ext_setsid(int32_t *session) CHRONOLOG_EXT(setsid);
+int32_t __chronolog_ext_tty_group(int32_t fd, int32_t *group) CHRONOLOG_EXT(tty_group);
+int32_t __chronolog_ext_tty_set_group(int32_t fd, int32_t group) CHRONOLOG_EXT(tty_set_group);
+/* `place`: the number of a pseudo-terminal, -1 for the terminal of the job, and whether `fd` is a master. */
+int32_t __chronolog_ext_tty_info(int32_t fd, int32_t place[2]) CHRONOLOG_EXT(tty_info);
+int32_t __chronolog_ext_tty_size_set(int32_t fd, int32_t cols, int32_t rows) CHRONOLOG_EXT(tty_size_set);
+/* Makes the terminal that of the caller's session (1), or of none (0). */
+int32_t __chronolog_ext_tty_control(int32_t fd, int32_t take) CHRONOLOG_EXT(tty_control);
 int32_t __chronolog_ext_path_chmod(int32_t dir, const char *path, size_t len, int32_t mode) CHRONOLOG_EXT(path_chmod);
 int32_t __chronolog_ext_fd_chmod(int32_t fd, int32_t mode) CHRONOLOG_EXT(fd_chmod);
+/* A FIFO, and the wait until its other side was open, which `open` ends with: EAGAIN when a signal came, EBADF of anything else. */
+int32_t __chronolog_ext_path_mkfifo(int32_t dir, const char *path, size_t len, int32_t mode) CHRONOLOG_EXT(path_mkfifo);
+int32_t __chronolog_ext_fifo_opened(int32_t fd) CHRONOLOG_EXT(fifo_opened);
+/* inotify: `flags` are preview 1's of descriptors, `path` is under `dir`, the mask is Linux's. */
+int32_t __chronolog_ext_watch_open(int32_t flags, int32_t *fd) CHRONOLOG_EXT(watch_open);
+int32_t __chronolog_ext_watch_add(int32_t fd, int32_t dir, const char *path, size_t len, int32_t mask, int32_t *wd) CHRONOLOG_EXT(watch_add);
+int32_t __chronolog_ext_watch_remove(int32_t fd, int32_t wd) CHRONOLOG_EXT(watch_remove);
 /* Sockets of this job: a Unix socket's address is a name, the other's 127.0.0.1:port. */
 /* What the file that a Unix socket is bound to has: a mark, how long the name is that the runtime knows it by, and that.
  * All are of one size. */

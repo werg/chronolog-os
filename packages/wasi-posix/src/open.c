@@ -35,7 +35,7 @@ W mode_t umask(mode_t next) {
  * creates files as 0644, so only another mode needs a call. That call is linked only into a program
  * that uses chmod or fchmod (modes.c), so that others keep running where the runtime has no
  * modes; a program that creates executables without either links it with `-Wl,-u,fchmod`. */
-int __chronolog_openat(int fd, const char *path, int flags, ...) {
+int __cposix_openat(int fd, const char *path, int flags, ...) {
   mode_t mode = 0644;
   int created = 0, saved = errno;
   if (!*path) { errno = ENOENT; return -1; } /* wasi-libc opens the working directory */
@@ -54,15 +54,15 @@ int __chronolog_openat(int fd, const char *path, int flags, ...) {
   if (flags & O_CLOEXEC) fcntl(file, F_SETFD, FD_CLOEXEC);
   return file;
 }
-int __chronolog_open(const char *path, int flags, ...) {
+int __cposix_open(const char *path, int flags, ...) {
   va_list ap;
   va_start(ap, flags);
   mode_t mode = flags & O_CREAT ? va_arg(ap, unsigned) : 0;
   va_end(ap);
-  return __chronolog_openat(AT_FDCWD, path, flags, mode);
+  return __cposix_openat(AT_FDCWD, path, flags, mode);
 }
-int __chronolog_creat(const char *path, mode_t mode) {
-  return __chronolog_openat(AT_FDCWD, path, O_CREAT | O_WRONLY | O_TRUNC, mode);
+int __cposix_creat(const char *path, mode_t mode) {
+  return __cposix_openat(AT_FDCWD, path, O_CREAT | O_WRONLY | O_TRUNC, mode);
 }
 
 /* mkdir takes its mode too, which wasi-libc drops. The runtime makes a directory 0755, so only
@@ -88,7 +88,7 @@ DIR *opendir(const char *path) {
 
 /* The working directory is told as the system does, without links and `..`; wasi-libc keeps the words it was given. */
 int __chronolog_libc_chdir(const char *) __asm__("chdir");
-int __chronolog_chdir(const char *path) {
+int __cposix_chdir(const char *path) {
   char *real = realpath(path, NULL);
   if (!real) return -1;
   int rc = __chronolog_libc_chdir(real), saved = errno;

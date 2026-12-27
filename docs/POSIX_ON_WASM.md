@@ -60,7 +60,7 @@ the next stdin delivery; that suspension is an ordinary checkpoint. Batch comman
 Signals come from the terminal, from proc-tree `signal`/`resize` and from other processes of the job (`kill`). A program
 sees them when it waits, as in a read, a poll or `waitpid`, where the library runs its handlers. `raise` and `kill` of
 itself deliver at once. Default actions end the process with status 128 + signal, except the
-ignored ones (SIGCHLD, SIGWINCH, SIGURG, SIGCONT) and the stop signals, as there is no job control.
+ignored ones (SIGCHLD, SIGWINCH, SIGURG, SIGCONT) and the stop signals, which stop the process until SIGCONT.
 
 ## Ported packages
 
@@ -95,6 +95,6 @@ Every extension is linked into the one program, so a module with C code that did
 
 ## What is not provided
 
-Timers other than `alarm` and `setitimer`'s real-time one, sessions and job control, and a network:
+A network:
 [sockets](../packages/wasi-posix/CONTRACT.md#sockets) reach the processes of the same job. Programs that need a Linux kernel run in a
 Linux machine (see [VM](../packages/vm)), not through this stack.

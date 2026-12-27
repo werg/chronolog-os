@@ -24,15 +24,6 @@
 #define W __attribute__((weak))
 static int fail(int error) { errno = error; return -1; }
 
-/* Every process is a group and a session of its own, so whoever makes one, or makes one of a child, has it. */
-W pid_t setsid(void) { return getpid(); }
-W pid_t getsid(pid_t pid) { return getpgid(pid); }
-W int setpgid(pid_t pid, pid_t group) {
-  if (pid == 0) pid = getpid();
-  if (getpgid(pid) < 0) return -1;
-  return group == 0 || group == pid ? 0 : fail(EPERM);
-}
-W pid_t setpgrp(void) { return getpgrp(); }
 W pid_t gettid(void) { return getpid(); }
 W int daemon(int nochdir, int noclose) {
   pid_t child = fork();
@@ -104,6 +95,8 @@ long sysconf(int name) {
     case _SC_CHILD_MAX: return 4096;
     case _SC_ARG_MAX: return 2 * 1024 * 1024;
     case _SC_LINE_MAX: return 2048;
+    case _SC_MINSIGSTKSZ: return MINSIGSTKSZ;
+    case _SC_SIGSTKSZ: return SIGSTKSZ;
     case _SC_PHYS_PAGES: return memory;
     case _SC_AVPHYS_PAGES: {
       long used = __builtin_wasm_memory_size(0);
@@ -184,12 +177,6 @@ W char *getpass(const char *prompt) {
   close(fd);
   return n < 0 ? NULL : line;
 }
-
-/* There are no pseudo-terminals. */
-W int posix_openpt(int flags) { (void)flags; return fail(ENOSYS); }
-W int grantpt(int fd) { (void)fd; return fail(ENOTTY); }
-W int unlockpt(int fd) { (void)fd; return fail(ENOTTY); }
-W char *ptsname(int fd) { (void)fd; errno = ENOTTY; return NULL; }
 
 /* Word expansion runs a shell on Unix; there is none to rely on here. */
 W int wordexp(const char *restrict words, wordexp_t *restrict out, int flags) { (void)words; (void)out; (void)flags; return WRDE_NOSYS; }

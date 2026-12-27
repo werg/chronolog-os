@@ -26,7 +26,7 @@ typedef struct {
 
 typedef struct {
   int __count, __capacity;
-  struct __chronolog_spawn_action *__actions;
+  struct __cposix_spawn_action *__actions;
 } posix_spawn_file_actions_t;
 
 int posix_spawn(pid_t *__restrict, const char *__restrict, const posix_spawn_file_actions_t *,

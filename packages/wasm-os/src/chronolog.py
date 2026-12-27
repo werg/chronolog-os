@@ -175,6 +175,38 @@ def topic_write(topic, command, arguments=None):
     return True
 
 
+def shown(domain, *path, default=None):
+    """What stands at `path` in another domain of this log, or in a log the page names so
+    (docs/VERIFIABLE_COMPUTING.md section 2). Its signers signed it and every device checked it before
+    this program started. `default` where nothing stands. A map or a list answers how many it holds.
+
+    The first time a program asks, it ends here and is started again with the row, if whoever
+    runs it allows that. Nothing it did before applies. To ask for several at once: shown_rows."""
+    return shown_rows(domain, [path], default)[0]
+
+
+def shown_rows(domain, paths, default=None):
+    """`shown` for several paths, which are asked for together."""
+    import json
+    # As the log names a step: bytes by their lowercase hex
+    def key(path):
+        return tuple(step.hex() if isinstance(step, (bytes, bytearray)) else step for step in path)
+    of = ['self', domain]
+    rows = {tuple(row['path']): row['value'] if row['found'] else default
+            for part in json.loads(os.environ.get('CHRONOLOG_SHOWN', '[]')) if part['of'] in (of, domain)
+            for row in part['rows']}
+    lacking = [path for path in paths if key(path) not in rows]
+    for path in lacking:
+        try:
+            topic_write('chronolog/shown', 'want', {'domain': domain, 'path': [
+                {'hex': step.hex()} if isinstance(step, (bytes, bytearray)) else step for step in path]})
+        except ChronologError as error:
+            raise ChronologError('shown:not_offered') from error
+    if lacking:
+        raise SystemExit(1)
+    return [rows[key(path)] for path in paths]
+
+
 def source_query(request=None, topic='source'):
     """Query the page's Git source repository (`chronolog/source`)."""
     return call('source_query', topic, {'kind': 'summary'} if request is None else request)

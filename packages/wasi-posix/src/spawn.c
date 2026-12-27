@@ -22,7 +22,7 @@ __attribute__((weak)) unsigned long long __chronolog_signals_spawn_ign(const sig
 
 enum { FA_CLOSE, FA_DUP2, FA_OPEN, FA_CHDIR };
 
-struct __chronolog_spawn_action {
+struct __cposix_spawn_action {
   int kind, fd, newfd, oflag;
   mode_t mode;
   char *path;
@@ -53,10 +53,10 @@ int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t *fa) {
   return 0;
 }
 
-static int add(posix_spawn_file_actions_t *fa, struct __chronolog_spawn_action action, const char *path) {
+static int add(posix_spawn_file_actions_t *fa, struct __cposix_spawn_action action, const char *path) {
   if (fa->__count == fa->__capacity) {
     int capacity = fa->__capacity ? fa->__capacity * 2 : 4;
-    struct __chronolog_spawn_action *next = realloc(fa->__actions, (size_t)capacity * sizeof *next);
+    struct __cposix_spawn_action *next = realloc(fa->__actions, (size_t)capacity * sizeof *next);
     if (!next) return ENOMEM;
     fa->__actions = next;
     fa->__capacity = capacity;
@@ -68,23 +68,23 @@ static int add(posix_spawn_file_actions_t *fa, struct __chronolog_spawn_action a
 
 int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t *fa, int fd) {
   if (fd < 0) return EBADF;
-  return add(fa, (struct __chronolog_spawn_action){.kind = FA_CLOSE, .fd = fd}, NULL);
+  return add(fa, (struct __cposix_spawn_action){.kind = FA_CLOSE, .fd = fd}, NULL);
 }
 
 int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t *fa, int fd, int newfd) {
   if (fd < 0 || newfd < 0) return EBADF;
-  return add(fa, (struct __chronolog_spawn_action){.kind = FA_DUP2, .fd = fd, .newfd = newfd}, NULL);
+  return add(fa, (struct __cposix_spawn_action){.kind = FA_DUP2, .fd = fd, .newfd = newfd}, NULL);
 }
 
 int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *restrict fa, int fd, const char *restrict path, int oflag, mode_t mode) {
   if (fd < 0) return EBADF;
   if (!path) return EINVAL;
-  return add(fa, (struct __chronolog_spawn_action){.kind = FA_OPEN, .fd = fd, .oflag = oflag, .mode = mode}, path);
+  return add(fa, (struct __cposix_spawn_action){.kind = FA_OPEN, .fd = fd, .oflag = oflag, .mode = mode}, path);
 }
 
 int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *restrict fa, const char *restrict path) {
   if (!path) return EINVAL;
-  return add(fa, (struct __chronolog_spawn_action){.kind = FA_CHDIR}, path);
+  return add(fa, (struct __cposix_spawn_action){.kind = FA_CHDIR}, path);
 }
 
 /* A spawn's path buffers, on the heap: a child may be spawned from deep in a program's stack (a
@@ -164,10 +164,9 @@ static int spawn_in(struct paths *p, pid_t *restrict pid, const char *command, c
   if (pid && !__chronolog_child_room()) return EAGAIN;
   if (attr) {
     int flags = attr->__flags;
-    /* There are no sessions, user IDs or schedulers to set. A child's process group is its own,
-     * which is what group 0 asks for. Signal masks and SIG_IGN resets are passed via env below. */
-    if (flags & POSIX_SPAWN_SETPGROUP && attr->__pgrp) return ENOTSUP;
-    if (flags & (POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSCHEDPARAM | POSIX_SPAWN_SETSCHEDULER)) return ENOTSUP;
+    /* There are no user IDs and no schedulers to set. Signal masks and SIG_IGN resets are passed via env below. */
+    if (flags & (POSIX_SPAWN_SETSCHEDPARAM | POSIX_SPAWN_SETSCHEDULER)) return ENOTSUP;
+    if (flags & POSIX_SPAWN_SETPGROUP && attr->__pgrp < 0) return EINVAL;
   }
   struct buffer args = {0}, env = {0};
   struct chronolog_action *actions = NULL;
@@ -210,19 +209,19 @@ static int spawn_in(struct paths *p, pid_t *restrict pid, const char *command, c
       if ((rc = append(&env, buf, (size_t)n + 1))) goto done;
     }
   }
-  int capacity = (fa ? fa->__count * 2 : 0) + 1024 + 2;
+  int capacity = (fa ? fa->__count * 2 : 0) + 1024 + 3;
   if (!(actions = malloc((size_t)capacity * sizeof *actions))) { rc = ENOMEM; goto done; }
   strcpy(dir, cwd);
   /* A file opened for the child waits in a slot above every descriptor an action names, so no
    * earlier action can replace it before it is moved into place. */
   int above = 3;
   for (int i = 0; fa && i < fa->__count; i++) {
-    const struct __chronolog_spawn_action *a = &fa->__actions[i];
+    const struct __cposix_spawn_action *a = &fa->__actions[i];
     if (a->kind != FA_CHDIR && a->fd >= above) above = a->fd + 1;
     if (a->kind == FA_DUP2 && a->newfd >= above) above = a->newfd + 1;
   }
   for (int i = 0; fa && i < fa->__count; i++) {
-    const struct __chronolog_spawn_action *a = &fa->__actions[i];
+    const struct __cposix_spawn_action *a = &fa->__actions[i];
     if (a->kind == FA_CLOSE) {
       if (!child_open(state, a->fd)) continue;
       actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_CLOSE, a->fd, 0};
@@ -259,7 +258,7 @@ static int spawn_in(struct paths *p, pid_t *restrict pid, const char *command, c
   /* Close-on-exec descriptors do not reach the child, unless an action already closed them.
    * A standard slot counts too: with stdin closed,
    * pipe2(O_CLOEXEC) can return descriptor 0. */
-  for (int fd = 0; fd < TRACKED_FDS && count < capacity - 2; fd++) {
+  for (int fd = 0; fd < TRACKED_FDS && count < capacity - 3; fd++) {
     if (!__chronolog_cloexec_get(fd) || state[fd] == FD_CLOSED) continue;
     int target = 0;
     for (int i = 0; i < count; i++) if (actions[i].op == CHRONOLOG_ACTION_DUP2 && actions[i].b == fd) target = 1;
@@ -282,6 +281,8 @@ static int spawn_in(struct paths *p, pid_t *restrict pid, const char *command, c
     rc = __chronolog_ext_exec(path, strlen(path), args.data ? args.data : "", args.len, actions, (size_t)count);
     goto done;
   }
+  if (attr && attr->__flags & (POSIX_SPAWN_SETSID | POSIX_SPAWN_SETPGROUP))
+    actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_GROUP, attr->__flags & POSIX_SPAWN_SETSID ? -1 : attr->__pgrp, 0};
   int32_t child = 0;
   rc = __chronolog_ext_spawn(path, strlen(path), args.data ? args.data : "", args.len, actions, (size_t)count, &child);
   if (!rc) {

@@ -2,6 +2,7 @@
 /* wasi-libc's ioctl (FIONREAD, FIONBIO) plus the terminal requests. */
 #include <errno.h>
 #include <stdarg.h>
+#include <stdlib.h>
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
@@ -36,14 +37,30 @@ int ioctl(int fd, int request, ...) {
     return 0;
   }
   case TIOCSWINSZ: {
-    /* The terminal owns its size (proc-tree `resize`); setting the size it already has is all a
-     * process can do. */
-    struct chronolog_tty tty;
-    int rc = __chronolog_ext_tty_get(fd, &tty);
-    if (rc) return fail(rc);
+    /* A pseudo-terminal's from either side. That of the job's terminal is its window's (proc-tree `resize`), and
+     * can only be set to what it is. */
     const struct winsize *ws = arg;
-    return ws->ws_row == tty.rows && ws->ws_col == tty.cols ? 0 : fail(EPERM);
+    int rc = __chronolog_ext_tty_size_set(fd, ws->ws_col, ws->ws_row);
+    struct chronolog_tty tty;
+    if (rc == EPERM && !__chronolog_ext_tty_get(fd, &tty) && ws->ws_row == tty.rows && ws->ws_col == tty.cols) rc = 0;
+    return rc ? fail(rc) : 0;
   }
+  case TIOCSCTTY:
+  case TIOCNOTTY: {
+    int rc = __chronolog_ext_tty_control(fd, request == TIOCSCTTY);
+    return rc ? fail(rc) : 0;
+  }
+  case (int)TIOCGPTN: {
+    int32_t place[2];
+    int rc = __chronolog_ext_tty_info(fd, place);
+    if (rc || !place[1]) return fail(rc ? rc : ENOTTY);
+    *(int *)arg = place[0];
+    return 0;
+  }
+  case TIOCSPTLCK:
+    return unlockpt(fd);
+  case TCFLSH:
+    return tcflush(fd, (int)(intptr_t)arg);
   case TIOCGPGRP: {
     pid_t pgrp = tcgetpgrp(fd);
     if (pgrp < 0) return -1;

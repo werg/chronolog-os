@@ -86,8 +86,8 @@ admission.
   (after its `addchdir` actions), a missing file is `ENOENT` and a file that is not Wasm `ENOEXEC`.
 - `system` and `popen` run `/pkg/sh -c` (`_PATH_BSHELL`): install the `chronolog-shell` package
   as `sh`. Without it, `system` returns status 127 and `popen` streams read nothing and close with 127.
-- A terminal exists only in a proc-tree process spawned with `tty`. Batch processes have none:
-  `isatty` is 0 and terminal calls answer `ENOTTY`.
+- The terminal of a job is that of a proc-tree process spawned with `tty`. A batch run has none (`isatty` is 0, and
+  terminal calls answer `ENOTTY`), but its programs can open pseudo-terminals as any other.
 
 ## Processes
 
@@ -105,6 +105,11 @@ descriptor table, and the following is exact:
 - A pipe holds 64 KiB, as on Linux, and its ends wait unless `O_NONBLOCK` is set. In a one-shot run a
   wait that nothing can end is `EDEADLK`; a long-running program goes on waiting, as a signal can still come.
 - `fstat` reports pipe ends as `S_IFIFO`; Preview 1 itself has no FIFO type.
+- `mkfifo`, and `mknod` with `S_IFIFO`, make a FIFO. `open` waits for the other side unless it gets `O_NONBLOCK`, and a signal
+  ends that wait as any other. It joins the processes of one job: another run finds the name, and nobody at the other side.
+  Other kinds of nodes are `EPERM`, as for any user who is not the administrator.
+- `inotify_init1`, `inotify_add_watch` and `inotify_rm_watch` (`<sys/inotify.h>`) watch files and directories as on Linux: what the programs of a job do, and in a
+  long-running job also what others change on the drive. `IN_EXCL_UNLINK` changes nothing. The runtime's side: `watch_open`, `watch_add`, `watch_remove`.
 - `popen` starts the command when called.
 - `exec*` puts the new program in the process's place: its PID, parent, children and descriptors stay (but for the
   close-on-exec ones), its memory goes, with stdio buffers and `atexit` handlers as exec has it. A failed exec returns -1.
@@ -116,9 +121,12 @@ descriptor table, and the following is exact:
   (`FD_CLOEXEC`, `F_DUPFD_CLOEXEC`, `pipe2` and `dup3` with `O_CLOEXEC`) are closed in the child.
   `O_CLOEXEC` is a flag of its own here (wasi-libc's is 0), and `open` honors it. A close action for a
   descriptor the child does not have (never open, or closed by an earlier action) succeeds, as in
-  glibc and musl. Spawn attributes that need sessions,
-  another process group than its own (0), schedulers or a non-empty signal mask are `ENOTSUP`; children start with default
-  dispositions.
+  glibc and musl. Spawn attributes that need
+  schedulers are `ENOTSUP`. `POSIX_SPAWN_SETPGROUP` and `POSIX_SPAWN_SETSID` work.
+- `setpgid`, `setsid`, `getpgid`, `getsid`, `tcsetpgrp` and `tcgetpgrp` are Linux's. Children are born into their parent's group,
+  whose signals reach them too: `kill(0)`, `kill(-group)`, and at a terminal Ctrl-C, which goes to the group there.
+  A process in the background that reads the terminal stops (SIGTTIN), and one that sets it does (SIGTTOU), unless it
+  ignores or blocks the signal. `waitpid` knows groups, `WUNTRACED` and `WCONTINUED`.
 - `fork` copies the process and its calling thread; the child goes on first. `vfork` is `fork`. A one-shot run needs a descriptor with
   `processes: 'posix-processes-v1'` for them, and answers `ENOSYS` without it.
 - A file that starts with `#!` runs its interpreter with the line's one argument, the script's path
@@ -138,12 +146,12 @@ Dispositions, masks and pending sets are per process and live in its memory.
   its signals at its next wait: the runtime cannot interrupt a quantum.
 - `raise`, and `kill` of the process's own PID (or 0, -1, its group), deliver at once.
 - `kill` of another process of the job works at the call: one that neither handles, ignores nor blocks the signal ends there, even
-  while it computes. One with a handler runs it at its next wait. Other PIDs are `ESRCH`. A process is a group alone, so
-  `kill(-pid)` is `kill(pid)`.
+  while it computes. One with a handler runs it at its next wait. Other PIDs are `ESRCH`. `kill(-1)` reaches
+  all but the caller and the job's first process.
 - A handler runs as soon as the process waits, or at once where it waits already: in `read`, `write`, `waitpid`, a poll or a sleep.
   The call then goes on (`SA_RESTART`) or fails with `EINTR`.
-- Default actions: SIGCHLD, SIGURG, SIGWINCH, SIGCONT and the stop signals (SIGSTOP, SIGTSTP,
-  SIGTTIN, SIGTTOU) are ignored, as there is no job control; every other signal ends the process,
+- Default actions: SIGCHLD, SIGURG, SIGWINCH and SIGCONT are ignored; SIGSTOP, SIGTSTP, SIGTTIN and SIGTTOU stop the
+  process until SIGCONT (the runtime does both, also while the process computes); every other signal ends the process,
   and the parent's `waitpid` reads it (`WIFSIGNALED`; a shell prints 128 + signal). SIGKILL and SIGSTOP cannot be caught. `abort` raises SIGABRT, runs a
   handler, and ends the process (134 in a shell) also if the handler returns.
 - SIGPIPE: a write to a pipe whose readers are gone raises SIGPIPE, then fails with `EPIPE` if
@@ -177,11 +185,14 @@ input and output from then on.
 - A read with nothing to deliver suspends the process until input arrives, unless `O_NONBLOCK`
   is set. `poll`/`select` on the terminal wait the same way, until input or the timeout.
 - `ioctl(TIOCGWINSZ)` returns the terminal's current size, which changes on proc-tree `resize`
-  (with SIGWINCH). `TIOCSWINSZ` succeeds only with the current size (`EPERM` otherwise), since the
-  terminal owns its size. `COLUMNS` and `LINES` are not set.
+  (with SIGWINCH). `TIOCSWINSZ` of the job's terminal succeeds only with the current size (`EPERM` otherwise), since
+  its window has it; that of a pseudo-terminal sets it from either side. `COLUMNS` and `LINES` are not set.
 - `isatty` is true for the terminal's descriptors; `ttyname` and `ctermid` return `/dev/tty`,
-  which `open` gives as another descriptor of the terminal. `tcgetpgrp`/`tcsetpgrp` see the
-  process's own group only.
+  which `open` gives as another descriptor of the terminal.
+- Pseudo-terminals: `posix_openpt` (`/dev/ptmx`), `grantpt`, `unlockpt`, `ptsname`, `openpty`, `forkpty`, `login_tty`,
+  `TIOCSCTTY` and `TIOCNOTTY`. The leader of a session without a terminal gets the one it opens by its name
+  (`/dev/pts/<n>`), except with `O_NOCTTY`. `tests/pty-test.c` prints here what it prints on Linux.
+- What differs: `SA_NOCLDSTOP` has no effect, and a process that takes SIGTTIN with a handler gets `EIO` from the read.
 - ncurses: `wasi-posix-ncurses` compiles in `xterm-256color`, `xterm`, `vt100`, `linux` and
   `dumb` (`--with-fallbacks`, no terminfo database); proc-tree sets `TERM=xterm-256color`.
 
@@ -219,7 +230,7 @@ that too). `AF_INET6` is `EAFNOSUPPORT`, another address `ENETUNREACH`, or `EADD
 - `poll` and `select` report an end whose other side is gone as Linux does, also the writing end of a pipe that is only watched for
   reading (`POLLERR`), which is how event loops notice that a child ended.
 - `MSG_PEEK`, `MSG_DONTWAIT`, `MSG_WAITALL` and `MSG_NOSIGNAL` work. `SO_ERROR` and `SO_TYPE` say how it is. The options that only tune a network
-  are accepted, and those that are on or off read back; a time limit (`SO_RCVTIMEO`, `SO_SNDTIMEO`) is `ENOPROTOOPT`, as `poll` has one.
+  are accepted, and those that are on or off read back. `SO_RCVTIMEO` and `SO_SNDTIMEO` hold for every call that waits, `read` and `write` too; `connect` and `accept` included.
 - `sendmsg` and `recvmsg` pass up to 253 open descriptors (`SOL_SOCKET`/`SCM_RIGHTS`, both files and pipe/socket descriptors) over connected `AF_UNIX` sockets; `SCM_CREDENTIALS` is `EOPNOTSUPP`. There are no `SOCK_SEQPACKET` and no raw sockets.
 
 ## File locks
@@ -251,8 +262,8 @@ variables (`PTHREAD_PROCESS_SHARED`, or not) work between processes in such memo
 
 ## What is missing
 
-These compile, link and fail, so a program can report it: FIFOs and device nodes (`mkfifo`, `mknod`),
-`sigaltstack`, pseudo-terminals, `wordexp`, and `statfs` and `fstatfs`, as a drive has no size.
+These compile, link and fail, so a program can report it: device nodes (`mknod`),
+`sigaltstack`, `wordexp`, and `statfs` and `fstatfs`, as a drive has no size.
 
 ## Threads
 

@@ -183,13 +183,26 @@ static void load_ids(void) {
 
 pid_t getpid(void) { load_ids(); return ids[0]; }
 pid_t getppid(void) { load_ids(); return ids[1]; }
-/* No job control: every process is its own process group. */
-pid_t getpgrp(void) { return getpid(); }
-pid_t getpgid(pid_t pid) {
-  if (pid < 0) return fail(EINVAL);
-  if (pid == 0 || pid == getpid()) return getpid();
-  int rc = __chronolog_ext_kill(pid, 0);
-  return !rc || (rc == ESRCH && __chronolog_child_known(pid)) ? pid : fail(rc);
+
+/* Process groups and sessions, which children are born into. */
+static pid_t place(pid_t pid, int session) {
+  int32_t is[2];
+  int rc = pid < 0 ? ESRCH : __chronolog_ext_proc_group(pid, is);
+  return rc ? fail(rc) : is[session];
+}
+pid_t getpgrp(void) { return place(0, 0); }
+pid_t getpgid(pid_t pid) { return place(pid, 0); }
+pid_t getsid(pid_t pid) { return place(pid, 1); }
+int setpgid(pid_t pid, pid_t group) {
+  int rc = pid < 0 || group < 0 ? EINVAL : __chronolog_ext_setpgid(pid, group);
+  return rc ? fail(rc) : 0;
+}
+pid_t setpgrp(void) { return setpgid(0, 0); }
+/* The runtime's answers one that leads a session already, which on Linux is an error. */
+pid_t setsid(void) {
+  int32_t session;
+  int rc = getpgrp() == getpid() ? EPERM : __chronolog_ext_setsid(&session);
+  return rc ? fail(rc) : session;
 }
 
 int __chronolog_command_path(const char *path, char *out, size_t cap) {
