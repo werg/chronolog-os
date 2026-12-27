@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// Each script in a directory of its own: its status and what it writes.
 fn table(cases: &[(&str, i32, &str)]) {
     static MADE: AtomicUsize = AtomicUsize::new(0);
+    // The OS's own, whatever the machine has that runs this
+    unsafe { libc::umask(0o022) };
     let mut failed = Vec::new();
     for &(script, status, expected) in cases {
         let dir = std::env::temp_dir().join(format!("chronolog-commands-{}-{}", std::process::id(), MADE.fetch_add(1, Ordering::Relaxed)));
