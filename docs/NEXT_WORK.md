@@ -335,7 +335,7 @@ contracts: no money is made or lost, and a claim with an open question never sta
 
 Dropped on 2026-12-27. The sandbox is the limit: inside it an agent may do anything, and the agents' own programs have the controls that people use. There is no table of paths, commands, sites
 or fuel for an agent, no approval step and no window for them. `agent-limits.ts`, its tests, and what `os-topic.ts`, `proc-tree.ts`, `proc-tree-topic.ts`, `shapes.ts` and the reducers call from
-it are to be deleted. Money needs nothing new here: a program holds no keys, and the ledger's right with a limit for each day exists.
+it are to be deleted.
 
 ### 5.3 Evidence from outside
 

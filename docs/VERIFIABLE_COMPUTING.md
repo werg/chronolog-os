@@ -104,7 +104,7 @@ Somebody who doubts it runs the job and compares. The first leaf that differs is
 
 ## 5. Agents
 
-An agent is a program or a person's helper that acts in the OS under an account. What it may do is decided **before** something counts and by every device alike, and never by a certificate afterwards: the OS refuses the run, the ledger refuses the payment. So a rule can't be passed by whoever controls the agent's machine.
+The sandbox is the limit. Inside it an agent may do anything, and there are no rules for agents of their own.
 
 ## 6. Evidence from outside
 
@@ -121,5 +121,4 @@ Two things can't be run again: what a web server answered, and what an enclave c
 | The page's side with the ledger's client, its review and limits, and a package with the ledger's helpers for programs | §2: not built |
 | Origins | §3: the last command of a file is known ([provenance.ts](../packages/wasm-os/src/provenance.ts)); the chain is not built |
 | Trees of steps | §4: not built |
-| Rules for agents | §5: accounts, permissions and the OS's policy are there; limits by amount are the ledger's |
 | Quotes and TLS proofs | §6: not built |
