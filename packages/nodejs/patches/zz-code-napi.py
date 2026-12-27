@@ -11,6 +11,15 @@ sub(N+'napi_bytecode.h',('#include <cstring>\n#include <string>\n','#include <cs
         size_t size = 0;
         bool wide = false;
         const void *data = JS_FlatStringData(flat, &size, &wide);
+        if (wide)
+        {
+            // The same text may be kept in one byte a character or in two
+            const uint16_t *p = static_cast<const uint16_t *>(data);
+            const size_t n = size / 2;
+            size_t i = 0;
+            while (i < n && p[i] < 256) ++i;
+            if (i == n) return XXH3_64bits_withSeed(std::vector<uint8_t>(p, p + n).data(), n, 0);
+        }
         return XXH3_64bits_withSeed(data, size, wide ? 1 : 0);
     }
 
