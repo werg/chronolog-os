@@ -16,6 +16,9 @@ const sealed = Buffer.concat([enc.update('secret'), enc.final()]);
 const dec = c.createDecipheriv('aes-256-gcm', key, iv);
 dec.setAuthTag(enc.getAuthTag());
 assert.strictEqual(String(Buffer.concat([dec.update(sealed), dec.final()])), 'secret');
+// What is listed can be used, also by its older names
+for (const name of ['RSA-SHA256', 'RSA-SHA512', 'sha256WithRSAEncryption', 'sha256', 'sha3-256', 'md5']) assert(c.getHashes().includes(name), name);
+for (const name of c.getHashes()) c.createHash(name);
 crypto.subtle.digest('SHA-512', new Uint8Array(3)).then((r) => {
   assert.strictEqual(r.byteLength, 64);
   process.exitCode = 0;
