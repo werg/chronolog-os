@@ -34,7 +34,7 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const owner = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: owner, creatorAccountId: 'owner', domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
+    creator: owner, creatorAccountId: 'owner',
   })
   const open = async (identity: ReturnType<typeof createLogIdentity>, derive: NonNullable<Parameters<typeof LogApplicationSession.open>[0]['derive']>, store = new MemoryBytesStore()) => {
     const app = await LogApplicationSession.open({ genesis, identity, host, store, syncIntervalMs: 0, prefetch: false, derive })
@@ -43,9 +43,9 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
     return app
   }
   // One device runs nothing itself (`claims-only` below), so it needs a claim also for what is cheaper to run than to send
-  const app = await open(owner, { policy: { mode: 'execute' }, claimAnySize: true })
+  const app = await open(owner, { policy: { mode: 'execute' } })
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
+  assert.ok((await app.session.bindTopic({ topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   const name = 'dev'
   await createOs(app, { name, packages: {} })
@@ -84,7 +84,7 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
   const teed = await runOnOs(app, { name, cmd: 'cat /mnt/big.txt | tee /mnt/tee.txt' })
   assert.ok(teed.result)
   assert.ok(teed.result.stdoutRef)
-  assert.equal(teed.ephemeral, false)
+  assert.equal(teed.stored, true)
   assert.equal(teed.result?.stdout, big.toString(), 'a large stdout reads back')
   assert.match(teed.result.stdoutRef, /^cas:sha256-[0-9a-f]{64}$/u)
   // A device that does not hold that blob yet says so, and reads it once it arrives: the same
@@ -130,13 +130,13 @@ test('readDriveFile reads a paged or by-reference file whole and refuses one tha
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const owner = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: owner, creatorAccountId: 'owner', domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs'] }],
+    creator: owner, creatorAccountId: 'owner',
   })
   const app = await LogApplicationSession.open({ genesis, identity: owner, host, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false })
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
+  assert.ok((await app.session.bindTopic({ topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   const write = async (args: Record<string, unknown>) => {
     const done = await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: args } }] })).materialized()

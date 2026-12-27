@@ -34,6 +34,7 @@ import {
 import { installStarterPackages, readStarterPackageBytes } from '../packages/wasm-os/src/packages.ts'
 import { ContentAddressedStore, computeBlobDagHash, computeCasHash } from '@chronolog/peer-session/kernel'
 import { quickSettlement } from './helpers.ts'
+import { observeOperation } from '../packages/wasm-os/src/operation.ts'
 import { present } from './present.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
@@ -98,11 +99,6 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
   const bob = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: alice, creatorAccountId: 'alice',
-    domains: [{
-      domain: 'os',
-      isDefaultDomain: true,
-      topics: ['vfs', 'db', 'source', 'os/dev'],
-    }],
   })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
 
@@ -124,9 +120,9 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
 
   try {
     const std = await seedStandardModules(submitter.cas as unknown as Parameters<typeof seedStandardModules>[0]) // each vendored package declares its own copy of the class
-    assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
-    assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'db', module: present(std['chronolog/sql']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
-    assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'source', module: present(std['chronolog/source']), exportName: 'sourceRepo', imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await submitter.session.bindTopic({ topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await submitter.session.bindTopic({ topic: 'db', module: present(std['chronolog/sql']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await submitter.session.bindTopic({ topic: 'source', module: present(std['chronolog/source']), exportName: 'sourceRepo', imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     await submitter.sync()
 
     // 1. Instant zero-boot OS creation + unified chronolog-tool/v1 contract
@@ -161,9 +157,8 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
       name: 'dev',
       argv: ['/bin/sh', '-c', WRAP, 'commons', 'cd /mnt/notes && cat sorted.txt | grep alpha', '/mnt'],
     })
-    assert.equal(rWarm.ephemeral, true, 'read-only command must auto-run ephemerally')
-    assert.equal(rWarm.modified, false)
-    assert.equal((await submitter.query('os/dev', null)).commands, cmdsBeforeRead, 'auto-ephemeral read must write 0 log facts')
+    assert.equal(rWarm.stored, false, 'a command that changes nothing is only answered')
+    assert.equal((await submitter.query('os/dev', null)).commands, cmdsBeforeRead, 'and the log does not hold it')
     assert.equal(rWarm.result?.exitCode, 0, rWarm.result?.stderr)
     const [outBody, outCwd] = rWarm.result.stdout.split('\x1e')
     assert.equal(present(outBody).trim(), 'alpha')
@@ -254,7 +249,7 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
     assert.equal(rPipe.result?.stdout.trim(), 'HELLO PROCESS TREE')
 
     // 6. Local ephemeral branch preview ("try locally") -> discard or publish
-    const branch = await submitter.branch({ domain: 'os' })
+    const branch = await submitter.branch()
     try {
       const rLocal = await runOnOs(branch, {
         name: 'dev',
@@ -280,7 +275,7 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
 
     // 7. Zero-exec trusting replica catches up on EVERYTHING without ever downloading chronolog-shell.wasm!
     // A write does not wait for what its claims name to reach the service, and a device that looks before it is there runs the step
-    const { runs } = await submitter.exportHistory({ domain: 'os' })
+    const { runs } = await submitter.exportHistory({ domain: '/' })
     const claims = runs.flatMap(run => run.entries).flatMap(({ entry }) => claimsIn(readEntry(decodeEntry(entry as Uint8Array)) as unknown as Parameters<typeof claimsIn>[0]))
     const results = [...new Set(contentResourceHashes(claims.map(({ outputRoot, context }) => [outputRoot, context])))]
     assert.ok(results.length > 0, 'the writes claim what they computed')
@@ -290,7 +285,7 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
     assert.equal((await truster.query('vfs', { query: 'stat', arguments: { path: '/draft.txt' } }))?.kind, 'file')
     const trusterSql = await truster.query<{ rows: unknown[][] }>('db', { query: 'sql', arguments: { sql: 'SELECT COUNT(*) FROM tasks', params: [] } })
     assert.equal(present(trusterSql.rows[0])[0], 2)
-    assert.equal(await truster.cas.get(shellHash, 'public'), null, 'truster must NOT download chronolog-shell.wasm!')
+    assert.equal(await truster.cas.isWhole(shellHash), false, 'truster must NOT download chronolog-shell.wasm!')
     // 8. Shell ergonomics: heredocs (<<EOF), functions + local/return, $((...)) arithmetic, case/esac, regex grep -E, rg, awk, xargs!
     const rBash = await runOnOs(submitter, {
       name: 'dev',
@@ -362,8 +357,8 @@ echo "$XARGS_OUT"
     assert.equal(q2.queued, true)
     // The intents fold here once the service has them back; nobody waits for finality
     await submitter.sync()
-    assert.equal((await present(present(q1.operation).materialized)()).outcome, 'accepted')
-    assert.equal((await present(present(q2.operation).materialized)()).outcome, 'accepted')
+    assert.equal((await observeOperation(present(q1.operation))).outcome, 'accepted')
+    assert.equal((await observeOperation(present(q2.operation))).outcome, 'accepted')
     // Trusting replica converges with ZERO local Wasm execution!
     await truster.caughtUp()
     assert.equal((await truster.query('vfs', { query: 'readRange', arguments: { path: '/notes/fast1.txt', encoding: 'utf8' } }))?.text, 'fast-path-1')
@@ -388,8 +383,7 @@ test('a reopened session reuses the shell its store already holds and stores onl
   }
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const owner = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: owner,
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/a', 'os/b', 'os/c'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: owner })
   const store = new CountingStore()
   const reopen = async () => {
     const app = await LogApplicationSession.open({ genesis, identity: owner, host, store, syncIntervalMs: 0, prefetch: false })

@@ -10,6 +10,7 @@ import { ENV_MANIFEST_FORMAT as format, lockEnv, importLibraryTreeToCas } from '
 import { nixInstalled } from '../packages/wasm-os/src/nix/nix.ts'
 import { ownedTempDir } from './temp-dir.ts'
 import { present } from './present.ts'
+import type { OsApp } from '../packages/wasm-os/src/shapes.ts'
 
 const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
 
@@ -59,7 +60,7 @@ test('resolve unrevoked range with provenance and count each trusted auditor onc
 test('inferred library paths retain the configured environment and ceilings', async () => {
   const { diffEnv } = await import('../packages/wasm-os/src/converge.ts')
   const policy = { writes: [], maxFuel: 100, env: { LANG: 'C' } }
-  const app = { query: async () => ({ envRevision: 1, policy }) }
+  const app = { query: async () => ({ envRevision: 1, policy }) } as unknown as OsApp
   const lock = await lockEnv({ format, libraries: {} }, { cas: store() })
   lock.policy = { env: { PYTHONPATH: '/pkg/example/lib' } }
   lock.mergePolicy = true

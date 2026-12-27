@@ -28,7 +28,6 @@ for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']) {
     const identity = createLogIdentity()
     const genesis = await createLog(host, { finality: quickSettlement(host),
       creator: identity, creatorAccountId: 'specialty',
-      domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
     })
     const app = await LogApplicationSession.open({
       genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
@@ -37,7 +36,7 @@ for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']) {
     t.after(() => app.close())
     await app.sync()
     const imports = await seedStandardModules(app.cas as unknown as Parameters<typeof seedStandardModules>[0]) // each vendored package declares its own copy of the class
-    assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
+    assert.ok((await app.session.bindTopic({ topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
     await app.sync()
     const name = 'dev'
     await createOs(app, { name, maxFuel: pkgName === 'typst' ? 2_000_000_000 : undefined })

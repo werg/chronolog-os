@@ -17,8 +17,7 @@ import { present } from './present.ts'
 async function openRoom(t: test.TestContext) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator,
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator })
   const open = async (identity: ReturnType<typeof createLogIdentity>, derive: DeriveOptions = { policy: { mode: 'execute' } }, store = new MemoryBytesStore()) => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store, syncIntervalMs: 0, prefetch: false, derive })
     t.after(() => app.close())
@@ -68,6 +67,7 @@ test('a file written by a command resolves to that command, its author and time,
   await bob.sync()
   const second = await runOnOs(bob, { name: 'dev', cmd: 'echo more >> notes.txt', cwd: '/mnt/shared', operationId: 'append-notes' })
   assert.equal(second.result?.exitCode, 0, second.code ?? second.result?.stderr)
+  await bob.sync()
   await ada.sync()
   const appended = await ada.query<import('../packages/wasm-os/src/shapes.ts').KeptRun>('os/dev', { query: 'result', operationId: 'append-notes' })
   const now = present(await pathProvenance(asks(ada), '/shared/notes.txt', OS))

@@ -22,7 +22,6 @@ async function localRegistry() {
   const genesis = await createLog(host, {
     finality: osSettlement(host.info()),
     creator: identity, creatorAccountId: 'test-publisher',
-    domains: [{ domain: 'registry', isDefaultDomain: true, topics: ['packages'] }],
   })
   const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   await app.sync()

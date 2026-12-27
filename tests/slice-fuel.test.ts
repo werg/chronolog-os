@@ -52,14 +52,14 @@ function tree(most: number) {
     query: async (_topic: string, input: { query: string }) => input.query === 'list' ? { procs: { j: structuredClone(proc) } } : structuredClone(proc),
     submit: async ({ updates, operationId }: { operationId: string, updates: { input: { command: string, arguments: { quantumFuel?: number } } }[] }) => {
       const { command, arguments: args } = present(updates[0]).input
-      if (command === 'signal') { proc.status = 'killed'; return { accepted: true } }
+      if (command === 'signal') { proc.status = 'killed'; return { stored: true, outcomes: [{ outcome: 'accepted' }] } }
       asked.push(args.quantumFuel ?? null); ids.push(operationId)
       const fuel = Math.min(args.quantumFuel ?? G, 10 * G - Number(proc.fuelUsed))
-      if (fuel / 100_000_000 > most) return { accepted: false, outcomes: [{ status: 'rejected', reason: TOO_MUCH }] }
+      if (fuel / 100_000_000 > most) return { stored: false, outcomes: [{ outcome: 'rejected', reason: TOO_MUCH }] }
       proc.fuelUsed = String(Number(proc.fuelUsed) + fuel); proc.step++; proc.stateRoot = `s${proc.step}`
       proc.pendingContinuation = { incarnation: 1, checkpointRoot: `c${proc.step}`, stepId: `i${proc.step}` }
       if (Number(proc.fuelUsed) >= 10 * G) proc.status = 'exited'
-      return { accepted: true }
+      return { stored: true, outcomes: [{ outcome: 'accepted' }] }
     },
   } as unknown as OsApp & { caughtUp: () => Promise<void> }
   return { app, proc, asked, ids }

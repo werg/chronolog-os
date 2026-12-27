@@ -20,7 +20,7 @@ import type { TestContext } from 'node:test'
 async function openOs(t: TestContext, packages: (app: LogApplicationSession) => Promise<Record<string, import('../packages/wasm-os/src/shapes.ts').CasRef> | undefined> = async () => ({})) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator })
   const store = new MemoryBytesStore()
   const open = async (own: MemoryBytesStore) => {
     const app = await LogApplicationSession.open({ genesis, host, identity: creator, store: own, syncIntervalMs: 0, derive: { policy: { mode: 'execute' } } })
@@ -35,12 +35,14 @@ async function openOs(t: TestContext, packages: (app: LogApplicationSession) => 
     const written = await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: args } }] })).materialized()
     assert.equal(written.outcome, 'accepted')
   }
-  return { app, put, store, open }
+  /** Another device, or this one again, which finds all that was written here. */
+  const another: typeof open = async own => { await app.sync().catch(() => {}); return open(own) }
+  return { app, put, store, open: another }
 }
 
 async function run(app: LogApplicationSession, cmd: string, operationId?: string) {
   const { exitCode, stdout, stderr } = 
-    ((await runOnOs(app, { name: 'dev', cmd, ...(operationId ? { operationId, ephemeral: 'never' } : {}) })).result as { exitCode: number, stdout: string, stderr: string })
+    ((await runOnOs(app, { name: 'dev', cmd, ...(operationId ? { operationId } : {}) })).result as { exitCode: number, stdout: string, stderr: string })
   return { exitCode, stdout, stderr }
 }
 
@@ -229,7 +231,7 @@ test('a run that looks up too much to say what keeps that fact, and its modes fo
     assert.deepEqual([kept.result.reads, kept.result.readsOver], [undefined, true])
     assert.equal(runProvenance(kept)?.readsOver, true)
   }
-  await run(app, 'cat kept', 'few')
+  await run(app, 'cat kept > seen', 'few')
   const few = runProvenance(await app.query('os/dev', { query: 'result', operationId: 'few' }))
   assert.deepEqual([Object.keys(few?.reads ?? {}).includes('/mnt/kept'), few?.readsOver], [true, null])
 })

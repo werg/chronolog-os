@@ -137,11 +137,6 @@ test('Unlock 1 & structured cwd: forkComputer forks VFS, SQL, Git source, and li
   const alice = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: alice, creatorAccountId: 'alice',
-    domains: [{
-      domain: 'os',
-      isDefaultDomain: true,
-      topics: ['vfs', 'db', 'source', 'os/dev', 'procs'],
-    }],
   })
   const app = await LogApplicationSession.open({
     genesis,
@@ -154,23 +149,22 @@ test('Unlock 1 & structured cwd: forkComputer forks VFS, SQL, Git source, and li
   try {
     await app.sync()
     const std = await seedStandardModules(app.cas as unknown as Parameters<typeof seedStandardModules>[0]) // each vendored package declares its own copy of the class
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'db', module: present(std['chronolog/sql']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'source', module: present(std['chronolog/source']), exportName: 'sourceRepo', imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await app.session.bindTopic({ topic: 'db', module: present(std['chronolog/sql']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await app.session.bindTopic({ topic: 'source', module: present(std['chronolog/source']), exportName: 'sourceRepo', imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     await app.sync()
 
-    await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs', packages: {} })
+    await createOs(app, { name: 'dev', drive: 'vfs', packages: {} })
     const daemonWasm = wasmFromWat(RESIDENT_DAEMON_WAT)
-    await bindProcTree(app, { topic: 'procs', domain: 'os', wasmBytes: daemonWasm, maxMemoryBytes: 256 * 1024, maxFuel: 100_000 })
+    await bindProcTree(app, { topic: 'procs', wasmBytes: daemonWasm, maxMemoryBytes: 256 * 1024, maxFuel: 100_000 })
 
     // Verify structured cwd emitted directly by chronolog-shell.wasm (NO WRAP hack!)
     const mk = await runOnOs(app, { name: 'dev', cmd: 'mkdir -p /mnt/work && cd /mnt/work && echo base > /mnt/work/file.txt' })
     assert.equal(mk.result?.exitCode, 0)
     assert.equal(mk.result?.cwd, '/mnt/work')
-    // Read-only cd is auto-ephemeral AND still reports structured cwd!
+    // A cd writes nothing and still reports where it went
     const ro = await runOnOs(app, { name: 'dev', cmd: 'cd /mnt/work && cat file.txt' })
-    assert.equal(ro.ephemeral, true)
-    assert.equal(ro.modified, false)
+    assert.equal(ro.stored, false)
     assert.equal(ro.result?.stdout, 'base\n')
     assert.equal(ro.result?.cwd, '/mnt/work')
 
@@ -184,7 +178,6 @@ test('Unlock 1 & structured cwd: forkComputer forks VFS, SQL, Git source, and li
 
     const booted = present(await spawnProc(app, {
       topic: 'procs',
-      domain: 'os',
       pid: 'daemon',
       lifecycle: 'resident',
       halt: { mode: 'quantum', fuelPolicy: 'lifetime', maxFuel: 100_000, quantumFuel: 10_000 },
@@ -193,7 +186,7 @@ test('Unlock 1 & structured cwd: forkComputer forks VFS, SQL, Git source, and li
     assert.equal(booted.stdout, 'boot\n')
 
     // 1. Fork the ENTIRE computer onto a speculative branch and DISCARD it
-    const doomed = await forkComputer(app, { domain: 'os', osName: 'dev', drive: 'vfs', procTopic: 'procs' })
+    const doomed = await forkComputer(app, { osName: 'dev', drive: 'vfs', procTopic: 'procs' })
     await doomed.run({ cmd: 'echo throwaway > /mnt/work/discarded.txt' })
     const doomedDiff = await doomed.diff()
     assert.deepEqual(doomedDiff.vfs.added, ['/work/discarded.txt'])
@@ -203,7 +196,7 @@ test('Unlock 1 & structured cwd: forkComputer forks VFS, SQL, Git source, and li
     assert.equal(checkAfterDiscard.result?.stdout.trim(), 'no')
 
     // 2. Fork the ENTIRE computer again, mutate VFS + SQL + Git source + advance live proc-tree, diff, then PUBLISH atomically!
-    const fork = await forkComputer(app, { domain: 'os', osName: 'dev', drive: 'vfs', procTopic: 'procs' })
+    const fork = await forkComputer(app, { osName: 'dev', drive: 'vfs', procTopic: 'procs' })
     const rVfs = await fork.run({ cmd: 'echo forked-v2 > /mnt/work/speculative.txt' })
     assert.equal(rVfs.result?.exitCode, 0)
     const rSql = await fork.run({
@@ -217,7 +210,7 @@ test('Unlock 1 & structured cwd: forkComputer forks VFS, SQL, Git source, and li
     })
     assert.equal(rGit.result?.exitCode, 0, rGit.result?.stderr)
     // Advance suspended daemon on the fork!
-    await deliverToProc(fork, { topic: 'procs', domain: 'os', pid: 'daemon', kind: 'stdin', data: 'fork-msg\n', step: true })
+    await deliverToProc(fork.branch, { topic: 'procs', pid: 'daemon', kind: 'stdin', data: 'fork-msg\n', step: true })
 
     const diff = await fork.diff()
     assert.ok(diff.vfs.added.includes('/work/speculative.txt'))
@@ -255,11 +248,6 @@ test('Unlock 2: sleep-at-zero-cost resident WASI daemon driven by createProcTree
   const alice = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: alice, creatorAccountId: 'alice',
-    domains: [{
-      domain: 'os',
-      isDefaultDomain: true,
-      topics: ['procs'],
-    }],
   })
   const app = await LogApplicationSession.open({
     genesis,
@@ -272,11 +260,10 @@ test('Unlock 2: sleep-at-zero-cost resident WASI daemon driven by createProcTree
   try {
     await app.sync()
     const daemonWasm = wasmFromWat(RESIDENT_DAEMON_WAT)
-    await bindProcTree(app, { topic: 'procs', domain: 'os', wasmBytes: daemonWasm, maxMemoryBytes: 256 * 1024, maxFuel: 100_000 })
+    await bindProcTree(app, { topic: 'procs', wasmBytes: daemonWasm, maxMemoryBytes: 256 * 1024, maxFuel: 100_000 })
 
     const d1 = present(await spawnProc(app, {
       topic: 'procs',
-      domain: 'os',
       pid: 'agent-1',
       lifecycle: 'resident',
       halt: { mode: 'quantum', fuelPolicy: 'lifetime', maxFuel: 100_000, quantumFuel: 10_000 },
@@ -285,19 +272,19 @@ test('Unlock 2: sleep-at-zero-cost resident WASI daemon driven by createProcTree
     assert.equal(d1.stdout, 'boot\n')
 
     // O(1) CoW fork a second sleeping daemon
-    const d2 = present(await forkProc(app, { topic: 'procs', domain: 'os', pid: 'agent-1', childPid: 'agent-2' }))
+    const d2 = present(await forkProc(app, { topic: 'procs', pid: 'agent-1', childPid: 'agent-2' }))
     assert.equal(d2.checkpointRoot, d1.checkpointRoot)
     assert.equal(d2.ramRoot, d1.ramRoot)
 
     // Driver at rest: ZERO CPU when inboxes are empty and deadline not reached
     let nowMs = 1_000
-    const driver = createProcTreeDriver(app, { topic: 'procs', domain: 'os', now: () => nowMs })
+    const driver = createProcTreeDriver(app, { topic: 'procs', now: () => nowMs })
     const idle1 = await driver.tick()
     assert.equal(idle1.idle, true)
     assert.equal(idle1.stepped.length, 0)
 
     // Deliver job to agent-1 WITHOUT stepping inline -> driver wakes ONLY agent-1!
-    await deliverToProc(app, { topic: 'procs', domain: 'os', pid: 'agent-1', kind: 'stdin', data: 'task-42\n', step: false })
+    await deliverToProc(app, { topic: 'procs', pid: 'agent-1', kind: 'stdin', data: 'task-42\n', step: false })
     const wake1 = await driver.tick()
     assert.equal(wake1.idle, false)
     assert.equal(wake1.stepped.length, 1)
@@ -312,7 +299,7 @@ test('Unlock 2: sleep-at-zero-cost resident WASI daemon driven by createProcTree
     assert.equal((await driver.tick()).idle, true)
 
     // Send catchable SIGUSR1 to agent-1 -> driver wakes it, daemon reads signal event & exits 0!
-    await signalProc(app, { topic: 'procs', domain: 'os', pid: 'agent-1', signal: 'SIGUSR1', step: false })
+    await signalProc(app, { topic: 'procs', pid: 'agent-1', signal: 'SIGUSR1', step: false })
     const wakeSig = await driver.tick()
     assert.equal(wakeSig.stepped.length, 1)
     assert.equal(present(wakeSig.stepped[0]).status, 'exited')
@@ -321,7 +308,7 @@ test('Unlock 2: sleep-at-zero-cost resident WASI daemon driven by createProcTree
     assert.ok(exited.stdout.includes('SIGUSR1'))
 
     // Hard-kill sleeping fork agent-2 via SIGKILL without running any Wasm!
-    const killed = present(await signalProc(app, { topic: 'procs', domain: 'os', pid: 'agent-2', signal: 'SIGKILL' }))
+    const killed = present(await signalProc(app, { topic: 'procs', pid: 'agent-2', signal: 'SIGKILL' }))
     assert.equal(killed.status, 'killed')
     assert.equal(driver.stats().totalSteps, 2)
   } finally {
@@ -341,7 +328,6 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
   const alice = createLogIdentity()
   const regGenesis = await createLog(regHost, { finality: quickSettlement(regHost),
     creator: alice, creatorAccountId: 'alice',
-    domains: [{ domain: 'registry', isDefaultDomain: true, topics: ['packages'] }],
   })
   const regApp = await LogApplicationSession.open({
     genesis: regGenesis,
@@ -357,7 +343,6 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
     const id = createLogIdentity()
     const genesis = await createLog(host, { finality: quickSettlement(host),
       creator: id, creatorAccountId: accountId,
-      domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
     })
     const app = await LogApplicationSession.open({
       genesis,
@@ -369,9 +354,9 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
     })
     await app.sync()
     const std = await seedStandardModules(app.cas as unknown as Parameters<typeof seedStandardModules>[0]) // each vendored package declares its own copy of the class
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     await app.sync()
-    await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs', packages: {} })
+    await createOs(app, { name: 'dev', drive: 'vfs', packages: {} })
     return app
   }
 
@@ -379,10 +364,9 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
   const logB = await openWorkspace('carol')
   try {
     await regApp.sync()
-    await createPackageRegistry(regApp, { topic: 'packages', domain: 'registry' })
+    await createPackageRegistry(regApp, { topic: 'packages' })
     const pub = await publishRegistryPackage(regApp, {
       topic: 'packages',
-      domain: 'registry',
       name: 'shout',
       version: '1.0.0',
       wasmBytes: shoutWasm,
@@ -423,7 +407,6 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
       name: 'dev',
       cmd: 'echo "hello cross-log cache" | shout',
       pure: true,
-      ephemeral: 'never',
     })
     assert.equal(resA.result?.exitCode, 0)
     assert.equal(resA.result?.stdout, 'HELLO CROSS-LOG CACHE\n')
@@ -443,7 +426,6 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
         name: 'dev',
         cmd: 'echo "hello cross-log cache" | shout',
         pure: true,
-        ephemeral: 'never',
       })
       assert.equal(resB.result?.exitCode, 0)
       assert.equal(resB.result?.stdout, 'HELLO CROSS-LOG CACHE\n')

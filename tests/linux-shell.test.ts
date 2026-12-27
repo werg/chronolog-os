@@ -14,7 +14,6 @@ test('run Linux tooling in the actual WASI shell over the VFS', async t => {
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: identity, creatorAccountId: 'tester',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
@@ -23,7 +22,7 @@ test('run Linux tooling in the actual WASI shell over the VFS', async t => {
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev' })
   const run = async (cmd: string, stdin?: string, exit = 0) => {

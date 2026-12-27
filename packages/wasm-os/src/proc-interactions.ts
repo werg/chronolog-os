@@ -24,9 +24,8 @@ export interface ProcessSubmission {
   updates: readonly CommandUpdate[]
   operationId?: string
   expects: never[]
-  from?: { operationId: string, authorTimeMs: number } // the trial it follows (`trial.ts`): what that ran does not run again
 }
-export type SimulateProcess = (submission: ProcessSubmission & { selectProcess?: { topic: string, pid: string } }) => Promise<Simulated>
+export type SimulateProcess = (submission: ProcessSubmission & { states: string[], selectProcess?: { topic: string, pid: string } }) => Promise<Simulated>
 
 export const procBasis = (proc: Partial<BasisFields> | null | undefined): ProcBasis => ({
   incarnation: proc?.incarnation ?? null,
@@ -213,7 +212,7 @@ export async function prepareProcessSubmission({
   if (simulate) {
     // Limit replies from the sandbox worker. This option and the display
     // frame are transient, outside the signed submission and retry journal.
-    const run = () => simulate(selectProcess ? { ...submission, selectProcess: { topic, pid } } : submission)
+    const run = () => simulate({ ...submission, states: [topic], ...(selectProcess && { selectProcess: { topic, pid } }) })
     let preview = await run()
     assertPreview(preview, updates.length)
     if (effectFree) {
@@ -234,9 +233,6 @@ export async function prepareProcessSubmission({
         throw processRefusal('vfs:stale_read')
       }
     }
-    // A trial of this request; one on a branch has no id, and says nothing of the log
-    const { operationId: tried, authorTimeMs } = preview
-    if (operationId !== undefined && tried === operationId && authorTimeMs !== undefined) submission.from = { operationId, authorTimeMs }
     const state = stateIn(preview)
     next = state?.procs?.[pid] ?? null
     displayable = sentIn(preview).length === 0 && !next?.httpRequest && !next?.frame?.request
@@ -291,7 +287,6 @@ export async function planProcOperation({
 export function validProcSubmission(task: { id: string, intent: { pid?: string, submission?: Partial<ProcessSubmission> } }, processTopic: string) {
   const { pid, submission } = task.intent
   if (submission?.operationId !== task.id ||
-      (submission.from !== undefined && (submission.from.operationId !== task.id || !Number.isSafeInteger(submission.from.authorTimeMs))) ||
       !Array.isArray(submission.updates) || submission.updates.length === 0 ||
       !Array.isArray(submission.expects)) return false
   const updates: readonly CommandUpdate[] = submission.updates

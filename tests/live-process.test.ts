@@ -19,7 +19,7 @@ const TOPIC = processTreeTopic('game')
 async function room(t: test.TestContext) {
   const clock = { ms: Date.now() }, now = () => clock.ms
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), now }), owner = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: owner, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: owner })
   const open = async (identity = createLogIdentity(), role: 'writer' | null = 'writer') => {
     if (role !== null) await admitPrincipal(host, genesis.logId, { admitter: owner, principalHex: identity.publicKeyHex, role })
     const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false, now, derive: { policy: { mode: 'execute' } } })

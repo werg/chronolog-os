@@ -18,6 +18,7 @@ import { bindInstalledOs } from '../packages/wasm-os/src/os-browser.ts'
 import { sudoView, SUDO_EXECUTE_MS, SUDO_VOTE_MS, type SudoRequest } from '../packages/wasm-os/src/accounts.ts'
 import type { OsApp } from '../packages/wasm-os/src/shapes.ts'
 import { openGuestWrites, quickSettlement } from './helpers.ts'
+import { seedStandardModules } from '@chronolog/materializer'
 import { present } from './present.ts'
 
 const src = resolve(import.meta.dirname, '../packages/wasm-os/src')
@@ -146,8 +147,7 @@ const update = (topic: string, command: string, args: Record<string, unknown>) =
 async function openRoom(t: test.TestContext, now = Date.now, os: Partial<import('../packages/wasm-os/src/os.ts').CreateOsOptions> = {}): Promise<{ admin: LogApplicationSession, bob: LogApplicationSession, cat: LogApplicationSession, open: () => Promise<LogApplicationSession>, stranger: () => Promise<LogApplicationSession>, trusting: () => Promise<LogApplicationSession> }> {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), now })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator,
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'sudo'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator })
   const open = async (identity: ReturnType<typeof createLogIdentity>, policy: import('./helpers.ts').DerivePolicy = { mode: 'execute' }) => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(),
       syncIntervalMs: 0, prefetch: false, now, derive: { policy } })
@@ -179,28 +179,26 @@ async function openRoom(t: test.TestContext, now = Date.now, os: Partial<import(
 test('a fresh OS and its pending account services share one binding batch and preserve the service policy after reopen', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity,
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['mail', 'sudo'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity })
   const open = async () => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false })
     t.after(() => app.close())
     return app
   }
   const admin = await open()
-  await assert.rejects(() => bindOsServices(admin), /OS_SERVICE_TOPICS_INVALID/)
   const module = casRef(await admin.cas.put(new TextEncoder().encode(
     'export default { reduce(state) { return { ok: true, state }; }, query(state) { return state; } }'
   ), [], 'public'))
-  const options = { minQuorum: 2, voters: 'members' as const, pendingAccounts: true }
+  const options = { minQuorum: 2, voters: 'members' as const }
   const batches: (string | readonly string[])[][] = []
   const bindTopics = admin.session.bindTopics.bind(admin.session)
   admin.session.bindTopics = async list => {
     batches.push(list.map(binding => binding.topic))
     return bindTopics(list)
   }
-  await bindInstalledOs(admin, { topic: 'os/dev', drive: 'vfs', domain: 'os', module, imports: {}, config: {},
+  await bindInstalledOs(admin, { topic: 'os/dev', drive: 'vfs', module, imports: await seedStandardModules(admin.cas), config: {},
     alsoBind: () => prepareOsServiceBindings(admin, options) } as unknown as Parameters<typeof bindInstalledOs>[1])
-  assert.deepEqual(batches, [['os/dev', 'mail', 'sudo']])
+  assert.deepEqual(batches, [['os/dev', 'vfs', 'mail', 'sudo']])
   await assert.rejects(() => prepareOsServiceBindings(admin, options), /OS_SERVICE_TOPICS_INVALID/)
   const read = (app: LogApplicationSession) => [...present(app.session.authority).latest().registers.bindings].filter(([topic]) => ['mail', 'sudo'].includes(topic))
     .map(([topic, { config }]) => [topic, { ...(config as Record<string, unknown>) }])
@@ -283,12 +281,12 @@ test("a member's run installs and removes by the rule of the direct command, and
   assert.equal(await file(cat, '/tried'), null)
   assert.deepEqual((await state(cat)).packages, before.packages)
 
-  const tried = await runOnOs(bob, { name: 'dev', ephemeral: 'always', cmd: 'chronolog pkg remove hello' })
-  assert.deepEqual([tried.result?.exitCode, tried.modified], [0, false], tried.code ?? tried.result?.stderr)
+  const tried = await runOnOs(bob, { name: 'dev', preview: true, cmd: 'chronolog pkg remove hello' })
+  assert.deepEqual([tried.result?.exitCode, tried.stored], [0, false], tried.code ?? tried.result?.stderr)
   assert.ok((await state(bob)).packages.hello, 'a trial installs and removes nothing')
   // One that a person may stop runs here first, and goes out with what it brings
   const again = await runOnOs(bob, { name: 'dev', signal: new AbortController().signal, cmd: `chronolog pkg install bye ${ref}` })
-  assert.deepEqual([again.result?.exitCode, again.modified], [0, true], again.code ?? again.result?.stderr)
+  assert.deepEqual([again.result?.exitCode, again.stored], [0, true], again.code ?? again.result?.stderr)
   const removed = await runOnOs(bob, { name: 'dev', cmd: 'chronolog pkg remove hello' })
   assert.equal(removed.result?.exitCode, 0, removed.code ?? removed.result?.stderr)
   assert.deepEqual([(await state(bob)).packages.hello, (await state(bob)).packages.bye?.ref], [undefined, ref])
@@ -342,8 +340,7 @@ test('a passed vote lets its requester run the voted command as root once, which
     cmd: `sudo sh -c '${script}'` })
   assert.equal(asked.result?.exitCode, 0, asked.code ?? asked.result?.stderr)
   assert.equal(asked.result.stdout, `sudo: asked 2 other people present to approve \`sh -c ${script}\`; waiting for votes (2 of 3 needed, yours included)\n`)
-  await admin.sync()
-  await cat.sync()
+  for (const device of [bob, admin, cat]) await device.sync()
   const [requestRaw] = await admin.query<(SudoRequest & { id: string, quorum?: number, status?: string, requestedBy?: { principal?: string, user?: string } })[]>('sudo', { query: 'recent', arguments: {} })
   const request = present(requestRaw)
   assert.deepEqual([request.argv, request.cwd, request.quorum, request.status, request.requestedBy?.user], [['sh', '-c', script], '/mnt', 2, 'voting', 'bob'])
@@ -415,10 +412,14 @@ test('a denied or expired request never runs as root, and shell votes are signed
   const ask = async (cmd: string) => {
     const asked = await runOnOs(bob, { name: 'dev', writes: ['sudo'], env: { CHRONOLOG_PRESENT: '3' }, cmd: `sudo ${cmd}` })
     assert.equal(asked.result?.exitCode, 0, asked.code ?? asked.result?.stderr)
-    await Promise.all([admin.sync(), cat.sync()])
+    for (const device of [bob, admin, cat]) await device.sync()
     return (await admin.query('sudo', { query: 'recent', arguments: {} }) as (SudoRequest & { id: string })[]).find(request => request.argv.join(' ') === cmd)!
   }
-  const vote = (app: LogApplicationSession, id: string, verdict: string) => runOnOs(app, { name: 'dev', writes: ['sudo'], cmd: `sudo --vote ${id} ${verdict}` })
+  const vote = async (app: LogApplicationSession, id: string, verdict: string) => {
+    const voted = await runOnOs(app, { name: 'dev', writes: ['sudo'], cmd: `sudo --vote ${id} ${verdict}` })
+    await app.sync()
+    return voted
+  }
 
   const denied = await ask('chronolog pkg remove hello')
   const shellVote = await vote(cat, denied.id, 'no')
@@ -443,7 +444,7 @@ test('when only the approval refuses, nothing of the finished root run stays', a
   const room = await openRoom(t)
   const { admin, bob } = room
   // An approval whose time limits its program never named: such a run could still be dated back into them
-  const { domain, exportName, imports, builtins, config } = present(admin.session.authority?.latest().registers.bindings.get('sudo'))
+  const { exportName, imports, builtins, config } = present(admin.session.authority?.latest().registers.bindings.get('sudo'))
   const read = (file: string) => stripTypeScriptTypes(readFileSync(resolve(src, file.replace(/\.mjs$/u, '.ts')), 'utf8'), { mode: 'strip' })
     .replace(/(from\s+['"]\.\/[^'"]+)\.ts(['"])/gu, '$1.mjs$2')
   const unnamed = read('os-services-topic.mjs').replaceAll('ctx.deadline(', 'Number(')
@@ -451,7 +452,7 @@ test('when only the approval refuses, nothing of the finished root run stays', a
   const { ref: module } = await putPackageDag(admin.cas, { name: 'chronolog-os/services-topic', version: '0.9.0', runtime: 'esm-quickjs',
     files: { 'index.mjs': unnamed, 'accounts.mjs': read('accounts.mjs'), 'staged-topic.mjs': read('staged-topic.mjs') },
     exports: { '.': 'index.mjs' }, builtins: ['chronolog:crypto'] }, 'public')
-  assert.equal((await admin.session.bindTopic({ domain, topic: 'sudo', module, exportName, imports, builtins, config })).ok, true)
+  assert.equal((await admin.session.bindTopic({ topic: 'sudo', module, exportName, imports, builtins, config })).ok, true)
   await admin.sync()
   await bob.sync()
   assert.equal(await settle(bob, [update('sudo', 'request', { argv: ['sh', '-c', 'echo root > /mnt/left'], cwd: '/mnt', quorum: 1 })]), 'accepted')
@@ -528,13 +529,13 @@ test('a root run counts if it went out before its approval ran out, however long
 test('upgradeOsServices binds an earlier sudo program again and keeps its requests and its rules', async t => {
   const { admin } = await openRoom(t)
   const bound = () => present(admin.session.authority?.latest().registers.bindings.get('sudo'))
-  const { domain, module: current, exportName, imports, builtins, config } = bound()
+  const { module: current, exportName, imports, builtins, config } = bound()
   const read = (file: string) => stripTypeScriptTypes(readFileSync(resolve(src, file.replace(/\.mjs$/u, '.ts')), 'utf8'), { mode: 'strip' })
     .replace(/(from\s+['"]\.\/[^'"]+)\.ts(['"])/gu, '$1.mjs$2')
   const { ref: earlier } = await putPackageDag(admin.cas, { name: 'chronolog-os/services-topic', version: '0.9.0', runtime: 'esm-quickjs',
     files: { 'index.mjs': read('os-services-topic.mjs') + '\n// earlier\n', 'accounts.mjs': read('accounts.mjs'), 'staged-topic.mjs': read('staged-topic.mjs') },
     exports: { '.': 'index.mjs' }, builtins: ['chronolog:crypto'] }, 'public')
-  assert.equal((await admin.session.bindTopic({ domain, topic: 'sudo', module: earlier, exportName, imports, builtins, config })).ok, true)
+  assert.equal((await admin.session.bindTopic({ topic: 'sudo', module: earlier, exportName, imports, builtins, config })).ok, true)
   await admin.sync()
   assert.equal(await settle(admin, [update('sudo', 'request', { argv: ['kept'], cwd: '/mnt', quorum: 1 })]), 'accepted')
   // The page asks for two votes; a rule that isn't one changes nothing

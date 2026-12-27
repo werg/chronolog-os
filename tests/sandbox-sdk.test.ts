@@ -53,19 +53,17 @@ test('openSandbox provides zero-turn inspect, safe fs read/write/edit/search, an
     'stale expectedVersion must be refused',
   )
 
-  // Exec: first command provisions account; subsequent read-only commands stay ephemeral
+  // Exec: first command provisions account; one that changes nothing is not written
   const runJs = await sb.exec('js /mnt/proj/app.js')
   assert.equal(runJs.ok, true)
   assert.equal(runJs.stdout.trim(), '100')
   const runRo = await sb.exec('cat /mnt/proj/app.js')
   assert.equal(runRo.ok, true)
-  assert.equal(runRo.ephemeral, true)
-  assert.equal(runRo.modified, false)
-  const runJs2 = await sb.exec('js /mnt/proj/app.js', { ephemeral: 'always' })
+  assert.equal(runRo.stored, false)
+  const runJs2 = await sb.exec('js /mnt/proj/app.js', { preview: true })
   assert.equal(runJs2.ok, true)
   assert.equal(runJs2.stdout.trim(), '100')
-  assert.equal(runJs2.ephemeral, true)
-  assert.equal(runJs2.modified, false)
+  assert.equal(runJs2.stored, false)
 
   const typo = await sb.exec('ech hello')
   assert.equal(typo.ok, false)
@@ -261,7 +259,7 @@ test('agent writes expose the actual atomic refusal and retain their retry id', 
 })
 
 test('uncertain sandbox writes expose the same retry id at every stage', async () => {
-  for (const phase of ['submit', 'materialized', 'caughtUp']) {
+  for (const phase of ['submit', 'materialized']) {
     const ids: (string | undefined)[] = []
     let fail = true
     const fault = (at: string) => { if (fail && at === phase) throw Error('lost response') }
@@ -272,7 +270,7 @@ test('uncertain sandbox writes expose the same retry id at every stage', async (
         fault('submit')
         return { async materialized() { fault('materialized'); return { outcome: 'accepted' } } }
       },
-      async caughtUp() { fault('caughtUp') },
+      async caughtUp() {},
     } as unknown as OsApp, { caughtUp: false })
     const error = await sb.fs.write('/file', 'body').catch(e => e)
     assert.equal(error.operationId, ids[0], 'a lost response retains the submitted operation id')
@@ -284,7 +282,7 @@ test('uncertain sandbox writes expose the same retry id at every stage', async (
   }
 })
 
-test('exec reports the paths a run wrote and the fuel it used; a simulated or refused run wrote nothing', async () => {
+test('exec reports the paths a run wrote and the fuel it used; a previewed or refused run wrote nothing', async () => {
   const { app } = await createOsTestSession()
   await createOs(app, { name: 'dev', packages: {} })
   const sb = await openSandbox(app, { name: 'dev' })
@@ -293,7 +291,7 @@ test('exec reports the paths a run wrote and the fuel it used; a simulated or re
   assert.deepEqual(written.wrote, ['/a.txt'])
   const inFork = await (await sb.fork()).exec('echo hi > /mnt/b.txt')
   assert.deepEqual(inFork.wrote, ['/b.txt'], 'a fork reports its writes too')
-  const simulated = await sb.exec('echo z > /mnt/z.txt', { ephemeral: 'always' })
+  const simulated = await sb.exec('echo z > /mnt/z.txt', { preview: true })
   assert.deepEqual(simulated.wrote, [], 'nothing was stored')
   assert.equal(await sb.fs.exists('/z.txt'), false)
 

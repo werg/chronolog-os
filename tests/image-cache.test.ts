@@ -169,12 +169,11 @@ test('the cache keeps the most recently used packs within its budget; a hit or a
   assert.ok(existsSync(real) && !existsSync(join(dir, `${'f'.repeat(64)}.cimg`)), 'the pack read last outlives an older unused one')
 })
 
-test('runOnOs submits a writing command at once and its write signs the run alone; a read-only one stays a simulation', async t => {
+test('a command that writes signs its run alone, and one that wrote nothing is not logged', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
   const genesis = await createLog(host, {
     creator,
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, host, identity: creator, store: new MemoryBytesStore(), syncIntervalMs: 0,
@@ -187,24 +186,17 @@ test('runOnOs submits a writing command at once and its write signs the run alon
   // A writing command is submitted at once: its local fold is the result, and the drive write
   // applies right after the run (a derived apply) although the write signed no vfs part
   const write = await runOnOs(app, { name: 'dev', cmd: 'echo first-ok > /mnt/first.txt', operationId: 'os.first' })
-  assert.equal(write.ephemeral, false)
-  assert.equal(write.modified, true)
+  assert.equal(write.stored, true)
   assert.equal(write.result?.exitCode, 0)
   assert.equal((await app.query('vfs', { query: 'readRange', arguments: { path: '/first.txt', encoding: 'utf8' } }))?.text, 'first-ok\n',
     'the drive write applies right after the run')
   assert.equal((await app.query('os/dev', { query: 'result', operationId: 'os.first' }))?.operationId, 'os.first')
 
   const read = await runOnOs(app, { name: 'dev', cmd: 'cat /mnt/first.txt' })
-  assert.equal(read.ephemeral, true, 'a run that wrote nothing is never logged, whatever an earlier one staged')
-  assert.equal(read.modified, false)
+  assert.equal(read.stored, false, 'a run that wrote nothing is never logged, whatever an earlier one staged')
   assert.equal(read.result?.stdout, 'first-ok\n')
   // Never logged: no result under its id
   assert.equal(await app.query('os/dev', { query: 'result', operationId: read.operationId }), null)
-
-  // `never` submits even a read-only command, and the drive is not applied: the run wrote no file
-  const logged = await runOnOs(app, { name: 'dev', cmd: 'cat /mnt/first.txt', ephemeral: 'never' })
-  assert.equal(logged.ephemeral, false)
-  assert.equal(logged.result?.stdout, 'first-ok\n')
 
   // `applyDrive: false` leaves the drive as it was; the result still names what the run wrote, and holds it
   const kept = await (await app.submit({ operationId: 'os.kept', updates: [{ topic: 'os/dev', command: 'run',

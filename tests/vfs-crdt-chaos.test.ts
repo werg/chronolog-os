@@ -258,7 +258,7 @@ async function runChaos(seed: number, t: test.TestContext) {
   // after its window closed). Wait for that, then compare the trees again: a refusal learnt late
   // removes a write some replica had folded provisionally.
   await healAndConverge(peers, net, rng)
-  for (const p of peers) await (p.app as NonNullable<typeof p.app>).whenFinal('os', { signal: AbortSignal.timeout(60_000) })
+  for (const p of peers) await (p.app as NonNullable<typeof p.app>).whenFinal('/', { signal: AbortSignal.timeout(60_000) })
   const { rounds, snapshots } = await healAndConverge(peers, net, rng)
   const finalOutcome = async (p: ChaosPeer, op: LogOperation | null) => {
     if (!op) return 'unknown'

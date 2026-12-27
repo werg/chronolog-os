@@ -17,7 +17,6 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: identity, creatorAccountId: 'alice',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'db', 'procs'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0,
@@ -27,7 +26,7 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
   await app.sync()
   const imports = await seedStandardModules(app.cas)
   for (const [topic, module] of [['vfs', 'chronolog/vfs'], ['db', 'chronolog/sql']] as const) {
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: present(imports[module]), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await app.session.bindTopic({ topic, module: present(imports[module]), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   }
   await app.sync()
   await createOs(app, { name: 'dev' })
@@ -45,8 +44,7 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
       capabilities: { vfsAllow: ['/mnt/work/'], topicWrites: [], fuelBudget: 50000 } } },
   }, { cas: sourceCas })
   let submits = 0
-  const counted = { cas: app.cas, query: app.query.bind(app), sync: app.sync.bind(app),
-    submit: (request: Parameters<typeof app.submit>[0]) => { ++submits; return app.submit(request) } }
+  const counted = Object.create(app, { submit: { value: (request: Parameters<typeof app.submit>[0]) => { ++submits; return app.submit(request) } } }) as typeof app
   const before = await diffEnv(app, { lock })
   assert.deepEqual(before.updates.map(u => u.topic), ['os/dev', 'db', 'procs'])
   assert.ok(present(before.task).writes.includes('vfs'), 'the drive takes the seeds in the same write')

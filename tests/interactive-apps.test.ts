@@ -40,7 +40,6 @@ test('a Canvas2D program suspends, resumes and forks', { timeout: 120_000 }, asy
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: alice, creatorAccountId: 'alice-wm',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'procs'] }],
   })
   const app = await LogApplicationSession.open({
     genesis,
@@ -54,7 +53,7 @@ test('a Canvas2D program suspends, resumes and forks', { timeout: 120_000 }, asy
   await app.sync()
 
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
 
   const canvasRef = await putWasmContinuationProgram(app.cas, canvasProg, 'public')
   const canvasDesc = await putWasiProcV3Descriptor(app.cas, {
@@ -65,7 +64,6 @@ test('a Canvas2D program suspends, resumes and forks', { timeout: 120_000 }, asy
     maxFuel: 5_000_000,
   })
   const bound = await app.session.bindTopic({
-    domain: 'os',
     topic: 'procs',
     module: present(std['chronolog/proc-tree']),
     imports: std,
@@ -110,7 +108,6 @@ async function openGuests(t: { after(run: () => unknown): void }, programs: [str
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: identity, creatorAccountId: 'interactive-guests',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'procs'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
@@ -119,7 +116,7 @@ async function openGuests(t: { after(run: () => unknown): void }, programs: [str
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   const { programs: descriptors } = await bindProcTree(app, {
     programs: [...programs].map(([name, compiledProgram]) => {
       assert.ok(compiledProgram, `${name} artifact is required`)
@@ -140,6 +137,7 @@ async function openGuests(t: { after(run: () => unknown): void }, programs: [str
     return next
   }
   const reopen = async <T>(read: (replica: LogApplicationSession) => Promise<T>, trust = true): Promise<T> => {
+    await app.sync()
     const replica = await LogApplicationSession.open({
       genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
       derive: { policy: trust ? { mode: 'trust', trustedSigners: new Set([identity.id]), threshold: 1 } : { mode: 'execute' } },

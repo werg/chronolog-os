@@ -23,16 +23,14 @@ export type WasiRunOutput = { exitCode?: number, stdout?: string, stderr?: strin
 const TEST_TOPICS = ['vfs', 'db', 'os/dev']
 
 /**
- * Let keys that never joined write to a domain as guests (`tx.guest`): a grant to `@anyone` (or
- * `@signed-in`) below the page, of a `guest` role that only writes (Chronolog's grants replace
- * `guest_writes`). Guests decide no derivations unless `decide`: a grant of a `decider` role, whose
- * only capability is `decide`, on the page, where replicas judge a claim (it gives no write there,
- * so a visitor stays a guest; grants replace `derivation_deciders`).
+ * Let keys that never joined write as guests (`tx.guest`): a grant to `@anyone` (or `@signed-in`) of a
+ * `guest` role that only writes, on the topics and not on the page, whose visitors join it. Guests
+ * decide no derivations unless `decide`: a grant of a `decider` role, whose only capability is `decide`.
  */
-export async function openGuestWrites(app: OsApp, { who = 'anyone', domain = 'os', decide = false } = {}) {
+export async function openGuestWrites(app: OsApp, { who = 'anyone', decide = false } = {}) {
   const roles = new Set(app.roles().map(r => r.name))
   if (!roles.has('guest')) await app.defineRole('guest', { label: 'Guest writer', caps: ['write'] })
-  await app.grant({ subject: '@' + who, role: 'guest', target: 'domain:' + domain })
+  await app.grant({ subject: '@' + who, role: 'guest', target: 'topic:/' })
   if (!decide) return
   if (!roles.has('decider')) await app.defineRole('decider', { label: 'Decides derivations', caps: ['decide'] })
   await app.grant({ subject: '@' + who, role: 'decider' })
@@ -79,7 +77,6 @@ export async function createOsTestSession({
   const identity = existingIdentity ?? createLogIdentity()
   const genesis = existingGenesis ?? await createLog(host, { finality: quickSettlement(host),
     creator: identity, creatorAccountId: 'alice',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: TEST_TOPICS }],
   })
   const app = await LogApplicationSession.open({
     genesis,

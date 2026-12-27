@@ -96,7 +96,6 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
   const publisher = createLogIdentity()
   const regGenesis = await createLog(regHost, { finality: quickSettlement(regHost),
     creator: publisher, creatorAccountId: 'core-publisher',
-    domains: [{ domain: 'registry', isDefaultDomain: true, topics: ['packages'] }],
   })
   const regApp = await LogApplicationSession.open({
     genesis: regGenesis,
@@ -111,7 +110,6 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
   const dev = createLogIdentity()
   const wsGenesis = await createLog(wsHost, { finality: quickSettlement(wsHost),
     creator: dev, creatorAccountId: 'dev',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'db', 'source', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({
     genesis: wsGenesis,
@@ -124,14 +122,13 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
 
   try {
     await regApp.sync()
-    await createPackageRegistry(regApp, { topic: 'packages', domain: 'registry' })
+    await createPackageRegistry(regApp, { topic: 'packages' })
 
     // Publish QuickJS-NG `js.wasm` into `chronolog/registry` WITH a read-only CAS `libFiles` tree + `tool.env`!
     const jsBytes = readStarterPackageBytes('js')
     const schema = { format: 'chronolog-tool/v1', input: { type: 'string' } }
     const pubJs = await publishRegistryPackage(regApp, {
       topic: 'packages',
-      domain: 'registry',
       name: 'quickjs-ng',
       version: '0.18.0',
       wasmBytes: jsBytes,
@@ -151,13 +148,13 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
     // Setup user workspace OS
     await app.sync()
     const std = await seedStandardModules(app.cas)
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'db', module: present(std['chronolog/sql']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await app.session.bindTopic({ topic: 'db', module: present(std['chronolog/sql']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     await app.sync()
     // Only the wheel import needs a preinstalled tool. Everything else must
     // come from the tested environment or the shell itself.
     const { packages: { python3 } } = await preinstalledPython(app.cas)
-    await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs', packages: { python3: present(python3) } })
+    await createOs(app, { name: 'dev', drive: 'vfs', packages: { python3: present(python3) } })
 
     // 3. Declarative `chronolog.env.json` -> `lockEnv` -> `applyEnv`!
     const manifest = {
@@ -182,7 +179,7 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
     const pkgNode = decodePackageNode(present((await app.cas.get(parseCasRef(jsPkg.ref)))).bytes)
     assert.ok(pkgNode.tool)
     assert.deepEqual(pkgNode.tool.schema, schema)
-    const applied = await applyEnv(app, { lock, osName: 'dev', domain: 'os' })
+    const applied = await applyEnv(app, { lock, osName: 'dev' })
     assert.equal(applied.installed.length, 4)
 
     // 4. Test QuickJS-NG `js.wasm` (ES2023+, Promise draining, Node-compat shim, SQL, AND lazy CAS libRoot + tool.env!)
@@ -390,7 +387,6 @@ test('QuickJS loads relative, Node builtin and CAS-backed ESM modules in a real 
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: identity, creatorAccountId: 'developer',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
@@ -399,7 +395,7 @@ test('QuickJS loads relative, Node builtin and CAS-backed ESM modules in a real 
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev', packages: {} })
   const library = await importLibraryTreeToCas(app.cas, {

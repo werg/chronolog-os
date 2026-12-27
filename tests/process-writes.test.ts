@@ -46,7 +46,7 @@ test('a job\'s files are saved at its start, by its steps and by the driver, on 
   for (let n = 0; n < 32 && (await proc('driver')).status === 'yielded'; n++) await driver.tick()
   assert.equal((await file('/driver.txt')).text, 'hi\n')
 
-  const branch = await app.branch({ domain: 'os' })
+  const branch = await app.branch()
   t.after(() => branch.close())
   const { execOnOs } = await import('../packages/wasm-os/src/jobs.ts')
   let own = present(await execOnOs(branch as unknown as OsApp, { name: 'dev', argv: program('own.txt'), pid: 'own', tty: { cols: 80, rows: 24 }, cwd: '/mnt' }))
@@ -92,7 +92,7 @@ test('each part of an operation brings its own files once, and a drive that refu
 test('what a job writes to a topic arrives with the step that wrote it, its start included, or the step is refused', { timeout: 300_000 }, async t => {
   const { app, open, exec, proc } = await openJobOs(t, jobs)
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'db', module: present(std['chronolog/sql']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ topic: 'db', module: present(std['chronolog/sql']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   const migrated = await (await app.submit({ updates: [{ topic: 'db', command: 'migrate', input: { command: 'migrate', arguments: { statements: ['CREATE TABLE t (v INTEGER)'] } } }] })).materialized()
   assert.equal(migrated.outcome, 'accepted', migrated.rejectionCode ?? undefined)
@@ -111,6 +111,7 @@ test('what a job writes to a topic arrives with the step that wrote it, its star
   assert.deepEqual(await rows(), [1, 2, 3], 'one that ends as it starts')
   await assert.rejects(exec(['awk', `BEGIN { ${insert('nope', 4)} }`], 'refused', { writes: ['db'] }), /OS_EXEC_REFUSED/u)
   assert.equal(await proc('refused'), null, 'a job whose write is refused did not start')
+  await app.sync()
   for (const policy of [{ mode: 'execute' }, { mode: 'trust', trustedSigners: '*', threshold: 1 }] as NonNullable<DeriveOptions['policy']>[]) {
     const replica = await open({ policy })
     t.after(() => replica.close())

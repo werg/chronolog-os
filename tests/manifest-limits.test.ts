@@ -82,14 +82,13 @@ test('the image gives a command its index\'s limits, else 1 GiB and, when it can
 test('each program runs within its package\'s limits wherever it starts, clamped to the OS caps', { timeout: 180_000 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'builder',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'os/small'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'builder' })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
     derive: { policy: { mode: 'execute' } } })
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
+  assert.ok((await app.session.bindTopic({ topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   const ref = async (name: string, wasmBytes: Uint8Array<ArrayBuffer>, limits: { maxFuel?: number, maxMemoryBytes?: number } | null = null) => (await putWasiToolPackage(app.cas, { name, wasmBytes, limits })).ref
   const packages = {

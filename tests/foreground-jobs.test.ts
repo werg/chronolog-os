@@ -100,7 +100,6 @@ test('exec refuses a program with no job build, a write that does not start it a
   const alone = await (await g.app.submit({ updates: [{ topic: 'os/dev', command: 'exec',
     input: { command: { argv: ['nano'] }, pid: 'alone', tty: TTY } }] })).materialized()
   assert.equal(alone.rejectionCode, 'os:exec_unstarted', 'an exec whose program is not started in its write is refused')
-  await g.app.sync()
   assert.deepEqual((await g.app.query('os/dev', null)).results, before.results, 'a refused exec records nothing')
   assert.equal(await g.proc('ls-1'), null)
   assert.equal(await g.proc('alone'), null)
@@ -132,7 +131,6 @@ test('sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C di
   const tree = (await preinstalledPackages(g.app.cas)).tree
   const installed = await (await g.app.submit({ updates: [{ topic: 'os/dev', command: 'installPackage', input: { name: 'tree', ref: tree } }] })).materialized()
   assert.equal(installed.outcome, 'accepted', installed.rejectionCode ?? undefined)
-  await g.app.sync()
   const started = present(await g.exec(['sqlite3'], 'sql', { permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' } }))
   assert.equal(started.status, 'waiting')
   assert.match(plain(started.stdout), /memory -> $/u)
@@ -264,7 +262,7 @@ test('one guarded conversation saves and exits atomically, mismatched prompts an
     }),
   ]
   const save = 'Save modified buffer?'
-  const spec = { domain: 'os', updates: steps(save, '/note.txt'), operationId: 'save.once', authorTimeMs: Date.now() }
+  const spec = { updates: steps(save, '/note.txt'), operationId: 'save.once', authorTimeMs: Date.now() }
   const preview = await g.app.simulate(spec)
   assert.ok(preview.outcomes.every(o => o.outcome === 'accepted'), JSON.stringify(preview.outcomes))
   for (const [i, updates] of [steps('Other prompt', '/note.txt'), steps(save, '/wrong.txt'),
@@ -286,7 +284,6 @@ test('one guarded conversation saves and exits atomically, mismatched prompts an
   await g.writeFile('/unrelated', 'still here')
   const result = await (await g.app.submit(spec)).materialized()
   assert.equal(result.outcome, 'accepted', result.rejectionCode ?? undefined)
-  await g.app.sync()
   const end = await g.proc(pid)
   assert.equal(end.status, 'exited')
   assert.equal(end.exitCode, 0)
@@ -299,7 +296,6 @@ test('one guarded conversation saves and exits atomically, mismatched prompts an
   present(stale[0]).input.arguments.inputAfter = again.lastInput ?? null
   const conflict = await (await g.app.submit({ ...spec, authorTimeMs: Date.now(), operationId: "stale.save", updates: stale })).materialized()
   assert.equal(conflict.rejectionCode, 'proc:file_changed', 'concurrent destination changes abort the entire save')
-  await g.app.sync()
   assert.equal((await g.proc('stale')).stateRoot, again.stateRoot)
   for (const derive of [{ policy: { mode: 'execute' as const } }, { policy: { mode: 'trust' as const, trustedSigners: new Set([g.identity.id]), threshold: 1 } }]) {
     const replica = await g.open(derive)

@@ -25,8 +25,7 @@ async function setup(t: test.TestContext, { claim = true } = {}) {
   })
   const alice = createLogIdentity()
   const bob = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice' })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
   const open = async (identity: ReturnType<typeof createLogIdentity>) => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), now,
@@ -74,7 +73,7 @@ async function finalOutcome(app: LogApplicationSession, operationId: string) {
 
 test('a command that runs longer than the settlement window is accepted', { timeout: 180_000 }, async t => {
   const { app } = await setup(t)
-  const ran = await runOnOs(app, { name: 'dev', operationId: 'slow', cmd: 'echo slow > /mnt/slow', ephemeral: 'never' })
+  const ran = await runOnOs(app, { name: 'dev', operationId: 'slow', cmd: 'echo slow > /mnt/slow' })
   assert.equal(ran.result?.exitCode, 0, 'a slow derivation must not be refused as late: ' + ran.code)
   assert.equal(await finalOutcome(app, 'slow'), 'accepted', 'a slow derivation must not be refused as late')
   assert.equal((await app.query('vfs', { query: 'readRange', arguments: { path: '/slow', encoding: 'utf8' } }))?.text, 'slow\n')
@@ -85,7 +84,7 @@ test('a submit after a simulation longer than the window is dated when it goes o
   // account), so it is submitted after the simulation
   const { app } = await setup(t, { claim: false })
   const ran = await runOnOs(app, { name: 'dev', operationId: 'simulated', cmd: 'ls /mnt' })
-  assert.equal(ran.ephemeral, false)
+  assert.equal(ran.stored, true)
   assert.equal(ran.result?.exitCode, 0, 'a stale simulation time must not be reused: ' + ran.code)
   assert.equal(await finalOutcome(app, 'simulated'), 'accepted', 'a stale simulation time must not be reused')
 })

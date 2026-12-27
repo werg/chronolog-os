@@ -22,15 +22,14 @@ test('python3, python and py are the image CPython, whose chronolog module write
 }, async () => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'db', 'os/dev'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice' })
   const open = (derive: NonNullable<Parameters<typeof LogApplicationSession.open>[0]['derive']>) => LogApplicationSession.open({ genesis, identity: alice, host, store: new MemoryBytesStore(), syncIntervalMs: 0, derive })
   const app = await open({ policy: { mode: 'execute' } })
   try {
     await app.sync()
     const std = await seedStandardModules(app.cas as unknown as Parameters<typeof seedStandardModules>[0]) // each vendored package declares its own copy of the class
     for (const [topic, name] of [['vfs', 'chronolog/vfs'], ['db', 'chronolog/sql']] as const) {
-      assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: present(std[name]), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+      assert.equal((await app.session.bindTopic({ topic, module: present(std[name]), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     }
     await app.sync()
     await createOs(app, { name: 'dev' })

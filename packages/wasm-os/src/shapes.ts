@@ -9,6 +9,9 @@ export type LogSession = import('@chronolog/peer-session').LogSession
 export type LogBranch = import('@chronolog/peer-session').LogBranch
 export type LogTopicUpdate = import('@chronolog/peer-session').LogTopicUpdate
 export type LogSubmission = import('@chronolog/peer-session').LogSubmission
+export type LogAsking = import('@chronolog/peer-session').LogAsking
+export type LogAnswer = import('@chronolog/peer-session').LogAnswer
+export type LogPlace = import('@chronolog/peer-session').LogPlace
 export type LogOperation = import('@chronolog/peer-session').LogOperation
 export type LogMaterialized = import('@chronolog/peer-session').LogMaterialized
 export type LogBranchOutcome = import('@chronolog/peer-session').LogBranchOutcome
@@ -27,29 +30,24 @@ export type JsonObject = Readonly<{ [key: string]: JsonValue }>
  * program's own, so the caller names its shape (a cast) at the read.
  */
 export type TopicReader = { query(topic: string, input?: unknown): Promise<unknown> }
-/** A write an OS helper submits. A log finds the domain by the topics; the name is for an application that routes by it. */
-export type OsSubmission = LogSubmission & { domain?: string }
-/**
- * What `submit` gives back: a session's handle on a stored write, or a branch's answer at once
- * (`materialized` tells them apart).
- */
-export type Submitted = (LogOperation & { accepted?: undefined, outcomes?: undefined }) |
-   (LogBranchSubmitResult & { operationId?: undefined, materialized?: undefined, finalized?: undefined })
+/** A write an OS helper submits. `mayOnlyRead`: it perhaps changes nothing, and is then answered without being sent. */
+export type OsSubmission = LogSubmission & Partial<Pick<LogAsking, 'mayOnlyRead'>>
+/** What `submit` gives back: a session's handle on a stored write, the answer of one that only read, or a branch's. */
+export type Submitted = LogOperation | LogAnswer | LogBranchSubmitResult
 /** The parts of the log under a session the OS helpers use, each checked before use. */
-export type OsLog = Partial<Pick<LogSession, 'authority' | 'identity' | 'domains' | 'domainOfTopic' | 'bindTopic' | 'bindTopics' |
-   'fetchContent' | 'nextAuthorTime' | 'publishAttestations' | 'interruptedFolds' | 'retryFold' | 'knownFact'>> & { genesis?: Session['genesis'] }
+export type OsLog = Partial<Pick<LogSession, 'authority' | 'identity' | 'domainOf' | 'bindTopic' | 'bindTopics' |
+   'fetchContent' | 'nextAuthorTime' | 'interruptedFolds' | 'retryFold' | 'knownFact'>> & { genesis?: Session['genesis'] }
 /**
- * The application an OS helper reads, runs and writes on. A `Session` is one. So is a `LogBranch` (it
- * has no `sync`: its writes answer at once) and a page's attachment, which may lack more: what is
- * optional here is checked before it is used.
+ * The application an OS helper reads, runs and writes on: a log, a branch of it, or a page's attachment to a
+ * session elsewhere. What only some of them have is optional, and checked before it is used.
  * `scopeOperationId`: how an attachment's store names a local id. `stoppedCommands`: asks the session
  * an attachment is served from, which holds the command the page stopped at, to describe it
  */
-export type OsApp = TopicReader & { submit(submission: OsSubmission): Promise<Submitted> } &
+export type OsApp = Omit<LogPlace, 'submit' | 'content' | 'onChange'> & { submit(submission: OsSubmission): Promise<Submitted>,
+     onChange(listener: (change?: import('@chronolog/peer-session').LogChange) => void): () => void } &
    Partial<Pick<Session, 'sync' | 'caughtUp' | 'publicKeyHex' | 'logId' | 'applicationId' | 'genesis' | 'cas' | 'isReader' |
-     'members' | 'operations' | 'status' | 'show' |
-     'onChange' | 'prefetch' | 'prefetchWasiDescriptor' | 'warmCompute'>> &
-   { session?: OsLog, content?: Pick<Session['content'], 'get'> & Partial<Pick<Session['content'], 'visibilityFor'>>, simulate?: Session['simulate'] | LogBranch['simulate'],
+     'members' | 'operations' | 'status' | 'show' | 'prefetch' | 'prefetchWasiDescriptor' | 'warmCompute'>> &
+   { session?: OsLog, content?: Pick<Session['content'], 'get'> & Partial<Pick<Session['content'], 'visibilityFor'>>,
      scopeOperationId?(operationId: string): string, stoppedCommands?(): Promise<readonly import('./stopped.ts').StoppedCommand[]> }
 
 // ---- Content and packages ------------------------------------------------------------------------
@@ -348,10 +346,9 @@ export type KeptRun = RunRecord & { factId: string, operationId: string, timeMs:
 export interface OsRun {
   operationId: string
   result?: RunResult | null
-  wrote?: readonly string[] // the drive paths the run's write stored; absent when it was only simulated
+  wrote?: readonly string[] // the drive paths the run's write stored; absent for a preview
   code?: string
-  ephemeral: boolean // it was only simulated: nothing was written
-  modified: boolean
+  stored: boolean // false for a run that changed nothing, or was only a preview: nobody was sent anything
   queued?: boolean
   operation?: Submitted
 }

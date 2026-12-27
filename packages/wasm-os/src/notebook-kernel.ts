@@ -8,9 +8,7 @@
 // refused, never silently reordered. A fork is the process tree's O(1) fork of
 // that state; a rewind forks the retained state a document names.
 
-import { afterTrial } from './trial.ts'
-import { resolveTopicDomain } from './internal/util.ts'
-import { observeOperation, queryOptionalTopic, refusalReason, writeAndWatch } from './operation.ts'
+import { observeOperation, queryOptionalTopic, refusalReason, write } from './operation.ts'
 import { PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.ts'
 import { stepOutputReader } from './run-output.ts'
 import { replyText } from './kernel-runs.ts'
@@ -978,9 +976,8 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
  * the run commits first; a refused cell then leaves the kernel past the state
  * the document names, and the next run is stale until the user restores it.
  */
-export function procTreeKernelTransport(app: OsApp & { subscribe?: import('./shapes.ts').LogBranch['subscribe'] }, { topic = 'procs', domain: rawDomain, simulate = null }: { topic?: string, domain?: string, simulate?: ((input: { updates: KernelUpdate[], signal?: AbortSignal }) => unknown) | null } = {}): KernelTransport {
-  const domain = resolveTopicDomain(app, topic, rawDomain)
-  const whole = stepOutputReader(app, { domain })
+export function procTreeKernelTransport(app: OsApp, { topic = 'procs', simulate = null }: { topic?: string, simulate?: ((input: { updates: KernelUpdate[], states: string[], signal?: AbortSignal }) => unknown) | null } = {}): KernelTransport {
+  const whole = stepOutputReader(app, topic)
   const query = async (pid: string) => whole((await app.query(topic, { query: 'get', arguments: { pid } }) as KernelProc | null | undefined))
   /** The processes `updates` address or make. */
   const touched = (updates: KernelUpdate[]) => (new Set(updates.filter(update => update.topic === topic)
@@ -990,9 +987,9 @@ export function procTreeKernelTransport(app: OsApp & { subscribe?: import('./sha
     async apply(updates, { check, expected = null, signal = null }) {
       if (expected && !sameKernelState(kernelBasis(await query(expected.pid), expected.pid), expected))
         throw refusal('stale', 'The kernel moved on before this run was sent.')
-      let tried: Pick<import('./shapes.ts').OsSubmission, 'operationId' | 'from'> = {}
+      let operationId: string | undefined
       if (simulate) {
-        const preview = (await simulate({ updates, ...(signal && { signal }) }) as { outcomes?: { outcome?: string, reason?: string | null }[], operationId?: string,
+        const preview = (await simulate({ updates, states: [topic], ...(signal && { signal }) }) as { outcomes?: { outcome?: string, reason?: string | null }[], operationId?: string,
           states?: Record<string, import('./shapes.ts').ProcTreeState | undefined> })
         const outcomes = preview?.outcomes
         const deniedAt = Array.isArray(outcomes) ? outcomes.findIndex(item => item?.outcome !== 'accepted') : -1
@@ -1006,10 +1003,10 @@ export function procTreeKernelTransport(app: OsApp & { subscribe?: import('./sha
           if (proc) projected[pid] = proc
         }
         check(projected)
-        tried = afterTrial(preview) as Pick<import('./shapes.ts').OsSubmission, 'operationId' | 'from'>
+        operationId = preview.operationId // the write is the one that was previewed
       }
       if (signal?.aborted) throw interrupted()
-      const { op, accepted, reason } = await writeAndWatch(app).write({ domain, updates, ...tried, ...(signal && { signal }) })
+      const { op, accepted, reason } = await write(app, { updates, ...(operationId !== undefined && { operationId }), ...(signal && { signal }) })
       if (!accepted) throw refusal('refused', String(reason ?? 'The kernel operation was refused.'), { reason })
       const procs: KernelProcs = {}
       for (const pid of touched(updates)) procs[pid] = (await observeOperation(op, 'readback', () => query(pid)) as KernelProc)
@@ -1025,7 +1022,7 @@ export function procTreeKernelTransport(app: OsApp & { subscribe?: import('./sha
         // starve the gateway that is about to deliver the receipt.
         let wake: () => void = () => {}
         const changed = new Promise(resolve => { wake = () => resolve(undefined) })
-        const off = writeAndWatch(app).watch(wake)
+        const off = app.onChange(wake)
         signal?.addEventListener('abort', wake, { once: true })
         try {
           const proc = await query(pid)
@@ -1112,13 +1109,11 @@ export function createKernelCoprocessor({
  */
 export async function ensureWarmNotebookKernel(app: OsApp, {
   parent = null,
-  domain: rawDomain,
   wmTopic = 'wm',
   osTopic = 'os/desktop',
   descriptorRef = null,
   permissions = null,
-}: { domain?: string, wmTopic?: string, osTopic?: string, descriptorRef?: CasRef | null, permissions?: Partial<import('./shapes.ts').ProcPermissions> | null, parent?: Pick<OsApp, 'session'> | null } = {}): Promise<import('./proc-templates.ts').WarmTemplate> {
-  const domain = resolveTopicDomain(parent ?? app, osTopic, rawDomain)
+}: { wmTopic?: string, osTopic?: string, descriptorRef?: CasRef | null, permissions?: Partial<import('./shapes.ts').ProcPermissions> | null, parent?: Pick<OsApp, 'session'> | null } = {}): Promise<import('./proc-templates.ts').WarmTemplate> {
   let resolved = typeof descriptorRef === 'string' ? descriptorRef : null
   if (resolved === null && wmTopic) {
     const wm = (await queryOptionalTopic(app, wmTopic, null) as { apps?: Record<string, { descriptorRef?: CasRef } | undefined> } | null | undefined)
@@ -1134,7 +1129,6 @@ export async function ensureWarmNotebookKernel(app: OsApp, {
   }
   return ensureWarmProcessTemplate(app, {
     parent,
-    domain,
     osTopic,
     descriptorRef: resolved,
     templatePid: `tpl-python-kernel-${resolved.slice('cas:sha256-'.length, 'cas:sha256-'.length + 12)}`,

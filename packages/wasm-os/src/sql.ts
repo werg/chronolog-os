@@ -4,8 +4,7 @@
 //! failing statement never becomes a signed operation), then submits it and waits for its outcome.
 //! Errors are `SqlError`s with a short `code` and SQLite's own message.
 
-import { observeOperation, submitOperation, operationError } from './operation.ts'
-import { afterTrial } from './trial.ts'
+import { observeOperation, operationError, write } from './operation.ts'
 import { createBuiltinRuntime, sqliteProvider } from '@chronolog/peer-session/log-service'
 import type { Session, TopicReader } from './shapes.ts'
 
@@ -103,7 +102,7 @@ export interface SqlExecOptions {
 /**
  * Execute statements as one atomic, signed transaction. Optional `preconditions` /
  * `postconditions` are `{ sql, params, code }` checks that must return a truthy first column.
- * `dryRun` only simulates. Resolves to `{ opId, dbRoot }` (`opId` is null for a dry run).
+ * `dryRun` only says what it would do. Resolves to `{ opId, dbRoot }` (`opId` is null for a dry run).
  */
 export async function sqlExec(app: Session, { topic = DEFAULT_SQL_TOPIC, statements, sql, params, preconditions, postconditions, operationId, dryRun = false }: SqlExecOptions) {
   requireSqlTopic(topic)
@@ -112,26 +111,14 @@ export async function sqlExec(app: Session, { topic = DEFAULT_SQL_TOPIC, stateme
   if (postconditions !== undefined) args.postconditions = postconditions
   const updates = [{ topic, input: { command: 'exec', arguments: args } }]
 
-  let sim
-  try {
-    sim = await app.simulate({ updates, ...(operationId !== undefined && { operationId }) })
-  } catch (e) {
-    throw sqlErrorFrom(e)
+  if (dryRun) {
+    const sim = await app.simulate({ updates, states: [topic], ...(operationId !== undefined && { operationId }) }).catch(error => { throw sqlErrorFrom(error) })
+    const outcome = sim.outcomes[0]
+    if (outcome?.outcome !== 'accepted') throw sqlErrorFrom(outcome?.reason ?? 'rejected')
+    return { opId: null, dbRoot: (sim.states[topic] as { dbRoot?: string | null } | undefined)?.dbRoot ?? null }
   }
-  const outcome = sim.outcomes?.[0]
-  if (outcome?.outcome !== 'accepted') throw sqlErrorFrom(outcome?.reason ?? 'rejected')
-  if (dryRun) return { opId: null, dbRoot: (sim.states?.[topic] as { dbRoot?: string | null } | undefined)?.dbRoot ?? null }
-
-  const id = operationId ?? sim.operationId
-  const op = await submitOperation(app, { updates, operationId: id, ...afterTrial(sim) })
-  const folded = async () => {
-    const mat = await observeOperation(op)
-    if (mat.outcome !== 'accepted') throw operationError(sqlErrorFrom(mat.rejectionCode ?? 'rejected'), id, 'materialized')
-    return mat
-  }
-  await folded()
-  await observeOperation(op, 'caughtUp', () => app.caughtUp())
-  const mat = await folded()
+  const { op, opId, operationId: id, accepted, reason } = await write(app, { updates, ...(operationId !== undefined && { operationId }) })
+  if (!accepted) throw operationError(sqlErrorFrom(reason), id, 'materialized')
   const state = await observeOperation(op, 'readback', () => app.query(topic, null))
-  return { opId: mat.opId ?? op.id, dbRoot: (state as { dbRoot?: string | null } | null | undefined)?.dbRoot ?? null }
+  return { opId, dbRoot: (state as { dbRoot?: string | null } | null | undefined)?.dbRoot ?? null }
 }

@@ -51,7 +51,6 @@ async function setup(t: { after(run: () => unknown): void }, { settlement = null
   const bob = createLogIdentity()
   const genesis = await createLog(host, { finality: settlement ?? quickSettlement(host),
     creator: alice, creatorAccountId: 'alice',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'procs'] }],
   })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
   const open = async (identity: ReturnType<typeof createLogIdentity>, mode: 'execute' | 'trust' = 'execute') => {
@@ -65,7 +64,7 @@ async function setup(t: { after(run: () => unknown): void }, { settlement = null
   }
   const app = await open(alice)
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   const { programs } = await bindProcTree(app, {
     maxMemoryBytes: 262144,
@@ -150,6 +149,7 @@ test('a device releases what it started when the log knows it by key and the per
   assert.notEqual(bobs.owner, 'account-of-bob')
   const fetchFn = fetchStub(() => new Response('ok', { headers: { 'content-type': 'text/plain' } }))
   await run(createEgressGateway(other, { owner: 'account-of-bob', watchFiles: false, fetchFn, approve: async () => ('once' as const) }))
+  await other.sync()
   await app.sync()
   assert.deepEqual([(await get('bobs')).status, (await get('reader')).status, fetchFn.calls.length], ['exited', 'waiting', 1])
 })
@@ -208,7 +208,7 @@ test('a journal row goes once its delivery is final, never while dispatching, an
   first.stop()
   app.setOnline(true)
   await app.sync()
-  await app.whenFinal('os')
+  await app.whenFinal('/')
   assert.equal((await keysOf(journal)).length, others.length + 2)
 
   // The next gateway's start covers what the first left behind.
@@ -253,7 +253,7 @@ test('a delivery refused as late is written again by the session under its id, w
   await new Promise(resolve => setTimeout(resolve, 2 * TEST_QUIET_MS))
   await other.write('vfs', 'writeFile', { command: 'writeFile', arguments: { path: '/later', text: 'x' } })
   await other.sync()
-  await other.whenFinal('os')
+  await other.whenFinal('/')
   app.setOnline(true)
   await app.sync()
   await until(async () => { await app.sync(); return (await keysOf(journal)).length === 0 }, 'the rewritten delivery becomes final')
@@ -411,7 +411,7 @@ test('a failed receipt scan cannot dispatch a request or report an empty queue',
 
 test('a fork\'s request is released into the fork, only for its owner and only when approved', { timeout: 180000 }, async t => {
   const { app, other, spawn, get } = await setup(t)
-  const branch = await app.branch({ domain: 'os' })
+  const branch = await app.branch()
   t.after(() => branch.close())
   // Both processes are spawned before the fork looks: it follows the log.
   await spawn(app, 'reader', 'get')
@@ -443,7 +443,7 @@ test('a fork\'s request is released into the fork, only for its owner and only w
   assert.equal(fetchFn.calls.length, 1)
   // The parent's delivery is final, but the fork's gateway still runs on the same rows.
   await app.sync()
-  await app.whenFinal('os')
+  await app.whenFinal('/')
   const [shared] = await journal.keys()
   parent.start()
   await new Promise(resolve => setTimeout(resolve, 500))
@@ -457,7 +457,7 @@ test('a fork\'s request is released into the fork, only for its owner and only w
   next.stop()
   // A denial on a fork sends nothing.
   await spawn(app, 'writer', 'post')
-  const second = await app.branch({ domain: 'os' })
+  const second = await app.branch()
   t.after(() => second.close())
   const of = (pid: string) => second.query('procs', { query: 'get', arguments: { pid } }) as Promise<import('../packages/wasm-os/src/shapes.ts').ProcRecord>
   await run(createEgressGateway(app, { branch: second, owner: 'alice', watchFiles: false, fetchFn, approve: async () => ('denied' as const) }))

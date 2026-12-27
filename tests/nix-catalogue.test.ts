@@ -57,7 +57,7 @@ async function openRoom(t: TestContext, names: string[], content = ([] as import
   const topics = ['vfs', 'os/dev', 'sudo']
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), content })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator, domains: [{ domain: 'os', isDefaultDomain: true, topics }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator })
   const apps: LogApplicationSession[] = []
   for (const [i] of names.entries()) {
     const identity = i === 0 ? creator : createLogIdentity()

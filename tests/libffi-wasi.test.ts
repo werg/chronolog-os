@@ -30,14 +30,13 @@ async function openOs(t: { after(run: () => unknown): void }) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(),
     content: [contentInStore({ store, whole: async hashes => hashes.map(hash => held.has(hash)) })] })
   const identity = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'builder',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'builder' })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
     derive: { policy: { mode: 'execute' } } })
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
+  assert.ok((await app.session.bindTopic({ topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   await createOs(app, { name: 'dev', image })
   return async (cmd: string, stdin?: string) => {

@@ -60,8 +60,7 @@ export async function mirrorPackages(cas: Pick<Cas, 'get' | 'getRaw'>, mirror: M
 }
 
 export async function publishCore(app: Session, { releases, mirror, topic = 'packages', selected = Object.keys(presets) }: { releases: Releases, mirror?: Mirror, topic?: string, selected?: string[] }) {
-  const domain = (app.session.domainOfTopic(topic) as string)
-  if (!app.session.domains.some(d => d.domain === domain && d.privacy?.content === 'public')) throw new Error('CORE_PUBLIC_LOG_REQUIRED')
+  if (app.content.visibilityFor(topic) !== 'public') throw new Error('CORE_PUBLIC_LOG_REQUIRED')
   const plans = new Map<string, Record<string, { name: string, version: string }>>()
   for (const preset of selected) {
     if (!Object.hasOwn(presets, preset)) throw new Error('CORE_PRESET_INVALID')
@@ -101,7 +100,7 @@ export async function publishCore(app: Session, { releases, mirror, topic = 'pac
   const results: (Awaited<ReturnType<typeof ownPublication>> | Awaited<ReturnType<typeof publishRegistryPackage>>)[] = []
   for (const own of settling) results.push(await own())
   for (const item of pending) {
-    results.push(await publishRegistryPackage(app, { ...item, domain, topic }))
+    results.push(await publishRegistryPackage(app, { ...item, topic }))
     await app.sync()
   }
   const locks: Record<string, SignedCoreLock> = {}

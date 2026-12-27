@@ -772,9 +772,6 @@ export default {
       // The digest of the image this OS runs (`upgradeOs` in os.ts); null before images had one.
       return typeof ctx?.config?.image === 'string' ? ctx.config.image : null
     }
-    if (q?.query === 'accountCount') {
-      return { count: Object.keys(state.accounts).length }
-    }
     if (q?.query === 'environment') {
       return { packages: state.packages, policy: state.policy ?? {}, drive: state.drive,
         migration: state.migration ?? null, envRevision: state.envRevision ?? 0, keepsRequiredBy: true }

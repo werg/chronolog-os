@@ -44,8 +44,7 @@ test.before(async () => {
 async function openOs(t: { after(run: () => unknown): void }) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), content: [sharedContent] })
   const identity = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'builder',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'builder' })
   const open = async () => {
     const store = new MemoryBytesStore()
     // The store's defaults: a cold run loads the toolchain (75 MB of Clang, 74 MB of headers and
@@ -58,7 +57,7 @@ async function openOs(t: { after(run: () => unknown): void }) {
   }
   const app = await open()
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
+  assert.ok((await app.session.bindTopic({ topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   await createOs(app, { name: 'dev', image })
   const sh = async (cmd: string, { stdin = null, files = {} as Record<string, string | Uint8Array> }: { stdin?: string | null, files?: Record<string, string | Uint8Array> } = {}) => {

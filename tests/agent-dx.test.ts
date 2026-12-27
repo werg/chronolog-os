@@ -23,7 +23,6 @@ async function openTestSandbox(t: { after(run: () => unknown): void }, { package
   const creator = createLogIdentity()
   const genesis = await createLog(host, {
     creator,
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, host, identity: creator, store: new MemoryBytesStore(), syncIntervalMs: 0,
@@ -32,7 +31,7 @@ async function openTestSandbox(t: { after(run: () => unknown): void }, { package
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev', packages: {} })
   if (packages.length > 0) await installStarterPackages(app, { name: 'dev', packages })

@@ -35,12 +35,11 @@ export async function installOsPackageFromVfs(app: Session, {
   }
   if (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(sha256)) throw new Error('OS_BUILD_DIGEST_REQUIRED')
   await app.caughtUp()
-  const domain = (app.session.domainOfTopic(topic) as string) // an unbound topic has no public domain below
-  if (!app.session.domains.some(d => d.domain === domain && d.privacy?.content === 'public')) throw new Error('OS_BUILD_PRIVATE')
+  if (app.content.visibilityFor(topic) !== 'public') throw new Error('OS_BUILD_PRIVATE')
   const view = await app.readView()
   let bytes
   try {
-    bytes = await readApproved(view, { topic, domain, file: path.slice(4), session: app.session, app })
+    bytes = await readApproved(view, { topic, file: path.slice(4), session: app.session, app })
   } finally {
     view.release()
   }
@@ -53,14 +52,14 @@ export async function installOsPackageFromVfs(app: Session, {
     throw new Error('OS_BUILD_ABI_INVALID', { cause })
   }
   const { ref } = await putWasiToolPackage(app.cas, { name: pkgName, version, wasmBytes: bytes })
-  return installOsPackage(app, { name, pkgName, ref, domain })
+  return installOsPackage(app, { name, pkgName, ref })
 }
 
 /** The file's bytes, from one read view; a change between chunks is refused. */
-async function readApproved(view: Awaited<ReturnType<Session['readView']>>, { topic, domain, file, session, app }: { topic: string, domain: string, file: string, session: Session['session'], app: Session }) {
+async function readApproved(view: Awaited<ReturnType<Session['readView']>>, { topic, file, session, app }: { topic: string, file: string, session: Session['session'], app: Session }) {
   const query = (target: string, input: unknown) => view.query(target, input)
   const { drive } = (await query(topic, { query: 'environment' }) as { drive: string })
-  if (session.domainOfTopic(drive) !== domain) throw new Error('OS_BUILD_DOMAIN_MISMATCH')
+  if (session.domainOf(drive) !== session.domainOf(topic)) throw new Error('OS_BUILD_DOMAIN_MISMATCH')
   const stat = (await query(drive, { query: 'stat', arguments: { path: file } }) as import('./shapes.ts').VfsEntry | null)
   if (stat?.kind !== 'file' || (!stat.pageRoot && typeof stat.ref !== 'string') || !Number.isSafeInteger(stat.size) ||
       (stat.size as number) < 8 || (stat.size as number) > 16 * 1024 * 1024) throw new Error('OS_BUILD_FILE_INVALID')

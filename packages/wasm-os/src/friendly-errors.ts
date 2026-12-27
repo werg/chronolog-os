@@ -296,7 +296,6 @@ export const ERROR_MESSAGES = Object.freeze(({
   SESSION_TOPIC_NOT_QUERYABLE: unavailable('That workspace topic is not ready to read yet.', RETRY),
   UNKNOWN_TOPIC: unavailable('That workspace topic does not exist yet.', RETRY),
   OS_NAME_INVALID: invalid('That name is not valid.', 'Use letters, digits, dots, dashes or underscores.'),
-  OS_EPHEMERAL_INVALID: invalid('That execution mode is not valid.', 'Use auto, always, or never.'),
   IMAGE_CACHE_CORRUPT: internal('The local OS image cache file was damaged and will be rebuilt automatically.'),
   IMAGE_CACHE_KEY_INVALID: internal('The local OS image cache key is not valid.'),
   WIZER_CATALOG_INVALID: internal('The pre-initialized program catalog is damaged or invalid.'),

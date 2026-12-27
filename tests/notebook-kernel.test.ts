@@ -314,7 +314,7 @@ test('the process tree transport previews first and signs only an accepted run',
   assert.equal(abandoned?.code, 'kernel:interrupted', 'an interrupted run is not signed')
   assert.equal(submitted.length, 0)
   await transport.apply(updates, { check() {}, expected: kernelBasis(proc, 'k') })
-  assert.deepEqual(submitted.map(op => [op.domain, present(op.updates[0]).command]), [['app', 'deliver']])
+  assert.deepEqual(submitted.map(op => present(op.updates[0]).command), ['deliver'])
 })
 
 test('a cell that waits for its owner\'s HTTP receipt is committed, and the delivery\'s step answers it', async () => {
@@ -355,18 +355,15 @@ test('the process tree transport submits a cell under the identity of its previe
   assert.deepEqual(Object.keys(present(procs)), ['k'])
 })
 
-test('a cell whose run the log refuses after this device accepted it fails with the log\'s reason', async () => {
+test('a cell whose run the log refuses fails with the log\'s reason', async () => {
   const proc: KernelProc = { status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1 }
-  /** An app that accepts a write at once; its sync brings what the log decided. */
   const appWith = (decided: object) => {
-    let outcome: object = { outcome: 'accepted' }
     return {
       async query(_topic: string, input?: unknown) {
         const { arguments: { pid } } = input as { arguments: { pid: string } }
         return { ...proc, pid }
       },
-      async submit() { return { materialized: async () => outcome } },
-      async sync() { outcome = decided },
+      async submit() { return { materialized: async () => decided } },
     } as unknown as OsApp
   }
   const run = (decided: object) => procTreeKernelTransport(appWith(decided)).apply(kernelUpdates.execute({ pid: 'k', line: 'x\n' }), { check() {} })

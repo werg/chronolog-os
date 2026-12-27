@@ -35,8 +35,8 @@ still needs membership and keys. For an ordinary interactive write, inspect
 the local outcome and show the result. Reserve finality for actions that
 depend on settlement. For a command that might write, assign and retain an `operationId` before
 calling `runOnOs`. If the reply is lost, check the recorded result and
-reuse that ID for the same intent. A successful ephemeral probe leaves
-no log receipt.
+reuse that ID for the same intent. A command that changed nothing (`stored: false`)
+leaves no log receipt.
 
 ## Set up the environment
 
@@ -533,8 +533,8 @@ with the same operation ID. An update may finish it. Until then a member who hol
 back with `sb.takeBack(factId, { confirmed: true })` (the tool `sandbox_take_back_command`),
 `takeBackCommand(app, factId, { confirmed: true })` or
 `chronolog os take-back <fact id> --session ./host.mjs --yes`. It is dropped for everyone and cannot be
-undone, so ask the person first. Code that waits for its own `app.submit` uses `whenFolded(app, op, topic)`.
-`OS_RUN_FAULT` means that this device tried a command first and could not finish it: nothing was recorded.
+undone, so ask the person first. Code that waits for its own `app.submit` calls `write` (`@chronolog/wasm-os/operation`), or `observeOperation(op)` on what `submitOperation` returned.
+`OS_RUN_FAULT` means that this device could not finish a preview, or a command on a fork: nothing was recorded.
 
 Output that is not text reads as "64 bytes of binary output" with its size and reference in
 `result.binary`. Send it to a file to keep it. `readRunOutput(app, result)` reads the same for a result
@@ -730,7 +730,7 @@ and identical metering across two warmups and eleven timed calls per binary.
 
 These are two local runs on Node 24.22.3 (measured on an earlier Chronolog pin;
 the repository now pins `@chronolog/*` directly from npm in `package.json`).
-The timings include ephemeral host simulation and vary with machine load.
+The timings include a simulation on the host and vary with machine load.
 The operation counts apply to this pipeline workload. Each JSON line includes
 the SHA-256 of the shell bytes used in that run.
 
@@ -777,7 +777,7 @@ const unsubscribe = app.onChange?.(async (change) => {
 ```js
 import { createProcTreeDriver } from '@chronolog/wasm-os/proc-tree'
 
-const driver = createProcTreeDriver(app, { topic: 'procs', domain: 'os', onError: console.error })
+const driver = createProcTreeDriver(app, { topic: 'procs', onError: console.error })
 driver.start()
 // Call driver.stop() during host shutdown.
 ```

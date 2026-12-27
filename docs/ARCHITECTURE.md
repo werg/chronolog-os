@@ -4,7 +4,7 @@
 **nothing ever runs outside a Chronolog reducer**: the shell of `os/<name>` and the programs of
 `chronolog/proc-tree`, both on `wasi-proc-v3`.
 
-- Zero boot, **~12–25 ms** warm local branch/ephemeral execution, instant cold join in browsers,
+- Zero boot, **~12–25 ms** warm execution on this device, instant cold join in browsers,
   Edge workers, laptops, and servers.
 - Ships `chronolog-shell.wasm` (3.8 MiB Rust shell + 35+ coreutils + CAS-native `git` + structured
   `result.cwd`) plus unified `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`) `/pkg/*` packages:
@@ -13,7 +13,7 @@
   and the image's CPython 3.13 (`/pkg/python3`, with IPython and PyPI pure-wheel CAS `libRoot` mounts).
 - Signed `chronolog/registry` package channels, declarative `chronolog.env.json` manifests, O(1)
   `forkComputer`, sleep-at-zero-cost `chronolog/proc-tree` daemons, cross-log `pure: true`
-  build caching, and submit-first runs with simulated read-only commands (`ephemeral: 'auto'`).
+  build caching, and commands that go out at once and leave no entry where they changed nothing.
 - See [Agentic Sandbox Guide](AGENTIC_SANDBOX_GUIDE.md).
 
 ---
@@ -41,24 +41,24 @@ Two compute reducers are built directly on `wasi-proc-v3`:
    - Declarative `spawn` specifies `lifecycle: 'ephemeral' | 'resident'`, deterministic `halt` policy (`runToCompletion` or bounded `quantum` with `quantumFuel`, `maxFuel`, `fuelPolicy`, `onSuspend`), and per-process `permissions` (`compute`, `deliver`, `signal`, `fork`).
    - Deterministic `deliver` (`stdin` | `message`, with optional same-fact `step: true`) and `signal` (`SIGINT`, `SIGTERM`, `SIGUSR1`, `SIGHUP`, `SIGKILL`) drive incoming information and interrupts into 4 KiB Merkle-paged WASI continuations (`ramRoot` + `stackRoot`).
 
-### Submit-First Runs and Read-Only Simulations (`ephemeral: 'auto'`)
+### What the OS says of a command, and what Chronolog decides
 
-`runOnOs` (and Tendriller's Commons UI & MCP `page_tool_run`) signs and submits a command at once: no dry run gates it. The submitting device's fold runs it once, and its result is the answer; commit reuses that run (the derivation table keeps an answer by its inputs and read set, so a fold over a drive changed only where the run did not read uses it again). The fact has one signed part, `os/<name> run`; the run returns the topics it wrote, and the fold applies each (`vfs` for drive writes, `db`, `source`, `wm`, ... for staged writes) right after it, in the same atomic write (derived applies, Chronolog `docs/PARALLEL_FOLDS.md`). `writes` is a capability (the domain's standard topics, or the OS policy's `writes`), not an inference from the command text.
+The OS says which program runs, with which files, rights and limits, and that it perhaps changes nothing (`mayOnlyRead`). When it goes out, whether it runs before or after that, whether the run is made again, who claims it and who waits is Chronolog's alone: no option of the OS or of the desktop reaches it. Every write goes one way, `write` in `packages/wasm-os/src/operation.ts`, on the log and on a branch alike.
 
-With **`ephemeral: 'auto'`** (the default), a command `likelyReadOnlyShellCommand` classifies as read-only (`ls`, `cat`, `grep`, `git status`, no output redirection) runs as `app.simulate()` first:
-- **Zero modifications** (`isOsRunModifying`: nothing sent to the drive or another topic, no new account, not a root run): returns `{ ephemeral: true, modified: false }` with zero log facts.
-- **Modifying:** submitted `from` the simulation, so what it ran stands and runs again only if somebody changed what it read. The write is dated when it goes out; its programs keep the clock they saw (`RUN_CLOCK` in the bindings).
+The entry has one signed part, `os/<name> run`; the run returns the topics it wrote, and the fold applies each (`vfs` for drive writes, `db`, `source`, `wm`, ... for staged writes) right after it, in the same atomic write (derived applies, Chronolog `docs/PARALLEL_FOLDS.md`). `writes` is a capability (the standard topics, or the OS policy's `writes`), not an inference from the command text.
 
-`ephemeral: 'always'` only simulates; `'never'` submits even a read-only command.
+- **A command that changed nothing** is answered and nobody is sent anything: `runOnOs` returns `stored: false`. The OS reducer says so by `keep`, by what the run did and never by its text.
+- **Any other** is an entry of the log, and the run that began for the answer is the one that counts (`stored: true`).
+- **`preview: true`** only says what a command would do. Nothing is written or installed.
 
 ### A command goes out before it runs
 
 Several people share one `os/<name>`, so nobody's long command may hold back the others. `runOnOs` therefore submits a command at once, and it runs afterwards (`wait: false` returns the operation without its result):
-1. **Sent first.** The write is signed, stored and sent to the peers and the service, and no device has to run anything for that. Its date is the time it went out, so a run may take as long as it needs and is never refused as `late`. A read-only command is tried here first, and goes out only if it wrote.
+1. **Sent first.** The write is signed, stored and sent to the peers and the service, and no device has to run anything for that. Its date is the time it went out, so a run may take as long as it needs and is never refused as `late`. Chronolog gives a command that perhaps only reads a short head start, so that one which changed nothing leaves no entry.
 2. **One execution.** Every replica folds commands in authored order (`(authorTime, factId)`). The submitter's device runs its command when it folds the write, and Chronolog claims what it came to for those who can't run it, when somebody needs that. No worker or agent runs commands for others.
 3. **The others take the claim.** A trusting replica waits a limited time for the result of a run that takes long, and a `claims-only` one until it comes. Neither runs the command (`tests/os-hardening.test.ts` counts one execution on the submitter and none on a `claims-only` reader). See Chronolog's `docs/DERIVATIONS.md`.
 
-**To let a person stop a command**, pass a `signal`: it is tried here first then, and goes out if it wrote. An abort before that leaves nothing behind. Notebook cells and warm templates do the same. Once a command is out, others may be running it, and nothing takes it back.
+**To let a person stop a program**, start it as a process (`execOnOs`): a signal ends it at its next slice, the same for everybody. A `signal` given to `runOnOs` counts only until the command is out. After that others may be running it, and nothing takes it back.
 
 An approval for root is measured by the same date: a root run that went out in time counts, however long it takes (`tests/sudo-consensus.test.ts`). `tests/slow-derivation.test.ts` has runs twice as long as the test window.
 
@@ -71,14 +71,14 @@ Finality is a separate feature that an app hooks into for the few transactions t
 A registry release does not wait for it either. A release claims `name@version` for every replica and for installers outside the log, and another publisher may claim the same name concurrently. The registry folds every claim in log order, so the earlier claim wins the name on every replica alike, with no coordinator. `publishRegistryPackage` returns as soon as this device folds the claim: the release is `pending` and already resolves and installs here, and on peers once they sync. Its `settlement` (or `onSettled`) reports in the background how the log settled it: `confirmed`, or `taken` with the publisher whose earlier claim won, so the UI can offer a rename. Core locks and build attestations work the same way:
 
 ```js
-const op = await app.submit({ domain: 'registry', operationId, updates: [publish], content: [pkgHash] })
+const op = await app.submit({ operationId, updates: [publish], content: [pkgHash] })
 const local = await op.materialized()            // this device's fold: usable now
 if (local.outcome !== 'accepted') throw new Error('REGISTRY_PUBLISH_REFUSED:' + local.rejectionCode)
 const settlement = op.finalized()                // reported later, never awaited before returning
   .then(done => done.outcome === 'accepted' ? 'confirmed' : 'taken')
 ```
 
-Whose votes make a cut final is the domain's settlement policy. Create a log (or a domain) that hosts an OS with `settlement: osSettlement(host.info())` (`@chronolog/wasm-os` or `/browser`):
+Whose votes make a cut final is the log's settlement policy. Create a log that hosts an OS with `settlement: osSettlement(host.info())` (`@chronolog/wasm-os` or `/browser`):
 
 | Host | Policy | Meaning |
 | --- | --- | --- |

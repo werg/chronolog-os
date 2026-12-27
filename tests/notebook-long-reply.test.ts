@@ -65,9 +65,7 @@ async function page(t: test.TestContext, visibility: 'public' | 'private') {
   const alice = createLogIdentity(), bob = createLogIdentity()
   const group = 'a1'.repeat(32), key = generateEpochKey()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['procs'],
-      ...(visibility === 'private' && { privacy: { content: { group } } }) }],
-    ...(visibility === 'private' && { initialGroups: [groupEpoch(group, key)] }) })
+    ...(visibility === 'private' && { settings: { '/': { readers: { group } } }, initialGroups: [groupEpoch(group, key)] }) })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
   const open = async (identity: ReturnType<typeof createLogIdentity>, derive: DeriveOptions) => {
     const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0, derive })
@@ -76,10 +74,9 @@ async function page(t: test.TestContext, visibility: 'public' | 'private') {
     await app.sync()
     return app
   }
-  // The stub computes little and writes much: running it again would be cheaper than sending that, and nobody would claim it
-  const app = await open(alice, { policy: { mode: 'execute' }, claimAnySize: true })
+  const app = await open(alice, { policy: { mode: 'execute' } })
   const { descriptorRef } = await bindProcTree(app, { wasmBytes: stubKernel(), maxMemoryBytes: MEMORY, maxFuel: 50_000_000 })
-  return { app, bob: () => open(bob, { policy: { mode: 'trust', trustedSigners: '*', threshold: 1 } }), descriptorRef }
+  return { app, bob: async () => { await app.sync(); return open(bob, { policy: { mode: 'trust', trustedSigners: '*', threshold: 1 } }) }, descriptorRef }
 }
 const plot = (reply: KernelReply | null | undefined) => present(present(present(reply).outputs[0]).data)['image/png']
 const kernelOf = (app: OsApp, descriptorRef: string) => createKernelSession({ window: 'nb', descriptorRef, cellFuel: 40_000_000,
@@ -108,7 +105,7 @@ test('plots of 100 KB and 200 KB show, for who ran the cell and for another memb
     const seen = present(await procTreeKernelTransport(other).get(named.pid))
     assert.equal(plot(kernelReply(seen, 'r' + i)), 'A'.repeat(size))
     assert.equal(seen.stdoutDeltaRef, undefined)
-    assert.equal(await kernelRunReply(entry, stepOutputReader(other)), createHash('sha256').update(replyText(present(run.reply).outputs)).digest('hex'))
+    assert.equal(await kernelRunReply(entry, stepOutputReader(other, 'procs')), createHash('sha256').update(replyText(present(run.reply).outputs)).digest('hex'))
     // Without the blob the person is told that the cell ran, and not to restart the kernel.
     assert.throws(() => kernelReply(record, 'r' + i), { code: 'kernel:long_reply' })
   }

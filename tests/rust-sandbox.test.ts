@@ -44,7 +44,6 @@ test.before(async () => {
     finality: quickSettlement(host),
     creator: identity,
     creatorAccountId: 'rust-dev',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
@@ -53,7 +52,7 @@ test.before(async () => {
   await app.sync()
   const imports = await seedStandardModules(app.cas)
   assert.ok((await app.session.bindTopic({
-    domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS },
+    topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS },
   })).ok)
   await app.sync()
   await createOs(app, { name: 'dev', image })

@@ -63,7 +63,6 @@ async function openOs(t: { after(run: () => unknown): void }) {
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: identity, creatorAccountId: 'dev',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
@@ -72,7 +71,7 @@ async function openOs(t: { after(run: () => unknown): void }) {
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev' })
   return app
@@ -124,7 +123,7 @@ test('an environment locks the image\'s Python, and its command reads CSV and co
   assert.equal((await applyEnv(app, { lock })).changed, true)
   const report = await runOnOs(app, { name: 'dev', cmd: 'python3 /mnt/report.py' })
   assert.equal(report.result?.exitCode, 0, report.result?.stderr ?? report.code)
-  assert.equal(report.ephemeral, false)
+  assert.equal(report.stored, true)
   assert.equal((await applyEnv(app, { lock })).changed, false)
   const read = await runOnOs(app, { name: 'dev', cmd: 'cat out.json' })
   assert.equal(read.result?.exitCode, 0, read.result?.stderr ?? read.code)

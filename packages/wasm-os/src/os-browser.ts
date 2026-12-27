@@ -4,9 +4,8 @@
 //! `chronolog-shell.wasm` is loaded via `fetch()` or a bundled asset. The reducers are this package's own
 //! (`reducers.generated.mjs`), the same bytes here and on Node, loaded when an OS is made.
 
-import { observeOperation, submitOperation, operationError, refusalReason } from './operation.ts'
+import { observeOperation, operationError, submitOperation, write } from './operation.ts'
 import { DEFAULT_PROGRAM_BUILTINS, notaryPolicy } from '@chronolog/peer-session'
-import { afterTrial } from './trial.ts'
 import { allowedRows, SHOWN_ROUNDS, showRows, type ShowsOption } from './shown-rows.ts'
 import { base64ToBytes, bytesToBase64 } from './base64.ts'
 import {
@@ -23,21 +22,20 @@ import {
 import { FIRST_UID, MEMBER_MAX_FUEL, normalizeAnonymousNamesConfig, normalizeOwnersConfig, RESULTS_KEPT } from './accounts.ts'
 import { COMMAND_SENDERS, RUN_CLOCK } from './jobs.ts'
 import { binaryOutputNote, isSealed, readRunOutput } from './run-output.ts'
-import { BRING_ROUNDS, bringing, lackingPackages, preparePackages, submitRun, type ProvidePackages } from './run-write.ts'
+import { bringing, lackingPackages, preparePackages, submitRun, type ProvidePackages } from './run-write.ts'
 import { notRecorded } from './stopped.ts'
 import { putWasiToolPackage } from './wasi-package.ts'
 import { admitWasmProgram } from './wasm-admit.ts'
-import { canonicalJson, resolveTopicDomain } from './internal/util.ts'
-import READ_ONLY_COMMANDS from './read-only-commands.ts'
+import { canonicalJson } from './internal/util.ts'
 
 import type { BindTopicParams, BoundOs, Cas, CasRef, JobMap, JobSpec, KeptRun, LogBranchSubmitResult, OsAccounts, OsApp, OsConfig, OsInstalls, OsOwner, OsPackage, OsRun, OsState, OsSubmission, OsSummary, PackageRefs, RunRecord, RunResult, Session } from './shapes.ts'
 /** a session that may bind topics */
-export type OsBindApp = Pick<Session, 'cas' | 'sync' | 'caughtUp' | 'query'> & { session: Pick<import('./shapes.ts').LogSession, 'bindTopic' | 'bindTopics' | 'domainOfTopic' | 'fetchContent'> & Partial<Pick<import('./shapes.ts').LogSession, 'authority'>> }
+export type OsBindApp = Pick<Session, 'cas' | 'sync' | 'caughtUp' | 'query'> & { session: Pick<import('./shapes.ts').LogSession, 'bindTopic' | 'bindTopics' | 'domainOf' | 'fetchContent'> & Partial<Pick<import('./shapes.ts').LogSession, 'authority'>> }
 
-export { base64ToBytes, READ_ONLY_COMMANDS }
-export { stoppedCommands, takeBackCommand, whenFolded } from './stopped.ts'
+export { base64ToBytes }
+export { stoppedCommands, takeBackCommand } from './stopped.ts'
 export { binaryOutputNote, readRunOutput }
-export { BRING_ROUNDS, bringing, lackingPackages, preparePackages, submitRun }
+export { bringing, lackingPackages, preparePackages, submitRun }
 export { openSandbox, normalizeDrivePath, toGuestPath } from './sandbox.ts'
 export {
   classifyEffectCommand,
@@ -108,7 +106,7 @@ export const OWNER_SETTLEMENT: OsSettlementPolicy = Object.freeze({
 
 /**
  * Settlement for a log (or a domain) that hosts an OS: pass the result as `createLog`'s `finality` or
- * as a domain's `finality` in the genesis.
+ * as the `order` of a topic's settings.
  *
  * A host that votes (`info.voterId`, e.g. a Tendriller page service) is the notary by default: it
  * votes alone, only when the log changed, so finality never depends on the owner being online.
@@ -357,25 +355,23 @@ export function osVfsPolicy(accountsTopic: string, { homePrefix = '/home', admin
 export interface BindOsVfsOptions {
   accountsTopic: string
   drive?: string
-  domain?: string
   policy?: OsVfsPolicyOptions
   imports?: Record<string, string>
   sync?: boolean
 }
 /** Bind a drive with native path policy. Use only for a new drive, not to migrate a live binding. */
-export async function bindOsVfs(app: OsBindApp, { accountsTopic, drive = 'vfs', domain, policy, imports, sync = true }: BindOsVfsOptions = ({} as BindOsVfsOptions)) {
-  const resolvedDomain = resolveTopicDomain(app, drive, domain)
+export async function bindOsVfs(app: OsBindApp, { accountsTopic, drive = 'vfs', policy, imports, sync = true }: BindOsVfsOptions = ({} as BindOsVfsOptions)) {
   imports ??= await seedStandardModules(app.cas)
-  const bound = await app.session.bindTopic(osVfsBinding(app, { accountsTopic, drive, domain: resolvedDomain, policy, imports }))
+  const bound = await app.session.bindTopic(osVfsBinding(app, { accountsTopic, drive, policy, imports }))
   if (bound.ok === false) throw new Error(`OS_VFS_BIND_REFUSED:${drive}:${bound.code ?? 'refused'}`)
   if (sync) await app.sync()
   return drive
 }
 
 /** The `bindTopic` parameters of an OS drive (`bindOsVfs`), checked as it checks them. */
-function osVfsBinding(app: OsBindApp, { accountsTopic, drive, domain, policy, imports }: { accountsTopic: string, drive: string, domain: string, policy?: OsVfsPolicyOptions, imports: Record<string, string> }) {
+function osVfsBinding(app: OsBindApp, { accountsTopic, drive, policy, imports }: { accountsTopic: string, drive: string, policy?: OsVfsPolicyOptions, imports: Record<string, string> }) {
   if (app.session.authority?.latest().registers.bindings.has(drive)) throw new Error(`OS_VFS_ALREADY_BOUND:${drive}`)
-  if (app.session.domainOfTopic(drive) !== domain || app.session.domainOfTopic(accountsTopic) !== domain) {
+  if (app.session.domainOf(drive) !== app.session.domainOf(accountsTopic)) {
     throw new Error('OS_VFS_DOMAIN_MISMATCH')
   }
   const builtins: Record<string, string> = {}
@@ -385,7 +381,7 @@ function osVfsBinding(app: OsBindApp, { accountsTopic, drive, domain, policy, im
   }
   const vfsModule = imports['chronolog/vfs']
   if (vfsModule === undefined) throw new Error('OS_VFS_MODULE_MISSING')
-  return { domain, topic: drive, module: vfsModule, imports, builtins, config: { policy: osVfsPolicy(accountsTopic, policy), takesFrom: COMMAND_SENDERS, ...RUN_CLOCK } }
+  return { topic: drive, module: vfsModule, imports, builtins, config: { policy: osVfsPolicy(accountsTopic, policy), takesFrom: COMMAND_SENDERS, ...RUN_CLOCK } }
 }
 
 /** The standard module of an OS topic: the drive, a SQL database (`db`, `db/<name>`) or a Git source repo. */
@@ -401,18 +397,17 @@ function osTopicModule(topic: string) {
  * (bindOsVfs), `db`/`db/<name>` to `chronolog/sql`, `source`/`source/<name>` to `chronolog/source`.
  * Returns false for a topic that is none of these.
  */
-export async function bindOsTopic(app: OsBindApp, topic: string, { accountsTopic, domain, imports, sync = true }: { accountsTopic: string, domain?: string, imports?: Record<string, string>, sync?: boolean } = ({} as { accountsTopic: string, domain?: string, imports?: Record<string, string>, sync?: boolean })) {
+export async function bindOsTopic(app: OsBindApp, topic: string, { accountsTopic, imports, sync = true }: { accountsTopic: string, imports?: Record<string, string>, sync?: boolean } = ({} as { accountsTopic: string, imports?: Record<string, string>, sync?: boolean })) {
   const module = osTopicModule(topic)
   if (module === null) return false
-  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   imports ??= await seedStandardModules(app.cas)
   if (module === 'chronolog/vfs') {
-    await bindOsVfs(app, { accountsTopic, drive: topic, domain: resolvedDomain, imports, sync })
+    await bindOsVfs(app, { accountsTopic, drive: topic, imports, sync })
     return true
   }
   const topicMod = imports[module]
   if (topicMod === undefined) throw new Error(`OS_TOPIC_MODULE_MISSING:${module}`)
-  const bound = await app.session.bindTopic({ domain: resolvedDomain, topic, module: topicMod, imports, config: { takesFrom: COMMAND_SENDERS, ...RUN_CLOCK },
+  const bound = await app.session.bindTopic({ topic, module: topicMod, imports, config: { takesFrom: COMMAND_SENDERS, ...RUN_CLOCK },
     ...(module === 'chronolog/source' ? { exportName: 'sourceRepo' } : {}) })
   if (bound.ok === false) throw new Error(`OS_TOPIC_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
   if (sync) await app.sync()
@@ -426,9 +421,9 @@ export async function bindOsTopic(app: OsBindApp, topic: string, { accountsTopic
  * `anyone` (anonymous guests too, which lets one person vote many times). For root runs, bind the
  * OS topic with `sudoTopic` set to the same sudo topic.
  */
-export async function bindOsServicesFromBytes(app: OsBindApp, options: OsServicesFromBytesOptions & { domain?: string } = ({} as OsServicesFromBytesOptions & { domain?: string })) {
+export async function bindOsServicesFromBytes(app: OsBindApp, options: OsServicesFromBytesOptions = ({} as OsServicesFromBytesOptions)) {
   const { mail = 'mail', sudo = 'sudo', requests = null } = options
-  const bindings = await prepareOsServiceBindingsFromBytes(app, { ...options, pendingAccounts: false })
+  const bindings = await prepareOsServiceBindingsFromBytes(app, options)
   const results = await app.session.bindTopics(bindings)
   for (const [i, bound] of results.entries()) {
     if (bound.ok === false) throw new Error(`OS_SERVICE_BIND_REFUSED:${bindings[i]?.topic}:${bound.code ?? 'refused'}`)
@@ -446,26 +441,23 @@ export interface OsServicesFromBytesOptions {
   minQuorum?: number
   voters?: string
 }
-export type PrepareOsServiceBindingsFromBytesOptions = OsServicesFromBytesOptions & { domain?: string, pendingAccounts?: boolean }
+export type PrepareOsServiceBindingsFromBytesOptions = OsServicesFromBytesOptions
 /**
- * Prepare binding parameters for the OS's `alsoBind` callback. Set `pendingAccounts` when the
- * same batch introduces the accounts topic in this domain.
+ * Prepare binding parameters for the OS's `alsoBind` callback.
  */
 export async function prepareOsServiceBindingsFromBytes(app: Pick<OsBindApp, 'cas' | 'session'>, {
-  accountsTopic, domain, mail = 'mail', sudo = 'sudo', requests = null, minQuorum = 1, voters = 'signed-in', pendingAccounts = false,
+  accountsTopic, mail = 'mail', sudo = 'sudo', requests = null, minQuorum = 1, voters = 'signed-in',
 }: PrepareOsServiceBindingsFromBytesOptions = ({} as PrepareOsServiceBindingsFromBytesOptions)): Promise<BindTopicParams[]> {
   checkSudoRules({ minQuorum, voters })
   const topics = ([['mail', mail], ['sudo', sudo], ['requests', requests]].filter(([, topic]) => topic !== null) as [string, string][])
-  const resolvedDomain = resolveTopicDomain(app, topics[0]?.[1] ?? accountsTopic, domain)
-  const accountsDomain = app.session.domainOfTopic(accountsTopic)
   if (!topics.length || new Set(topics.map(([, topic]) => topic)).size !== topics.length ||
-      (accountsDomain !== resolvedDomain && !(pendingAccounts && accountsDomain === undefined)) || topics.some(([, topic]) =>
-        topic === accountsTopic || app.session.domainOfTopic(topic) !== resolvedDomain || app.session.authority?.latest().registers.bindings.has(topic))) {
+      topics.some(([, topic]) =>
+        topic === accountsTopic || app.session.domainOf(topic) !== app.session.domainOf(accountsTopic) || app.session.authority?.latest().registers.bindings.has(topic))) {
     throw new Error('OS_SERVICE_TOPICS_INVALID')
   }
   const { module, imports } = await putOsServices(app)
   return topics.map(([exportName, topic]) =>
-    ({ domain: resolvedDomain, topic, module, exportName, imports, config: osServiceConfig(exportName, { accountsTopic, minQuorum, voters }) }))
+    ({ topic, module, exportName, imports, config: osServiceConfig(exportName, { accountsTopic, minQuorum, voters }) }))
 }
 
 /**
@@ -510,7 +502,7 @@ async function bindServiceAgain(app: OsBindApp, topic: string, next: Pick<BindTo
   const bound = (boundTopic(app, topic) as NonNullable<ReturnType<typeof boundTopic>>)
   const { module, imports, exportName, config } = bound
   if (canonicalJson({ module, imports, exportName, config }) === canonicalJson(next)) return false
-  const done = await app.session.bindTopic({ ...next, domain: bound.domain, topic, builtins: bound.builtins ?? {}, initialState: bound.initialState ?? null })
+  const done = await app.session.bindTopic({ ...next, topic, builtins: bound.builtins ?? {}, initialState: bound.initialState ?? null })
   if (done.ok === false) throw new Error(`OS_SERVICE_UPGRADE_REFUSED:${topic}:${done.code ?? 'refused'}`)
   return true
 }
@@ -541,7 +533,6 @@ export type AlsoBind = (config: OsConfig) => readonly BindTopicParams[] | null |
 export interface BindInstalledOsOptions {
   topic: string
   drive: string
-  domain: string
   drivePolicy?: OsVfsPolicyOptions
   descriptor: CasRef
   module: string
@@ -555,18 +546,18 @@ export interface BindInstalledOsOptions {
  * topics `alsoBind(config)` names (`bindTopic` parameters, given the OS binding's config: its job
  * descriptors for a process tree), in one authority fact.
  */
-export async function bindInstalledOs(app: OsBindApp, { topic, drive, domain, drivePolicy, descriptor, module, imports, shellRef, config, alsoBind = null }: BindInstalledOsOptions): Promise<BoundOs> {
-  const binds: { code: string, params: BindTopicParams }[] = [{ code: 'OS_BIND_REFUSED', params: { domain, topic, module, imports, config, initialState: osTopicState({ drive }) } }]
+export async function bindInstalledOs(app: OsBindApp, { topic, drive, drivePolicy, descriptor, module, imports, shellRef, config, alsoBind = null }: BindInstalledOsOptions): Promise<BoundOs> {
+  const binds: { code: string, params: BindTopicParams }[] = [{ code: 'OS_BIND_REFUSED', params: { topic, module, imports, config, initialState: osTopicState({ drive }) } }]
   // A page can supply its own drive program and policy in the same fact.
   // Never synthesize a second binding or silently discard a requested policy.
   const extra = (await alsoBind?.(config)) ?? []
   const drives = extra.filter(params => params.topic === drive)
   if (drives.length) {
     if (drivePolicy !== undefined || drives.length > 1) throw new Error('OS_VFS_POLICY_CONFLICT')
-    if (drives[0]!.domain !== domain || app.session.domainOfTopic(drive) !== domain) throw new Error('OS_VFS_DOMAIN_MISMATCH')
+    if (app.session.domainOf(drive) !== app.session.domainOf(topic)) throw new Error('OS_VFS_DOMAIN_MISMATCH')
     if (app.session.authority?.latest().registers.bindings.has(drive)) throw new Error('OS_VFS_ALREADY_BOUND')
-  } else if (app.session.domainOfTopic(drive) === domain && !app.session.authority?.latest().registers.bindings.has(drive)) {
-    binds.push({ code: 'OS_VFS_BIND_REFUSED', params: osVfsBinding(app, { accountsTopic: topic, drive, domain, policy: drivePolicy, imports }) })
+  } else if (app.session.domainOf(drive) === app.session.domainOf(topic) && !app.session.authority?.latest().registers.bindings.has(drive)) {
+    binds.push({ code: 'OS_VFS_BIND_REFUSED', params: osVfsBinding(app, { accountsTopic: topic, drive, policy: drivePolicy, imports }) })
   }
   for (const params of extra) binds.push({ code: 'OS_ALSO_BIND_REFUSED', params })
   const results = await app.session.bindTopics(binds.map(b => b.params))
@@ -583,7 +574,6 @@ export async function bindInstalledOs(app: OsBindApp, { topic, drive, domain, dr
 /** What an OS is bound with, whatever its image comes from. */
 export interface CreateOsSettings {
   name: string
-  domain?: string
   drive?: string
   owners?: readonly OsOwner[] | null
   claimedAccounts?: boolean
@@ -603,7 +593,6 @@ export type CreateOsFromBytesOptions = CreateOsSettings & { shellWasmBytes: Uint
 export async function createOsFromBytes(app: OsBindApp, {
   name,
   shellWasmBytes,
-  domain,
   drive = 'vfs',
   owners = null,
   claimedAccounts = false,
@@ -614,11 +603,10 @@ export async function createOsFromBytes(app: OsBindApp, {
   sudoTopic = null, installs,
 }: CreateOsFromBytesOptions = ({} as CreateOsFromBytesOptions)) {
   const topic = osTopic(name)
-  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   const host = await installOsHostFromBytes(app.cas, {
     shellWasmBytes, packages, maxFuel, maxMemoryBytes,
   })
-  return bindInstalledOs(app, { ...host, topic, drive, domain: resolvedDomain, drivePolicy,
+  return bindInstalledOs(app, { ...host, topic, drive, drivePolicy,
     config: osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, installs, programs: Object.keys(packages ?? {}) }) })
 }
 
@@ -637,7 +625,6 @@ export type CreateOsFromImageOptions = CreateOsSettings & { image: CasRef,
 export async function createOsFromImage(app: OsBindApp, {
   name,
   image,
-  domain,
   drive = 'vfs',
   owners = null,
   claimedAccounts = false,
@@ -651,11 +638,10 @@ export async function createOsFromImage(app: OsBindApp, {
   alsoBind = null,
 }: CreateOsFromImageOptions = ({} as CreateOsFromImageOptions)) {
   const topic = osTopic(name)
-  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   const host = await installOsHostFromImage(app.cas, { image, fetchNode: fetchNodeAlone(app), maxFuel, maxMemoryBytes })
   const allJobs = (Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null)) as JobMap)
   const config = osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, installs, jobs: allJobs, programs: host.programs, procs })
-  return bindInstalledOs(app, { ...host, topic, drive, domain: resolvedDomain, drivePolicy, alsoBind,
+  return bindInstalledOs(app, { ...host, topic, drive, drivePolicy, alsoBind,
     config: { ...config, osImage: image, ...(imageDigest !== null ? { image: imageDigest } : {}) } })
 }
 
@@ -676,312 +662,7 @@ export async function installOsHostFromImage(cas: Cas, { image, fetchNode = null
   return { ...host, jobs: root.jobs, programs: root.programs, osImage: image }
 }
 
-const COMMITTED_ACCOUNTS: WeakMap<object, Set<string>> = new WeakMap()
-const markCommittedAccount = (app: OsApp, topic: string) => {
-  if (!app || typeof app !== 'object') return
-  let set = COMMITTED_ACCOUNTS.get(app)
-  if (!set) COMMITTED_ACCOUNTS.set(app, set = new Set())
-  set.add(topic)
-}
-const hasCommittedAccount = (app: OsApp, topic: string) => COMMITTED_ACCOUNTS.get(app)?.has(topic) === true
-
-/** Cached O(1) lookup index for `READ_ONLY_COMMANDS` (or a caller-supplied command table). */
-export type ReadOnlyIndex = { programs: Set<string>, findWrites: Set<string>, fdWrites: Set<string>, versionTools: Set<string>, subcommands: Map<string, Set<string>> }
-const READ_ONLY_INDEX: WeakMap<object, ReadOnlyIndex> = new WeakMap()
-
-function readOnlyIndex(commands: typeof READ_ONLY_COMMANDS): ReadOnlyIndex {
-  let index = READ_ONLY_INDEX.get(commands)
-  if (!index) {
-    const subcommands: Map<string, Set<string>> = new Map()
-    if (commands.subcommands && typeof commands.subcommands === 'object') {
-      for (const [bin, list] of Object.entries(commands.subcommands)) subcommands.set(bin, new Set(list))
-    }
-    index = {
-      programs: new Set(commands.programs ?? []),
-      findWrites: new Set(commands.findWrites ?? []),
-      fdWrites: new Set(commands.fdWrites ?? READ_ONLY_COMMANDS.fdWrites),
-      versionTools: new Set(commands.versionTools ?? READ_ONLY_COMMANDS.versionTools),
-      subcommands,
-    }
-    READ_ONLY_INDEX.set(commands, index)
-  }
-  return index
-}
-
-const GIT_GLOBAL_VALUE_FLAGS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env'])
-const GIT_GLOBAL_BOOL_FLAGS = new Set([
-  '--no-pager', '-P', '--paginate', '-p', '--bare', '--no-replace-objects',
-  '--literal-pathspecs', '--glob-pathspecs', '--noglob-pathspecs', '--icase-pathspecs',
-  '--no-optional-locks', '--no-advice',
-])
-const GIT_BRANCH_BOOL_FLAGS = new Set([
-  '-a', '--all', '-r', '--remotes', '-v', '-vv', '--verbose', '--show-current',
-  '-l', '--list', '--color', '--no-color', '--abbrev', '--no-abbrev', '--no-column', '-i', '--ignore-case',
-  '--merged', '--no-merged', '--contains', '--no-contains', '--points-at',
-])
-const GIT_BRANCH_VALUE_FLAGS = new Set(['--contains', '--no-contains', '--points-at', '--merged', '--no-merged', '--sort', '--format'])
-const GIT_BRANCH_PREFIX_RE = /^--(?:format|sort|color|abbrev|contains|no-contains|points-at|merged|no-merged|column)=/u
-
-function isReadOnlyGitBranch(args: readonly string[]) {
-  let listing = false
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]
-    if (arg === undefined || arg === '--') return listing
-    if (arg === '-l' || arg === '--list') { listing = true; continue }
-    if (GIT_BRANCH_PREFIX_RE.test(arg)) continue
-    if (GIT_BRANCH_VALUE_FLAGS.has(arg)) {
-      // `--merged [commit]` / `--contains [commit]` optionally take a commit ref; consume it if non-flag
-      const next = args[i + 1]
-      if (next !== undefined && !next.startsWith('-')) i++
-      continue
-    }
-    if (GIT_BRANCH_BOOL_FLAGS.has(arg)) continue
-    if (arg.startsWith('-')) return false
-    // Positional args without `--list` create a branch (`git branch <name>`)
-    if (!listing) return false
-  }
-  return true
-}
-
-function isReadOnlyGitTag(args: readonly string[]) {
-  if (args.length === 0) return true
-  let listing = false
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]
-    if (arg === undefined) return false
-    if (arg === '-l' || arg === '--list') { listing = true; continue }
-    if (arg === '-n' || /^-(?:n[0-9]*|i)$/u.test(arg) || arg === '--ignore-case' || arg === '--color' || arg === '--no-color' ||
-        /^--(?:sort|format|color|contains|no-contains|merged|no-merged|points-at)=/u.test(arg)) continue
-    if (arg === '--contains' || arg === '--no-contains' || arg === '--merged' || arg === '--no-merged' || arg === '--points-at' || arg === '--sort' || arg === '--format') {
-      const next = args[i + 1]
-      if (next !== undefined && !next.startsWith('-')) i++
-      continue
-    }
-    if (arg.startsWith('-')) return false
-    if (!listing) return false
-  }
-  return listing
-}
-
-function isReadOnlyGitRemote(args: readonly string[]) {
-  if (args.length === 0) return true
-  if (args.length === 1) return args[0] === '-v' || args[0] === '--verbose'
-  return args[0] === 'show' || args[0] === 'get-url'
-}
-
-function isVersionOrHelpOnly(bin: string, tokens: readonly string[], versionTools: Set<string>) {
-  if (tokens.length !== 2 || !versionTools.has(bin)) return false
-  const flag = tokens[1]
-  if (flag === '--version' || flag === '--help') return true
-  if (flag === '-V') return bin === 'python' || bin === 'python3' || bin === 'py' || bin === 'rg' || bin === 'fd' || bin === 'jq'
-  if (flag === '-v') return bin === 'node' || bin === 'js' || bin === 'git'
-  if (flag === '-version') return bin === 'sqlite3'
-  return false
-}
-
-/**
- * Quote-aware shell splitter for `likelyReadOnlyShellCommand`.
- * Splits on unquoted `&&`, `||`, `;`, `|`, and newlines while rejecting command substitution,
- * process substitution, read-write redirects (`<>`), heredocs (`<<`), subshells, background `&`,
- * unclosed quotes, and any output redirection other than `/dev/null` or `&<fd>`.
- */
-function splitReadOnlySegments(text: string): string[][] | null {
-  const segments: string[][] = []
-  let segment: string[] = []
-  let token = ''
-  let hasToken = false
-  let quote: 0 | 39 | 34 = 0
-  const flushToken = () => {
-    if (hasToken) { segment.push(token); token = ''; hasToken = false }
-  }
-  const flushSegment = () => {
-    flushToken()
-    if (segment.length > 0) { segments.push(segment); segment = [] }
-  }
-  const len = text.length
-  for (let i = 0; i < len; i++) {
-    const ch = text.charCodeAt(i)
-    if (quote === 39) {
-      if (ch === 39) quote = 0
-      else token += text[i]
-      continue
-    }
-    if (quote === 34) {
-      if (ch === 34) { quote = 0; continue }
-      if (ch === 96) return null // `...`
-      if (ch === 36 && i + 1 < len && text.charCodeAt(i + 1) === 40) return null // $(
-      if (ch === 92) {
-        if (i + 1 >= len) return null
-        token += text[++i]
-        continue
-      }
-      token += text[i]
-      continue
-    }
-    // Unquoted
-    if (ch === 32 || ch === 9 || ch === 13) { flushToken(); continue }
-    if (ch === 10 || ch === 59) { flushSegment(); continue } // \n or ;
-    if (ch === 35 && !hasToken) { // # comment to end of line
-      while (i + 1 < len && text.charCodeAt(i + 1) !== 10) i++
-      continue
-    }
-    if (ch === 39 || ch === 34) { quote = ch; hasToken = true; continue }
-    if (ch === 92) {
-      if (i + 1 >= len) return null
-      token += text[++i]
-      hasToken = true
-      continue
-    }
-    if (ch === 96) return null // `
-    if (ch === 36 && i + 1 < len && text.charCodeAt(i + 1) === 40) return null // $(
-    if (ch === 40 || ch === 41) return null // ( or )
-    if (ch === 124) { // | or ||
-      if (i + 1 < len && text.charCodeAt(i + 1) === 124) i++
-      flushSegment()
-      continue
-    }
-    if (ch === 38) { // && or &> or background &
-      if (i + 1 < len && text.charCodeAt(i + 1) === 38) { i++; flushSegment(); continue }
-      if (i + 1 < len && text.charCodeAt(i + 1) === 62) {
-        flushToken()
-        i++
-        if (i + 1 < len && (text.charCodeAt(i + 1) === 62 || text.charCodeAt(i + 1) === 124)) i++
-        while (i + 1 < len && (text.charCodeAt(i + 1) === 32 || text.charCodeAt(i + 1) === 9)) i++
-        let target = ''
-        while (i + 1 < len) {
-          const nc = text.charCodeAt(i + 1)
-          if (nc === 32 || nc === 9 || nc === 10 || nc === 13 || nc === 59 || nc === 124 || (nc === 38 && target.length > 0) || nc === 40 || nc === 41) break
-          target += text[++i]
-        }
-        if (target !== '/dev/null' && !/^&[0-9]$/u.test(target)) return null
-        continue
-      }
-      return null // background &
-    }
-    if (ch === 60) { // <
-      if (i + 1 < len) {
-        const next = text.charCodeAt(i + 1)
-        if (next === 62 || next === 40) return null // <> or <(
-        if (next === 60) {
-          // Allow <<< here-string, reject << heredoc
-          if (i + 2 >= len || text.charCodeAt(i + 2) !== 60) return null
-          i += 2
-          flushToken()
-          continue
-        }
-      }
-      flushToken()
-      continue
-    }
-    if (ch === 62) { // >
-      if (i + 1 < len && text.charCodeAt(i + 1) === 40) return null // >(
-      // Drop standalone fd prefix like `2` in `2>/dev/null`
-      if (hasToken && /^[0-9]+$/u.test(token)) { token = ''; hasToken = false }
-      else flushToken()
-      if (i + 1 < len && (text.charCodeAt(i + 1) === 62 || text.charCodeAt(i + 1) === 124)) i++ // >> or >|
-      while (i + 1 < len && (text.charCodeAt(i + 1) === 32 || text.charCodeAt(i + 1) === 9)) i++
-      let target = ''
-      while (i + 1 < len) {
-        const nc = text.charCodeAt(i + 1)
-        if (nc === 32 || nc === 9 || nc === 10 || nc === 13 || nc === 59 || nc === 124 || (nc === 38 && target.length > 0) || nc === 40 || nc === 41) break
-        target += text[++i]
-      }
-      if (target !== '/dev/null' && !/^&[0-9]$/u.test(target)) return null
-      continue
-    }
-    token += text[i]
-    hasToken = true
-  }
-  if (quote !== 0) return null
-  flushSegment()
-  return segments.length > 0 ? segments : null
-}
-
-/**
- * Whether a shell command only reads, by its programs (`read-only-commands.mjs`: plain data
- * clients can read too) and the absence of output redirection, `find -delete|-exec` and command
- * substitution. Conservative: anything it does not know is not read-only. It never decides what a
- * run may write; `runOnOs` only runs a read-only command as a simulation first.
- */
-export function likelyReadOnlyShellCommand(cmd: string | null = null, argv: readonly unknown[] | null = null, commands: typeof READ_ONLY_COMMANDS = READ_ONLY_COMMANDS) {
-  const index = readOnlyIndex(commands)
-  const readOnly = (tokens: readonly string[]) => {
-    const bin = String(tokens[0] ?? '').split('/').at(-1) ?? ''
-    if (!bin) return false
-    if (isVersionOrHelpOnly(bin, tokens, index.versionTools)) return true
-    if (bin === 'jq') {
-      return !tokens.slice(1).some(t => t === '-i' || t === '--in-place' || /^-[A-Za-z]*i/u.test(t))
-    }
-    if (index.programs.has(bin)) return true
-    if (bin === 'env') return tokens.length === 1
-    if (bin === 'command') return tokens.length >= 3 && (tokens[1] === '-v' || tokens[1] === '-V')
-    if (bin === 'find') return !tokens.some(t => index.findWrites.has(t))
-    if (bin === 'fd') {
-      return !tokens.slice(1).some(t => index.fdWrites.has(t) || t.startsWith('--exec=') || t.startsWith('--exec-batch=') || /^-[A-Za-z]*[xX]/u.test(t))
-    }
-    // `sort -o FILE` (also `-ro FILE`, `--output=FILE`), `shuf -o FILE`, and `uniq IN OUT` write a file
-    if (bin === 'sort' || bin === 'shuf') return !tokens.some(t => /^(?:-[a-z]*o|--o)/iu.test(t))
-    if (bin === 'uniq') {
-      let pos = 0
-      for (let i = 1; i < tokens.length; i++) if (!tokens[i]?.startsWith('-')) pos++
-      return pos < 2
-    }
-    if (bin === 'sed') {
-      return !tokens.slice(1).some(t =>
-        t === '-i' || t === '--in-place' || t.startsWith('--in-place=') || /^-[A-Za-z]*i/u.test(t) ||
-        t === '-f' || t === '--file' || t.startsWith('--file=') || /^-[A-Za-z]*f/u.test(t) ||
-        /(?:^|[;\s0-9$,/])w\s+\S/iu.test(t))
-    }
-    if (bin === 'sqlite3') return tokens.some(t => t === '-readonly' || t === '--readonly' || t === '--version' || t === '-version')
-    if (bin === 'git') {
-      let i = 1
-      while (i < tokens.length) {
-        const t = tokens[i]
-        if (t === undefined) return false
-        if (t === '--version' || t === '-v' || t === '--help') return i === tokens.length - 1
-        if (GIT_GLOBAL_BOOL_FLAGS.has(t) || /^--(?:git-dir|work-tree|namespace|config-env)=/u.test(t)) { i++; continue }
-        if (GIT_GLOBAL_VALUE_FLAGS.has(t) && i + 1 < tokens.length) { i += 2; continue }
-        break
-      }
-      if (i >= tokens.length) return false
-      const subcmd = tokens[i]!
-      const rest = tokens.slice(i + 1)
-      if (rest.some(t => t === '--output' || t.startsWith('--output='))) return false
-      if (subcmd === 'branch') return isReadOnlyGitBranch(rest)
-      if (subcmd === 'tag') return isReadOnlyGitTag(rest)
-      if (subcmd === 'remote') return isReadOnlyGitRemote(rest)
-      if (subcmd === 'reflog') return rest.length === 0 || rest[0] === 'show' || (rest[0]?.startsWith('-') ?? false)
-      return index.subcommands.get('git')?.has(subcmd) === true
-    }
-    const sub = index.subcommands.get(bin)
-    return sub !== undefined && tokens.length > 1 && sub.has(String(tokens[1]))
-  }
-  const checkCmd = (raw: string | null | undefined) => {
-    const text = String(raw ?? '').trim()
-    if (!text) return false
-    const segments = splitReadOnlySegments(text)
-    if (segments === null) return false
-    for (const tokens of segments) {
-      let i = 0
-      while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(tokens[i]!)) i++
-      if (i >= tokens.length) return false
-      if (!readOnly(tokens.slice(i))) return false
-    }
-    return true
-  }
-  if (Array.isArray(argv) && argv.length > 0) {
-    const tokens = argv.map(String)
-    const bin = tokens[0]!.split('/').at(-1)
-    if ((bin === 'sh' || bin === 'bash') && tokens[1] === '-c' && tokens.length >= 3) {
-      if (tokens.length >= 5 && tokens[2]!.includes('eval "$1"')) return checkCmd(tokens[4])
-      if (tokens.length === 3) return checkCmd(tokens[2])
-    }
-    return readOnly(tokens)
-  }
-  return checkCmd(cmd)
-}
-
-const STANDARD_WRITES = new RegExp(READ_ONLY_COMMANDS.standardWrites, 'u')
+const STANDARD_WRITES = /^(?:db|sql|source|wm|mail|sudo|requests)(?:\/[A-Za-z0-9_.-]+)?$/u
 
 /**
  * What a run on `topic` may write (`run.writes`): the caller's list, else the topics of the OS's
@@ -994,58 +675,32 @@ const STANDARD_WRITES = new RegExp(READ_ONLY_COMMANDS.standardWrites, 'u')
  * would refuse the run's apply to it, `UNAUTHORIZED_WRITE`). A guest's standing depends on the
  * credential its write carries, so the fold alone decides it.
  */
-export async function osWriteCapability(app: OsApp, topic: string, domain?: string, writes: readonly string[] | null = null) {
-  const resolvedDomain = resolveTopicDomain(app, topic, domain)
+export async function osWriteCapability(app: OsApp, topic: string, writes: readonly string[] | null = null) {
   const authority = app.session?.authority
   const me = app.publicKeyHex ?? app.session?.identity?.publicKeyHex
   const joined = typeof app.isReader === 'function' && app.isReader()
   const mayWrite = (t: string) => !joined || typeof authority?.can !== 'function' || typeof me !== 'string' ||
     authority.can(me, 'write', t, Number.MAX_SAFE_INTEGER)
   if (writes !== null) return [...new Set(writes.map(String))].filter(mayWrite).sort()
-  const topics = app.genesis?.domains?.find?.(d => d.domain === resolvedDomain)?.topics ?? []
-  const environment = (await app.query(topic, { query: 'environment' }).catch(() => null) as Pick<OsState, 'policy'> | null)
+  const view = await app.readView(), topics = view.topics
+  const environment = (await view.query(topic, { query: 'environment' }).catch(() => null) as Pick<OsState, 'policy'> | null)
+  view.release()
   const policy = Array.isArray(environment?.policy?.writes) ? new Set(environment.policy.writes) : null
   return topics.filter(t => (policy !== null ? policy.has(t) : STANDARD_WRITES.test(t)) && mayWrite(t)).sort()
 }
 
 /** Claim a named Unix account on `os/<name>` and ensure `/mnt/home/<name>` exists. */
-export async function claimOsAccount(app: OsApp, { name, accountName, operationId, domain }: { name: string, accountName?: string, operationId?: string, domain?: string } = ({} as { name: string, accountName?: string, operationId?: string, domain?: string })): Promise<OsSummary> {
+export async function claimOsAccount(app: OsApp, { name, accountName, operationId }: { name: string, accountName?: string, operationId?: string } = ({} as { name: string, accountName?: string, operationId?: string })): Promise<OsSummary> {
   const topic = osTopic(name)
-  const resolvedDomain = resolveTopicDomain(app, topic, domain)
-  const op = await submitOperation(app, {
-    domain: resolvedDomain, operationId,
+  const { op, accepted, reason } = await write(app, {
+    operationId,
     updates: [{ topic, command: 'account', input: { name: accountName } }],
   })
-  const settled = await observeOperation(op)
-  await observeOperation(op, 'caughtUp', () => app.caughtUp?.())
-  if (settled.outcome !== 'accepted') throw new Error(`OS_ACCOUNT_REFUSED:${settled.rejectionCode ?? 'refused'}`)
-  markCommittedAccount(app, topic)
+  if (!accepted) throw new Error(`OS_ACCOUNT_REFUSED:${reason}`)
   return (await observeOperation(op, 'readback', () => app.query(topic, null)) as OsSummary)
 }
 
-/**
- * Return `true` iff a simulated `os/<name>` run sent anything to the drive or another topic, made an
- * account, changed the packages, or ran as root.
- */
-export type RanOutcome = { result?: Partial<RunRecord> | null, applies?: readonly import('./shapes.ts').SentCommands[] }
-export function isOsRunModifying(simState: Partial<OsState> | null | undefined, outcome: RanOutcome | null | undefined, beforeState: { count?: number, accounts?: OsAccounts | null } | null = null) {
-  if (!simState || typeof simState !== 'object') return false
-  if ((outcome?.applies?.length ?? 0) > 0) return true
-  // A root run always commits: it consumes its sudo approval even when it changes nothing else.
-  if (typeof outcome?.result?.sudo === 'string' || outcome?.result?.packages !== undefined) return true
-  const beforeAccounts = typeof beforeState?.count === 'number'
-    ? beforeState.count
-    : beforeState && typeof beforeState.accounts === 'object' && beforeState.accounts !== null
-      ? Object.keys(beforeState.accounts).length
-      : null
-  const afterAccounts = simState.accounts && typeof simState.accounts === 'object'
-    ? Object.keys(simState.accounts).length
-    : null
-  if (beforeAccounts !== null && afterAccounts !== null && afterAccounts > beforeAccounts) return true
-  return false
-}
-
-/** Browser-safe `runOnOs`: a command goes out at once and runs then; a read-only one, and one that a person may stop, is tried here first. */
+/** Browser-safe `runOnOs`: run a command. One that changed nothing is answered here (`stored: false`); any other is a write of the log. */
 export async function runOnOs(app: OsApp, options: RunOnOsOptions = ({} as RunOnOsOptions)): Promise<OsRun> {
   const operationId = options.operationId ?? 'os.' + globalThis.crypto.randomUUID()
   let phase = 'prepare'
@@ -1070,43 +725,21 @@ export interface RunOnOsOptions {
   maxFuel?: number | null
   pure?: boolean
   terminal?: boolean // `argv` is started in a terminal: refused as `os:needs_terminal` once it wants to hear from the person there, and then for `execOnOs` (`classifyEffectCommand`)
-  domain?: string
   operationId?: string | null
-  ephemeral?: 'auto' | 'always' | 'never'
+  preview?: boolean // only say what it would do: nothing is written or installed
   wait?: boolean // false: answer once it is written. One that installs packages then changes nothing, and whoever waits for it sends it again (`bringing`)
-  shows?: ShowsOption | null // rows of other domains that the program may be shown when it asks for them (shown-rows.ts); it runs before it is recorded then
+  shows?: ShowsOption | null // rows of other domains that the program may be shown when it asks for them (shown-rows.ts)
   provide?: ProvidePackages | null // brings packages that the command installs (`pkg add`), where the log's host doesn't hold the catalogue
-  signal?: AbortSignal // stops a command before it is recorded. With `ephemeral: 'auto'` the command is tried here first then, in a worker where the session has a run lane, and goes out if it wrote. With `never` it goes out at once, and the signal counts until it is stored.
+  signal?: AbortSignal // stops a command that hasn't gone out yet. What may take long and is to be stopped is a process (`execOnOs`).
 }
 async function runCommand(app: OsApp, {
-  name,
-  cmd = null,
-  argv = null,
-  stdin = null,
-  cwd = null,
-  env = null,
-  accountName = null,
+  name, cmd = null, argv = null, stdin = null, cwd = null, env = null, accountName = null,
   // What the run may write besides the drive (`run.writes`); by default every topic of the OS's
   // domain its policy lets a run write. Never inferred from the command text.
   writes = null,
-  maxFuel = null,
-  pure = false,
-  terminal = false,
-  domain,
-  operationId = null,
-  // `auto`: a read-only command (`likelyReadOnlyShellCommand`), and one with a `signal`, runs as a
-  // simulation and is submitted only if it wrote; any other is submitted at once and its local
-  // fold is the result. `always`: simulate only. `never`: submit at once.
-  ephemeral = 'auto',
-  wait = true,
-  shows = null,
-  provide = null,
-  signal,
-}: RunOnOsOptions = ({} as RunOnOsOptions)): Promise<OsRun> {
-  if (!['auto', 'always', 'never'].includes(ephemeral)) throw new Error(`OS_EPHEMERAL_INVALID:${String(ephemeral)}`)
+  maxFuel = null, pure = false, terminal = false, operationId, preview = false, wait = true, shows = null, provide = null, signal,
+}: RunOnOsOptions & { operationId: string }): Promise<OsRun> {
   const topic = osTopic(name)
-  const resolvedDomain = resolveTopicDomain(app, topic, domain)
-  const id = operationId ?? `os.${globalThis.crypto.randomUUID()}`
   const command = {
     ...(argv !== null ? { argv: argv.map(String) } : { cmd: String(cmd ?? '') }),
     ...(stdin !== null ? (typeof stdin === 'string' ? { stdin } : { stdinBase64: bytesToBase64(stdin) }) : {}),
@@ -1114,18 +747,9 @@ async function runCommand(app: OsApp, {
     ...(env !== null ? { env } : {}),
     ...(accountName !== null ? { name: accountName } : {}),
   }
-  const isBranch = typeof app.sync !== 'function'
-  if (shows !== null && (isBranch || typeof app.simulate !== 'function')) throw Object.assign(new Error('OS_ROWS_UNSUPPORTED: only a log can show rows'), { code: 'OS_ROWS_UNSUPPORTED' })
-  const simulateFirst = !isBranch && typeof app.simulate === 'function' && (ephemeral === 'always' || shows !== null ||
-    (ephemeral === 'auto' && wait !== false && (signal !== undefined || likelyReadOnlyShellCommand(cmd, argv))))
-  const skipAccountCount = !simulateFirst || ephemeral === 'always' || (accountName === null && hasCommittedAccount(app, topic))
-  const [capability, before] = skipAccountCount
-    ? [await osWriteCapability(app, topic, resolvedDomain, writes), null]
-    : await Promise.all([
-      osWriteCapability(app, topic, resolvedDomain, writes),
-      (app.query(topic, { query: 'accountCount' }) as Promise<{ count: number } | null>),
-    ])
-  const runInput = {
+  if (shows !== null && typeof app.sync !== 'function') throw Object.assign(new Error('OS_ROWS_UNSUPPORTED: only a log can show rows'), { code: 'OS_ROWS_UNSUPPORTED' })
+  const capability = await osWriteCapability(app, topic, writes)
+  const input = {
     command,
     ...(capability.length > 0 ? { writes: capability } : {}),
     ...(maxFuel !== null ? { maxFuel } : {}),
@@ -1135,82 +759,11 @@ async function runCommand(app: OsApp, {
   }
   // The run is the write's one signed part: the OS applies the drive and every topic the run
   // writes to right after it (derived applies), so its signed write set is exact.
-  let write: Pick<OsSubmission, 'updates' | 'content'> = { updates: [{ topic, command: 'run', input: runInput }] }
-  const stoppable = signal === undefined ? {} : { signal }
-  let tried: Partial<Pick<OsSubmission, 'operationId' | 'from'>> = {}
-  let shown: Pick<OsSubmission, 'shown'> = {}
-  if (isBranch) {
-    // Its writes are said again when it is published, and the log asks for the packages then
-    for (let round = 0, next = { ...write, operationId: id }; ; round++) {
-      const preview = await submitOperation(app, { ...next, ...stoppable })
-      if (!preview.accepted) {
-        return { operationId: next.operationId, result: null, code: refusalReason(preview) ?? 'os:refused', ephemeral: true, modified: false }
-      }
-      const run = (preview.outcomes?.[0]?.result as RunRecord | undefined), refs = lackingPackages(run)
-      if (refs.length > 0) {
-        if (round === BRING_ROUNDS) return { operationId: next.operationId, result: null, code: 'os:lacks_packages', ephemeral: true, modified: false }
-        next = bringing(next, refs)
-        continue
-      }
-      const st = (((preview as LogBranchSubmitResult).states?.[topic] ?? await app.query(topic, null)) as Partial<OsState>)
-      return { operationId: next.operationId, result: run?.result ?? null, wrote: run?.wrote, ephemeral: true, modified: isOsRunModifying(st, (preview.outcomes?.[0] as RanOutcome | undefined)) }
-    }
-  }
-  if (simulateFirst && app.simulate) {
-    const simulate = app.simulate.bind(app)
-    const attempt = () => simulate({ ...write, operationId: id, ...shown, ...stoppable }).catch(async error => { throw await notRecorded(app, error, id) })
-    let sim = await attempt()
-    const rows = new Map<string, import('./shapes.ts').WantedRow>()
-    for (let round = 0; ; round++) {
-      const answer = sim.outcomes[0]?.result, refs = lackingPackages(answer)
-      if (refs.length > 0) {
-        if (round >= BRING_ROUNDS) return { operationId: id, result: null, code: 'os:lacks_packages', ephemeral: true, modified: false }
-        const next = bringing(write, refs)
-        // A trial for its own sake installs nothing, so it needs none of them
-        if (ephemeral === 'always') write = { updates: next.updates }
-        else {
-          await preparePackages(app, topic, refs, provide)
-          write = next
-        }
-        sim = await attempt()
-        continue
-      }
-      const wants = shows === null ? undefined : (answer as Partial<import('./shapes.ts').WantsRows> | null | undefined)?.wants
-      if (shows === null || wants === undefined) break
-      const known = rows.size
-      for (const row of wants) rows.set(JSON.stringify(row), row)
-      // Asked again for what it has: it would go on so for ever
-      if (rows.size === known || round === SHOWN_ROUNDS) return { operationId: id, result: null, code: 'os:wants_rows', ephemeral: true, modified: false }
-      shown = { shown: await showRows(app, allowedRows([...rows.values()], shows)) }
-      sim = await attempt()
-    }
-    const simState = (sim.states?.[topic] as OsState | undefined), ran = (sim.outcomes?.[0]?.result as RunRecord | undefined)
-    const allAccepted = Array.isArray(sim.outcomes) && sim.outcomes.length > 0 && sim.outcomes.every(o => o.outcome === 'accepted')
-    const modified = ephemeral !== 'always' && allAccepted && isOsRunModifying(simState, sim.outcomes[0] as RanOutcome | undefined, before)
-    if (ephemeral === 'always' || !modified) {
-      if (!allAccepted) {
-        const reason = refusalReason(sim) ?? 'os:refused'
-        return { operationId: id, result: null, code: reason, ephemeral: true, modified: false }
-      }
-      if (accountName === null && before !== null) markCommittedAccount(app, topic)
-      return { operationId: id, result: ran?.result ?? null, ephemeral: true, modified: false }
-    }
-    // It wrote after all: submitted as the same request
-    if (typeof sim.operationId === 'string' && typeof sim.authorTimeMs === 'number') tried = afterTrial({ ...sim, operationId: sim.operationId, authorTimeMs: sim.authorTimeMs })
-  }
-  const submission = { domain: resolvedDomain, operationId: id, ...tried, ...write, ...shown, ...stoppable }
-  if (!wait) return { operationId: id, operation: await submitOperation(app, submission), queued: true, ephemeral: false, modified: true }
-  const { operationId: ranId, done, record } = await submitRun(app, submission, { provide, settled: async op => {
-    // The local fold can answer while catch-up goes on sending the claim of the run.
-    // Surface delivery errors if they arrive before the result without leaking unhandled rejections.
-    const result = observeOperation(op)
-    const caught = observeOperation(op, 'caughtUp', () => app.caughtUp?.()).then(() => result)
-    caught.catch(() => {})
-    return Promise.race([result, caught])
-  } })
-  if (record === null) return { operationId: ranId, result: null, code: done.outcome === 'accepted' ? 'os:not_settled' : refusalReason(done) ?? 'os:refused', ephemeral: false, modified: false }
-  if (accountName === null) markCommittedAccount(app, topic)
-  return { operationId: ranId, result: record.result, wrote: record.wrote, ephemeral: false, modified: true }
+  const asked: OsSubmission & { operationId: string } = { operationId, updates: [{ topic, command: 'run', input }], ...(signal === undefined ? {} : { signal }) }
+  if (!wait) return { operationId, operation: await submitOperation(app, asked), queued: true, stored: true }
+  const { operationId: ranId, stored, reason, record } = await submitRun(app, asked, { provide, preview, show: shows === null ? null : rows => showRows(app, allowedRows(rows, shows)) })
+  if (record === null) return { operationId: ranId, result: null, code: reason ?? 'os:not_settled', stored }
+  return { operationId: ranId, result: record.result, ...(preview ? {} : { wrote: record.wrote }), stored }
 }
 
 const HEX_CAS_RE = /^(?:cas:sha256-)?([0-9a-f]{64})$/u
@@ -1348,7 +901,6 @@ export interface InstallWasiToolPackageOptions {
   bytes: Uint8Array | ArrayBuffer | readonly number[]
   description?: string
   osTopic?: string
-  domain?: string
   operationId?: string
 }
 /** Package and install a standalone `wasi-proc-v3` binary tool onto an OS topic (`installPackage`). */
@@ -1357,13 +909,11 @@ export async function installWasiToolPackage(app: OsApp & Pick<Session, 'cas'>, 
   bytes,
   description = '',
   osTopic = 'os/desktop',
-  domain,
   operationId = `os.installPkg.${globalThis.crypto.randomUUID()}`,
 }: InstallWasiToolPackageOptions = ({} as InstallWasiToolPackageOptions)) {
-  const resolvedDomain = resolveTopicDomain(app, osTopic, domain)
   const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
   admitWasmProgram(raw, { profile: 'posix' })
-  const part = isSealed(app, resolvedDomain) ? 'private' : 'public'
+  const part = isSealed(app, osTopic) ? 'private' : 'public'
   const entryPath = `bin/${name}.wasm`
   const { hash } = await putBlobDag(app.cas, raw, part)
   const wasmRef = casRef(hash)
@@ -1378,8 +928,7 @@ export async function installWasiToolPackage(app: OsApp & Pick<Session, 'cas'>, 
       ...(description ? { description } : {}),
     },
   }, part)
-  const op = await submitOperation(app, {
-    domain: resolvedDomain,
+  const { accepted, reason, outcome } = await write(app, {
     operationId,
     updates: [{
       topic: osTopic,
@@ -1388,12 +937,6 @@ export async function installWasiToolPackage(app: OsApp & Pick<Session, 'cas'>, 
     }],
     content: [pkg.hash],
   })
-  const settled = await observeOperation(op)
-  if (settled.outcome !== 'accepted') {
-    const reason = refusalReason(settled) ?? 'os:install_rejected'
-    throw Object.assign(new Error(reason), {
-      code: 'OS_INSTALL_REJECTED', reason, operationId, phase: 'settlement', outcome: settled.outcome,
-    })
-  }
+  if (!accepted) throw Object.assign(new Error(reason ?? 'os:install_rejected'), { code: 'OS_INSTALL_REJECTED', reason, operationId, phase: 'settlement', outcome })
   return { name, ref: pkg.ref, wasmRef, bytes: raw.byteLength }
 }

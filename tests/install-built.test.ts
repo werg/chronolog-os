@@ -16,7 +16,6 @@ test('install exactly the reviewed /mnt bytes as a public WASI package in one fa
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: identity, creatorAccountId: 'builder',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
@@ -25,7 +24,7 @@ test('install exactly the reviewed /mnt bytes as a public WASI package in one fa
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
+  assert.ok((await app.session.bindTopic({ topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   const name = 'dev'
   await createOs(app, { name })
@@ -71,14 +70,14 @@ test('install a module larger than a run records inline, which the drive keeps b
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: identity, creatorAccountId: 'builder', domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
+    creator: identity, creatorAccountId: 'builder',
   })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
     derive: { policy: { mode: 'execute' } } })
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
+  assert.ok((await app.session.bindTopic({ topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   const name = 'dev'
   await createOs(app, { name, packages: {} })
@@ -104,14 +103,14 @@ test('a command named c++ installs and runs, and the shell runs a program file b
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: identity, creatorAccountId: 'builder', domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
+    creator: identity, creatorAccountId: 'builder',
   })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
     derive: { policy: { mode: 'execute' } } })
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
+  assert.ok((await app.session.bindTopic({ topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   const name = 'dev'
   await createOs(app, { name, packages: {} })
@@ -162,8 +161,7 @@ test('a command named c++ installs and runs, and the shell runs a program file b
 })
 
 test('a private environment cannot export its build into a public package DAG', async () => {
-  const app = { caughtUp: async () => {}, session: {
-    domains: [{ domain: 'os', privacy: { content: { group: 'team' } } }], domainOfTopic: () => 'os',
+  const app = { caughtUp: async () => {}, content: { visibilityFor: () => 'private' }, session: {
     queryFinal: () => assert.fail('private input read'),
   } }
   await assert.rejects(installOsPackageFromVfs(app as unknown as import('../packages/wasm-os/src/shapes.ts').Session, {
@@ -176,7 +174,6 @@ test('install-built admits a program with exceptions, whether or not it shares i
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: identity, creatorAccountId: 'builder',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const store = new MemoryBytesStore()
   const open = () => LogApplicationSession.open({
@@ -187,7 +184,7 @@ test('install-built admits a program with exceptions, whether or not it shares i
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
+  assert.ok((await app.session.bindTopic({ topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   await createOs(app, { name: 'dev' })
 

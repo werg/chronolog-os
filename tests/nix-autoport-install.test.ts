@@ -25,10 +25,10 @@ const preinstalled = () => JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'prein
 const artifact = (attr: string) => resolve(PREINSTALLED_DIR, 'artifacts', attr)
 const update = (topic: string, command: string, args: Record<string, unknown>) => ({ topic, command, input: { command, arguments: args } })
 
-async function openLog(t: test.TestContext, topics: { domain: string, topic: string }[], names: string[]) {
+async function openLog(t: test.TestContext, topics: { topic: string }[], names: string[]) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator, domains: [{ domain: present(topics[0]).domain, isDefaultDomain: true, topics: topics.map(x => x.topic) }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator })
   const apps: Record<string, LogApplicationSession> = {}
   for (const name of names) {
     const identity = name === names[0] ? creator : createLogIdentity()
@@ -49,12 +49,12 @@ async function openLog(t: test.TestContext, topics: { domain: string, topic: str
   return { ...apps, replica } as Record<string, LogApplicationSession> & { replica: () => Promise<LogApplicationSession> }
 }
 
-async function settleOn(app: LogApplicationSession, _domain: string, updates: LogSubmissionUpdate[], operationId = `op.${globalThis.crypto.randomUUID()}`) {
+async function settleOn(app: LogApplicationSession, updates: LogSubmissionUpdate[], operationId = `op.${globalThis.crypto.randomUUID()}`) {
   const done = await (await app.submit({ operationId, updates })).materialized()
   await app.sync()
   return done.outcome === 'accepted' ? 'accepted' : done.rejectionCode
 }
-const settle = (app: LogApplicationSession, updates: LogSubmissionUpdate[], operationId?: string) => settleOn(app, 'os', updates, operationId)
+const settle = (app: LogApplicationSession, updates: LogSubmissionUpdate[], operationId?: string) => settleOn(app, updates, operationId)
 
 test('a converted nixpkgs package publishes with its recipe and installs by an administrator or a passed root vote', { timeout: 300_000 }, async t => {
   const index = preinstalled()
@@ -71,7 +71,7 @@ test('a converted nixpkgs package publishes with its recipe and installs by an a
   assert.equal(present(smoked.cmark).pass, true, JSON.stringify(smoked.cmark))
   const smoke = { pass: true, commands: smoked }
 
-  const publisher = present((await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher'])).publisher)
+  const publisher = present((await openLog(t, [{ topic: 'packages' }], ['publisher'])).publisher)
   await createPackageRegistry(publisher)
   const build = { drvPath: null, outPath: null, narHash: entry.narHash } as unknown as NonNullable<Parameters<typeof packageOutput>[2]>['build']
   const pkg = await packageOutput(publisher.cas, dir, { build, validation, smoke })
@@ -92,11 +92,12 @@ test('a converted nixpkgs package publishes with its recipe and installs by an a
     overlaySha256: entry.overlaySha256, drvPath: null }, 'the drvRef names the nixpkgs revision, attribute and overlay')
   assert.equal(manifest.output.narHash, entry.narHash)
 
-  const room = await openLog(t, [{ domain: 'os', topic: 'os/dev' }, { domain: 'os', topic: 'vfs' }, { domain: 'os', topic: 'sudo' }], ['admin', 'bob', 'cat'])
+  const room = await openLog(t, [{ topic: 'os/dev' }, { topic: 'vfs' }, { topic: 'sudo' }], ['admin', 'bob', 'cat'])
   const admin = present(room.admin), bob = present(room.bob), cat = present(room.cat)
   await createOs(admin, { name: 'dev', sudoTopic: 'sudo', packages: {}, installs: 'administrators' })
   await bindOsServices(admin, { name: 'dev', mail: null })
   await claimOsAccount(admin, { name: 'dev', accountName: 'ann' })
+  for (const app of [admin, bob, cat]) await app.sync()
   for (const [name, app] of Object.entries({ bob, cat })) await claimOsAccount(app, { name: 'dev', accountName: name })
   await Promise.all([admin.sync(), bob.sync(), cat.sync()])
 
@@ -107,6 +108,7 @@ test('a converted nixpkgs package publishes with its recipe and installs by an a
   const asked = await runOnOs(bob, { name: 'dev', cwd: '/mnt', writes: ['sudo'], env: { CHRONOLOG_PRESENT: '2' },
     cmd: `sudo chronolog pkg install cmark ${release.pkgRef}` })
   assert.equal(asked.result?.exitCode, 0, asked.code ?? asked.result?.stderr)
+  await bob.sync()
   await admin.sync()
   const vote = present((await admin.query<{ id: string, argv: string[], cwd: string, status: string }[]>('sudo', { query: 'recent', arguments: {} }))[0])
   assert.deepEqual([vote.argv, vote.status], [request.argv, 'voting'], 'the room votes on exactly the install argv')
@@ -166,11 +168,11 @@ test('a new OS starts with the preinstalled nixpkgs commands; an empty package m
 })
 
 test('a release for another system is refused by name, and nothing is installed', { timeout: 120_000 }, async t => {
-  const publisher = present((await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher'])).publisher)
+  const publisher = present((await openLog(t, [{ topic: 'packages' }], ['publisher'])).publisher)
   await createPackageRegistry(publisher)
   const { ref } = await putTreeDag(publisher.cas, { 'bin/hello': Uint8Array.of(0x7f, 0x45, 0x4c, 0x46) }, 'public')
   // The registry keeps what its writers publish, for whatever system
-  assert.equal(await settleOn(publisher, 'registry', [update('packages', 'publish',
+  assert.equal(await settleOn(publisher, [update('packages', 'publish',
     { name: 'hello', version: '2.12.3', pkgRef: ref, runtime: 'linux-x64', description: '' })]), 'accepted')
 
   const { app } = await openScratchLog(['vfs'])
@@ -180,7 +182,7 @@ test('a release for another system is refused by name, and nothing is installed'
 })
 
 test('a release is trusted only from a trusted publisher with a quorum of matching rebuilds', { timeout: 120_000 }, async t => {
-  const log = await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher', 'alice', 'bob', 'mallory'])
+  const log = await openLog(t, [{ topic: 'packages' }], ['publisher', 'alice', 'bob', 'mallory'])
   const publisher = present(log.publisher), alice = present(log.alice), bob = present(log.bob), mallory = present(log.mallory)
   await createPackageRegistry(publisher)
   const { ref } = await putTreeDag(publisher.cas, { 'bin/hello': Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0) }, 'public')
@@ -229,7 +231,7 @@ test('a release is trusted only from a trusted publisher with a quorum of matchi
 })
 
 test('a root install request refuses a release that any audit marked revoked, as a direct install does', { timeout: 120_000 }, async t => {
-  const publisher = present((await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher'])).publisher)
+  const publisher = present((await openLog(t, [{ topic: 'packages' }], ['publisher'])).publisher)
   await createPackageRegistry(publisher)
   const { commands: [cmarkRaw] } = await packageOutput(publisher.cas, artifact('cmark'), { validation: validateOutput(artifact('cmark')) })
   const cmark = present(cmarkRaw)
@@ -240,7 +242,7 @@ test('a root install request refuses a release that any audit marked revoked, as
   assert.deepEqual(request.argv, ['chronolog', 'pkg', 'install', 'cmark', cmark.pkgRef], 'an unaudited release can be put to a root vote')
 
   // Any registry writer may record an audit; the registry reducer marks the release revoked for it.
-  assert.equal(await settleOn(publisher, 'registry', [update('packages', 'attest', { kind: 'audit', outputRef: cmark.pkgRef, verdict: 'revoked' })]), 'accepted')
+  assert.equal(await settleOn(publisher, [update('packages', 'attest', { kind: 'audit', outputRef: cmark.pkgRef, verdict: 'revoked' })]), 'accepted')
   const versions = await publisher.query<{ revoked?: boolean }[]>('packages', { query: 'versions', arguments: { name: 'cmark' } })
   assert.equal(present(versions[0]).revoked, true, 'the registry lists the audited release as revoked')
   await assert.rejects(installFromRegistry(app, { registryApp: publisher, osName: 'dev', pkgName: 'cmark' }), /REGISTRY_PACKAGE_REVOKED:cmark@1/u)

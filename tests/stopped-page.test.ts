@@ -12,12 +12,13 @@ import { connectLogApplication, serveLogApplication } from '@chronolog/peer-sess
 import { ContentAddressedStore, MemoryBytesStore, putBlobDag, RECEIPT_VERIFIER_METERED_SHA256 } from '@chronolog/peer-session/kernel'
 import { runCli } from '../packages/wasm-os/src/cli.ts'
 import { explainFailure } from '../packages/wasm-os/src/friendly-errors.ts'
-import { createOs, execOnOs, openSandbox, readRunOutput, runOnOs, stoppedCommands, takeBackCommand, whenFolded } from '../packages/wasm-os/src/os.ts'
+import { createOs, execOnOs, openSandbox, readRunOutput, runOnOs, stoppedCommands, takeBackCommand } from '../packages/wasm-os/src/os.ts'
 import { putWasiToolPackage } from '../packages/wasm-os/src/wasi-package.ts'
 import { promptly, quickSettlement } from './helpers.ts'
+import { write } from '../packages/wasm-os/src/operation.ts'
 import { present } from './present.ts'
 
-import type { LogOperation, OsApp, RunResult } from '../packages/wasm-os/src/shapes.ts'
+import type { OsApp, RunResult } from '../packages/wasm-os/src/shapes.ts'
 import type { TestContext } from 'node:test'
 export type StoppedError = import('../packages/wasm-os/src/stopped.ts').StoppedError
 
@@ -35,8 +36,7 @@ const repair = () => { WebAssembly.compile = compile }
 async function openPage(t: TestContext) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const owner = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: owner, creatorAccountId: 'owner',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: owner, creatorAccountId: 'owner' })
   const open = async (identity = owner, store = new MemoryBytesStore()) => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store, syncIntervalMs: 0,
       derive: { policy: { mode: 'execute' } } })
@@ -63,7 +63,7 @@ async function openPage(t: TestContext) {
   return { app, open, member }
 }
 
-const run = (app: LogApplicationSession, cmd: string, options: Partial<Parameters<typeof runOnOs>[1]> = {}) => promptly(runOnOs(app, { name: 'dev', cmd, ephemeral: 'never', ...options }), `"${cmd}" is answered`, 30_000)
+const run = (app: LogApplicationSession, cmd: string, options: Partial<Parameters<typeof runOnOs>[1]> = {}) => promptly(runOnOs(app, { name: 'dev', cmd, ...options }), `"${cmd}" is answered`, 30_000)
 
 /** The error a promise fails with. */
 const failureOf = (promise: Promise<unknown>): Promise<StoppedError> => promise.then(() => assert.fail('it did not fail'), error => error)
@@ -89,7 +89,7 @@ test('a page stopped at a command answers what follows, and taking that command 
   const next = await failureOf(run(app, 'echo late > /mnt/late'))
   assert.deepEqual([next.code, next.sent], ['FOLD_STOPPED', false])
   assert.match(next.message, /was not sent/u)
-  assert.equal((await run(app, 'echo here', { ephemeral: 'auto' })).result?.stdout, 'here\n')
+  assert.equal((await run(app, 'echo here')).result?.stdout, 'here\n')
   const job = await failureOf(promptly(execOnOs(app, { name: 'dev', argv: ['nano'], pid: 'p1', tty: { cols: 80, rows: 24 } }), 'a terminal program is answered', 30_000))
   assert.deepEqual([job.code, job.sent], ['FOLD_STOPPED', false])
   // A write to the drive is kept, waits, and is answered too
@@ -126,6 +126,7 @@ test('a page stopped at a command answers what follows, and taking that command 
   // What waited went on, what was refused never ran, and the command left nothing
   for (const [device, word] of ([[app, 'one'], [other, 'two'], [writer, 'three']] as const)) {
     assert.equal((await run(device, `echo ${word} | tee /mnt/${word}`)).result?.stdout, word + '\n')
+    await device.sync()
   }
   await app.sync()
   const left = await files(app)
@@ -134,17 +135,15 @@ test('a page stopped at a command answers what follows, and taking that command 
   assert.deepEqual(await files(fresh), left, 'a new device reads the same drive')
   const last = await app.submit({ updates: [{ topic: 'vfs', command: 'mkdir', input: { command: 'mkdir', arguments: { path: '/last' } } }] })
   await promptly(last.finalized(), 'the page settles again', 60_000)
-  assert.equal((await app.publishCheckpoint('os')).length, 1, 'a checkpoint can be made')
+  assert.equal((await app.publishCheckpoint('/')).length, 1, 'a checkpoint can be made')
 })
 
-test('a command this device tried first and could not finish is not recorded, and the page goes on', async t => {
+test('a preview that this device cannot finish records nothing, and the page goes on', async t => {
   const { app } = await openPage(t)
-  for (const options of ([{ ephemeral: 'always' }, { ephemeral: 'auto', signal: new AbortController().signal }] as const)) {
-    const error = await failureOf(run(app, STOPS, options))
-    assert.equal(error.code, 'OS_RUN_FAULT')
-    assert.match(present(explainFailure(error)).title, /Nothing was changed or recorded/u)
-    assert.deepEqual(stoppedCommands(app), [])
-  }
+  const error = await failureOf(run(app, STOPS, { preview: true }))
+  assert.equal(error.code, 'OS_RUN_FAULT')
+  assert.match(present(explainFailure(error)).title, /Nothing was changed or recorded/u)
+  assert.deepEqual(stoppedCommands(app), [])
   assert.equal((await run(app, 'echo on')).result?.stdout, 'on\n')
 })
 
@@ -161,8 +160,7 @@ test('an attachment of the page answers with the words of the session it is serv
   const refused = await failureOf(run(tab as unknown as LogApplicationSession, 'echo late > /mnt/late'))
   assert.deepEqual([refused.code, refused.sent, refused.stopped?.author?.name], ['FOLD_STOPPED', false, 'Ann'])
   assert.match(refused.message, /check > \/mnt\/checked.*Ann can take this one command back/su)
-  const kept = await remote.write('vfs', 'mkdir', { command: 'mkdir', arguments: { path: '/kept' } })
-  const waits = await failureOf(promptly(whenFolded(tab, kept as unknown as LogOperation, 'vfs'), 'a write of an attachment is answered', 30_000))
+  const waits = await failureOf(promptly(write(tab, { updates: [{ topic: 'vfs', command: 'mkdir', input: { command: 'mkdir', arguments: { path: '/kept' } } }] }), 'a write of an attachment is answered', 30_000))
   assert.deepEqual([waits.code, waits.sent, waits.stopped?.what], ['FOLD_STOPPED', true, STOPS])
 })
 
@@ -185,18 +183,6 @@ test('the command line and an agent see the stop, ask before taking it back, and
   assert.deepEqual((await cli(app, 'take-back', factId, '--yes') as { stopped: unknown[] }).stopped, [])
   assert.equal((await execute('sandbox_exec', { cmd: 'echo x | tee /mnt/x' }) as { stdout: string }).stdout, 'x\n')
 
-})
-
-test('a wait that passes by itself is waited for, not answered as a stop', async () => {
-  const folds = new Map([['os', { reason: 'missing-content', missing: ['ab'], factId: 'f', message: 'FOLD_INTERRUPTED: missing content ab' }]])
-  let answer: (done: unknown) => void = () => {}
-  const op = { id: 'g', materialized: () => new Promise(resolve => { answer = resolve }) }
-  const app = { session: { interruptedFolds: folds }, sync: async () => {}, onChange: () => () => {} } as unknown as OsApp
-  assert.deepEqual(stoppedCommands(app), [])
-  const waiting = whenFolded(app, op as unknown as LogOperation)
-  assert.equal(await Promise.race([waiting, new Promise(resolve => setTimeout(resolve, 600, 'waits'))]), 'waits')
-  answer({ outcome: 'accepted' })
-  assert.deepEqual(await waiting, { outcome: 'accepted' })
 })
 
 test('output that is not text reads as a line with its size, and its bytes stay in reach', async () => {
@@ -227,9 +213,9 @@ test('a shell session keeps its directory and variables past output that is not 
     return { ...sim, outcomes: [{ ...firstOutcome, result: { ...firstOutcome.result, result: { ...result, stdout: '', stdoutRef: `cas:sha256-${hash}` } } }] }
   }) as unknown as typeof app.simulate
   const shell = (await openSandbox(app, { name: 'dev' })).shell()
-  const printed = await shell.exec('cd /pkg; export WORD=größe; echo BIN', { ephemeral: 'always' })
+  const printed = await shell.exec('cd /pkg; export WORD=größe; echo BIN', { preview: true })
   assert.match(printed.stdout, /^4 bytes of binary output/u)
-  assert.equal((await shell.exec('echo "$PWD $WORD"', { ephemeral: 'always' })).stdout, '/pkg größe\n')
+  assert.equal((await shell.exec('echo "$PWD $WORD"', { preview: true })).stdout, '/pkg größe\n')
 })
 
 // Last: what it repairs stays repaired

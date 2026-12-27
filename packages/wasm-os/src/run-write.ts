@@ -7,10 +7,10 @@
 // would install what its write doesn't bring changes nothing and answers what is lacking (`brings` of its
 // record, os-topic.ts). It is then written again with that. A run with a passed vote does the same.
 import { parseCasRef } from '@chronolog/peer-session/kernel'
-import { observeOperation, submitOperation } from './operation.ts'
+import { observeOperation, operationError, refusalReason, write, type Written } from './operation.ts'
+import { notRecorded } from './stopped.ts'
 
-import type { CasRef, KeptRun, OsApp, OsConfig, OsSubmission, RunRecord, Submitted } from './shapes.ts'
-import type { SettledWrite } from './operation.ts'
+import type { CasRef, KeptRun, OsApp, OsConfig, OsSubmission, RunRecord, WantedRow, WantsRows } from './shapes.ts'
 
 /**
  * Puts packages into `app.cas`, from where they go to the log's host with the write:
@@ -18,20 +18,18 @@ import type { SettledWrite } from './operation.ts'
  */
 export type ProvidePackages = (refs: CasRef[]) => Promise<void>
 
-/** How often a run may be written again: each time it installed something else than the time before. */
-export const BRING_ROUNDS = 4
+/** How often a run may be made again: each time it asked for something else than the time before. */
+const ROUNDS = 8
 
 /** The packages a run would install and its write lacks. None: its answer stands. */
 export const lackingPackages = (record: unknown): readonly CasRef[] => (record as Partial<RunRecord> | null | undefined)?.brings ?? []
 
 /** The same run as a write of its own that brings `refs` too. Its first update is the run's. */
 export function bringing<S extends Pick<OsSubmission, 'updates' | 'operationId' | 'content'>>(submission: S, refs: readonly CasRef[]): S {
-  // (a trial of the run without them says nothing of this one)
-  const { from: _, ...asked } = submission as S & Pick<OsSubmission, 'from'>
   const [run, ...others] = submission.updates
   const input = run?.input as { brings?: readonly CasRef[] }
   return {
-    ...asked,
+    ...submission,
     // Named by the first write, so that a retry finds both
     ...(submission.operationId !== undefined ? { operationId: submission.operationId + '.brings' } : {}),
     content: [...new Set([...submission.content ?? [], ...refs.map(parseCasRef)])],
@@ -71,29 +69,60 @@ export async function readRunRecord(app: OsApp, topic: string, operationId: stri
 
 export interface SubmitRunOptions {
   provide?: ProvidePackages | null // leave it out where the log's host holds the packages
-  settled?: (op: Submitted) => Promise<SettledWrite> // how the caller waits for a write's outcome here
+  /** Gets the rows of other logs and domains that the run asks for. Without it a run is shown none. */
+  show?: ((rows: readonly WantedRow[]) => Promise<OsSubmission['shown']>) | null
+  /** Only says what the run would do here. Nothing is written or installed. */
+  preview?: boolean
 }
+/** What a run came to. `record` is null for one that was refused. */
+export type WrittenRun = Omit<Written, 'op'> & { readonly record: KeptRun | RunRecord | null }
+
+/** Say what a submission would do here, without making it. */
+async function trial(app: OsApp, asked: OsSubmission & { operationId: string }): Promise<Omit<Written, 'op'>> {
+  const { operationId } = asked
+  const { outcomes } = await app.simulate(asked).catch(async error => { throw operationError(await notRecorded(app, error, operationId), operationId, 'simulate') })
+  const accepted = outcomes.length > 0 && outcomes.every(at => at.outcome === 'accepted'), reason = accepted ? null : refusalReason({ outcomes }) ?? 'refused'
+  return { operationId, opId: null, stored: false, accepted, outcome: accepted ? 'accepted' : 'rejected', reason, rejectionCode: reason, outcomes }
+}
+
 /**
- * Write a run (the first update of `submission`) and wait for what it came to here; with the packages it
- * installs, if it does. `record` is null for one that was refused.
+ * Write a run (the first update of `asked`), or answer it where it changed nothing. One that lacks packages or rows
+ * changed nothing either: it is made again with them, as an operation of its own name, which a retry finds.
  */
-export async function submitRun(app: OsApp, submission: OsSubmission & { operationId: string }, { provide = null, settled = observeOperation }: SubmitRunOptions = {}): Promise<{ operationId: string, done: SettledWrite, record: KeptRun | null }> {
-  const topic = submission.updates[0]?.topic as string
-  for (let next = submission, round = 0; ; round++) {
-    const { operationId } = next
-    const op = await submitOperation(app, next)
-    let done = await settled(op)
-    if (next.content?.length && done.outcome === 'accepted' && app.sync) {
-      // Until here only this device took it. Whether the packages are there the log's host says. One that can't be
-      // reached now says it later, as with any write
-      await Promise.resolve(app.sync()).catch(() => {})
-      done = await observeOperation(op)
+export async function submitRun(app: OsApp, asked: OsSubmission & { operationId: string }, { provide = null, show = null, preview = false }: SubmitRunOptions = {}): Promise<WrittenRun> {
+  const topic = asked.updates[0]?.topic as string, rows = new Map<string, WantedRow>(), hosted = typeof app.sync === 'function'
+  for (let next = asked, round = 0; ; round++) {
+    let done: Omit<Written, 'op'>, record: KeptRun | RunRecord | null
+    if (preview) {
+      done = await trial(app, next)
+      record = done.accepted ? done.outcomes[0]?.result as RunRecord : null
+    } else {
+      const { op, ...made } = await write(app, { ...next, mayOnlyRead: true })
+      done = made
+      if (next.content?.length && made.accepted && made.stored && hosted) {
+        // Whether the packages are there the log's host says. One that can't be reached now says it later, as with any write
+        await Promise.resolve(app.sync?.()).catch(() => {})
+        const { outcome, rejectionCode } = await observeOperation(op)
+        done = { ...made, accepted: outcome === 'accepted', outcome, reason: rejectionCode, rejectionCode }
+      }
+      record = !done.accepted ? null : made.outcomes.length > 0 ? made.outcomes[0]?.result as RunRecord
+        : await observeOperation(op, 'output', () => readRunRecord(app, topic, made.operationId))
     }
-    const record = done.outcome === 'accepted' ? await observeOperation(op, 'output', () => readRunRecord(app, topic, operationId)) : null
-    const refs = lackingPackages(record)
-    if (refs.length === 0) return { operationId, done, record }
-    if (round === BRING_ROUNDS) throw Object.assign(new Error('os:lacks_packages'), { code: 'os:lacks_packages' })
-    await preparePackages(app, topic, refs, provide)
-    next = bringing(next, refs)
+    const refs = lackingPackages(record), wants = (record as Partial<WantsRows> | null)?.wants ?? []
+    if (refs.length === 0 && wants.length === 0) return { ...done, record }
+    const known = rows.size
+    for (const row of wants) rows.set(JSON.stringify(row), row)
+    // Asked again for what it has: it would go on so for ever
+    if (round === ROUNDS || (wants.length > 0 && (show === null || rows.size === known))) {
+      const code = refs.length > 0 ? 'os:lacks_packages' : 'os:wants_rows'
+      return { ...done, accepted: false, outcome: 'rejected', reason: code, rejectionCode: code, record: null }
+    }
+    if (refs.length > 0) {
+      // (a branch's writes are said again when it is published, and the log asks for the packages then)
+      if (!preview && hosted) await preparePackages(app, topic, refs, provide)
+      const { content, ...bringer } = bringing(next, refs)
+      // A preview installs nothing, so the packages need not be there
+      next = preview ? bringer : { ...bringer, content }
+    } else next = { ...next, operationId: next.operationId + '.shown', shown: await show!([...rows.values()]) }
   }
 }

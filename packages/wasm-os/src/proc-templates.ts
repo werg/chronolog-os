@@ -8,8 +8,7 @@
 // Every subsequent launch O(1) copy-on-write forks that template in one atomic fact
 // (`fork` + `setPermissions` + `resize` with SIGWINCH) with zero boot fuel.
 
-import { observeOperation, queryOptionalTopic, writeAndWatch } from './operation.ts'
-import { resolveTopicDomain } from './internal/util.ts'
+import { observeOperation, queryOptionalTopic, write } from './operation.ts'
 import { processTreeTopic, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.ts'
 
 export const TEMPLATE_PREFIX = 'tpl-'
@@ -721,8 +720,7 @@ export function createProcessTemplatePool({
 }
 
 /** Create a template-pool transport directly over a Chronolog `LogApplicationSession`. */
-export function procTreeTemplateTransport(app: OsApp, { topic = 'procs', domain: rawDomain }: { topic?: string, domain?: string } = {}): Required<TemplateTransport> {
-  const domain = resolveTopicDomain(app, topic, rawDomain)
+export function procTreeTemplateTransport(app: OsApp, { topic = 'procs' }: { topic?: string } = {}): Required<TemplateTransport> {
   const get = (pid: string) => (app.query(topic, { query: 'get', arguments: { pid } }) as Promise<ProcRecord | null>)
   return {
     get,
@@ -732,7 +730,7 @@ export function procTreeTemplateTransport(app: OsApp, { topic = 'procs', domain:
     },
     async apply(updates, { check, signal = null } = ({} as TemplateApplyOptions)) {
       if (signal?.aborted) throw templateError('aborted', 'Template operation was cancelled.')
-      const { op, accepted, reason } = await writeAndWatch(app).write({ domain, updates, ...(signal && { signal }) })
+      const { op, accepted, reason } = await write(app, { updates, ...(signal && { signal }) })
       if (!accepted) throw templateError('refused', String(reason ?? 'Template operation was refused.'), { reason })
       const pids = new Set((updates.filter(u => u.topic === topic).map(u => u.input?.arguments?.childPid ?? u.input?.arguments?.pid).filter(Boolean) as string[]))
       const procs: Record<string, ProcRecord> = {}
@@ -744,7 +742,7 @@ export function procTreeTemplateTransport(app: OsApp, { topic = 'procs', domain:
   }
 }
 
-// A concurrent input, exit or policy change can land before caughtUp returns.
+// A concurrent input, exit or policy change can land with it.
 function reconciledTemplate(proc: ProcView | null | undefined, isClean: (proc: ProcView | null | undefined) => boolean, permissions: Partial<ProcPermissions>) {
   return isClean(proc) && sameTemplatePermissions(proc?.permissions, permissions)
 }
@@ -760,7 +758,6 @@ export interface WarmTemplate {
   skipped?: string
 }
 export interface WarmTemplateOptions {
-  domain?: string
   osTopic?: string // whose jobs `jobName` names
   parent?: Pick<OsApp, 'session'> | null // the session a fork was made from: a branch holds no bindings, and only the same job spec finds the parent's template
   jobName?: string | null
@@ -788,7 +785,6 @@ export interface WarmTemplateOptions {
  * without disturbing the clean checkpoint.
  */
 export async function ensureWarmProcessTemplate(app: OsApp, {
-  domain: rawDomain,
   osTopic = 'os/desktop',
   jobName = null,
   descriptorRef = null,
@@ -808,7 +804,6 @@ export async function ensureWarmProcessTemplate(app: OsApp, {
   operationPrefix = 'proc.prewarm',
   prefetchContent = true,
 }: WarmTemplateOptions = {}): Promise<WarmTemplate> {
-  const domain = resolveTopicDomain(parent ?? app, osTopic, rawDomain)
   const bindingJobs = boundJobs((parent ?? app).session, osTopic)
   const boundJob = typeof jobName === 'string' && record(bindingJobs) ? bindingJobs[jobName] : null
   const jobSpec = typeof boundJob === 'string' ? null : boundJob
@@ -849,11 +844,7 @@ export async function ensureWarmProcessTemplate(app: OsApp, {
     profile: { argv: resolvedArgv, env: resolvedEnv, cwd } })
   const request = { query: 'get', arguments: { pid: tplPid, ...(includeHistory ? {} : { history: 'refs' }) } }
   const apply = async (updates: CommandUpdate[]) => {
-    const { op, accepted, rejectionCode } = await writeAndWatch(app).write({
-      domain,
-      operationId: `${operationPrefix}.${globalThis.crypto.randomUUID()}`,
-      updates,
-    }, { after: 'caughtUp' })
+    const { op, accepted, rejectionCode } = await write(app, { operationId: `${operationPrefix}.${globalThis.crypto.randomUUID()}`, updates })
     if (!accepted) throw new Error(String(rejectionCode ?? 'prewarm refused'))
     return observeOperation(op, 'readback', () => (app.query(topic, request) as Promise<ProcView | null>))
   }
@@ -896,14 +887,13 @@ export async function ensureWarmProcessTemplate(app: OsApp, {
  * (`tpl-python-repl-<hash>`) via `ensureWarmProcessTemplate`.
  */
 export async function ensureWarmPythonRepl(app: OsApp, {
-  domain,
   osTopic = 'os/desktop',
   descriptorRef = null,
   cwd = '/mnt/shared',
   permissions = null,
   prefetchContent = true,
   parent = null,
-}: Pick<WarmTemplateOptions, 'domain' | 'osTopic' | 'jobName' | 'descriptorRef' | 'cwd' | 'permissions' | 'prefetchContent' | 'parent'> = {}): Promise<WarmTemplate> {
+}: Pick<WarmTemplateOptions, 'osTopic' | 'jobName' | 'descriptorRef' | 'cwd' | 'permissions' | 'prefetchContent' | 'parent'> = {}): Promise<WarmTemplate> {
   const pyJob = boundJobs((parent ?? app).session, osTopic)?.python3
   const resolved = typeof descriptorRef === 'string'
     ? descriptorRef
@@ -914,7 +904,6 @@ export async function ensureWarmPythonRepl(app: OsApp, {
   const { argv, env } = pythonReplProfile(record(pyJob) ? pyJob : null)
   return ensureWarmProcessTemplate(app, {
     parent,
-    domain,
     osTopic,
     jobName: 'python3',
     descriptorRef: resolved,
@@ -938,15 +927,13 @@ export async function ensureWarmPythonRepl(app: OsApp, {
  */
 export async function ensureWarmProgramTemplates(app: OsApp, {
   jobs = ['python3'],
-  domain: rawDomain,
   osTopic = 'os/desktop',
   cwd = '/mnt/shared',
   permissions = null,
   parent = null,
   onError = null,
-}: Pick<WarmTemplateOptions, 'domain' | 'osTopic' | 'cwd' | 'permissions' | 'parent'> & { jobs?: readonly (string | WarmTemplateOptions)[],
+}: Pick<WarmTemplateOptions, 'osTopic' | 'cwd' | 'permissions' | 'parent'> & { jobs?: readonly (string | WarmTemplateOptions)[],
    onError?: ((program: string, error: unknown) => void) | null } = {}): Promise<Record<string, WarmTemplate & { error?: unknown }>> {
-  const domain = resolveTopicDomain(parent ?? app, osTopic, rawDomain)
   const bindingJobs = boundJobs((parent ?? app).session, osTopic)
   if (record(bindingJobs) && typeof app.session?.fetchContent === 'function') {
     const hashes: Set<string> = new Set()
@@ -967,9 +954,9 @@ export async function ensureWarmProgramTemplates(app: OsApp, {
     const name = spec?.jobName ?? 'proc'
     try {
       if (name === 'python3' || name === 'python') {
-        results[name] = await ensureWarmPythonRepl(app, { domain, osTopic, cwd, permissions, parent, prefetchContent: false, ...spec })
+        results[name] = await ensureWarmPythonRepl(app, { osTopic, cwd, permissions, parent, prefetchContent: false, ...spec })
       } else {
-        results[name] = await ensureWarmProcessTemplate(app, { domain, osTopic, cwd, permissions, parent, prefetchContent: false, ...spec })
+        results[name] = await ensureWarmProcessTemplate(app, { osTopic, cwd, permissions, parent, prefetchContent: false, ...spec })
       }
     } catch (error) {
       results[name] = { pid: null, error }

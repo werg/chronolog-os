@@ -75,7 +75,7 @@ async function readTree(app: PreviewApp, query: Query, osName: string, branch: s
     if (toHex(hash) !== info.sha256) throw new Error('PREVIEW_FILE_CHANGED')
     files[path] = bytes
   }))
-  const isPublic = (topic: string) => session?.domains?.some(d => d.domain === session.domainOfTopic?.(topic) && d.privacy?.content === 'public')
+  const isPublic = (topic: string) => app.content?.visibilityFor?.(topic) === 'public'
   const cas = app.cas && isPublic(os) && isPublic(drive) ? app.cas : new ContentAddressedStore({ store: new MemoryBytesStore() })
   const { ref: treeRoot } = await putTreeDag(cas, files)
   return { branch, treeRoot, files, intent }

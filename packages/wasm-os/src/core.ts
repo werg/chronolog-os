@@ -8,7 +8,7 @@ import type { ChannelApp } from './channels.ts'
 import type { EnvLock, EnvManifest } from './env.ts'
 export type CorePreset = keyof typeof ENV_PRESETS
 /** The log a preset's releases are read from: a session, or an adapter with only the session's fold (`session`). */
-export type CoreApp = Pick<Session, 'logId' | 'caughtUp'> & { cas: CasSource, session: Pick<Session['session'], 'domainOfTopic' | 'query'>,
+export type CoreApp = Pick<Session, 'logId' | 'caughtUp'> & { cas: CasSource, session: Pick<Session['session'], 'query'>,
    readView?: Session['readView'] }
 export type RegistryView = Awaited<ReturnType<Session['readView']>> | null
 export type CasMirror = { fetchNode(hash: string): Promise<{ hash: string, bytes: Uint8Array } | null> }
@@ -75,7 +75,7 @@ async function resolve(app: CoreApp, manifest: EnvManifest, topic: string, cas: 
     },
     async query(name, query) {
       view ??= await snapshot()
-      return view ? view.query(name, query) : app.session.query((app.session.domainOfTopic(name) as string), name, query)
+      return view ? view.query(name, query) : app.session.query(name, query)
     },
   }
   try {

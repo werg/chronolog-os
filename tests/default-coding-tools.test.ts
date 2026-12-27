@@ -65,7 +65,6 @@ test('guest OS shell runs native WASI chronolog-tools (zip, unzip, npm), dd, nod
   const creator = createLogIdentity()
   const genesis = await createLog(host, {
     creator,
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, host, identity: creator, store: new MemoryBytesStore(), syncIntervalMs: 0,
@@ -75,7 +74,7 @@ test('guest OS shell runs native WASI chronolog-tools (zip, unzip, npm), dd, nod
   await app.sync()
 
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
 
   // Bare createOs with ONLY directly-compiled WASI coding tools (ZERO Python needed!)
@@ -148,7 +147,6 @@ test('native Chronolog/Tendril Git supports switch, restore, reset, rm, mv, stas
   const bob = createLogIdentity()
   const genesis = await createLog(host, {
     creator: alice,
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'source'] }],
   })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
 
@@ -165,7 +163,7 @@ test('native Chronolog/Tendril Git supports switch, restore, reset, rm, mv, stas
   await submitter.sync()
 
   const std = await seedStandardModules(submitter.cas)
-  assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'source', module: present(std['chronolog/source']), exportName: 'sourceRepo', imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await submitter.session.bindTopic({ topic: 'source', module: present(std['chronolog/source']), exportName: 'sourceRepo', imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await submitter.sync()
   await createOs(submitter, { name: 'dev', packages: {} })
 
@@ -319,14 +317,14 @@ test('native Chronolog/Tendril Git supports switch, restore, reset, rm, mv, stas
 test('node answers as Node 24 does: inspect, the event loop, require and child_process, node:fs/promises, stdin and node --test', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, { creator, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }] })
+  const genesis = await createLog(host, { creator })
   const app = await LogApplicationSession.open({
     genesis, host, identity: creator, store: new MemoryBytesStore(), syncIntervalMs: 0, derive: { policy: { mode: 'execute' } },
   })
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev', packages: {} })
   await installStarterPackages(app, { name: 'dev', packages: ['node'] })
@@ -385,14 +383,14 @@ node app.mjs one 'two three'; echo $?`, ['{ n: [ 1, 2 ] } [ \'x\' ] [ \'one\', \
 test('node streams print what Node prints, and commands of npm packages get their arguments, their input and their own imports', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, { creator, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }] })
+  const genesis = await createLog(host, { creator })
   const app = await LogApplicationSession.open({
     genesis, host, identity: creator, store: new MemoryBytesStore(), syncIntervalMs: 0, derive: { policy: { mode: 'execute' } },
   })
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev', packages: {} })
   await installStarterPackages(app, { name: 'dev', packages: ['node', 'chronolog-tools'] })
@@ -452,14 +450,14 @@ timeout 0.5 sh -c 'while :; do :; done'; echo "ended $?"`)
 test('python3 has sqlite3, runs asyncio, and starts itself and the shell\'s commands with subprocess', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, { creator, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }] })
+  const genesis = await createLog(host, { creator })
   const app = await LogApplicationSession.open({
     genesis, host, identity: creator, store: new MemoryBytesStore(), syncIntervalMs: 0, derive: { policy: { mode: 'execute' } },
   })
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev' })
 

@@ -7,7 +7,7 @@
 // paths, and only then makes a step of the process, which finds out by itself what happened.
 //
 // Nothing runs while nobody watches. Where somebody does, a write elsewhere on the drive costs two small queries.
-import { queryOptionalTopic, writeAndWatch } from './operation.ts'
+import { queryOptionalTopic, write } from './operation.ts'
 import { canonicalJson, sha256Hex } from './internal/util.ts'
 import { stepRefusals } from './step-refusals.ts'
 import type { GatewayApp } from './http.ts'
@@ -44,7 +44,6 @@ interface Job {
 
 export function createDriveWatch(app: GatewayApp, { mine, procTopic = 'procs', vfsTopic = 'vfs', everyMs = 100, onError }: DriveWatchOptions) {
   if (typeof mine !== 'function') throw new Error('DRIVE_WATCH_MINE_REQUIRED')
-  const log = writeAndWatch(app)
   const refusals = stepRefusals()
   const jobs = new Map<string, Job>()
   // What may be another than this device knows
@@ -126,7 +125,7 @@ export function createDriveWatch(app: GatewayApp, { mine, procTopic = 'procs', v
       const submission = { operationId: 'drive-watch:' + (await sha256Hex(encoder.encode(canonicalJson(name)))).slice(0, 40),
         updates: [{ topic: procTopic, input: { command: 'step', arguments: { pid, wake: 'drive' } } }] } as OsSubmission
       if (stopped) return
-      const { accepted, outcome, reason } = await log.write(submission)
+      const { accepted, outcome, reason } = await write(app, submission)
       if (accepted) { job.settled = settled; return }
       // It has ended, or somebody has removed it
       if (/^proc:(?:terminated|unknown_pid)$/u.test(reason ?? '')) { job.settled = settled; procsMoved = true; return }
@@ -169,7 +168,7 @@ export function createDriveWatch(app: GatewayApp, { mine, procTopic = 'procs', v
     },
     start() {
       if (unsubscribe || stopped) return
-      unsubscribe = log.watch(change => {
+      unsubscribe = app.onChange(change => {
         const moved = (topic: string) => !change?.changedTopics || change.changedTopics.includes(topic)
         const procs = moved(procTopic), drive = moved(vfsTopic)
         procsMoved ||= procs

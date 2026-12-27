@@ -84,21 +84,6 @@ test('interactions and saves guard process basis, file protection, and reject st
   )
 })
 
-test('an input goes out as the trial it follows, so its program does not run again; a trial on a branch is not the log\'s', async () => {
-  const proc = (({ incarnation: 'inc-1', step: 1, checkpointRoot: 'cp', stateRoot: 'st', status: 'waiting', waitReason: 'stdin' } as unknown) as import('../packages/wasm-os/src/shapes.ts').ProcRecord)
-  const updates = [{ topic: 'procs', command: 'deliver', input: { command: 'deliver', arguments: { pid: 'p1', kind: 'stdin', data: 'x' } } }]
-  const planned = (named: { operationId?: string, authorTimeMs?: number }) => planProcOperation({ id: 'op-1', scope: 'log-1', pid: 'p1', updates, read: async () => ({ proc }),
-    simulate: async submission => {
-      assert.equal('from' in submission, false)
-      return { outcomes: [{ outcome: 'accepted' }], states: { procs: { procs: { p1: proc } } }, ...named }
-    } })
-  const task = await planned({ operationId: 'op-1', authorTimeMs: 5 })
-  assert.deepEqual(task.intent.submission.from, { operationId: 'op-1', authorTimeMs: 5 })
-  assert.equal(validProcSubmission(task, 'procs'), true)
-  assert.equal(validProcSubmission({ ...task, intent: { ...task.intent, submission: { ...task.intent.submission, from: { operationId: 'op-2', authorTimeMs: 5 } } } }, 'procs'), false)
-  for (const other of [{}, { operationId: 'sim.1', authorTimeMs: 5 }]) assert.equal((await planned(other)).intent.submission.from, undefined)
-})
-
 test('only a refused template fork can trigger a cold notebook launch', async () => {
   const descriptorRef = 'cas:sha256-' + 'a'.repeat(64)
   const templatePid = 'tpl-python-kernel-aaaaaaaaaaaa'
@@ -176,14 +161,14 @@ test('template discovery only treats an absent binding as a cold start', async (
       query: async () => { throw failure },
       submit: async () => { submissions++; throw Error('unexpected launch') },
     }
-    const error = await ensure(app, { descriptorRef }).catch(error => error)
+    const error = await ensure(app as unknown as OsApp, { descriptorRef }).catch(error => error)
     assert.equal(submissions, 0, 'a failed read must not launch a duplicate template')
     assert.equal(error, failure)
     app.query = async topic => { throw Error('SESSION_TOPIC_NOT_QUERYABLE:' + topic) }
-    await assert.rejects(ensure(app, { descriptorRef }), /unexpected launch/u)
+    await assert.rejects(ensure(app as unknown as OsApp, { descriptorRef }), /unexpected launch/u)
     assert.equal(submissions, 1)
     app.query = async topic => { throw Error('UNKNOWN_TOPIC:' + topic) }
-    await assert.rejects(ensure(app, { descriptorRef }), /unexpected launch/u)
+    await assert.rejects(ensure(app as unknown as OsApp, { descriptorRef }), /unexpected launch/u)
     assert.equal(submissions, 2)
   }
 })

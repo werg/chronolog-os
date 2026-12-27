@@ -15,7 +15,6 @@ test('SQLite writes ordinary VFS databases, with copy-on-success updates and rea
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: identity, creatorAccountId: 'builder',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
@@ -24,7 +23,7 @@ test('SQLite writes ordinary VFS databases, with copy-on-success updates and rea
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev' })
   const wasmBytes = readFileSync(new URL('../packages/wasm-os-tools/artifacts/sqlite3.wasm', import.meta.url))
@@ -32,7 +31,7 @@ test('SQLite writes ordinary VFS databases, with copy-on-success updates and rea
   const run = async (cmd: string, stdin: string | null = null, code = 0) => {
     const op = await runOnOs(app, { name: 'dev', cwd: '/mnt', cmd, stdin })
     assert.equal(op.result?.exitCode, code, [cmd, op.code, op.result?.stderr].join(' '))
-    return { ...op.result, ephemeral: op.ephemeral }
+    return { ...op.result, stored: op.stored }
   }
 
   assert.equal((await run('sqlite3 :memory: "SELECT 6*7"')).stdout, '42\n')
@@ -42,7 +41,7 @@ test('SQLite writes ordinary VFS databases, with copy-on-success updates and rea
   `)
   const before = (await run('sha256sum data/tasks.db')).stdout
   const records = await run('sqlite3 -json -readonly data/tasks.db "SELECT id,title FROM task ORDER BY id"')
-  assert.equal(records.ephemeral, true)
+  assert.equal(records.stored, false)
   assert.deepEqual(JSON.parse(records.stdout), [{ id: 1, title: 'alpha' }, { id: 2, title: 'b,eta' }])
   assert.equal((await run('sqlite3 -csv -header data/tasks.db "SELECT * FROM task ORDER BY id"')).stdout,
     'id,title\r\n1,alpha\r\n2,"b,eta"\r\n')

@@ -238,7 +238,6 @@ const command = (topic: string, name: string, args: Record<string, unknown>) => 
 
 export interface RestoreFromPastOptions {
   drive?: string
-  domain?: string
   onConflict?: 'refuse' | 'replace' | 'keep-both'
   label?: string
   operationId?: string
@@ -268,13 +267,11 @@ export interface RestoreResult {
  *
  * From a view of the past (`openPast`; `byReference`), a file is written by reference: the
  * present takes the pages the past `stat` names (`writeFile { path, pageRoot }`) and no byte is
- * sent again. Its bytes go instead when the stat names no pages, when this Chronolog's drive
- * cannot copy by reference (it would write an empty file: `supportsPageRoot` asks without
- * writing), or when the write is refused with `vfs:page_size_mismatch` (then sent again with the
+ * sent again. Its bytes go instead when the stat names no pages, or when the write is refused with `vfs:page_size_mismatch` (then sent again with the
  * bytes, under `operationId + '.bytes'`). `result.form` says which was sent: 'pages' or 'bytes'.
  */
 export async function restoreFromPast(app: OsApp, past: PastMachine, root: string, {
-  drive = 'vfs', domain, onConflict = 'refuse', label = 'earlier', operationId, maxBytes = 4 * 1024 * 1024,
+  drive = 'vfs', onConflict = 'refuse', label = 'earlier', operationId, maxBytes = 4 * 1024 * 1024,
   byReference = Boolean(past?.at),
 }: RestoreFromPastOptions = {}): Promise<RestoreResult> {
   if (typeof root !== 'string' || !root.startsWith('/') || root === '/') throw timeTravelError('RESTORE_INVALID_PATH', 'Choose a file or folder to restore.')
@@ -347,9 +344,8 @@ export async function restoreFromPast(app: OsApp, past: PastMachine, root: strin
     }
     return updates
   }
-  const submit = (updates: Update[], opId: string | null) => submitOperation(app, { ...(domain ? { domain } : {}), ...(opId ? { operationId: opId } : {}), updates })
-  const firstFile = steps.find(step => step.file && typeof step.file.entry.pageRoot === 'string')?.file
-  const pages = byReference && firstFile !== undefined && await supportsPageRoot(app, drive, domain, firstFile)
+  const submit = (updates: Update[], opId: string | null) => submitOperation(app, { ...(opId ? { operationId: opId } : {}), updates })
+  const pages = byReference && steps.some(step => typeof step.file?.entry.pageRoot === 'string')
   if (!pages) return { operationId: id, created, replaced, kept, same: plan.same, operation: await submit(await build(false), id), form: 'bytes' }
   const first = await submit(await build(true), id)
   // Pages of another size than the file's: the drive refuses, and the bytes go instead
@@ -376,24 +372,6 @@ export async function restoreFromPast(app: OsApp, past: PastMachine, root: strin
     },
   })
   return result
-}
-
-/**
- * Whether the present's drive copies a file by reference (`writeFile { path, pageRoot }`), asked
- * without writing: a drive that can refuses `pageRoot` together with bytes (`vfs:invalid_ref`); an
- * older one ignores `pageRoot`, takes the bytes, and would write an empty file for `pageRoot`
- * alone. Anything else (no `simulate`, another refusal) answers no, and the bytes go.
- */
-export async function supportsPageRoot(app: OsApp, drive: string, domain: string | undefined, { to, entry, guard }: { to: string, entry: VfsEntry, guard: Record<string, unknown> }) {
-  if (typeof app?.simulate !== 'function') return false
-  try {
-    const probe = await app.simulate({ ...(domain ? { domain } : {}),
-      updates: [command(drive, 'writeFile', { path: to, pageRoot: entry.pageRoot, base64: 'AA==', ...guard })] })
-    const outcome = probe?.outcomes?.find(o => o.topic === drive)
-    return outcome?.outcome === 'rejected' && outcome.reason === 'vfs:invalid_ref'
-  } catch {
-    return false
-  }
 }
 
 /** A stable operation id for restoring `root` from moment `factId`: retries and other tabs share it. */

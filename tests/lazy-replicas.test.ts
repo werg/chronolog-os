@@ -24,8 +24,7 @@ import { present } from './present.ts'
 const TTY = Object.freeze({ cols: 80, rows: 24 })
 // The Desktop's derive policy (Tendriller `derive: 'submitters'`): take any signer's claim
 // what this device runs itself.
-const DESKTOP = Object.freeze({ policy: { mode: ('trust' as const), trustedSigners: ('*' as const), threshold: 1 },
-  claimAnySize: true }) // the stub computes little and writes a megabyte: running it again would be cheaper than sending that
+const DESKTOP = Object.freeze({ policy: { mode: ('trust' as const), trustedSigners: ('*' as const), threshold: 1 } })
 const MARK = '\x1echronolog-kernel/1 '
 const FILLER = { from: 4 * 65536, to: 20 * 65536 }
 
@@ -152,8 +151,7 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity()
   const bob = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'procs'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice' })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
   const open = (identity: ReturnType<typeof createLogIdentity>, { via = host, store = new MemoryBytesStore(), derive = DESKTOP }: { via?: typeof host, store?: MemoryBytesStore, derive?: Parameters<typeof LogApplicationSession.open>[0]['derive'] } = {}) => LogApplicationSession.open({
     genesis, identity, host: via, store, syncIntervalMs: 0, builtins: osBuiltins(), derive })
@@ -192,6 +190,7 @@ test('a replica with no window open folds notebook runs, a terminal command and 
     named = result.kernel
   }
   assert.equal(present(named).count, 4)
+  await a.session.publishAttestations()
   await a.sync()
   const job = await a.query('procs', { query: 'get', arguments: { pid: 'job-1' } })
   const kernel = await a.query('procs', { query: 'get', arguments: { pid: present(named).pid } })

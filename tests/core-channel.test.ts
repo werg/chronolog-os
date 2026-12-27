@@ -20,7 +20,6 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: identity, creatorAccountId: 'core',
-    domains: [{ domain: 'registry', isDefaultDomain: true, topics: ['packages'] }],
   })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   t.after(() => app.close())
@@ -118,8 +117,7 @@ test('Core publishes a full release: every one of 44 packages stays here and is 
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
   // A notary that votes at once closes the time of writes still on their way, as it does for a release's large packages
-  const genesis = await createLog(host, { finality: osSettlement(host.info(), { quietMs: 0, intervalMs: 1 }), creator: identity, creatorAccountId: 'core',
-    domains: [{ domain: 'registry', isDefaultDomain: true, topics: ['packages'] }] })
+  const genesis = await createLog(host, { finality: osSettlement(host.info(), { quietMs: 0, intervalMs: 1 }), creator: identity, creatorAccountId: 'core' })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   t.after(() => app.close())
   await app.sync()

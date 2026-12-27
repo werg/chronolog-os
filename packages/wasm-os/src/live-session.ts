@@ -14,9 +14,8 @@ export type LiveSessionOptions = Omit<LiveTopicOptions, 'neutral' | 'command' | 
 
 /** Open a run of the live process of the tree `topic`. An input is a short word of the program's own (live-lines.ts). Without a `worker` it runs in this thread. */
 export function openLiveSession(app: LogApplicationSession, options: LiveSessionOptions): Promise<LiveTopic<LivePicture>> {
-  const { topic, worker } = options, domain = app.session.domainOfTopic(topic)
-  if (domain === undefined) throw new Error(`UNKNOWN_TOPIC:${topic}`)
-  const args: LiveProcessArgs = { self: app.id, partition: app.session.getEngine(domain).label === 'public' ? 'public' : 'private' }
+  const { topic, worker } = options
+  const args: LiveProcessArgs = { self: app.id, partition: app.content.visibilityFor(topic) }
   return openLiveTopic<LivePicture>(app, { ...options, neutral: LIVE_NONE, named: true, program: worker === undefined ? processProgram(args, app.cas) : { name: LIVE_PROCESS, args } })
 }
 

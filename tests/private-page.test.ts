@@ -17,7 +17,7 @@ async function privatePage(t: test.TestContext) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const ann = createLogIdentity(), bob = createLogIdentity(), key = generateEpochKey()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: ann, creatorAccountId: 'ann',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'], privacy: { content: { group: GROUP } } }],
+    settings: { '/': { readers: { group: GROUP } } },
     initialGroups: [groupEpoch(GROUP, key)] })
   await admitPrincipal(host, genesis.logId, { admitter: ann, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
   const open = async (identity: ReturnType<typeof createLogIdentity>) => {
@@ -30,7 +30,7 @@ async function privatePage(t: test.TestContext) {
   }
   const app = await open(ann)
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
+  assert.ok((await app.session.bindTopic({ topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   await createOs(app, { name: 'dev', packages: {} })
   return { host, app, bob: () => open(bob) }

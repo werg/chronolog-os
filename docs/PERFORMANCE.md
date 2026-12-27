@@ -23,7 +23,7 @@ Each group runs in a new process. Pin it to one core on a hybrid CPU, for exampl
 | `create-os-cold` | `createOs` in a new process, after a log and its drive exist. The image carries the preinstalled nixpkgs commands, as every OS does. `phases` adds imports, log open and the drive binding. |
 | `first-prompt` | The first `echo` after `createOs`. `sinceProcessStartMs` counts from process start. |
 | `create-os-warm` | A second `createOs` on the same store. |
-| `shell-echo`, `shell-ls`, `shell-pipeline` | Read-only commands. They are answered from a simulation and do not write to the log. |
+| `shell-echo`, `shell-ls`, `shell-pipeline` | Read-only commands. They are answered on this device and write nothing to the log. |
 | `shell-write` | A command that changes the drive: signed, folded and synced. |
 | `install` | `installOsPackage` of `jq`, then its first run (`firstRunMs`). |
 | `window-open`, `window-keystroke` | The Desktop's process topic, as `bindProcTree` binds it: spawn the shipped `pi` TUI with its first quantum, then send `/model alpha` to the first window while all windows stay open. |

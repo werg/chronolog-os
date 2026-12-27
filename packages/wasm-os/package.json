@@ -37,10 +37,6 @@
       "types": "./dist/os-browser.d.ts",
       "default": "./dist/os-browser.js"
     },
-    "./read-only-commands": {
-      "types": "./dist/read-only-commands.d.ts",
-      "default": "./dist/read-only-commands.js"
-    },
     "./sandbox": {
       "types": "./dist/sandbox.d.ts",
       "default": "./dist/sandbox.js"

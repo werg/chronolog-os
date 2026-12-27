@@ -17,16 +17,14 @@ import { present } from './present.ts'
 test('publish reproduces a reviewed starter in a signed channel and refuses drift, conflicts and revocations', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
-  const domain = 'tools'
   const topic = 'releases'
   const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: identity, creatorAccountId: 'maintainer',
-    domains: [{ domain, isDefaultDomain: true, topics: [topic] }],
   })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   t.after(() => app.close())
   await app.sync()
-  await createPackageRegistry(app, { domain, topic })
+  await createPackageRegistry(app, { topic })
   const dir = ownedTempDir('chronolog-channel-')
   t.after(() => rm(dir, { force: true, recursive: true }))
   const file = join(dir, 'reviewed.lock.json')
@@ -61,18 +59,16 @@ test('publish reproduces a reviewed starter in a signed channel and refuses drif
 test('a publish returns at once as pending and usable; a re-run continues its own write and the log confirms it', { timeout: 60_000 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
-  const domain = 'tools'
   const topic = 'releases'
   // The serverless alternative: the owner's own device signs (no service key), with the test window.
   const settlement = osSettlement(null, { quietMs: TEST_QUIET_MS, intervalMs: TEST_QUIET_MS })
   const genesis = await createLog(host, { finality: settlement,
     creator: identity, creatorAccountId: 'maintainer',
-    domains: [{ domain, isDefaultDomain: true, topics: [topic] }],
   })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   t.after(() => app.close())
   await app.sync()
-  await createPackageRegistry(app, { domain, topic })
+  await createPackageRegistry(app, { topic })
   const name = 'filter'
   const lock = await lockEnv({ format, packages: { [name]: 'starter:jq' } }, { cas: new ContentAddressedStore({ store: new MemoryBytesStore() }) })
   const { ref, version } = present(lock.packages[name])
@@ -102,7 +98,7 @@ test('a publish returns at once as pending and usable; a re-run continues its ow
   assert.equal(present(first.release).pkgRef, ref)
   assert.deepEqual(settled.map(r => r.status), ['confirmed'], 'onSettled reports the outcome once')
   assert.equal((await queued.inspect()).finalized, true)
-  const final = await app.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name, version } }) as { kind: string, value: { pkgRef: string } }
+  const final = await app.session.queryFinal(topic, { query: 'resolve', arguments: { name, version } }) as { kind: string, value: { pkgRef: string } }
   assert.equal(final.kind, 'final')
   assert.equal(final.value.pkgRef, ref)
   const publishes = (await app.history({ topics: [topic] })).commands.filter(c => c.parts?.some(p => p.command === 'publish'))
@@ -113,10 +109,8 @@ test('two publishers racing for one name: the earlier claim in the log wins it o
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const owner = createLogIdentity()
   const rival = createLogIdentity()
-  const domain = 'tools'
   const topic = 'releases'
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: owner, creatorAccountId: 'maintainer',
-    domains: [{ domain, isDefaultDomain: true, topics: [topic] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: owner, creatorAccountId: 'maintainer' })
   const open = async (identity: ReturnType<typeof createLogIdentity>) => {
     const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
     t.after(() => app.close())
@@ -124,7 +118,7 @@ test('two publishers racing for one name: the earlier claim in the log wins it o
     return app
   }
   const a = await open(owner)
-  await createPackageRegistry(a, { domain, topic })
+  await createPackageRegistry(a, { topic })
   await a.admitMember({ principalHex: rival.publicKeyHex, role: 'writer', accountId: 'rival' })
   await a.sync()
   const b = await open(rival)
@@ -148,7 +142,7 @@ test('two publishers racing for one name: the earlier claim in the log wins it o
   assert.equal((loser as { by?: string | null }).by, winner.id, 'the losing publisher must learn who took the name')
   for (const replica of [a, b]) {
     await replica.sync()
-    const final = await replica.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name: 'filter', version: claimA.version } }) as { kind: string, value: { publisher: string } }
+    const final = await replica.session.queryFinal(topic, { query: 'resolve', arguments: { name: 'filter', version: claimA.version } }) as { kind: string, value: { publisher: string } }
     assert.equal(final.value.publisher, winner.id, 'every replica must agree on the winner')
   }
 })
@@ -159,13 +153,12 @@ test('an OS log hosted by an anchoring service is notarized by it', { timeout: 6
   // becomes final from the service's anchors alone.
   const owner = createLogIdentity()
   const writer = createLogIdentity()
-  const domain = 'tools'
   const topic = 'releases'
   const genesis = await createLog(host, { finality: osSettlement(host.info(), { quietMs: TEST_QUIET_MS, intervalMs: TEST_QUIET_MS }),
-    creator: owner, creatorAccountId: 'maintainer', domains: [{ domain, isDefaultDomain: true, topics: [topic] }] })
+    creator: owner, creatorAccountId: 'maintainer' })
   const ownerApp = await LogApplicationSession.open({ genesis, identity: owner, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   await ownerApp.sync()
-  await createPackageRegistry(ownerApp, { domain, topic })
+  await createPackageRegistry(ownerApp, { topic })
   await ownerApp.admitMember({ principalHex: writer.publicKeyHex, role: 'writer', accountId: 'writer' })
   await ownerApp.sync()
   await ownerApp.close()
@@ -176,6 +169,6 @@ test('an OS log hosted by an anchoring service is notarized by it', { timeout: 6
   const result = await publishLockedStarter(app, { name: 'filter', topic, lock })
   assert.equal(result.publisher, app.id)
   assert.equal((await result.settlement).status, 'confirmed')
-  const final = await app.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name: 'filter', version: result.version } })
+  const final = await app.session.queryFinal(topic, { query: 'resolve', arguments: { name: 'filter', version: result.version } })
   assert.equal(final.kind, 'final', 'final with no owner or admin device online')
 })

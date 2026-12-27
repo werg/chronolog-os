@@ -17,12 +17,11 @@ import { openGuestWrites, promptly, quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
 import { COMMAND_SENDERS, processTreeTopic } from '../packages/wasm-os/src/jobs.ts'
 
-async function openSession(t: test.TestContext, { topics = ['os/dev', 'vfs', 'db', 'source', 'procs'] } = {}) {
+async function openSession(t: test.TestContext) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
     creator,
-    domains: [{ domain: 'os', isDefaultDomain: true, topics }],
   })
   const store = new MemoryBytesStore()
   const app = await LogApplicationSession.open({
@@ -80,37 +79,36 @@ async function commandClaims(app: LogApplicationSession, operationId: string) {
   return claimsOf(history.facts.map(fact => fact.entry))
 }
 
-test('runOnOs submits a mutating command at once, and a read-only one that wrote reuses its simulation: one Wasm execution each', async t => {
-  const { app } = await openSession(t, { topics: ['os/dev', 'vfs'] })
+test('a command that writes is run once, for its answer and for the log', async t => {
+  const { app } = await openSession(t)
   await createOs(app, { packages: {}, name: 'dev' })
   const executions = countShellExecutions(t)
-  // A read-only command runs as a simulation first. An account's first command creates its account,
-  // so this one wrote: it is submitted as the simulated request and reuses its run.
+  // An account's first command creates its account, so this one wrote: it goes out, and its run counts for that
   const first = await runOnOs(app, { name: 'dev', operationId: 'auto-first', cmd: 'ls /mnt' })
-  assert.equal(first.ephemeral, false)
-  assert.equal(first.modified, true)
-  assert.equal(executions(), 1, 'one shell execution for simulate plus submit')
+  assert.equal(first.stored, true)
+  assert.equal(executions(), 1, 'one run for the answer and the write')
   const result = await runOnOs(app, { name: 'dev', operationId: 'auto-write', cmd: 'echo once > /mnt/once' })
   assert.ok(result.result)
-  assert.equal(result.modified, true)
+  assert.equal(result.stored, true)
   assert.equal(result.result.exitCode, 0, result.result.stderr)
-  assert.equal(executions(), 2, 'a mutating command is submitted at once and runs once')
+  assert.equal(executions(), 2, 'a command that writes runs once')
   assert.equal((await commandClaims(app, 'auto-write')).length, 0, 'the command went out before it ran')
+  await app.session.publishAttestations()
   await app.sync()
-  const claims = claimsOf((await app.exportHistory({ domain: 'os' })).runs.flatMap(run => run.entries.map(e => present(e.entry))))
+  const claims = claimsOf((await app.exportHistory({ domain: '/' })).runs.flatMap(run => run.entries.map(e => present(e.entry))))
   assert.equal(claims.filter(claim => claim.runtime === 'wasi-proc-v3').length, 2, 'what both came to is claimed afterwards')
   assert.equal(executions(), 2, 'claiming runs nothing')
   assert.equal(present(await readFile(app, '/once')).text, 'once\n')
 
-  const preview = await runOnOs(app, { name: 'dev', operationId: 'preview-write', cmd: 'echo ignored > /mnt/preview', ephemeral: 'always' })
-  assert.equal(preview.ephemeral, true)
+  const preview = await runOnOs(app, { name: 'dev', operationId: 'preview-write', cmd: 'echo ignored > /mnt/preview', preview: true })
+  assert.equal(preview.stored, false)
   assert.equal(executions(), 3)
   assert.equal(await app.operations.get('preview-write'), null)
   assert.equal(await readFile(app, '/preview'), null)
 })
 
-test('runOnOs by default runs a mutating command once, and a claims-only replica runs it zero times', async t => {
-  const fixture = await openSession(t, { topics: ['os/dev', 'vfs'] })
+test('a command that writes is run by the device that sent it, and a claims-only replica runs nothing', async t => {
+  const fixture = await openSession(t)
   const { app, creator, host } = fixture
   const created = await createOs(app, { packages: {}, name: 'dev' })
   await claimOsAccount(app, { name: 'dev', accountName: 'alice' })
@@ -140,7 +138,7 @@ test('runOnOs by default runs a mutating command once, and a claims-only replica
     release.resolve()
     for (const [method, upload] of uploads) hostRecord[method] = upload
   }
-  assert.equal(result.modified, true)
+  assert.equal(result.stored, true)
   assert.equal(result.result?.exitCode, 0, result.result?.stderr ?? result.code)
   assert.equal(executions(), 1, 'the default path runs a mutating command once')
   await app.session.publishAttestations()
@@ -162,13 +160,13 @@ test('runOnOs by default runs a mutating command once, and a claims-only replica
   assert.deepEqual((await cold.query('os/dev', query))?.result, result.result)
   await app.close()
   const reopened = await openPeer(t, fixture, creator, undefined, fixture.store)
-  const retry = await runOnOs(reopened, { name: 'dev', operationId: 'default-write', cmd: 'echo default > /mnt/default', ephemeral: 'never' })
+  const retry = await runOnOs(reopened, { name: 'dev', operationId: 'default-write', cmd: 'echo default > /mnt/default' })
   assert.deepEqual(retry, result)
   assert.equal((await readFile(reopened, '/default'))?.text, 'default\n')
 })
 
 test('selective user reads preserve an unchanged derivation and invalidate a lookup when that user joins', async t => {
-  const fixture = await openSession(t, { topics: ['os/dev', 'vfs'] })
+  const fixture = await openSession(t)
   const { app, creator, genesis } = fixture
   const { descriptor, topic } = await createOs(app, { packages: {}, name: 'dev', anonymousNames: 'allow' })
   await claimOsAccount(app, { name: 'dev', accountName: 'alice' })
@@ -181,6 +179,7 @@ test('selective user reads preserve an unchanged derivation and invalidate a loo
   const before = await app.query(topic, null)
   const driveBefore = await app.query('vfs', null)
   await claimOsAccount(guest, { name: 'dev', accountName: 'newcomer' })
+  await guest.sync()
   await app.sync()
   const after = await app.query(topic, null)
   const driveAfter = await app.query('vfs', null)
@@ -223,7 +222,7 @@ test('selective user reads preserve an unchanged derivation and invalidate a loo
   assert.deepEqual(Object.keys(original.reads.users).sort(), ['user:name:alice', 'user:uid:1001'])
   // The index reads an entry that a log has already checked
   const seed = new Uint8Array(32)
-  claims.ingest(readEntry({ head: { log: Buffer.from(genesis.logId, 'hex'), domain: 'os', by: Buffer.from(creator.id, 'hex'), at: 1 }, seed,
+  claims.ingest(readEntry({ head: { log: Buffer.from(genesis.logId, 'hex'), domain: '/', by: Buffer.from(creator.id, 'hex'), at: 1 }, seed,
     parts: draftParts({ notes: [claimNote({ kind: 'execution', derivationHash: original.keys.drvHash, outputRoot: original.outputRoot,
       runtime: original.profile, context: { reads: original.readsRoot } })] }, seed) }) as unknown as Parameters<DerivationClaimIndex['ingest']>[0], 'public')
   const trusted = await invoke(after, driveAfter, cmd, { mode: 'claims-only', trustedSigners: '*', threshold: 1 })
@@ -241,7 +240,7 @@ test('selective user reads preserve an unchanged derivation and invalidate a loo
 })
 
 test('native OS VFS policy checks direct and staged home/system writes', async t => {
-  const fixture = await openSession(t, { topics: ['os/dev', 'vfs'] })
+  const fixture = await openSession(t)
   const { app } = fixture
   const os = await createOs(app, { packages: {}, name: 'dev', anonymousNames: 'allow', drivePolicy: { maxFileBytes: 16 } })
   const policy = present(present(app.session.authority).latest().registers.bindings.get('vfs'))
@@ -269,9 +268,9 @@ test('native OS VFS policy checks direct and staged home/system writes', async t
 })
 
 test('caller env cannot spoof USER, UID, HOME, policy.env, CHRONOLOG_PACKAGES or what the OS says of itself', async t => {
-  const { app } = await openSession(t, { topics: ['os/dev', 'vfs', 'db', 'source', 'mail', 'sudo'] })
+  const { app } = await openSession(t)
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev', claimedAccounts: true })
   await bindOsServices(app)
@@ -280,7 +279,7 @@ test('caller env cannot spoof USER, UID, HOME, policy.env, CHRONOLOG_PACKAGES or
   // Even before any package is installed (hasDynamicPkgs === false), caller must not inject CHRONOLOG_PACKAGES
   const prePkg = await runOnOs(app, {
     name: 'dev',
-    ephemeral: 'always',
+    preview: true,
     env: { CHRONOLOG_PACKAGES: '{"evil":"cas:sha256-' + '0'.repeat(64) + '"}' },
     cmd: 'echo "PKGS=$CHRONOLOG_PACKAGES"',
   })
@@ -303,7 +302,7 @@ test('caller env cannot spoof USER, UID, HOME, policy.env, CHRONOLOG_PACKAGES or
 
   const res = await runOnOs(app, {
     name: 'dev',
-    ephemeral: 'always',
+    preview: true,
     env: {
       USER: 'root',
       UID: '0',
@@ -327,7 +326,7 @@ test('caller env cannot spoof USER, UID, HOME, policy.env, CHRONOLOG_PACKAGES or
 })
 
 test('signed proc actions enforce writer and owner rules and ignore forged VFS bus entries', async t => {
-  const fixture = await openSession(t, { topics: ['os/dev', 'vfs', 'procs'] })
+  const fixture = await openSession(t)
   const { app, host, genesis, creator } = fixture
   await createOs(app, { packages: {}, name: 'dev' })
   const bound = await bindProcTree(app, { allowPublicWrite: true, programs: [
@@ -348,9 +347,13 @@ test('signed proc actions enforce writer and owner rules and ignore forged VFS b
 
   await assert.rejects(signalProc(guest, { pid: 'private', signal: 'SIGKILL' }), /proc:signal_denied/)
   await assert.rejects(deliverToProc(guest, { pid: 'writer', kind: 'message', data: 'direct' }), /proc:deliver_denied/, 'direct guest delivery must not use a writer-only permission')
-  const run = (peer: OsApp, cmd: string) => runOnOs(peer, { name: 'dev', cmd, writes: ['procs'] })
+  const run = async (peer: LogApplicationSession, cmd: string) => {
+    const ran = await runOnOs(peer, { name: 'dev', cmd, writes: ['procs'] })
+    await peer.sync()
+    return ran
+  }
   // A run that declares no `procs` write cannot send
-  const undeclared = await runOnOs(app, { name: 'dev', cmd: `chronolog proc send open '{}'`, ephemeral: 'always' })
+  const undeclared = await runOnOs(app, { name: 'dev', cmd: `chronolog proc send open '{}'`, preview: true })
   assert.equal(undeclared.result?.exitCode, 1)
   assert.match(undeclared.result.stderr, /declare procs/)
   assert.equal((await run(guest, 'chronolog proc send writer guest')).code, 'proc:deliver_denied: topic procs', 'guest must not act as a process writer')
@@ -372,7 +375,7 @@ test('signed proc actions enforce writer and owner rules and ignore forged VFS b
 })
 
 test('only an administrator boots a shared tpl-* template, from its own start, and only it carries the template mark', async t => {
-  const fixture = await openSession(t, { topics: ['os/dev', 'vfs', 'procs'] })
+  const fixture = await openSession(t)
   const { app, host, genesis, creator } = fixture
   await createOs(app, { packages: {}, name: 'dev' })
   const bound = await bindProcTree(app, { allowPublicWrite: true, programs: [
@@ -414,7 +417,7 @@ test('only an administrator boots a shared tpl-* template, from its own start, a
 })
 
 test('a precompiled program binds with the memory it was compiled for', async t => {
-  const { app } = await openSession(t, { topics: ['procs'] })
+  const { app } = await openSession(t)
   const { default: binaryen } = await import('binaryen')
   const mod = binaryen.parseText('(module (memory (export "memory") 1) (func (export "_start")))')
   // More than the 16 MiB a source program is compiled for: a descriptor below it is refused
@@ -424,7 +427,7 @@ test('a precompiled program binds with the memory it was compiled for', async t 
 })
 
 test('a process tree takes a message once, with the write that sent it, and only from the topics its binding names', async t => {
-  const { app } = await openSession(t, { topics: ['os/sender', 'other', 'procs'] })
+  const { app } = await openSession(t)
   const { ref: module } = await putPackageDag(app.cas, {
     name: 'test/sender', version: '1.0.0', runtime: 'esm-quickjs', exports: { '.': 'index.mjs' },
     files: { 'index.mjs': `export default { reduce(state, tx) {
@@ -434,7 +437,7 @@ test('a process tree takes a message once, with the write that sent it, and only
       ] }] }
     } }` },
   }, 'public')
-  for (const topic of ['os/sender', 'other']) assert.equal((await app.session.bindTopic({ domain: 'os', topic, module })).ok, true)
+  for (const topic of ['os/sender', 'other']) assert.equal((await app.session.bindTopic({ topic, module })).ok, true)
   const bound = await bindProcTree(app, { compiledProgram: await canvasFixtureProgram(), maxFuel: 2_000_000 })
   await spawnProc(app, { pid: 'receiver', descriptorRef: bound.descriptorRef })
   assert.equal((await submitUpdates(app, [update('os/sender', 'send', {})])).outcome, 'accepted')
@@ -447,7 +450,7 @@ test('a process tree takes a message once, with the write that sent it, and only
 })
 
 test('anonymous participants get friendly anon word-list names by default and cannot spoof mail or sudo', async t => {
-  const fixture = await openSession(t, { topics: ['os/guarded', 'os/demo', 'vfs', 'mail', 'sudo/guarded'] })
+  const fixture = await openSession(t)
   const { app, creator } = fixture
   await createOs(app, { packages: {}, name: 'guarded' })
   const drive = present(present(app.session.authority).latest().registers.bindings.get('vfs'))
@@ -509,7 +512,7 @@ test('anonymous participants get friendly anon word-list names by default and ca
   assert.deepEqual(await cold.query(sudoTopic, null), await app.query(sudoTopic, null))
   assert.deepEqual(await cold.query('mail', null), await app.query('mail', null))
 
-  const demo = await runOnOs(anonApp, { name: 'demo', accountName: 'friendly_visitor', ephemeral: 'never', cmd: 'whoami' })
+  const demo = await runOnOs(anonApp, { name: 'demo', accountName: 'friendly_visitor', cmd: 'whoami' })
   assert.equal(demo.result?.exitCode, 0, demo.code ?? demo.result?.stderr)
   assert.equal(demo.result.user, 'friendly_visitor')
   assert.equal(demo.result.stdout.trim(), 'friendly_visitor')
@@ -520,7 +523,6 @@ test('anonymous guests decide no derivations unless a grant gives them decide, t
   const creator = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
     creator,
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/demo', 'vfs'] }],
   })
   const app = await LogApplicationSession.open({
     genesis,
@@ -534,7 +536,7 @@ test('anonymous guests decide no derivations unless a grant gives them decide, t
   await app.sync()
 
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS, allowPublicWrite: true } })).ok, true)
+  assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS, allowPublicWrite: true } })).ok, true)
   await app.sync()
   const created = await createOs(app, { packages: {}, name: 'demo', anonymousNames: 'allow' })
   // Guests decide derivations only by a grant of a role with `decide` to @anyone or @signed-in
@@ -558,11 +560,11 @@ test('anonymous guests decide no derivations unless a grant gives them decide, t
   const first = await runOnOs(anonApp, {
     name: 'demo',
     accountName: 'visitor',
-    ephemeral: 'never',
     cmd: 'echo first > /mnt/hello.txt',
   })
   assert.ok(first.result, `first anon run failed: ${first.code}`)
   assert.equal(first.result.exitCode, 0, first.result.stderr)
+  await anonApp.sync()
 
   const reader = await LogApplicationSession.open({
     genesis,
@@ -576,7 +578,7 @@ test('anonymous guests decide no derivations unless a grant gives them decide, t
   t.after(() => reader.close())
   await reader.session.fetchContent([created.descriptor.slice('cas:sha256-'.length)], undefined, { links: false })
   await reader.caughtUp()
-  assert.match(reader.session.interruptedFolds.get('os')?.message ?? '', /DERIVATION_AWAITING_ATTESTATION/)
+  assert.match(reader.session.interruptedFolds.get('/')?.message ?? '', /DERIVATION_AWAITING_ATTESTATION/)
 
   // Owner (role: owner >= writer) executes & publishes the attestation -> reader settles cleanly!
   await app.sync()
@@ -592,21 +594,21 @@ test('anonymous guests decide no derivations unless a grant gives them decide, t
   await anonApp.sync()
   const second = await runOnOs(anonApp, {
     name: 'demo',
-    ephemeral: 'never',
     cmd: 'echo second > /mnt/hello.txt',
   })
   assert.ok(second.result, `second anon run failed: ${second.code}`)
   assert.equal(second.result.exitCode, 0, second.result.stderr)
 
-  // Drain the author's execution claim, then converge without an owner attestation.
+  // The guest's own claim is enough for the reader now
+  await anonApp.session.publishAttestations()
   await anonApp.sync()
   await reader.sync()
-  assert.equal(reader.session.interruptedFolds.size, 0, reader.session.interruptedFolds.get('os')?.message)
+  assert.equal(reader.session.interruptedFolds.size, 0, reader.session.interruptedFolds.get('/')?.message)
   assert.equal((await reader.query('vfs', { query: 'readRange', arguments: { path: '/hello.txt', encoding: 'utf8' } }))?.text, 'second\n')
 })
 
 test('one process tree per topic isolates roots, forks and later readers', { timeout: 120_000 }, async t => {
-  const fixture = await openSession(t, { topics: ['vfs'] })
+  const fixture = await openSession(t)
   const { app } = fixture
   const { processTreeTopic } = await import('../packages/wasm-os/src/jobs.ts')
   const program = await canvasFixtureProgram()
@@ -642,7 +644,7 @@ test('one process tree per topic isolates roots, forks and later readers', { tim
 })
 
 test('a member starts a process in a tree of its own, with a program nobody else allowed, and nobody takes that tree over', { timeout: 120_000 }, async t => {
-  const fixture = await openSession(t, { topics: ['os/dev', 'vfs'] }), { app, host, genesis, creator } = fixture
+  const fixture = await openSession(t), { app, host, genesis, creator } = fixture
   await createOs(app, { packages: {}, name: 'dev' })
   const join = async (role: 'writer' | 'reader') => {
     const identity = createLogIdentity()

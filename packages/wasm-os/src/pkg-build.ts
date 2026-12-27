@@ -13,13 +13,13 @@
 // taken without building.
 import { buildKey, casRef, decodePackageNode, putBlobDag, putPackageDag, readBlobDag } from '@chronolog/peer-session/kernel'
 import { releaseHttpRequest, readHttpBody } from './http.ts'
-import { observeOperation, queryOptionalTopic, submitOperation } from './operation.ts'
+import { queryOptionalTopic, write } from './operation.ts'
 import { osTopic } from './os-browser.ts'
 import { principalOf } from './principal.ts'
 import { putConvertedPackage } from './preinstalled.ts'
 import { openSandbox } from './sandbox.ts'
 import { admitWasmProgram } from './wasm-admit.ts'
-import { resolveTopicDomain, sha256Hex } from './internal/util.ts'
+import { sha256Hex } from './internal/util.ts'
 
 import type { CasRef, Session, VfsEntry } from './shapes.ts'
 import type { ApproveHttp, HttpRelay } from './http.ts'
@@ -71,7 +71,6 @@ export interface PackageBuild {
 }
 export interface PackageBuildOptions {
   name?: string // the OS (default `dev`)
-  domain?: string
   approve: ApproveHttp // asked for each download, as in http.ts
   relay?: HttpRelay | null
   fetchFn?: typeof fetch
@@ -182,14 +181,13 @@ const isPhone = (device: Device | undefined) => device?.userAgentData?.mobile ??
  * build too. `close()` stops the build that runs.
  */
 export async function createPackageBuilder(app: Session, {
-  name = 'dev', domain, approve, relay = null, fetchFn = globalThis.fetch, maxFuel = PKG_BUILD_FUEL, onProgress = () => {}, cacheKeys = CACHE_KEYS,
+  name = 'dev', approve, relay = null, fetchFn = globalThis.fetch, maxFuel = PKG_BUILD_FUEL, onProgress = () => {}, cacheKeys = CACHE_KEYS,
   device = (globalThis.navigator as Device | undefined),
 }: PackageBuildOptions) {
   const topic = osTopic(name)
-  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   // A build runs minutes: with a signal its commands leave the page's thread, and `close()` stops it
   const stop = new AbortController()
-  const sandbox = await openSandbox(app, { name, domain: resolvedDomain })
+  const sandbox = await openSandbox(app, { name })
   /** The fork of the build that runs. */
   let fork: ForkedSandbox
   /** What was downloaded, by its place on a fork's drive. */
@@ -330,7 +328,7 @@ export async function createPackageBuilder(app: Session, {
     const { derivation, uses }: { derivation: string, uses: string[] } = JSON.parse(described.stdout)
     const spec = await nixBuildSpec({ derivation, uses, image: JSON.stringify(image), packages, check, fromSource })
     const key = buildKey(spec)
-    const builds = await app.session.programBuilds({ domain: resolvedDomain, topic })
+    const builds = await app.session.programBuilds(topic)
     const known = builds.find(key)
     const taken = known && await stored(known)
     if (taken) {
@@ -400,14 +398,12 @@ export async function createPackageBuilder(app: Session, {
  * Installs a finished build's commands and libraries in the OS, all in one write: `/pkg/<name>` for everybody
  * there. Someone who may not install gets the log's refusal as `code`.
  */
-export async function installPackageBuild(app: Session, built: PackageBuild, { name = 'dev', domain, operationId }: { name?: string, domain?: string, operationId?: string } = {}) {
+export async function installPackageBuild(app: Session, built: PackageBuild, { name = 'dev', operationId }: { name?: string, operationId?: string } = {}) {
   const topic = osTopic(name)
-  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   const refs = Object.entries(built.commands)
-  const op = await submitOperation(app, { domain: resolvedDomain, operationId, content: contentOf(built),
+  const { outcome, rejectionCode } = await write(app, { operationId, content: contentOf(built),
     updates: refs.map(([command, ref]) => ({ topic, command: 'installPackage', input: { name: command, ref, description: `${built.name} ${built.version}` } })) })
-  const { outcome, rejectionCode } = await observeOperation(op)
-  return { outcome, code: rejectionCode ?? null }
+  return { outcome, code: rejectionCode }
 }
 
 /** `pkg build`: builds `source` and installs it. */
@@ -430,8 +426,7 @@ export const PKG_BUILD_RESULT_FORMAT = 'chronolog-pkg-build-result/v1'
  * files the same `sudo` request as `pkg add` does, since installing changes the OS for everyone.
  */
 export function servePackageBuilds(app: Session, { drive = 'vfs', onError = error => console.warn('pkg build failed', error), ...options }: PackageBuildOptions & { drive?: string, onError?: (error: unknown) => void }) {
-  const { name = 'dev', domain } = options
-  const resolvedDomain = resolveTopicDomain(app, osTopic(name), domain)
+  const { name = 'dev' } = options
   let builder: Awaited<ReturnType<typeof createPackageBuilder>> | null = null
   /** Requests this page has taken; what is not answered when it closes, it takes again when it opens. */
   const taken: Set<string> = new Set()
@@ -441,7 +436,7 @@ export function servePackageBuilds(app: Session, { drive = 'vfs', onError = erro
   const list = async (path: string) => (await queryOptionalTopic(app, drive, { query: 'readdir', arguments: { path } }) as VfsEntry[] | null) ?? []
 
   async function serve(id: string) {
-    const sandbox = await openSandbox(app, { name, domain: resolvedDomain })
+    const sandbox = await openSandbox(app, { name })
     const request: { source?: unknown, cwd?: unknown, check?: unknown, fromSource?: unknown } | null = JSON.parse(await sandbox.fs.read(`/mnt${BUILDS}/${id}.json`) ?? 'null')
     if (typeof request?.source !== 'string') return
     let result: Record<string, unknown>
@@ -461,9 +456,9 @@ export function servePackageBuilds(app: Session, { drive = 'vfs', onError = erro
       log = said ?? ''
       result = { format: PKG_BUILD_RESULT_FORMAT, ok: false, code, message }
     }
-    const write = (path: string, text: string) => ({ topic: drive, command: 'writeFile', input: { command: 'writeFile', arguments: { path: `${BUILDS}/${id}/${path}`, text } } })
-    await observeOperation(await submitOperation(app, { domain: resolvedDomain, operationId: `pkg-build.${id}`, content: [...content], updates: [
-      { topic: drive, command: 'mkdir', input: { command: 'mkdir', arguments: { path: `${BUILDS}/${id}` } } }, write('log.txt', log), write('result.json', JSON.stringify(result, null, 2) + '\n')] }))
+    const file = (path: string, text: string) => ({ topic: drive, command: 'writeFile', input: { command: 'writeFile', arguments: { path: `${BUILDS}/${id}/${path}`, text } } })
+    await write(app, { operationId: `pkg-build.${id}`, content: [...content], updates: [
+      { topic: drive, command: 'mkdir', input: { command: 'mkdir', arguments: { path: `${BUILDS}/${id}` } } }, file('log.txt', log), file('result.json', JSON.stringify(result, null, 2) + '\n')] })
     if (result.ok) await sandbox.exec(['sudo', ...((result.install as string[]))])
   }
 

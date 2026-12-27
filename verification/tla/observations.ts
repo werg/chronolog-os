@@ -3,6 +3,7 @@
 // An unobserved combination is an undefined function application and fails.
 import assert from 'node:assert/strict'
 import { listDueProcs } from '../../packages/wasm-os/src/proc-tree.ts'
+import type { OsApp } from '../../packages/wasm-os/src/shapes.ts'
 
 const value = (x: unknown): string => typeof x === 'boolean' ? String(x).toUpperCase() : JSON.stringify(x)
 async function observe(
@@ -27,7 +28,7 @@ export function processWakeup() {
     const proc = { pid: 'worker', status, step, inbox: inbox ? ['x'] : [],
       waitReason: http === 'only' ? 'http:req' : 'stdin',
       httpRequest: http === 'none' ? null : { id: 'req' }, nextDeadlineMs: deadlines[String(deadline)] }
-    const due = await listDueProcs({ query: async () => ({ procs: { worker: proc } }) }, { nowMs: 100 })
+    const due = await listDueProcs({ query: async () => ({ procs: { worker: proc } }) } as unknown as OsApp, { nowMs: 100 })
     if (!due.length) return 'idle'
     assert.equal(due.length, 1)
     const first = due[0]

@@ -300,7 +300,7 @@ test('a fork finds and reuses the warm templates its parent booted, and writes t
   assert.deepEqual(booted.map(({ reused, ready }) => ({ reused, ready })), [{ reused: false, ready: true }, { reused: false, ready: true }])
   await app.sync()
 
-  const fork = await app.branch({ domain: 'os' })
+  const fork = await app.branch()
   const widened = { compute: 'anyone', deliver: 'admins', signal: 'admins', fork: 'anyone' }
   for (const [i, warm] of ensure.entries()) {
     const { pid } = present(booted[i])

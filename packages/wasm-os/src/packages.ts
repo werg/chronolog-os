@@ -8,7 +8,6 @@ import { installOsPackage, starterContinuation } from './os.ts'
 import { putWasiToolPackage } from './registry.ts'
 import { requireOptionalArtifact } from './optional-artifacts.ts'
 import { STARTER_PACKAGES } from './starter-packages.ts'
-import { resolveTopicDomain } from './internal/util.ts'
 import { osTopic } from './os-browser.ts'
 
 export { STARTER_PACKAGES }
@@ -32,9 +31,7 @@ export function readStarterPackageBytes(pkgName: string) {
 export async function installStarterPackages(app: import('./shapes.ts').Session, {
   name,
   packages = ['js', 'jq', 'tendril-build'],
-  domain,
-}: { name: string, packages?: string[], domain?: string } = ({} as { name: string, packages?: string[], domain?: string })) {
-  const resolvedDomain = resolveTopicDomain(app, name ? osTopic(name) : undefined, domain)
+}: { name: string, packages?: string[] } = ({} as { name: string, packages?: string[] })) {
   const specs = packages.map(pkgName => {
     const spec = Object.hasOwn(STARTER_PACKAGES, pkgName) ? STARTER_PACKAGES[pkgName] : undefined
     if (!spec) throw new Error(`OS_UNKNOWN_STARTER_PACKAGE:${pkgName}`)
@@ -68,7 +65,6 @@ export async function installStarterPackages(app: import('./shapes.ts').Session,
       pkgName,
       ref: stored.ref,
       description: spec.description,
-      domain: resolvedDomain,
     })
     installed.push(res)
   }

@@ -9,7 +9,7 @@
 // simply followed by one with the same parts.
 //
 // Keys and tokens never get to the log: the program holds placeholders (vault.ts).
-import { queryOptionalTopic, writeAndWatch } from './operation.ts'
+import { queryOptionalTopic, write } from './operation.ts'
 import { principalOf } from './principal.ts'
 import { bytesToBase64 } from './base64.ts'
 import { canonicalJson, sha256Hex } from './internal/util.ts'
@@ -57,7 +57,6 @@ export interface OutsideOptions {
   vault?: Vault
   branch?: GatewayBranch | null
   procTopic?: string
-  domain?: string | null
   /** What was sent, so that a page that is opened again does not send it twice. Durable in a browser. */
   journal?: HttpJournal
   fetchFn?: typeof fetch
@@ -168,14 +167,13 @@ class Answer {
  * caller's to remember: it is asked each time.
  */
 export function createOutside(app: GatewayApp, {
-  owner, approve, vault = memoryVault(), branch = null, procTopic = 'procs', domain = null, journal, fetchFn = (...args) => globalThis.fetch(...args),
+  owner, approve, vault = memoryVault(), branch = null, procTopic = 'procs', journal, fetchFn = (...args) => globalThis.fetch(...args),
   programOf = proc => proc.argv?.[0] ?? proc.pid, adopts = () => false, allowHttp = () => false, contentOptions = { visibility: 'public' },
   headTimeoutMs = 600_000, onError, onDone,
 }: OutsideOptions) {
   if (typeof approve !== 'function') throw new Error('HTTP_APPROVAL_REQUIRED')
   if (typeof owner !== 'string' || !owner) throw new Error('HTTP_OWNER_REQUIRED')
   const target = branch ?? app
-  const log = writeAndWatch(target)
   const me = app.publicKeyHex === undefined ? null : principalOf(app.publicKeyHex)
   const closing = new AbortController()
   const answers = new Map<string, Answer>()
@@ -422,7 +420,7 @@ export function createOutside(app: GatewayApp, {
       const proc = procs.get(job), arrived = await compose(job)
       if (!proc || !arrived.length) { if (!news(job).length) return; continue }
       const began = Date.now()
-      await write(job, proc, arrived)
+      await hand(job, proc, arrived)
       last.set(job, { at: Date.now(), took: Date.now() - began })
       await lookSoon()
     }
@@ -478,7 +476,7 @@ export function createOutside(app: GatewayApp, {
     return { data: { bodyRef: 'cas:sha256-' + (hash ?? id), content }, size: bytes.length }
   }
 
-  async function write(job: string, proc: AskingProcess, arrived: Arrived[]) {
+  async function hand(job: string, proc: AskingProcess, arrived: Arrived[]) {
     const attempt = refusals.count(job, '')
     const input = { command: 'deliver', arguments: { pid: proc.pid, kind: 'http', incarnation: proc.incarnation, step: true, answers: arrived } }
     const operationId = 'outside:' + (await sha256Hex(encoder.encode(canonicalJson([app.logId, attempt, input])))).slice(0, 40)
@@ -501,8 +499,8 @@ export function createOutside(app: GatewayApp, {
   }
 
   async function submit(operationId: string, input: Record<string, unknown>) {
-    const submission: OsSubmission = { ...(domain ? { domain } : {}), operationId, updates: [{ topic: procTopic, input }] } as OsSubmission
-    const { accepted, outcome, reason } = await log.write(submission)
+    const submission: OsSubmission = { operationId, updates: [{ topic: procTopic, input }] } as OsSubmission
+    const { accepted, outcome, reason } = await write(target, submission)
     if (!accepted) throw Object.assign(new Error('HTTP_REFUSED:' + (reason ?? outcome)), { outcome, reason: reason ?? outcome })
   }
 
@@ -534,7 +532,7 @@ export function createOutside(app: GatewayApp, {
     async idle() { for (;;) { await looking; const busy = [...delivering.values()]; if (!busy.length && [...answers.values()].every(answer => answer.over)) return; await Promise.race([...busy, wait(20, closing.signal)]) } },
     start() {
       if (unsubscribe) return
-      unsubscribe = log.watch(change => { if (!change?.changedTopics || change.changedTopics.includes(procTopic)) void lookSoon() })
+      unsubscribe = target.onChange(change => { if (!change?.changedTopics || change.changedTopics.includes(procTopic)) void lookSoon() })
       void lookSoon().then(async () => {
         // What another page of this device sent for programs that are gone
         for (const key of await journal?.keys() ?? []) if (key.startsWith(`${app.logId}/x/`) && !isOpen(key)) forgetLater(key)

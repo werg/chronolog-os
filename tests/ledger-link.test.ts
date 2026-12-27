@@ -17,14 +17,14 @@ const ACCOUNTS = `export default {
   reduce(state, tx) { return { ok: true, state: { ...state, [tx.payload.who]: tx.payload.has } } },
   query(state) { return state },
 }`
-const balance = (who: string) => ({ domain: 'bank', path: ['topic', 'accounts', who] })
+const balance = (who: string) => ({ domain: 'bank', path: ['topic', 'bank/accounts', who] })
 /** Copies what Ann and Bob have into a file. It asks for Bob's row only once it has seen Ann's. */
 const REPORT = ['python3', '-c', `
 import json, os, chronolog
 open('/mnt/asked', 'w').close()
 rows = {tuple(r['path']): r for part in json.loads(os.environ.get('CHRONOLOG_SHOWN', '[]')) if part['of'] == ['self', 'bank'] for r in part['rows']}
 def shown(who):
-    path = ('topic', 'accounts', who)
+    path = ('topic', 'bank/accounts', who)
     if path not in rows:
         chronolog.topic_write('chronolog/shown', 'want', {'domain': 'bank', 'path': path})
         raise SystemExit(1)
@@ -35,18 +35,15 @@ json.dump([shown('ann'), shown('bob')], open('/mnt/report.json', 'w'))
 
 async function openRoom() {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() }), creator = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator, domains: [
-    { domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'requests'] },
-    { domain: 'bank', finality: quickSettlement(host), topics: ['accounts'] },
-  ] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator, settings: { bank: { order: quickSettlement(host) } } })
   const app = await LogApplicationSession.open({ genesis, host, identity: creator, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false, derive: { policy: { mode: 'execute' } } })
   const module = 'cas:sha256-' + await app.cas.put(new TextEncoder().encode(ACCOUNTS), [], 'public')
-  assert.ok((await app.session.bindTopic({ domain: 'bank', topic: 'accounts', module, initialState: {} })).ok)
+  assert.ok((await app.session.bindTopic({ topic: 'bank/accounts', module, initialState: {} })).ok)
   await createOs(app, { name: 'dev' })
   await bindOsServices(app, { mail: null, sudo: null, requests: 'requests' })
   await claimOsAccount(app, { name: 'dev', accountName: 'ada' })
   // A row can be shown once enough signers signed a state that has it
-  const set = await app.submit({ updates: [{ topic: 'accounts', command: 'set', input: { who: 'ann', has: 41 } }] })
+  const set = await app.submit({ updates: [{ topic: 'bank/accounts', command: 'set', input: { who: 'ann', has: 41 } }] })
   await promptly(set.finalized(), 'the write in the bank turns final')
   return app
 }
@@ -73,7 +70,7 @@ test('a program is shown the rows it asks for, where its caller allows them, and
   const read = await runOnOs(app, { name: 'dev', cmd: 'cat /mnt/report.json' })
   assert.equal(present(read.result).stdout, '[41, null]', 'what stands there, and that nothing does')
 
-  const row = await app.query('os/dev', { query: 'result', operationId: 'report' }) as { factId: string, opId: string }
+  const row = await app.query('os/dev', { query: 'result', operationId: done.operationId }) as { factId: string, opId: string }
   const [recorded] = await recordsOf(app, { factId: row.factId, intentId: row.opId })
   const bundle = await exportRun(present(recorded), app.cas)
   assert.equal((await checkRun(bundle)).verdict, 'confirmed')

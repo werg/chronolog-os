@@ -59,7 +59,7 @@ test('persistent VFS and SQLite observations reconcile changes from independent 
     "INSERT INTO tasks VALUES ('a', 1, 'draft', 0)",
   )])
   const base = await capture(app)
-  const branch = await app.branch({ domain: 'os', follow: false, scratchpad: true })
+  const branch = await app.branch({ follow: false, scratchpad: true })
   t.after(() => branch.close())
   const draft = await branch.submit({ updates: [vfs('/left.txt', 'after left'), sql(
     "UPDATE tasks SET summary='review' WHERE repo='a' AND id=1",
@@ -127,10 +127,9 @@ test('persistent text splices preserve independent edits and require explicit ov
   assert.throws(() => paths([{ path: '/dir' }, { path: '/dir' }]), /ambiguous/u)
 })
 
-test('SQL retains the simulation identity after an uncertain submission', async () => {
+test('a SQL write whose reply is lost says the id that a retry finds it by', async () => {
   const submitted: (string | undefined)[] = []
   const app = {
-    async simulate({ operationId }: { operationId?: string }) { return { operationId: operationId ?? 'sim.db', outcomes: [{ outcome: 'accepted' }] } },
     async submit({ operationId }: { operationId?: string }) {
       submitted.push(operationId)
       if (submitted.length === 1) throw Error('reply lost')
@@ -140,7 +139,7 @@ test('SQL retains the simulation identity after an uncertain submission', async 
     async query() { return { dbRoot: 'root' } },
   } as unknown as OsApp
   const sql = 'INSERT INTO seen VALUES (2)'
-  await assert.rejects(sqlExec(app as unknown as import('@chronolog/peer-session').LogApplicationSession, { sql }), (e: Error & { operationId?: string, phase?: string }) => e.operationId === 'sim.db' && e.phase === 'submit')
-  assert.deepEqual(await sqlExec(app as unknown as import('@chronolog/peer-session').LogApplicationSession, { sql, operationId: 'sim.db' }), { opId: 'original', dbRoot: 'root' })
-  assert.deepEqual(submitted, ['sim.db', 'sim.db'])
+  await assert.rejects(sqlExec(app as unknown as import('@chronolog/peer-session').LogApplicationSession, { sql, operationId: 'first' }), (e: Error & { operationId?: string, phase?: string }) => e.operationId === 'first' && e.phase === 'submit')
+  assert.deepEqual(await sqlExec(app as unknown as import('@chronolog/peer-session').LogApplicationSession, { sql, operationId: 'first' }), { opId: 'original', dbRoot: 'root' })
+  assert.deepEqual(submitted, ['first', 'first'])
 })

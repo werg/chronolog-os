@@ -19,7 +19,6 @@ const identity = createLogIdentity()
 const genesis = await createLog(host, {
   finality: osSettlement(host.info()),
   creator: identity, creatorAccountId: 'bench',
-  domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', ...names.map(n => 'os/' + n)] }],
 })
 const app = await LogApplicationSession.open({
   genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
@@ -30,7 +29,7 @@ try {
   const imports = await seedStandardModules(app.cas)
   const vfsModule = imports['chronolog/vfs']
   assert.ok(vfsModule)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: vfsModule, imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ topic: 'vfs', module: vfsModule, imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   const samples: Record<string, { millis: number[], sha256: string, usage?: unknown }> = {}
   for (const [name, programPath] of Object.entries(programs)) {
@@ -43,7 +42,7 @@ try {
   for (let round = 0; round < 13; round++) {
     for (const name of round % 2 ? names : names.toReversed()) {
       const start = performance.now()
-      const op = await runOnOs(app, { name, cmd, stdin, ephemeral: 'always' })
+      const op = await runOnOs(app, { name, cmd, stdin, preview: true })
       const millis = performance.now() - start
       assert.equal(op.result?.exitCode, 0, op.result?.stderr ?? op.code)
       assert.equal(op.result.stdout, (String(stdin.length) + '\n').repeat(48))

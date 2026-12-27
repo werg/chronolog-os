@@ -25,14 +25,13 @@ const asked = async () => (await peer.query('sudo', { query: 'recent', arguments
 before(async () => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity(), member = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator, creatorAccountId: 'ann',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'sudo'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator, creatorAccountId: 'ann' })
   const open = (identity: typeof creator) => LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
     derive: { policy: { mode: 'execute' } } })
   app = await open(creator)
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
+  assert.ok((await app.session.bindTopic({ topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   // The catalogue with the nix built here, whose release may not be published yet.
   const { catalogue } = await loadNixCatalogue()

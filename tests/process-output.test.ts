@@ -80,15 +80,15 @@ test('a control sequence cut in two does not reach the screen', () => {
 test('a step cut short is read from its blob', async () => {
   const bytes = new TextEncoder().encode('all of it'), ref = (`cas:sha256-${'a'.repeat(64)}` as const)
   const app = { content: { get: async (hash: string) => hash === 'a'.repeat(64) ? bytes : null } } as unknown as Parameters<typeof readStepOutput>[0]
-  assert.equal(await readStepOutput(app, { stdoutDelta: 'of it', stdoutDeltaRef: ref }), 'all of it')
-  assert.equal(await readStepOutput(app, { stdoutDelta: 'short' }), 'short')
-  // An attached session does not say whether content is sealed: the domains of its log do
+  assert.equal(await readStepOutput(app, 'procs', { stdoutDelta: 'of it', stdoutDeltaRef: ref }), 'all of it')
+  assert.equal(await readStepOutput(app, 'procs', { stdoutDelta: 'short' }), 'short')
+  // The session says whether what is written to a topic is sealed
   const asked = ([] as unknown[])
-  const attached = { genesis: { domains: [{ domain: 'os', isDefaultDomain: true, privacy: { content: { group: 'g' } } }, { domain: 'open', privacy: { content: 'public' } }] },
-    content: { get: async (target: unknown) => { asked.push(target); return bytes } } } as unknown as Parameters<typeof readStepOutput>[0]
-  for (const domain of ['os', 'open', undefined]) await readStepOutput(attached, { stdoutDeltaRef: ref }, { domain })
+  const page = { content: { visibilityFor: (topic: string) => topic.startsWith('open/') ? 'public' : 'private',
+    get: async (target: unknown) => { asked.push(target); return bytes } } } as unknown as Parameters<typeof readStepOutput>[0]
+  for (const topic of ['procs', 'open/procs']) await readStepOutput(page, topic, { stdoutDeltaRef: ref })
   const sealed = { visibility: 'private', hash: 'a'.repeat(64) }
-  assert.deepEqual(asked, [sealed, 'a'.repeat(64), sealed])
+  assert.deepEqual(asked, [sealed, 'a'.repeat(64)])
 })
 
 test('a kernel that printed more than its record keeps still answers', () => {

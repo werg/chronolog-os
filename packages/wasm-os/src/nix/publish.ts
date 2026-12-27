@@ -12,7 +12,7 @@ import type { ConvertedPackage, PackageManifest } from './convert.ts'
 export type Compared = { recipe?: Partial<PackageManifest['recipe']>, output?: Partial<PackageManifest['output']> }
 
 /** Publish `pkg` (from packageOutput) whose DAGs are in `sourceCas` (default: the registry app's). */
-export async function publishConverted(registryApp: Session, pkg: ConvertedPackage, { topic = 'packages', domain = 'registry', sourceCas = registryApp.cas }: { topic?: string, domain?: string, sourceCas?: Cas } = {}) {
+export async function publishConverted(registryApp: Session, pkg: ConvertedPackage, { topic = 'packages', sourceCas = registryApp.cas }: { topic?: string, sourceCas?: Cas } = {}) {
   if (pkg?.format !== PACKAGE_FORMAT || typeof pkg.ref !== 'string') throw new Error('AUTOPORT_PACKAGE_INVALID')
   if (pkg.validation?.ok !== true) throw new Error('AUTOPORT_PACKAGE_NOT_VALIDATED')
   if (pkg.smoke?.pass !== true) throw new Error('AUTOPORT_PACKAGE_NOT_SMOKE_TESTED')
@@ -20,7 +20,7 @@ export async function publishConverted(registryApp: Session, pkg: ConvertedPacka
   const releases: Awaited<ReturnType<typeof publishRegistryPackage>>[] = []
   for (const command of pkg.commands) {
     releases.push(await publishRegistryPackage(registryApp, {
-      topic, domain, name: command.name, version: pkg.version, pkgRef: command.pkgRef,
+      topic, name: command.name, version: pkg.version, pkgRef: command.pkgRef,
       drvRef: pkg.ref, description: pkg.description,
     }))
   }
@@ -56,7 +56,6 @@ export interface RebuildAndAttestOptions {
   name: string
   version?: string | null
   topic?: string
-  domain?: string
   flake?: string // the converter (`converterFlake`)
   cwd?: string
 }
@@ -64,7 +63,7 @@ export interface RebuildAndAttestOptions {
  * Rebuild the recipe behind registry release `name` on this machine and, if the result matches,
  * say so in the registry log, as whoever `registryApp` writes as.
  */
-export async function rebuildAndAttest(registryApp: Session, { name, version = null, topic = 'packages', domain = 'registry', flake, cwd }: RebuildAndAttestOptions = ({} as RebuildAndAttestOptions)) {
+export async function rebuildAndAttest(registryApp: Session, { name, version = null, topic = 'packages', flake, cwd }: RebuildAndAttestOptions = ({} as RebuildAndAttestOptions)) {
   const { attestBuild } = await import('../registry.ts')
   const { build, packageOutput, validateOutput } = await import('./convert.ts')
   const { ContentAddressedStore, MemoryBytesStore } = await import('@chronolog/peer-session/kernel')
@@ -80,6 +79,6 @@ export async function rebuildAndAttest(registryApp: Session, { name, version = n
   const rebuilt = await packageOutput(new ContentAddressedStore({ store: new MemoryBytesStore() }), built.outPath, { build: built, validation })
   const match = matchRelease(release, manifest, rebuilt)
   if (!match.ok) return { attested: false, mismatch: match.mismatch }
-  await attestBuild(registryApp, { outputRef: release.pkgRef, drvRef: release.drvRef, runtime: release.runtime, topic, domain })
+  await attestBuild(registryApp, { outputRef: release.pkgRef, drvRef: release.drvRef, runtime: release.runtime, topic })
   return { attested: true, mismatch: [] }
 }

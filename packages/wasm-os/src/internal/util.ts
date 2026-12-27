@@ -51,25 +51,3 @@ export async function sha256Hex(data: Uint8Array | string): Promise<string> {
   const digest = await globalThis.crypto.subtle.digest('SHA-256', input)
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
 }
-
-/**
- * Resolve the domain for `topic` on `app`: explicit `domain` wins, else `app.session.domainOfTopic(topic)`,
- * else the declared domain containing `topic` or the log's default/single domain, else `'app'`.
- */
-export function resolveTopicDomain(app: { session?: { domainOfTopic?: (topic: string) => string | null | undefined, domains?: readonly { domain: string, isDefaultDomain?: boolean, topics?: readonly string[] }[] }, genesis?: { domains?: readonly { domain: string, isDefaultDomain?: boolean, topics?: readonly string[] }[] } } | null | undefined, topic: string | null | undefined = null, domain: string | null | undefined = undefined): string {
-  if (typeof domain === 'string' && domain !== '') return domain
-  if (typeof topic === 'string' && topic !== '') {
-    const bound = app?.session?.domainOfTopic?.(topic)
-    if (typeof bound === 'string' && bound !== '') return bound
-  }
-  const domains = app?.session?.domains ?? app?.genesis?.domains
-  if (Array.isArray(domains)) {
-    if (typeof topic === 'string' && topic !== '') {
-      const declared = domains.find(d => Array.isArray(d?.topics) && d.topics.includes(topic))
-      if (typeof declared?.domain === 'string' && declared.domain !== '') return declared.domain
-    }
-    const def = domains.find(d => d?.isDefaultDomain) ?? (domains.length === 1 ? domains[0] : null)
-    if (typeof def?.domain === 'string' && def.domain !== '') return def.domain
-  }
-  return 'app'
-}

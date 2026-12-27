@@ -157,7 +157,7 @@ async function terminalLog(t: test.TestContext) {
   const store = new MemoryBytesStore()
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: alice, creatorAccountId: 'alice-posix', domains: [{ domain: 'os', isDefaultDomain: true, topics: ['procs'] }],
+    creator: alice, creatorAccountId: 'alice-posix',
   })
   const open = async () => {
     const app = await LogApplicationSession.open({
@@ -178,7 +178,7 @@ async function terminalLog(t: test.TestContext) {
     })
   }
   const bound = await app.session.bindTopic({
-    domain: 'os', topic: 'procs', module: present(std['chronolog/proc-tree']), imports: std,
+    topic: 'procs', module: present(std['chronolog/proc-tree']), imports: std,
     config: { derive: { descriptors: Object.values(descriptors) } },
   })
   assert.equal(bound.ok, true)

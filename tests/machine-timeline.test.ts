@@ -10,6 +10,7 @@ import {
 } from '../packages/wasm-os/src/timeline.ts'
 import { forkComputer } from '../packages/wasm-os/src/fork.ts'
 import { createOsTestSession } from './helpers.ts'
+import { observeOperation } from '../packages/wasm-os/src/operation.ts'
 import { present } from './present.ts'
 
 type Session = import('../packages/wasm-os/src/shapes.ts').Session
@@ -18,7 +19,7 @@ type TopicReader = import('../packages/wasm-os/src/shapes.ts').TopicReader
 const vfs = (name: string, args: Record<string, unknown>) => ({ topic: 'vfs', input: { command: name, arguments: args } })
 const b64 = (text: string) => Buffer.from(text).toString('base64')
 const settle = async (op: import('../packages/wasm-os/src/shapes.ts').Submitted) => {
-  const done = await present(op.materialized)()
+  const done = await observeOperation(op)
   assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
   return done
 }
@@ -58,7 +59,7 @@ test('a deleted folder comes back from an earlier machine byte for byte, once, a
   const { app } = await createOsTestSession()
   await project(app)
   await run(app, vfs('writeFile', { path: '/other.txt', base64: b64('other\n') }))
-  const past = await app.branch({ domain: 'os', follow: false })
+  const past = await app.branch({ follow: false })
   try {
     await run(app, vfs('delete', { path: '/project' }))
     await run(app, vfs('delete', { path: '/other.txt' }))
@@ -95,7 +96,7 @@ test('a deleted folder comes back from an earlier machine byte for byte, once, a
 test('a restore never overwrites what changed since unless asked, and a change in between refuses it whole', async () => {
   const { app } = await createOsTestSession()
   await project(app)
-  const past = await app.branch({ domain: 'os', follow: false })
+  const past = await app.branch({ follow: false })
   try {
     await run(app, vfs('delete', { path: '/project/src' }))
     await run(app, vfs('writeFile', { path: '/project/README.md', base64: b64('# Rewritten\n') }))
@@ -129,9 +130,7 @@ test('a restore never overwrites what changed since unless asked, and a change i
     } } })
     const raced = await restoreFromPast(racing, past, '/project/src')
     assert.ok(raced.operation)
-    assert.ok(raced.operation)
-    assert.ok(raced.operation.materialized)
-    const outcome = await present(raced.operation.materialized)()
+    const outcome = await observeOperation(raced.operation)
     assert.equal(outcome.outcome, 'rejected', 'a write made between the plan and the restore stands')
     assert.equal(await read(app, '/project/src/main.py'), 'print("theirs")\n', 'their write stands')
   } finally {

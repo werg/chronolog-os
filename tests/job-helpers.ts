@@ -81,23 +81,22 @@ export async function openJobOs(
     os: osOptions = { packages: {} },
     factFuel,
     shared,
-    claimAnySize,
   }: {
     os?: Partial<Parameters<typeof createOs>[1]>
-    factFuel?: NonNullable<Parameters<typeof createLog>[1]['domains']>[number]['factFuel']
+    /** The most fuel that one write may use. */
+    factFuel?: number
     shared?: import('@chronolog/peer-session/log-service').ContentHost
     /** The first session claims steps too whose result is larger than what running them again costs. */
-    claimAnySize?: boolean
   } = {},
 ) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), ...(shared === undefined ? {} : { content: [shared] }) })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'alice',
-    domains: [{ domain: 'os', ...(factFuel === undefined ? {} : { factFuel }), isDefaultDomain: true, topics: ['vfs', 'os/dev', 'procs', 'db'] }] })
+    ...(factFuel === undefined ? {} : { settings: { '/': { limits: { fuel: factFuel } } } }) })
   /** `reducerHost`: the session makes its steps in this host's workers. */
   const open = (derive: import('./helpers.ts').DeriveOptions, { reducerHost }: { reducerHost?: ReturnType<typeof import('@chronolog/peer-session/native').createNodeReducerHostAt> } = {}) =>
     LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0, builtins: osBuiltins(), derive, ...(reducerHost === undefined ? {} : { reducerHost }) })
-  const app = await open({ policy: { mode: 'execute' }, ...(claimAnySize === undefined ? {} : { claimAnySize }) })
+  const app = await open({ policy: { mode: 'execute' } })
   assert.ok(app.session.authority)
   t.after(() => app.close())
   await app.sync()
@@ -148,7 +147,7 @@ export async function openJobOs(
   const submitStep = async (pid: string, updates: import('../packages/wasm-os/src/shapes.ts').LogTopicUpdate[], operationId: string) => {
     const preview = await app.simulate({ updates, operationId })
     assert.ok(preview.outcomes.every(o => o.outcome === 'accepted'), JSON.stringify(preview.outcomes))
-    const done = await (await app.submit({ operationId, updates, from: preview })).materialized()
+    const done = await (await app.submit({ operationId, updates })).materialized()
     assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
     await app.sync()
     return proc(pid)
@@ -163,5 +162,7 @@ export async function openJobOs(
     assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
     await app.sync()
   }
-  return { app, os, host, genesis, identity, open, proc, send, step, settle, preview, exec, file, writeFile }
+  /** Another device, which finds all that was written here. */
+  const another: typeof open = async (...options) => { await app.sync(); return open(...options) }
+  return { app, os, host, genesis, identity, open: another, proc, send, step, settle, preview, exec, file, writeFile }
 }

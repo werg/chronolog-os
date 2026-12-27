@@ -8,7 +8,7 @@ import { ERROR_MESSAGES, passesByItself } from './friendly-errors.ts'
 import { principalOf } from './principal.ts'
 
 import type { OsApp } from './shapes.ts'
-import type { FoldInterruption, LogOperation } from '@chronolog/peer-session'
+import type { FoldInterruption } from '@chronolog/peer-session'
 export type FailureExplanation = import('./friendly-errors.ts').FailureExplanation
 export type Interruption = FoldInterruption & { domain: string }
 export type Person = { principalHex: string, name: string }
@@ -30,8 +30,6 @@ export type StoppedCommand = FailureExplanation & {
 export type TakenBack = { factId: string, what: string | null, stopped: readonly StoppedCommand[] }
 export type StoppedError = Error & { code: string, stopped?: StoppedCommand, sent?: boolean }
 
-// How often a waiting write looks for a stop the session announced no change for
-const LOOK_MS = 250
 const SHOWN = 160
 const NAMES = 3
 
@@ -163,25 +161,26 @@ async function lastingStop(app: OsApp, domain?: string) {
 }
 
 /**
- * Refuse a write that could only wait: the page stands still at a command on one of its topics.
+ * What refuses a write that could only wait: the page stands still at a command on one of its topics. Null for one that goes on.
  * A write this device already stored goes through, to be answered as what it is: sending it again asks for
  * another try, also where the command it waits for rests after several (`FoldInterruption.resting`).
  */
-export async function assertGoesOn(app: OsApp, { operationId, updates }: { operationId: string, updates: readonly { topic: string }[] }) {
-  if (typeof app.sync !== 'function' || !lasting(app).length) return
+export async function behindStop(app: OsApp, { operationId, updates }: { operationId: string, updates: readonly { topic: string }[] }): Promise<StoppedError | null> {
+  if (typeof app.sync !== 'function' || !lasting(app).length) return null
   const topics = new Set(updates.map(update => update.topic))
   const firstTopic = updates[0]?.topic
-  const stop = await lastingStop(app, firstTopic !== undefined ? app.session?.domainOfTopic?.(firstTopic) : undefined)
-  if (!stop) return
+  const stop = await lastingStop(app, firstTopic !== undefined ? app.session?.domainOf?.(firstTopic) : undefined)
+  if (!stop) return null
   const at = await described(app, stop)
-  if (!at.topics.some(topic => topics.has(topic))) return
-  if (!await app.operations?.get(operationId)) throw stoppedError(at, { sent: false, own: false })
+  if (!at.topics.some(topic => topics.has(topic))) return null
+  if (!await app.operations?.get(operationId)) return stoppedError(at, { sent: false, own: false })
   if (app.session?.retryFold) await app.session.retryFold(stop.domain)
   else await app.operations?.retry?.(operationId)
+  return null
 }
 
 /**
- * A run this device tried before recording it, and could not finish: nothing was sent, so the page
+ * A run this device only tried (a preview, a branch), and could not finish: nothing was sent, so the page
  * goes on. Any other error, and one of a write that is stored, is returned as it is.
  */
 export async function notRecorded(app: OsApp, error: unknown, operationId: string) {
@@ -191,42 +190,16 @@ export async function notRecorded(app: OsApp, error: unknown, operationId: strin
 }
 
 /**
- * How a write folded here, or an error (`FOLD_STOPPED`, `error.stopped` says at what) once the page
- * stands still before it. A wait that passes by itself is waited for; finality is not.
+ * What a write's `materialized` failed with, in words: where the page stands still before it at a command it
+ * can't finish, `FOLD_STOPPED` (`error.stopped` says at what). Any other error is returned as it is.
  */
-export function whenFolded<Op extends { materialized: LogOperation['materialized'] } & Partial<Pick<LogOperation, 'id' | 'inspect'>>>(app: OsApp, op: Op, topic?: string): ReturnType<Op['materialized']> {
-  const domain = topic === undefined ? undefined : app.session?.domainOfTopic?.(topic)
-  const waiting = new AbortController()
-  return (new Promise((resolve, reject) => {
-    let over = false, checking = false
-    let off: (() => void) | undefined
-    const end = (answer: () => void) => {
-      if (over) return
-      over = true
-      off?.()
-      clearInterval(timer)
-      answer()
-      waiting.abort()
-    }
-    const check = async () => {
-      if (over || checking) return
-      checking = true
-      try {
-        const stop = await lastingStop(app, domain)
-        // What is before the stop has its outcome, and `materialized` brings it
-        if (over || !stop || (await op.inspect?.())?.materialized) return
-        const at = await described(app, stop)
-        end(() => reject(stoppedError(at, { sent: true, own: stop.factId === op.id })))
-      } finally {
-        checking = false
-      }
-    }
-    const look = () => { check().catch(error => end(() => reject(error))) }
-    op.materialized({ signal: waiting.signal }).then(done => end(() => resolve(done)), error => end(() => reject(error)))
-    off = app.onChange?.(look)
-    const timer = setInterval(look, LOOK_MS)
-    look()
-  }) as ReturnType<Op['materialized']>)
+export async function stopIn(app: OsApp, error: unknown, writeId: string | null): Promise<unknown> {
+  const { code, interruption } = (error ?? {}) as { code?: string, interruption?: FoldInterruption }
+  if (code !== 'FOLD_INTERRUPTED') return error
+  // (an attachment's error doesn't say at which)
+  const stop = lasting(app).find(at => interruption === undefined || at.factId === interruption.factId)
+  if (stop === undefined) return error
+  return Object.assign(stoppedError(await described(app, stop), { sent: true, own: stop.factId === writeId }), { cause: error })
 }
 
 /**

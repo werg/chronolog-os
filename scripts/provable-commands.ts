@@ -29,7 +29,7 @@ async function record(): Promise<void> {
   mkdirSync(nodes, { recursive: true })
   mkdirSync(runs, { recursive: true })
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() }), identity = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'owner', domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'owner' })
   const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false, derive: { policy: { mode: 'execute' } } })
   await app.sync()
   await createOs(app, { name: 'dev' })
@@ -40,7 +40,7 @@ async function record(): Promise<void> {
     const id = `${kind}-${String(i).padStart(2, '0')}`, operationId = `provable.${id}`
     let said: string
     try {
-      const done = await runOnOs(app, { name: 'dev', cmd, operationId, ephemeral: 'never', maxFuel: 60_000_000_000 })
+      const done = await runOnOs(app, { name: 'dev', cmd, operationId, maxFuel: 60_000_000_000 })
       said = `exit ${done.result?.exitCode ?? done.code}`
       if (kind === 'setup') return
       const kept = await app.query('os/dev', { query: 'result', operationId }) as { factId?: string, opId?: string } | null

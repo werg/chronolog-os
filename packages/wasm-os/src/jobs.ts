@@ -7,7 +7,6 @@
 // One small static import: a terminal page loads `foregroundArgv` alone.
 import { readContinuationFile } from './continuation-file.ts'
 import { OS_PATH } from './accounts.ts'
-import { resolveTopicDomain } from './internal/util.ts'
 const kernel = () => import('@chronolog/peer-session/kernel')
 
 // A tree address is stable across retries and independent of window ownership.
@@ -397,7 +396,6 @@ export interface ExecOnOsOptions {
   useTemplate?: boolean
   protectFile?: { path: string, digest: string }
   procs?: string
-  domain?: string
   operationId?: string
 }
 /**
@@ -409,12 +407,11 @@ export interface ExecOnOsOptions {
  * (`["db"]` for `chronolog.execute`); what a step writes arrives there with that step.
  */
 export async function execOnOs(app: import('./shapes.ts').OsApp, {
-  name, argv, pid, tty, cwd = null, env = null, permissions, writes = null, useTemplate = false, protectFile, procs = 'procs', domain: rawDomain,
+  name, argv, pid, tty, cwd = null, env = null, permissions, writes = null, useTemplate = false, protectFile, procs = 'procs',
   operationId = `os.exec.${globalThis.crypto.randomUUID()}`,
 }: ExecOnOsOptions): Promise<import('./shapes.ts').ProcView | null> {
   if (procs === PROCESS_TREE_PREFIX) procs = processTreeTopic(pid)
   const topic = `os/${name}`
-  const domain = resolveTopicDomain(app, topic, rawDomain)
   const input = {
     command: { argv: argv.map(String), ...(cwd !== null ? { cwd } : {}), ...(env !== null ? { env } : {}) },
     pid, tty: { cols: tty.cols, rows: tty.rows }, ...(permissions ? { permissions } : {}), ...(writes ? { writes } : {}),
@@ -423,30 +420,8 @@ export async function execOnOs(app: import('./shapes.ts').OsApp, {
     { topic, command: 'exec', input },
     { topic: procs, command: 'start', input: { command: 'start', arguments: { pid, ...(protectFile !== undefined && { protectFile }), ...(useTemplate ? { useTemplate: true } : {}) } } },
   ]
-  let phase = 'submit'
-  try {
-    if (typeof app.sync !== 'function') {
-      const preview = (await app.submit({ operationId, updates }) as import('./shapes.ts').LogBranchSubmitResult)
-      if (!preview.accepted) throw new Error(`OS_EXEC_REFUSED:${preview.outcomes?.find(o => o.outcome !== 'accepted')?.reason ?? 'refused'}`)
-      return (preview.states?.[procs] as import('./shapes.ts').ProcTreeState | undefined)?.procs?.[pid] ??
-        (await app.query(procs, { query: 'get', arguments: { pid } }) as import('./shapes.ts').ProcView | null)
-    }
-    const { observeOperation, submitOperation } = await import('./operation.ts')
-    const op = await submitOperation(app, { domain, operationId, updates })
-    phase = 'materialized'
-    const folded = async () => {
-      const done = await observeOperation(op)
-      if (done.outcome !== 'accepted') throw new Error(`OS_EXEC_REFUSED:${done.rejectionCode ?? 'refused'}`)
-    }
-    await folded()
-    // caughtUp: a new device's sync returns before its checkpoint is installed
-    phase = 'readback'
-    await (app as Required<typeof app>).caughtUp() // an application that syncs catches up
-    // The sync may have found the write late: it is written again, and stands once it folds here again
-    await folded()
-    return (await app.query(procs, { query: 'get', arguments: { pid } }) as import('./shapes.ts').ProcView | null)
-  } catch (error) {
-    const { operationError } = await import('./operation.ts')
-    throw operationError(error, operationId, phase)
-  }
+  const { observeOperation, write } = await import('./operation.ts')
+  const { op, accepted, reason } = await write(app, { operationId, updates })
+  if (!accepted) throw Object.assign(new Error(`OS_EXEC_REFUSED:${reason}`), { operationId, phase: 'materialized' })
+  return await observeOperation(op, 'readback', () => app.query(procs, { query: 'get', arguments: { pid } })) as import('./shapes.ts').ProcView | null
 }

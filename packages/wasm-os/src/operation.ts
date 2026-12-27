@@ -21,13 +21,11 @@ export interface OperationInput {
 }
 export type Operation = Required<OperationInput> & { readonly format: 'chronolog/operation/v1' }
 
-import { assertGoesOn, notRecorded, whenFolded } from './stopped.ts'
-import { afterTrial } from './trial.ts'
+import { behindStop, notRecorded, stopIn } from './stopped.ts'
 
-import type { JsonValue, LogBranchOutcome, LogMaterialized, LogOperation, OsApp, OsSubmission, Submitted, TopicReader } from './shapes.ts'
-import type { LogChange } from '@chronolog/peer-session'
-/** How a write folded here. An attachment that answers at once also gives each part's outcome. */
-export type SettledWrite = LogMaterialized & { conflictRecorded?: boolean, outcomes?: readonly LogBranchOutcome[] }
+import type { JsonValue, LogBranchOutcome, LogMaterialized, OsApp, OsSubmission, Submitted, TopicReader } from './shapes.ts'
+/** How a write folded here. */
+export type SettledWrite = LogMaterialized & { conflictRecorded?: boolean }
 /** An error of a write or a read of it, with the operation it belongs to and the step it failed at. */
 export type OperationError = Error & { operationId?: string, phase?: string, code?: string, reason?: string, outcome?: string,
    stopped?: import('./stopped.ts').StoppedCommand, sent?: boolean }
@@ -297,26 +295,33 @@ export function operationError(error: unknown, operationId: string | null | unde
 
 // Transports may scope or omit the caller’s ID on their handles. Keep the handle
 // itself intact, including prototype methods and any private fields.
-const submitted: WeakMap<object, { app: OsApp, operationId: string, topic: string | undefined }> = new WeakMap()
+const submitted: WeakMap<object, { app: OsApp, operationId: string }> = new WeakMap()
 /**
  * Submit a write. One that could only wait behind a command the page stands still at is refused
- * (`FOLD_STOPPED`, nothing sent), and one this device cannot finish is not recorded (`OS_RUN_FAULT`).
+ * (`FOLD_STOPPED`, nothing sent), and one a branch cannot finish is not recorded (`OS_RUN_FAULT`).
  */
-export async function submitOperation<R extends Submitted>(app: { submit(submission: OsSubmission): Promise<R> }, submission: OsSubmission) {
+export async function submitOperation<R extends Submitted>(app: { submit(submission: OsSubmission): Promise<R> }, submission: OsSubmission): Promise<R> {
   const operationId = submission.operationId ?? 'os.' + globalThis.crypto.randomUUID()
+  const at = app as unknown as OsApp
   try {
-    await assertGoesOn(((app as unknown) as OsApp), { operationId, updates: submission.updates })
-    const op = await app.submit(submission.operationId === operationId ? submission : { ...submission, operationId })
-    if (op && typeof op === 'object') submitted.set(op, { app: ((app as unknown) as OsApp), operationId, topic: submission.updates[0]?.topic })
+    const stopped = await behindStop(at, { operationId, updates: submission.updates })
+    if (stopped !== null) {
+      // Nothing may wait behind it, but what only reads needs not wait
+      const { outcomes } = submission.mayOnlyRead === true ? await at.simulate(submission) : { outcomes: [] }
+      if (!outcomes.length || outcomes.some(({ outcome, applies }) => outcome !== 'accepted' || applies?.length)) throw stopped
+      return { stored: false, operationId, outcomes } as unknown as R
+    }
+    const op = await app.submit({ ...submission, operationId })
+    if (op && typeof op === 'object') submitted.set(op, { app: at, operationId })
     return op
   } catch (error) {
-    throw operationError(await notRecorded(((app as unknown) as OsApp), error, operationId), operationId, 'submit')
+    throw operationError(await notRecorded(at, error, operationId), operationId, 'submit')
   }
 }
 
 /**
  * Wait for a write's outcome as folded here, or read something of it: `phase` names what, in the
- * error of a failure. A write the page stands still before fails with `FOLD_STOPPED` (`whenFolded`).
+ * error of a failure. A write the page stands still before fails with `FOLD_STOPPED`.
  */
 export function observeOperation(op: Submitted): Promise<SettledWrite>
 export function observeOperation<T>(op: Submitted | { operationId?: string }, phase: string, read: () => T): Promise<Awaited<T>>
@@ -324,68 +329,41 @@ export async function observeOperation(op: Submitted | { operationId?: string },
   const from = submitted.get(op)
   try {
     if (read) return await read()
-    if (from && phase === 'materialized') return await whenFolded(from.app, (op as LogOperation), from.topic)
-    const fn = ((op as unknown) as Record<string, (() => unknown) | undefined>)[phase]
-    if (typeof fn !== 'function') throw new TypeError(`Operation has no phase '${phase}'`)
-    return await fn.call(op)
-  } catch (error) { throw operationError(error, from?.operationId ?? op?.operationId, phase) }
-}
-
-/** A session or a branch of one, as writing and waiting use it. */
-export interface WritableApp {
-  submit: (submission: OsSubmission) => Promise<Submitted>
-  simulate?: OsApp['simulate'] // tries a write that a person may stop
-  sync?: () => unknown // a Node session's
-  caughtUp?: () => unknown // a session's
-  onChange?: (listener: (change?: LogChange) => void) => () => void // a session's
-  subscribe?: (listener: () => void) => () => void // a branch's
-}
-/**
- * A write goes out before its programs run, and can't be stopped then. One that a person may stop (`signal`) is
- * tried here first, unless it was already: an abort leaves nothing behind, and what the trial ran stands.
- */
-async function stoppable(app: WritableApp, submission: OsSubmission): Promise<OsSubmission> {
-  const { signal, updates, operationId = 'os.' + globalThis.crypto.randomUUID(), shown } = submission
-  if (signal === undefined || submission.from !== undefined || !app.simulate || !app.caughtUp) return submission
-  await assertGoesOn(app as unknown as OsApp, { operationId, updates })
-  const simulate = (app.simulate as NonNullable<import('./shapes.ts').Session['simulate']>).bind(app)
-  const trial = await simulate({ updates, operationId, signal, ...(shown && { shown }) }).catch(async error => {
-    throw operationError(await notRecorded(app as unknown as OsApp, error, operationId), operationId, 'simulate')
-  })
-  return { ...submission, ...afterTrial(trial) }
-}
-
-/**
- * One interface over a session and a branch. `write` submits and settles: a session's write is
- * observed as this device folds it, then synced (a Node session syncs on request; a browser tab's
- * owner Worker syncs by itself) or, with `after: 'caughtUp'`, waited on until the session has caught
- * up. A branch answers at once. Neither waits for finality. `op` is the handle to read back from; a
- * refused write is returned, not thrown, with the log's `rejectionCode`. `watch` calls back on a
- * change (a branch names no topics) and returns the unsubscribe.
- */
-export function writeAndWatch(app: WritableApp) {
-  return {
-    async write(submission: OsSubmission, { after = 'sync' }: { after?: 'sync' | 'caughtUp' } = {}) {
-      const op = await submitOperation(app, await stoppable(app, submission))
-      const stored = typeof op.materialized === 'function'
-      let done = stored ? await observeOperation(op) : (op as import('./shapes.ts').LogBranchSubmitResult)
-      let accepted = 'outcome' in done ? done.outcome === 'accepted' : done.accepted
-      const wait = app[after]
-      if (accepted && stored && wait) {
-        await observeOperation(op, after, () => wait.call(app))
-        // Until here only this device had accepted it. The log may have refused it since, as late for one
-        done = await observeOperation(op)
-        accepted = (done as SettledWrite).outcome === 'accepted'
-      }
-      return {
-        op,
-        accepted,
-        outcome: accepted ? 'accepted' : 'rejected',
-        reason: accepted ? null : refusalReason(done),
-        // A branch's answer has no code of its own: the refused update's reason stands for it.
-        rejectionCode: accepted ? null : stored ? (done as SettledWrite).rejectionCode : refusalReason(done),
-      }
-    },
-    watch: (listener: (change?: LogChange) => void): () => void => app.onChange ? app.onChange(listener) : (app.subscribe as NonNullable<typeof app.subscribe>)(listener),
+    if (!('materialized' in op)) throw new TypeError('Only a write on the log is waited for')
+    return await op.materialized()
+  } catch (error) {
+    const stop = read || !from ? error : await stopIn(from.app, error, 'id' in op ? op.id : null)
+    throw operationError(stop, from?.operationId ?? ('operationId' in op ? op.operationId : null), phase)
   }
+}
+
+/** What became of a write, as this device folded it. */
+export interface Written {
+  readonly op: Submitted
+  readonly operationId: string
+  /** The id its programs saw (`tx.opId`), where the log holds it. */
+  readonly opId: string | null
+  /** False for a command that only read (`mayOnlyRead`): this is its answer, and nobody was sent anything. */
+  readonly stored: boolean
+  readonly accepted: boolean
+  readonly outcome: 'accepted' | 'rejected'
+  /** Why it was refused: the reason of the update that was, not of those that went back with it. */
+  readonly reason: string | null
+  /** The log's own code for that. */
+  readonly rejectionCode: string | null
+  /** Each update's outcome, where the answer brought it. What a stored write came to is read from its topics. */
+  readonly outcomes: readonly LogBranchOutcome[]
+}
+/**
+ * Write to a log or a branch, and hear what it came to here. When it goes out, where it runs and who
+ * else needs it is Chronolog's to say. A refused write is returned, not thrown.
+ */
+export async function write(app: { submit(submission: OsSubmission): Promise<Submitted> }, asked: OsSubmission): Promise<Written> {
+  const operationId = asked.operationId ?? 'os.' + globalThis.crypto.randomUUID()
+  const op = await submitOperation(app, { ...asked, operationId })
+  const done = 'materialized' in op ? await observeOperation(op) : null
+  const outcomes = 'outcomes' in op ? op.outcomes : []
+  const accepted = done !== null ? done.outcome === 'accepted' : outcomes.length > 0 && outcomes.every(at => at.outcome === 'accepted')
+  const reason = accepted ? null : refusalReason({ rejectionCode: done?.rejectionCode, outcomes }) ?? 'refused'
+  return { op, operationId, opId: done?.opId ?? null, stored: done !== null || op.stored !== false, accepted, outcome: accepted ? 'accepted' : 'rejected', reason, rejectionCode: accepted ? null : done?.rejectionCode ?? reason, outcomes }
 }

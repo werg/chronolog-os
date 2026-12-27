@@ -3,7 +3,6 @@
 import { decodePackageNode, parseCasRef } from '@chronolog/peer-session/kernel'
 import { observeOperation, submitOperation, mergeFields, operation } from './operation.ts'
 import { bindOsTopic, osTopic } from './os-browser.ts'
-import { resolveTopicDomain } from './internal/util.ts'
 import { joinRequiredBy, planRemoval, removalRefusal } from './package-needs.ts'
 import { assertRuntimeProvides } from './wasi-ext.ts'
 
@@ -48,7 +47,7 @@ export type EnvProgress = { phase: 'topics', topics: string[] } | { phase: 'diff
  * `hostRoots`: content roots the log's host holds whole (its shared nixpkgs catalogue, nix-catalogue.ts). A locked
  * package under one of them (`catalogue`) is named by ref alone: not read, copied or uploaded here.
  */
-export type ApplyEnvOptions = DiffEnvOptions & { domain?: string, sourceCas?: CasSource | null, onProgress?: ((progress: EnvProgress) => void) | null,
+export type ApplyEnvOptions = DiffEnvOptions & { sourceCas?: CasSource | null, onProgress?: ((progress: EnvProgress) => void) | null,
    ensureTopics?: boolean, signal?: AbortSignal, hostRoots?: readonly CasRef[] }
 export type AppliedEnv = { osName: string, operationId: string | null, installed: { name: string, ref: CasRef }[], removed: string[], totalPackages: number, changed: boolean }
 
@@ -304,8 +303,7 @@ export async function ensurePackages(cas: DagStore, refs: readonly CasRef[], sou
 /** Bring an OS to the environment `lock` names, in one write. */
 export async function applyEnv(app: EnvApp, options: ApplyEnvOptions = ({} as ApplyEnvOptions)): Promise<AppliedEnv> {
   options.signal?.throwIfAborted()
-  const { domain: rawDomain, sourceCas = null, lock, onProgress = null } = options
-  const domain = resolveTopicDomain(app, osTopic(options.osName ?? 'dev'), rawDomain)
+  const { sourceCas = null, lock, onProgress = null } = options
   if (options.ensureTopics !== false && Array.isArray(lock?.topics) && lock.topics.length && app.session?.bindTopic) {
     onProgress?.({ phase: 'topics', topics: lock.topics })
     const { seedStandardModules } = await import('@chronolog/peer-session/kernel')
@@ -316,7 +314,7 @@ export async function applyEnv(app: EnvApp, options: ApplyEnvOptions = ({} as Ap
       if (bindings ? bindings.has(t) : (await app.query(t, null).catch(() => null)) !== null) continue
       std ??= await seedStandardModules(app.cas)
       try {
-        if (await bindOsTopic((app as OsBindApp), t, { accountsTopic: osTopic(options.osName ?? 'dev'), domain, imports: std, sync: false })) boundAny = true
+        if (await bindOsTopic((app as OsBindApp), t, { accountsTopic: osTopic(options.osName ?? 'dev'), imports: std, sync: false })) boundAny = true
       } catch (error) {
         // A member who may not bind still converges packages; the drive must be bound, though.
         if (t === 'vfs' || !String((error as Error)?.message).startsWith('OS_TOPIC_BIND_REFUSED:')) throw error
@@ -343,10 +341,10 @@ export async function applyEnv(app: EnvApp, options: ApplyEnvOptions = ({} as Ap
     // diffEnv makes the task whenever the environment changed
     const { id: taskId } = (task as NonNullable<typeof task>)
     onProgress?.({ phase: 'submit', operationId: taskId, installed: installed.length, removed: remove.length })
-    const op = await submitOperation(app, { domain, operationId: taskId, updates, content: refs.map(parseCasRef) })
+    const op = await submitOperation(app, { operationId: taskId, updates, content: refs.map(parseCasRef) })
     // The environment is installed once the write folds here; a preview cannot acknowledge it.
     // A later refusal (a late write) is an ordinary rejection the next read shows, not a wait.
-    if (typeof op.materialized !== 'function') throw new Error('ENV_WRITE_REQUIRED')
+    if (!('materialized' in op)) throw new Error('ENV_WRITE_REQUIRED')
     const accepted = (done: { conflictRecorded?: unknown, outcome?: string, rejectionCode?: string | null, outcomes?: readonly { reason?: string | null }[] }) => {
       if (done.conflictRecorded) throw new Error('ENV_APPLY_CONFLICT:' + taskId)
       if (done.outcome === 'accepted') return

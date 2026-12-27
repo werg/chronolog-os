@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { diffMachines, machineMoments, openPast, restoreFromPast, restoreOperationId } from '../packages/wasm-os/src/timeline.ts'
 import { forkComputer } from '../packages/wasm-os/src/fork.ts'
 import { createOsTestSession } from './helpers.ts'
+import { observeOperation } from '../packages/wasm-os/src/operation.ts'
 import { present } from './present.ts'
 
 type Session = import('../packages/wasm-os/src/shapes.ts').Session
@@ -51,7 +52,7 @@ test('a folder removed later is there at an earlier moment, and Restore brings i
     await after.release()
     const restored = await restoreFromPast(app, past, '/project', { operationId: await restoreOperationId(present(before).id, '/project') })
     assert.ok(restored.operation)
-    assert.equal((await present(restored.operation.materialized)()).outcome, 'accepted')
+    assert.equal((await observeOperation(restored.operation)).outcome, 'accepted')
     assert.equal(await read(app, '/project/src/main.py'), 'print("hi")\n')
     assert.deepEqual(await contents(app), await contents(past), 'the present drive is the earlier one again')
   } finally {

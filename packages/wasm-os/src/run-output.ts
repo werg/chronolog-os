@@ -186,20 +186,15 @@ export function followOutput(seen: FollowedOutput | null, proc: Printed | null |
 }
 
 /** a session, or anything that reads content as one does */
-export type OutputApp = Pick<OsApp, 'content'> & Partial<Pick<OsApp, 'genesis'>>
+export type OutputApp = Pick<OsApp, 'content'>
 
-/** Whether a domain's content is sealed; an attachment's session does not say, its log does. */
-export function isSealed(app: OutputApp, domain: string | undefined) {
-  if (app.content?.visibilityFor) return app.content.visibilityFor(domain) === 'private'
-  const domains = app.genesis?.domains ?? []
-  const held = domains.find(d => d.domain === domain) ?? domains.find(d => d.isDefaultDomain) ?? domains[0]
-  return (held?.privacy?.content ?? 'public') !== 'public'
-}
+/** Whether what is written to `topic` is sealed. Only the session itself says so. */
+export const isSealed = (app: OutputApp, topic: string): boolean => app.content?.visibilityFor?.(topic) === 'private'
 
 /** The bytes of a step whose text was cut, or null where they are not at hand. */
-async function stepBytes(app: OutputApp, ref: string, { domain, localOnly = false }: { domain?: string, localOnly?: boolean }) {
+async function stepBytes(app: OutputApp, topic: string, ref: string, { localOnly = false }: { localOnly?: boolean } = {}) {
   const hash = ref.slice('cas:sha256-'.length)
-  const target = isSealed(app, domain) ? (({ visibility: 'private', hash } as unknown) as string) : hash
+  const target = isSealed(app, topic) ? (({ visibility: 'private', hash } as unknown) as string) : hash
   // Unreachable is as good as absent here: the process is still read, and says that some is missing.
   return await app.content?.get(target, { maxBytes: 4 * 1024 * 1024, ...(localOnly && { localOnly }) })
     .catch((error: unknown) => console.warn('Reading what a process printed', error)) ?? null
@@ -209,8 +204,8 @@ async function stepBytes(app: OutputApp, ref: string, { domain, localOnly = fals
  * All a process's last cut step printed, from its blob; where that is not at hand, or nothing was
  * cut, what the record says the last write added.
  */
-export async function readStepOutput(app: OutputApp, proc: Partial<Pick<import('./shapes.ts').ProcRecord, 'stdoutDelta' | 'stdoutDeltaRef'>> | null | undefined, { domain }: { domain?: string } = {}) {
-  const bytes = proc?.stdoutDeltaRef && await stepBytes(app, proc.stdoutDeltaRef, { domain })
+export async function readStepOutput(app: OutputApp, topic: string, proc: Partial<Pick<import('./shapes.ts').ProcRecord, 'stdoutDelta' | 'stdoutDeltaRef'>> | null | undefined) {
+  const bytes = proc?.stdoutDeltaRef && await stepBytes(app, topic, proc.stdoutDeltaRef)
   return bytes ? UTF8_DECODER.decode(bytes) : proc?.stdoutDelta ?? ''
 }
 
@@ -230,13 +225,13 @@ function joinCut(end: string, text: string) {
  * holds only the end (`stdoutDeltaRef`), and then without that reference. The same `proc` where
  * nothing was cut or the blob is not at hand. It keeps the last text it read.
  */
-export function stepOutputReader(app: OutputApp, { domain }: { domain?: string } = {}): <P extends Partial<import('./shapes.ts').ProcRecord>>(proc: P | null | undefined, options?: { localOnly?: boolean }) => Promise<P | null | undefined> {
+export function stepOutputReader(app: OutputApp, topic: string): <P extends Partial<import('./shapes.ts').ProcRecord>>(proc: P | null | undefined, options?: { localOnly?: boolean }) => Promise<P | null | undefined> {
   let printed: { ref: string, text: string } | null = null
   return async (proc, { localOnly = false } = {}) => {
     const ref = proc?.stdoutDeltaRef
     if (!proc || typeof ref !== 'string') return proc
     if (printed?.ref !== ref) {
-      const bytes = await stepBytes(app, ref, { domain, localOnly })
+      const bytes = await stepBytes(app, topic, ref, { localOnly })
       if (!bytes) return proc
       printed = { ref, text: UTF8_DECODER.decode(bytes) }
     }

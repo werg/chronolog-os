@@ -6,7 +6,6 @@
 //! revocation, and `$builders` mount approval).
 
 import { observeOperation, submitOperation } from './operation.ts'
-import { resolveTopicDomain } from './internal/util.ts'
 import { principalOf } from './principal.ts'
 import { createHash } from 'node:crypto'
 import { parseCasRef, seedStandardModules } from '@chronolog/peer-session/kernel'
@@ -36,13 +35,11 @@ export type OnSettled = ((settled: PublicationSettlement) => void) | null
 /** Bind Chronolog's built-in SQLite + FTS5 `chronolog/registry` topic on `app`. */
 export async function createPackageRegistry(app: Session, {
   topic = 'packages',
-  domain = 'registry',
 } = {}) {
   const std = await seedStandardModules(app.cas)
   const regModule = std['chronolog/registry']
   if (!regModule) throw new Error(`REGISTRY_BIND_REFUSED:${topic}:missing_module`)
   const bound = await app.session.bindTopic({
-    domain,
     topic,
     module: regModule,
     exportName: 'packageRegistry',
@@ -50,13 +47,12 @@ export async function createPackageRegistry(app: Session, {
   })
   if (bound.ok === false) throw new Error(`REGISTRY_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
   await app.sync()
-  return { topic, domain, module: regModule }
+  return { topic, module: regModule }
 }
 
 export type ToolPackageOptions = import('./wasi-package.ts').PutWasiToolPackageOptions
 export interface PublishRegistryPackageOptions {
   topic?: string
-  domain?: string
   name: string
   version?: string
   wasmBytes?: ToolPackageOptions['wasmBytes']
@@ -85,7 +81,6 @@ export interface PublishRegistryPackageOptions {
  */
 export async function publishRegistryPackage(app: Session, {
   topic = 'packages',
-  domain = 'registry',
   name,
   version = '1.0.0',
   wasmBytes = null,
@@ -118,7 +113,6 @@ export async function publishRegistryPackage(app: Session, {
   // A retry of the same release (after a restart) continues the original write
   const op = await submitOperation(app, {
     operationId: publishOperationId({ topic, name, version, pkgRef: resolvedPkgRef }),
-    domain,
     updates: [{
       topic,
       command: 'publish',
@@ -214,7 +208,6 @@ export async function publishLockedStarter(app: Session, { lock, name, topic = '
   // A starter's lock names its version
   const { ref, version, description } = (rebuilt.packages[name] as import('./env.ts').LockedPackage & { version: string })
   if (ref !== item.ref || version !== item.version) throw new Error('REGISTRY_STARTER_MISMATCH:' + name)
-  const domain = (app.session.domainOfTopic(topic) as string) // a bound registry topic
   await app.caughtUp()
   // An existing release, settled or still provisional (an earlier run's own publish), is checked
   // rather than claimed twice. A new claim, or this device's own earlier one, is pending until the
@@ -231,7 +224,7 @@ export async function publishLockedStarter(app: Session, { lock, name, topic = '
       publication = { status: 'confirmed', settlement: Promise.resolve(found) }
     }
   } else {
-    publication = await publishRegistryPackage(app, { topic, domain, name, version, pkgRef: ref, description, onSettled })
+    publication = await publishRegistryPackage(app, { topic, name, version, pkgRef: ref, description, onSettled })
   }
   return { logId: app.logId, topic, name, version, ref, publisher: principalOf(app.publicKeyHex), changed: !existing,
     status: publication.status, settlement: publication.settlement }
@@ -250,7 +243,6 @@ export interface InstallFromRegistryOptions {
   pkgName: string
   version?: string | null
   targetPkgName?: string | null
-  domain?: string
   verifyPublisher?: string | ((release: Release) => boolean | Promise<boolean>) | null
   trust?: ReleaseTrust | null
 }
@@ -265,11 +257,9 @@ export async function installFromRegistry(targetApp: Session, {
   pkgName,
   version = null,
   targetPkgName = null,
-  domain: rawDomain,
   verifyPublisher = null,
   trust = null,
 }: InstallFromRegistryOptions = ({} as InstallFromRegistryOptions)): Promise<{ entry: Release, [key: string]: unknown }> {
-  const domain = resolveTopicDomain(targetApp, osName ? `os/${osName}` : 'vfs', rawDomain)
   await registryApp.caughtUp()
   const entry = (await registryApp.query(registryTopic, {
     query: 'resolve',
@@ -299,7 +289,6 @@ export async function installFromRegistry(targetApp: Session, {
     ref: entry.pkgRef,
     description: entry.description || null,
     schema: ((entry.describeSchema ?? null) as import('./shapes.ts').JsonObject | null),
-    domain,
   })
   return { ...installed, entry: normalized }
 }
@@ -310,7 +299,6 @@ export interface AttestBuildOptions {
   drvRef: string
   runtime: string
   topic?: string
-  domain?: string
   onSettled?: ((settled: { status: 'confirmed' } | { status: 'refused', code: string } | { status: 'unsettled', error: unknown }) => void) | null
 }
 /**
@@ -318,8 +306,8 @@ export interface AttestBuildOptions {
  * command, and counts as the word of whoever `registryApp` writes as. Only say so after a rebuild of
  * your own matched; verifyRelease counts these toward a quorum.
  */
-export async function attestBuild(registryApp: Session, { operationId, outputRef, drvRef, runtime, topic = 'packages', domain = 'registry', onSettled = null }: AttestBuildOptions) {
-  const op = await submitOperation(registryApp, { domain, operationId, content: [outputRef, drvRef].filter(Boolean).map(parseCasRef), updates: [{ topic, command: 'attest',
+export async function attestBuild(registryApp: Session, { operationId, outputRef, drvRef, runtime, topic = 'packages', onSettled = null }: AttestBuildOptions) {
+  const op = await submitOperation(registryApp, { operationId, content: [outputRef, drvRef].filter(Boolean).map(parseCasRef), updates: [{ topic, command: 'attest',
     input: { command: 'attest', arguments: { kind: 'build', outputRef, drvRef, runtime } } }] })
   // One that the registry refuses fails here at once. An accepted one counts toward a
   // quorum here at once and on peers once they sync; `settlement` reports whether the log kept it.

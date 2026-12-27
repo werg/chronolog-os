@@ -176,7 +176,6 @@ export async function osGroup({ rounds = 9, shared = false, shellOnly = false }:
   const t0 = performance.now()
   const genesis = await createLog(host, {
     finality: neverAnchors, creator: identity, creatorAccountId: 'bench',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'procs', 'os/dev', 'os/warm', 'os/inst'] }],
   })
   const app = countFinality(await LogApplicationSession.open({
     genesis, identity, host, store, syncIntervalMs: 0, derive: { policy: { mode: 'execute' } },
@@ -242,7 +241,7 @@ export async function osGroup({ rounds = 9, shared = false, shellOnly = false }:
       assert.equal(op.result?.exitCode, 0, op.result?.stderr ?? op.code)
       if ('stdout' in spec) assert.equal(op.result.stdout, spec.stdout)
       else spec.check(op.result.stdout)
-      assert.equal(op.ephemeral, true, name + ' should answer without a log write')
+      assert.equal(op.stored, false, name + ' should answer without a log write')
       usage ??= op.result.usage
       assert.deepEqual(op.result.usage, usage, 'inconsistent metering for ' + name)
       if (r > 0) millis.push(ms)
@@ -261,7 +260,7 @@ export async function osGroup({ rounds = 9, shared = false, shellOnly = false }:
       const op = await bounded(os.runOnOs(app, { name: 'dev', cmd: `echo ${r % 2} > /mnt/w.txt` }), 'shell-write')
       const ms = performance.now() - t
       assert.equal(op.result?.exitCode, 0, op.result?.stderr ?? op.code)
-      assert.equal(op.ephemeral, false)
+      assert.equal(op.stored, true)
       usage ??= op.result.usage
       if (r > 0) millis.push(ms)
     }

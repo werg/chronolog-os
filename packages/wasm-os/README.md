@@ -41,6 +41,14 @@ nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to anot
 - `@chronolog/wasm-os` has all that `@chronolog/wasm-os/browser` has. Before, some names were only in the latter.
 - Gone, as nothing used them: `osResult` (query `os/<name>` for `result`), `renderRows`, `isReadStatement`,
   `ROW_FORMATS`, `hasOwnMessage`, `PACKAGE_REGISTRY_FORMAT`, `ZK_VERIFIER_SHA256`.
+- Chronolog alone decides when a write goes out, where it runs and who claims it. So `attest`, `from`, `domain` and
+  `pendingAccounts` are gone everywhere: leave them out.
+- `runOnOs` and `sandbox.exec` take `preview: true` for what was `ephemeral: 'always'`, and the other two modes are gone. They answer
+  `stored` in place of `ephemeral` and `modified`: false for a command that changed nothing and so went to nobody.
+- Every write goes through `write(app, submission)` (`@chronolog/wasm-os/operation`), on the log and on a branch, and says what it came
+  to. It takes the place of `writeAndWatch`, `whenFolded`, `afterTrial`, `isOsRunModifying`, `likelyReadOnlyShellCommand`
+  and `@chronolog/wasm-os/read-only-commands`.
+- A write is on its way to the others when it answers here, and not there yet. Where another device is to read it at once, call `app.sync()`.
 
 ### From 0.16.1 to 0.17.0
 
@@ -331,13 +339,12 @@ import { installStarterPackages } from '@chronolog/wasm-os/packages'
 
 // A new log with the os domain and a bound vfs drive, on a device with bind authority.
 await app.caughtUp()
-await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs' })
+await createOs(app, { name: 'dev', drive: 'vfs' })
 await installStarterPackages(app, { name: 'dev', packages: ['js', 'jq', 'rg', 'fd'] })
 
 // A command is submitted at once and its local fold is the result; the run's
 // /mnt writes (chronolog/vfs) and staged topic writes apply in the same write.
-// A read-only command (ls, cat, git status, ...) runs as a simulation first and
-// is logged only if it wrote.
+// One that changed nothing is answered and not logged (`stored: false`).
 const res = await runOnOs(app, {
   name: 'dev',
   cmd: 'printf "hello world\\n" > /mnt/hi.txt && rg world /mnt/hi.txt',
@@ -486,7 +493,7 @@ or the whole write is refused. So its signed write is the run alone. A topic tak
 such commands only from the topics its binding names: bind your own database or
 process tree with `config: { takesFrom: COMMAND_SENDERS }` (`jobs.ts`), or its
 part is refused with `APPLY_NOT_TAKEN:<topic>`. `writes` is what a
-run may write (by default the domain's `db`, `sql`, `source`, `wm`, `mail`,
+run may write (by default the page's `db`, `sql`, `source`, `wm`, `mail`,
 `sudo` and `requests` topics, or its policy's `writes`), never a guess from the command. Route new commands through these topics, not
 files in `/var/mail`, `/var/spool/sudo`, or `/var/run/bus`. Those files are
 ordinary VFS data. No preexisting log reducer or file is migrated in place.
@@ -498,7 +505,6 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os` | Node host API (`createOs`, `upgradeOs`, `runOnOs`, `createSandbox`, `bindOsServices`, `osImageRoot`) |
 | `@chronolog/wasm-os/browser` | Browser / Workers-safe helpers (zero `node:*` imports) |
 | `@chronolog/wasm-os/sandbox` | Browser-safe high-level Agentic P2P Coding Sandbox SDK (`openSandbox`, VFS helpers, speculative forks, `agentTools`) |
-| `@chronolog/wasm-os/read-only-commands` | Plain data list of shell programs classified as read-only for `ephemeral: 'auto'` |
 | `@chronolog/wasm-os/accounts` | Account principal helpers, `sudoView`, and fuel/limit constants (`MEMBER_MAX_FUEL`, etc.) |
 | `@chronolog/wasm-os/packages` | Optional `/pkg/*` starter artifact resolution & `installStarterPackages` |
 | `@chronolog/wasm-os/env` | Declarative `chronolog.env.json` manifests, lockfiles, nixpkgs/OCI/PyPI/npm importers |
@@ -529,7 +535,7 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/typed-input` | Browser-safe chunked terminal input / paste delivery (`createTypedInput`) |
 | `@chronolog/wasm-os/continuation-file` | A job program as the packages ship it: `readContinuationFile(manifest, wasm)` for `<name>.continuation.{json,wasm}`, and the writer |
 | `@chronolog/wasm-os/run-output` | Browser-safe streaming/truncated process output readers (`followOutput`, `stepOutputReader`, `readRunOutput`) |
-| `@chronolog/wasm-os/stopped` | Browser-safe inspection and moderation for commands that stopped a fold (`stoppedCommands`, `whenFolded`, `takeBackCommand`) |
+| `@chronolog/wasm-os/stopped` | Browser-safe inspection and moderation for commands that stopped a fold (`stoppedCommands`, `takeBackCommand`) |
 | `@chronolog/wasm-os/step-refusals` | Browser-safe backoff and retry classification for refused process steps (`stepRefusals`, `failsAlways`, `overBudget`) |
 | `@chronolog/wasm-os/notebook` | Browser-safe cohesive notebook entrypoint re-exporting `notebook-kernel` and `notebook-outputs` |
 | `@chronolog/wasm-os/notebook-kernel` | Browser-safe shared CPython notebook kernel protocol and lifecycle helpers |

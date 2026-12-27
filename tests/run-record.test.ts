@@ -24,8 +24,7 @@ import { tempDir } from './temp-dir.ts'
 async function openRoom() {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator,
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator })
   const opened: LogApplicationSession[] = []
   const open = async (identity = creator, derive: DeriveOptions = { policy: { mode: 'execute' } }, store = new MemoryBytesStore()) => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store, syncIntervalMs: 0, prefetch: false, derive })
@@ -135,6 +134,7 @@ test('a device that believed the answer gives the same record, also after it reo
   const { ada, run, open } = await room
   const { of } = await run('mkdir -p /mnt/shared && echo hello > /mnt/shared/a.txt && cat /mnt/shared/a.txt')
   const mine = present((await recordsOf(ada, of))[0])
+  await ada.session.publishAttestations()
   await ada.sync()
   const store = new MemoryBytesStore()
   const trusting: DeriveOptions = { policy: { mode: 'trust', trustedSigners: '*', threshold: 1 } }

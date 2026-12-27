@@ -17,7 +17,7 @@
 //!   await spec.publish() // or spec.discard()
 
 import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
-import { observeOperation, submitOperation, queryOptionalTopic, refusalReason } from './operation.ts'
+import { queryOptionalTopic, write } from './operation.ts'
 import { principalOf } from './principal.ts'
 import { bytesToBase64 } from './base64.ts'
 import { readDriveFile } from './drive-read.ts'
@@ -25,7 +25,6 @@ import { forkComputer, snapshotVfsEntries } from './fork.ts'
 import { explainFailure, explainMissingCommand, HTTP_EGRESS_PRESETS, suggestRecovery } from './friendly-errors.ts'
 import { createKernelCoprocessor, createKernelSession, isCleanKernelTemplate, KERNEL_ARGS, KERNEL_BUDGET, kernelBasis, kernelLiveStatus, kernelOutputs, procTreeKernelTransport } from './notebook-kernel.ts'
 import { binaryOutputNote, osTopic, runOnOs } from './os-browser.ts'
-import { resolveTopicDomain } from './internal/util.ts'
 import { isSealed } from './run-output.ts'
 import { stoppedCommands, stopSummary, takeBackCommand } from './stopped.ts'
 import { createProcessTemplatePool, DEFAULT_TEMPLATE_PROGRAMS, procTreeTemplateTransport, templatePidFor } from './proc-templates.ts'
@@ -84,7 +83,7 @@ export interface SandboxFs {
 }
 
 /** Options of one command; the rest go to `runOnOs`. */
-export type SandboxExecOptions = { operationId?: string, maxOutputLines?: number, spillover?: boolean, cwd?: string, accountName?: string, ephemeral?: 'auto' | 'always' | 'never', maxFuel?: number, stdin?: string, env?: Record<string, string>, writes?: readonly string[], signal?: AbortSignal }
+export type SandboxExecOptions = { operationId?: string, maxOutputLines?: number, spillover?: boolean, cwd?: string, accountName?: string, preview?: boolean, maxFuel?: number, stdin?: string, env?: Record<string, string>, writes?: readonly string[], signal?: AbortSignal }
 export type SandboxError = { operation: string, forked: boolean, code: string | null, message: string, phase?: string, operationId?: string, reason?: string, outcome?: string, pid?: string }
 export interface SandboxExecResult {
   ok: boolean
@@ -95,12 +94,11 @@ export interface SandboxExecResult {
   reads: RunResult['reads'] | null
   wrote: readonly string[] | null // the drive paths it changed (at most 64); null for a refused run
   usage: RunResult['usage']
-  telemetry: { durationMs: number, fuelUsed: number | null, fuelLimit: number | null, ephemeral: boolean, modified: boolean }
+  telemetry: { durationMs: number, fuelUsed: number | null, fuelLimit: number | null, stored: boolean }
   truncated: boolean
   binary?: RunResult['binary'] // the streams that are not text, by reference
   logPath: string | null // where the full output of a truncated run is
-  ephemeral: boolean
-  modified: boolean
+  stored: boolean // whether it is a write of the log (or the fork): false where it changed nothing, or was a preview
   operationId: string
   code: string | null // why a run was refused
   failure: FailureExplanation | null
@@ -127,7 +125,6 @@ export interface SandboxInfo {
   format: 'chronolog-sandbox-info/v1'
   osName: string
   topic: string
-  domain: string
   drive: string
   forked: boolean
   image: unknown
@@ -201,7 +198,7 @@ export interface SandboxKernelOptions {
   cellFuel?: number
   env?: Record<string, string>
   permissions?: object
-  simulate?: ((input: { updates: import('./notebook-kernel.ts').KernelUpdate[], signal?: AbortSignal }) => unknown) | null
+  simulate?: ((input: { updates: import('./notebook-kernel.ts').KernelUpdate[], states: string[], signal?: AbortSignal }) => unknown) | null
   transport?: KernelTransport | null
   maxQuanta?: number
   templatePid?: string | null
@@ -253,7 +250,6 @@ export type SandboxForkOptions = { shared?: boolean, follow?: boolean, at?: impo
 export interface SandboxOptions {
   rootApp?: SandboxApp // the parent, when the sandbox wraps a branch
   name?: string // the `os/<name>`
-  domain?: string
   drive?: string
   dbTopic?: string
   sourceTopic?: string
@@ -270,7 +266,6 @@ export interface SandboxOptions {
 export interface Sandbox {
   name: string
   topic: string
-  domain: string
   drive: string
   forked: boolean
   branch?: ComputerFork['branch']
@@ -505,25 +500,11 @@ export function extractSymbols(source: string | null | undefined, path = '') {
 const INLINE_FILE_BYTES = 64 * 1024
 
 /** Submit one or more topic updates cleanly on either a live `app` or a forked `branch`. */
-async function submitVfs(target: OsApp, { domain, updates, operationId, content }: { domain: string, updates: LogTopicUpdate[], operationId?: string, content?: string[] }) {
-  const id = operationId ?? `sandbox.${globalThis.crypto.randomUUID()}`
-  if (typeof target.sync !== 'function') {
-    const preview = await submitOperation(target, { operationId: id, updates })
-    if (!preview?.accepted) {
-      const reason = refusalReason(preview) ?? 'vfs:rejected'
-      throw sandboxError(`SANDBOX_WRITE_REFUSED:${reason}`, `Sandbox write refused (${reason})`, { reason, operationId: id })
-    }
-    return { operationId: id, accepted: true, forked: true }
-  }
-  const op = await submitOperation(target, { domain, operationId: id, updates, ...(content ? { content } : {}) })
-  const done = await observeOperation(op)
-  if (done.outcome !== 'accepted') {
-    const reason = refusalReason(done) ?? 'vfs:rejected'
-    throw sandboxError(`SANDBOX_WRITE_REFUSED:${reason}`, `Sandbox write refused (${reason})`, { reason, operationId: id })
-  }
-  const { caughtUp } = target
-  if (caughtUp) await observeOperation(op, 'caughtUp', () => caughtUp.call(target))
-  return { operationId: id, accepted: true, forked: false }
+async function submitVfs(target: OsApp, { updates, operationId, content }: { updates: LogTopicUpdate[], operationId?: string, content?: string[] }) {
+  const id = operationId ?? `sandbox.${globalThis.crypto.randomUUID()}`, forked = typeof target.sync !== 'function'
+  const { accepted, reason } = await write(target, { operationId: id, updates, ...(content && !forked ? { content } : {}) })
+  if (!accepted) throw sandboxError(`SANDBOX_WRITE_REFUSED:${reason}`, `Sandbox write refused (${reason})`, { reason, operationId: id })
+  return { operationId: id, accepted: true, forked }
 }
 
 function vfsCommand(drive: string, command: string, args: Record<string, unknown>) {
@@ -639,7 +620,6 @@ const EXT_TO_LANG = Object.freeze(({
 function buildSandbox(target: SandboxApp, {
   rootApp = target,
   name = 'dev',
-  domain: rawDomain,
   drive = 'vfs',
   dbTopic = 'db',
   sourceTopic = 'source',
@@ -653,7 +633,6 @@ function buildSandbox(target: SandboxApp, {
   timings = latency ? new Map() : null,
 }: SandboxOptions = {}): Sandbox {
   const topic = osTopic(name)
-  const domain = resolveTopicDomain(rootApp, topic, rawDomain)
   // What reads files stored by reference and long output: a fork has a store of its own
   const stored = target.content ? target : rootApp
   // Fixed labels only. No path, payload, command text or per-request samples.
@@ -748,7 +727,6 @@ function buildSandbox(target: SandboxApp, {
     const t0 = Date.now()
     const run = (await runOnOs(target, {
       name,
-      domain,
       cwd: effectiveCwd,
       ...(accountName !== null && runOpts.accountName === undefined ? { accountName } : {}),
       ...runOpts,
@@ -784,7 +762,7 @@ function buildSandbox(target: SandboxApp, {
       const needErr = rawStderr.split('\n').length > maxOutputLines
       if (needOut || needErr) {
         truncated = true
-        if (spillover && runOpts.ephemeral !== 'always') {
+        if (spillover && runOpts.preview !== true) {
           const safeId = String(run.operationId ?? operationId).replace(/[^A-Za-z0-9._-]/gu, '_')
           const candidatePath = `/shared/.runs/${safeId}.log`
           const combined = (rawStdout ? `=== STDOUT ===\n${rawStdout}\n` : '') + (rawStderr ? `=== STDERR ===\n${rawStderr}\n` : '')
@@ -803,8 +781,7 @@ function buildSandbox(target: SandboxApp, {
       durationMs,
       fuelUsed: usage?.wasmOps ?? null, // what `maxFuel` bounds
       fuelLimit: runOpts.maxFuel ?? null,
-      ephemeral: run.ephemeral === true,
-      modified: run.modified === true,
+      stored: run.stored,
     }
     const repro = ok ? null : {
       operationId: run.operationId ?? operationId,
@@ -826,8 +803,7 @@ function buildSandbox(target: SandboxApp, {
       truncated,
       ...(result?.binary ? { binary: result.binary } : {}),
       logPath,
-      ephemeral: run.ephemeral === true,
-      modified: run.modified === true,
+      stored: run.stored,
       operationId: run.operationId ?? operationId,
       code: run.code ?? null,
       failure,
@@ -867,7 +843,6 @@ function buildSandbox(target: SandboxApp, {
       const p = normalizeDrivePath(path)
       if (p === '/') return { path: '/', created: false }
       const res = await writeDrive(target, {
-        domain,
         operationId,
         updates: [vfsCommand(drive, 'mkdir', { path: p, parents })],
       })
@@ -888,7 +863,7 @@ function buildSandbox(target: SandboxApp, {
       let stores: string[] | undefined
       // A fork's writes are said again when it is published, and carry their bytes until then
       if (bytes && bytes.length > INLINE_FILE_BYTES && !isFork && rootApp.cas) {
-        const { hash } = await putBlobDag(rootApp.cas, bytes, isSealed(rootApp, domain) ? 'private' : 'public')
+        const { hash } = await putBlobDag(rootApp.cas, bytes, isSealed(rootApp, 'vfs') ? 'private' : 'public')
         blob = { ref: casRef(hash), size: bytes.length }
         stores = [hash]
       }
@@ -903,7 +878,7 @@ function buildSandbox(target: SandboxApp, {
         ...(blob ? { ref: blob.ref, size: blob.size } : { base64: bytesToBase64(bytes ?? new Uint8Array()) }),
         ...(expectedVersion !== undefined ? { expectedVersion, onConflict: 'reject' } : {}),
       }))
-      const res = await writeDrive(target, { domain, operationId, updates, content: stores })
+      const res = await writeDrive(target, { operationId, updates, content: stores })
       return { path: p, bytes: bytes?.byteLength ?? blob?.size ?? 0, ...res }
     },
 
@@ -994,7 +969,7 @@ function buildSandbox(target: SandboxApp, {
         }))
         planned.push({ path: targetPath, action: st ? 'modified' : 'added', hunks: entry.hunks.length, bytes: bytes.byteLength })
       }
-      const res = await writeDrive(target, { domain, operationId, updates })
+      const res = await writeDrive(target, { operationId, updates })
       return { files: planned, ...res }
     },
 
@@ -1011,7 +986,6 @@ function buildSandbox(target: SandboxApp, {
       const p = normalizeDrivePath(path)
       if (p === '/') throw sandboxError('SANDBOX_INVALID_PATH', 'Cannot delete drive root /')
       const res = await writeDrive(target, {
-        domain,
         operationId,
         updates: [vfsCommand(drive, 'delete', { path: p, recursive })],
       })
@@ -1023,7 +997,6 @@ function buildSandbox(target: SandboxApp, {
       const src = normalizeDrivePath(from)
       const dst = normalizeDrivePath(to)
       const res = await writeDrive(target, {
-        domain,
         operationId,
         updates: [vfsCommand(drive, 'move', { from: src, to: dst })],
       })
@@ -1054,7 +1027,7 @@ function buildSandbox(target: SandboxApp, {
     },
 
     /**
-     * Fast regex code search over the drive using `rg` (ephemeral, zero log writes).
+     * Fast regex code search over the drive using `rg` (a preview: no log write).
      * Returns `{ ok, matches: [{ path, line, text }], raw, exitCode }`.
      */
     async search(pattern, { path = '/mnt', glob = null, ignoreCase = false, maxResults = 200 } = {}) {
@@ -1063,7 +1036,7 @@ function buildSandbox(target: SandboxApp, {
       if (ignoreCase) argv.push('-i')
       if (glob) argv.push('-g', String(glob))
       argv.push('--', String(pattern), toGuestPath(path))
-      const run = await exec(argv, { ephemeral: 'always' })
+      const run = await exec(argv, { preview: true })
       const matches: { path: string | null, line: number | null, text: string }[] = []
       for (const line of run.stdout.split('\n')) {
         if (!line) continue
@@ -1185,7 +1158,6 @@ function buildSandbox(target: SandboxApp, {
       format: 'chronolog-sandbox-info/v1',
       osName: name,
       topic,
-      domain,
       drive,
       forked: isFork,
       image,
@@ -1223,7 +1195,6 @@ function buildSandbox(target: SandboxApp, {
     }
     const id = operationId ?? `sandbox.sql.${globalThis.crypto.randomUUID()}`
     return writeDrive(target, {
-      domain,
       operationId: id,
       updates: [{ topic: dbTopic, command: 'exec', input: { command: 'exec', arguments: { sql: statement, params } } }],
     })
@@ -1237,7 +1208,6 @@ function buildSandbox(target: SandboxApp, {
   async function fork(opts: SandboxForkOptions = {}): Promise<ForkedSandbox> {
     // forkComputer checks that what it is given can branch
     const handle = await forkComputer((target as Session), {
-      domain,
       osName: name,
       drive,
       procTopic,
@@ -1248,7 +1218,6 @@ function buildSandbox(target: SandboxApp, {
     return (buildSandbox(handle.branch, {
       rootApp,
       name,
-      domain,
       drive,
       dbTopic,
       sourceTopic,
@@ -1351,7 +1320,7 @@ function buildSandbox(target: SandboxApp, {
     for (const item of plan) {
       const cmd = typeof item === 'string' ? item : item.cmd
       const label = typeof item === 'string' ? item : (item.name ?? item.cmd)
-      const r = await exec(cmd, { cwd: dir, ephemeral: 'always' })
+      const r = await exec(cmd, { cwd: dir, preview: true })
       const parsed = parseDiagnostics(`${r.stdout}\n${r.stderr}`)
       results.push({
         name: label,
@@ -1435,7 +1404,7 @@ function buildSandbox(target: SandboxApp, {
       updates.push(vfsCommand(drive, 'delete', { path: p, recursive: false }))
     }
     if (updates.length === 0) return { label, restored: [], deleted: [], operationId: null }
-    const res = await writeDrive(target, { domain, operationId, updates })
+    const res = await writeDrive(target, { operationId, updates })
     return { label, restored: [...delta.modified, ...delta.deleted].sort(), deleted: delta.added, ...res }
   }
 
@@ -1661,7 +1630,7 @@ function buildSandbox(target: SandboxApp, {
       },
       {
         name: 'sandbox_exec',
-        description: 'Execute a deterministic shell command inside the shared Chronolog OS Wasm sandbox. Read-only commands stay ephemeral; writes commit atomically.',
+        description: 'Execute a deterministic shell command inside the shared Chronolog OS Wasm sandbox. A command that changes nothing is not written to the log; writes commit atomically.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -1928,7 +1897,7 @@ function buildSandbox(target: SandboxApp, {
     useTemplate = 'auto',
     autoSeedTemplate = false,
   }: SandboxKernelOptions = {}): SandboxKernel {
-    const base = customTransport ?? procTreeKernelTransport(target, { topic: procsTopic, domain, simulate })
+    const base = customTransport ?? procTreeKernelTransport(target, { topic: procsTopic, simulate })
     const transport = timings ? {
       get: timed('kernel.read', base.get.bind(base)),
       apply: timed('kernel.apply', (((...args) => base.apply(...args)) as KernelTransport['apply'])),
@@ -2084,7 +2053,7 @@ function buildSandbox(target: SandboxApp, {
    * once into write-protected clean templates so every subsequent launch O(1) CoW forks in one fact.
    */
   function templates({ procsTopic = 'procs', maxTemplates, transport: customTransport = null }: NonNullable<Parameters<Sandbox['templates']>[0]> = {}): SandboxTemplates {
-    const tx = customTransport ?? procTreeTemplateTransport(target, { topic: procsTopic, domain })
+    const tx = customTransport ?? procTreeTemplateTransport(target, { topic: procsTopic })
     const pool = createProcessTemplatePool({
       transport: tx,
       topic: procsTopic,
@@ -2157,7 +2126,6 @@ function buildSandbox(target: SandboxApp, {
   return {
     name,
     topic,
-    domain,
     drive,
     forked: isFork,
     ...(forkHandle ? {

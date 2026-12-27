@@ -33,13 +33,12 @@ export async function openScratchLog(topics: string[] = ['vfs', 'os/smoke', 'os/
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
   // The OS's own settlement; nothing here waits for finality.
-  const genesis = await createLog(host, { finality: osSettlement(host.info()), creator: identity,
-    domains: [{ domain: 'os', isDefaultDomain: true, topics }] })
+  const genesis = await createLog(host, { finality: osSettlement(host.info()), creator: identity })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
     prefetch: false, derive: { policy: { mode: 'execute' } } })
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  const bound = await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: (imports['chronolog/vfs'] as string), imports, config: { takesFrom: COMMAND_SENDERS, ...RUN_CLOCK } })
+  const bound = await app.session.bindTopic({ topic: 'vfs', module: (imports['chronolog/vfs'] as string), imports, config: { takesFrom: COMMAND_SENDERS, ...RUN_CLOCK } })
   if (!bound.ok) throw new Error('SMOKE_VFS_BIND_REFUSED')
   await app.sync()
   return { app, host, genesis, identity }
@@ -56,7 +55,7 @@ export async function smokeWasi(app: Session, packages: { name: string, pkgRef: 
   for (const p of packages) {
     const tries: CommandSmoke['tries'] = []
     for (const flag of ['--version', '--help']) {
-      const run: SmokeRun = await runOnOs(app, { name: 'smoke', cmd: `/pkg/${p.name} ${flag} </dev/null`, ephemeral: 'always' }).catch(error => ({ code: (error as Error).message }))
+      const run: SmokeRun = await runOnOs(app, { name: 'smoke', cmd: `/pkg/${p.name} ${flag} </dev/null`, preview: true }).catch(error => ({ code: (error as Error).message }))
       const judged = judgeRun(run.result, run.code)
       tries.push({ args: [flag], ...judged })
       if (judged.pass) break

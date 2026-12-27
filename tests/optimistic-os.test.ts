@@ -11,8 +11,8 @@ import { createOs, runOnOs } from '../packages/wasm-os/src/os.ts'
 import { bindProcTree, stepProc } from '../packages/wasm-os/src/proc-tree.ts'
 import { applyEnv, ENV_PRESETS, lockEnv } from '../packages/wasm-os/src/env.ts'
 import { sqlExec } from '../packages/wasm-os/src/sql.ts'
-import { neverAnchors, promptly } from './helpers.ts'
-import type { OsApp, OsSubmission } from '../packages/wasm-os/src/shapes.ts'
+import { createOsTestSession, neverAnchors, promptly } from './helpers.ts'
+import type { OsApp } from '../packages/wasm-os/src/shapes.ts'
 import { present } from './present.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
@@ -21,7 +21,6 @@ test('installs, commands, SQL writes and process steps complete on a log that ne
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: neverAnchors(),
     creator: identity, creatorAccountId: 'alice',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'db', 'procs'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0,
@@ -31,7 +30,7 @@ test('installs, commands, SQL writes and process steps complete on a log that ne
   await app.sync()
   const imports = await seedStandardModules(app.cas)
   for (const [topic, module] of [['vfs', 'chronolog/vfs'], ['db', 'chronolog/sql']] as const) {
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: present(imports[module]), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await app.session.bindTopic({ topic, module: present(imports[module]), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   }
   await app.sync()
   await createOs(app, { name: 'dev' })
@@ -69,37 +68,23 @@ test('installs, commands, SQL writes and process steps complete on a log that ne
   assert.equal((await op.inspect()).finalized, false, 'the log must not have settled anything')
 })
 
-test('runOnOs submits a read-only command that turned out to write as the request it simulated', async () => {
-  const calls: [string, OsSubmission & { updates: { input: { writes?: string[] } }[] }][] = []
-  // a stand-in session: no real command both looks read-only and writes on demand
-  const app = {
-    genesis: { domains: [{ domain: 'os', topics: ['os/dev', 'vfs', 'db', 'source/page', 'wm', 'notes'] }] },
-    session: { nextAuthorTime: () => 1000 },
-    sync() {}, async caughtUp() {},
-    async simulate(submission: OsSubmission & { updates: { input: { writes?: string[] } }[] }) {
-      calls.push(['simulate', submission])
-      const results = [{ operationId: submission.operationId, result: { stdout: 'x' } }]
-      return { outcomes: [{ outcome: 'accepted', applies: [{ topic: 'vfs', commands: [{ command: 'mkdir', arguments: { path: '/x' } }] }] }], states: { 'os/dev': { results, commands: 1 } } }
-    },
-    async submit(submission: OsSubmission & { updates: { input: { writes?: string[] } }[] }) {
-      calls.push(['submit', submission])
-      return { operationId: submission.operationId, materialized: async () => ({ outcome: 'accepted' }) }
-    },
-    async query(_topic: string, input?: { query?: string, operationId?: string }) {
-      if (input?.query === 'environment') return { policy: { writes: ['notes'] } }
-      if (input?.query === 'accountCount') return 1
-      if (input?.query === 'result') return { operationId: input.operationId, result: { stdout: 'x' } }
-      return null
-    },
-  } as unknown as OsApp
-  const surprise = await runOnOs(app, { name: 'dev', cmd: 'cat /db/main.sqlite', operationId: 'os.s' })
-  assert.deepEqual(calls.map(c => c[0]), ['simulate', 'submit'])
-  assert.equal(surprise.ephemeral, false)
-  const c0 = present(calls[0])[1], c1 = present(calls[1])[1]
-  assert.deepEqual(present(c0.updates[0]).input.writes, ['notes'], 'the OS\'s policy bounds what a run may write')
-  assert.equal(c1.operationId, c0.operationId, 'the submit is the simulated request')
-  assert.equal('authorTimeMs' in c1, false, 'the session dates it, and so writes it again when it is late')
-  assert.deepEqual(c1.updates, c0.updates)
+test('a command that changes nothing is answered and not sent, one that writes is stored, and a preview stores nothing', async () => {
+  const { app } = await createOsTestSession()
+  await createOs(app, { name: 'dev', packages: {} })
+  const run = (operationId: string, cmd: string, options = {}) => runOnOs(app, { name: 'dev', cmd, operationId, ...options })
+  const wrote = await run('writes', 'echo one | tee /mnt/one')
+  assert.deepEqual([wrote.result?.stdout, wrote.stored, wrote.wrote], ['one\n', true, ['/one']])
+  assert.ok(await app.operations.get('writes'))
+  const read = await run('reads', 'cat /mnt/one')
+  assert.deepEqual([read.result?.stdout, read.stored], ['one\n', false])
+  assert.equal(await app.operations.get('reads') ?? null, null, 'the log has no such operation')
+  // The same program, told apart by what it did and not by its text
+  const none = await run('tee', 'cat /mnt/one | tee /tmp/two')
+  assert.deepEqual([none.result?.stdout, none.stored], ['one\n', false])
+  const tried = await run('tries', 'echo two | tee /mnt/two', { preview: true })
+  assert.deepEqual([tried.result?.stdout, tried.stored, tried.wrote], ['two\n', false, undefined])
+  assert.equal(await app.operations.get('tries') ?? null, null)
+  assert.equal(await app.query('vfs', { query: 'stat', arguments: { path: '/two' } }), null)
 })
 
 test('native command receipts use the binding scope while retries keep the local ID', async () => {
@@ -107,6 +92,7 @@ test('native command receipts use the binding scope while retries keep the local
   const app = {
     sync() {}, async caughtUp() {},
     scopeOperationId: (id: string) => 'bound.' + id,
+    readView: async () => ({ topics: ['os/dev'], query: async () => null, release() {} }),
     async submit({ operationId }: { operationId?: string }) {
       assert.equal(operationId, 'run1')
       return { operationId: 'bound.run1', materialized: async () => ({ outcome: 'accepted' }) }
@@ -116,7 +102,7 @@ test('native command receipts use the binding scope while retries keep the local
       return { operationId: reply, result: { stdout: 'ok' } }
     },
   } as unknown as OsApp
-  const run = () => runOnOs(app, { name: 'dev', cmd: 'echo ok', ephemeral: 'never', operationId: 'run1' })
+  const run = () => runOnOs(app, { name: 'dev', cmd: 'echo ok', operationId: 'run1' })
   const first = await run()
   assert.ok(first.result)
   assert.equal(first.operationId, 'run1')

@@ -7,6 +7,7 @@ import { MemoryBytesStore } from '@chronolog/records'
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.ts'
 import { RESULTS_KEPT } from '../packages/wasm-os/src/accounts.ts'
 import { quickSettlement } from './helpers.ts'
+import { observeOperation } from '../packages/wasm-os/src/operation.ts'
 import { present } from './present.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
@@ -21,8 +22,7 @@ async function snapshot(app: import('../packages/wasm-os/src/shapes.ts').Session
 test('a late SQL constraint rolls back an entire shell fact, including staged writes and command results', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator,
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'db'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator })
   async function open(identity: ReturnType<typeof createLogIdentity>) {
     const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(),
       syncIntervalMs: 0, derive: { policy: { mode: 'execute' } } })
@@ -33,17 +33,15 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
   const app = await open(creator)
   const imports = await seedStandardModules(app.cas)
   for (const [topic, name] of [['vfs', 'chronolog/vfs'], ['db', 'chronolog/sql']] as const) {
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: present(imports[name]), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await app.session.bindTopic({ topic, module: present(imports[name]), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   }
   await app.sync()
   await createOs(app, { name: 'dev' })
 
-  // Always submit a signed fact. A local simulation would stop at the first rejection.
   async function run(operationId: string, cmd: string) {
-    const { operation } = await runOnOs(app, { name: 'dev', writes: ['db'], operationId, cmd,
-      ephemeral: 'never', wait: false })
+    const { operation } = await runOnOs(app, { name: 'dev', writes: ['db'], operationId, cmd, wait: false })
     await app.sync()
-    return present(present(operation).materialized)()
+    return observeOperation(present(operation))
   }
   const setup = await run('setup', [
     'echo pending > /mnt/status',
@@ -67,8 +65,7 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
   assert.equal(failure.outcome, 'rejected')
   assert.match(failure.rejectionCode, /^sql:constraint_unique/)
   assert.deepEqual(await snapshot(app), before)
-  const rejected = await runOnOs(app, { name: 'dev', writes: ['db'], operationId: 'reported-conflict', cmd: command(1),
-    ephemeral: 'never' })
+  const rejected = await runOnOs(app, { name: 'dev', writes: ['db'], operationId: 'reported-conflict', cmd: command(1), })
   assert.ok(rejected.code)
   assert.match(rejected.code, /^sql:constraint_unique/)
   assert.equal(rejected.result, null)

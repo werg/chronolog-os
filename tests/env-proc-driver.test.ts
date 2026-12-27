@@ -43,7 +43,7 @@ test('a live driver arms only the earliest deadline and skips HTTP waits', async
       bot.nextDeadlineMs = null
       bot.inbox = []
       bot.step = (bot.step ?? 0) + 1
-      return { accepted: true }
+      return { stored: true, outcomes: [{ outcome: 'accepted' }] }
     },
   })
   t.after(driver.stop)
@@ -117,7 +117,7 @@ test('a reopened watch cursor retains a missed change and a lost reply enqueues 
       if (cursor?.incarnation === a.incarnation) seen.push(a.digest)
       cursor = { incarnation: a.incarnation, digest: a.digest, sequence: a.sequence + 1 }
       if (loseReply) { loseReply = false; throw Error('reply lost') }
-      return { accepted: true }
+      return { stored: true, outcomes: [{ outcome: 'accepted' }] }
     },
   }
   const driver = () => driveFake(app, { watches: [{ topic: 'vfs', prefix: '/shared', pid: 'indexer' }] })
@@ -142,7 +142,6 @@ test('a watch wakes on provisional state, without a final read', async () => {
     async caughtUp() {},
     async sync() {},
     session: {
-      domainOfTopic: () => 'os',
       // Nothing on this log is final yet; an OS watch must not need it to be
       queryFinal: async () => assert.fail('a watch must not wait for a final read'),
     },
@@ -179,7 +178,7 @@ test('a step that leaves another process ready has the driver step that one next
         procs.writer = { ...present(procs.writer), status: 'waiting', waitReason: 'stdin' }
         procs.reader = { ...present(procs.reader), status: 'yielded', waitReason: 'quantum' }
       } else procs.reader = { ...present(procs.reader), status: 'waiting', waitReason: 'stdin' }
-      return { accepted: true }
+      return { stored: true, outcomes: [{ outcome: 'accepted' }] }
     },
   })
   t.after(driver.stop)

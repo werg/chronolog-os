@@ -41,14 +41,13 @@ function wasm(text: string) {
 async function page(t: test.TestContext, programs: Record<string, string>) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'procs'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice' })
   const app = await LogApplicationSession.open({ genesis, identity: alice, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
     derive: { policy: { mode: 'execute' } } })
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   const bound = await bindProcTree(app, { maxMemoryBytes: 262144,
     programs: Object.entries(programs).map(([name, text]) => ({ name, wasmBytes: wasm(text), maxMemoryBytes: 262144 })) })
@@ -59,7 +58,7 @@ async function page(t: test.TestContext, programs: Record<string, string>) {
 }
 
 /** The processes stepped by a fact the log holds, refused facts among them. */
-const stepFacts = (app: LogApplicationSession) => (present(app.session).heldEntries('os') ?? []).flatMap(held => held.said.commands).map(command => command.input as { command?: string, arguments?: { step?: boolean, pid?: string } } | undefined)
+const stepFacts = (app: LogApplicationSession) => (present(app.session).heldEntries('/') ?? []).flatMap(held => held.said.commands).map(command => command.input as { command?: string, arguments?: { step?: boolean, pid?: string } } | undefined)
   .filter((input: { command?: string, arguments?: { step?: boolean, pid?: string } } | undefined): input is { command?: string, arguments: { step?: boolean, pid: string } } => input?.command === 'step' || input?.arguments?.step === true)
   .map((input: { command?: string, arguments: { step?: boolean, pid: string } }) => input.arguments.pid).sort()
 
@@ -101,11 +100,11 @@ test('a driver whose step came after another change of the process looks again a
         await sleep(5) // a step takes its time, so the clock is past the look that it began with
         if (moves ? asked.length === 1 || asked.length === 3 : true) {
           if (moves) move()
-          return { accepted: false, outcomes: [{ status: 'rejected', reason: 'proc:continuation_fenced' }] }
+          return { stored: false, outcomes: [{ outcome: 'rejected', reason: 'proc:continuation_fenced' }] }
         }
         move()
         if (proc.step >= 4) proc.status = 'exited'
-        return { accepted: true }
+        return { stored: true, outcomes: [{ outcome: 'accepted' }] }
       },
     } as unknown as OsApp & { caughtUp: () => Promise<void> }
     const driver = createProcTreeDriver(app, { onError: error => errors.push(error) })
@@ -129,10 +128,10 @@ test('a program whose step the page can never record is ended once, with a messa
     submit: async ({ updates }: { updates: { input: { command: string, arguments: { pid: string } } }[] }) => {
       const { command, arguments: args } = present(updates[0]).input
       sent.push([command, args.pid])
-      if (command === 'step' && args.pid === 'much') return { accepted: false, outcomes: [{ status: 'rejected', reason: 'vm:fuel_exhausted: budget 1000000 exceeded (totalFuel=1000000)' }] }
+      if (command === 'step' && args.pid === 'much') return { stored: false, outcomes: [{ outcome: 'rejected', reason: 'vm:fuel_exhausted: budget 1000000 exceeded (totalFuel=1000000)' }] }
       if (command === 'signal') assert.deepEqual(args, { pid: 'much', signal: 'SIGKILL', step: false, expectedProcess: { incarnation: 1, stateRoot: present(procs.much).stateRoot } })
       present(procs[args.pid]).status = command === 'signal' ? 'killed' : 'exited'
-      return { accepted: true }
+      return { stored: true, outcomes: [{ outcome: 'accepted' }] }
     },
   } as unknown as OsApp
   const driver = createProcTreeDriver(app as OsApp & { caughtUp: () => Promise<void> }, { onError: error => errors.push(error) })

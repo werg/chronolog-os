@@ -10,7 +10,7 @@
 //! `runOnOs`, `installOsHostFromBytes`) live in `./os-browser.ts` so Node and browser builds
 //! share a single implementation.
 
-import { observeOperation, submitOperation } from './operation.ts'
+import { write } from './operation.ts'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -24,7 +24,7 @@ import { NODE_LIMITS, NODE_PROGRAM, nodeImageIndex, nodeImagePackages } from './
 import { PROCESS_TREE_PREFIX, processTreeTopic, imageJobs, putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL, PYTHON_LIMITS, pythonEnv } from './jobs.ts'
 import { STARTER_PACKAGES } from './starter-packages.ts'
 import { pinnedWasiToolBuilds, putWasiToolPackage, toolBuildsIndex, toolLimits } from './wasi-package.ts'
-import { canonicalJson, resolveTopicDomain } from './internal/util.ts'
+import { canonicalJson } from './internal/util.ts'
 export { prebuildWasiToolBuilds, putWasiToolPackage } from './wasi-package.ts'
 import {
   bindOsServicesFromBytes,
@@ -614,7 +614,7 @@ export type JobChanges = Record<string, CasRef | JobSpec | null>
 export type CreateOsOptions = import('./os-browser.ts').CreateOsSettings & { packages?: PackageRefs, shellWasmBytes?: Uint8Array | null, image?: CasRef | null,
    jobs?: JobChanges, procs?: string, alsoBind?: import('./os-browser.ts').AlsoBind | null }
 /**
- * Bind an instant, zero-boot Wasm OS topic `os/<name>` into `domain` alongside `drive` (`vfs`).
+ * Bind an instant, zero-boot Wasm OS topic `os/<name>` alongside `drive` (`vfs`).
  * Its terminal programs are the image's job builds plus `jobs` (`{ command: descriptorRef |
  * { descriptor, argv?, maxFuel? } }`; null removes one). Bind the process tree `procs` with
  * `jobDescriptors(...)` among its descriptors so it may run them. `maxFuel` and `maxMemoryBytes`
@@ -631,7 +631,6 @@ export type CreateOsOptions = import('./os-browser.ts').CreateOsSettings & { pac
  */
 export async function createOs(app: OsBindApp, {
   name,
-  domain,
   drive = 'vfs',
   owners = null,
   claimedAccounts = false,
@@ -647,10 +646,9 @@ export async function createOs(app: OsBindApp, {
   alsoBind = null,
 }: CreateOsOptions = ({} as CreateOsOptions)) {
   const topic = osTopic(name)
-  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   if (image !== null) {
     if (packages !== undefined || shellWasmBytes !== null) throw new Error('OS_IMAGE_OPTIONS_CONFLICT')
-    return createOsFromImage(app, { name, image, domain: resolvedDomain, drive, owners, claimedAccounts, anonymousNames, drivePolicy,
+    return createOsFromImage(app, { name, image, drive, owners, claimedAccounts, anonymousNames, drivePolicy,
       maxFuel, maxMemoryBytes, sudoTopic, installs, jobs, procs, alsoBind,
       imageDigest: osImageDigest({ image, maxFuel, maxMemoryBytes, jobs }) })
   }
@@ -658,7 +656,7 @@ export async function createOs(app: OsBindApp, {
   const allJobs = (Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null)) as JobMap)
   const config = osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, installs, jobs: allJobs, programs: host.programs, procs })
   const digest = osImageDigest({ packages, shellWasmBytes, maxFuel, maxMemoryBytes, jobs })
-  return bindInstalledOs(app, { ...host, topic, drive, domain: resolvedDomain, drivePolicy, alsoBind,
+  return bindInstalledOs(app, { ...host, topic, drive, drivePolicy, alsoBind,
     config: { ...config, ...namedImages(host), image: digest } })
 }
 
@@ -732,7 +730,7 @@ export function osImageDigest({ packages, shellWasmBytes = null, image = null, m
   }))
 }
 
-export type UpgradeOsOptions = Omit<OsImageDigestOptions, 'maxFuel'> & { name: string, domain?: string }
+export type UpgradeOsOptions = Omit<OsImageDigestOptions, 'maxFuel'> & { name: string }
 /**
  * Bring a bound `os/<name>` to the image this build ships: the same options as `createOs` give the
  * OS reducer, descriptors, job builds and program limits, and the topic is bound again with them in
@@ -748,7 +746,6 @@ export type UpgradeOsOptions = Omit<OsImageDigestOptions, 'maxFuel'> & { name: s
  */
 export async function upgradeOs(app: OsBindApp, {
   name,
-  domain,
   packages,
   shellWasmBytes = null,
   image: root = null,
@@ -757,7 +754,6 @@ export async function upgradeOs(app: OsBindApp, {
 }: UpgradeOsOptions = ({} as UpgradeOsOptions)) {
   if (root !== null && (packages !== undefined || shellWasmBytes !== null)) throw new Error('OS_IMAGE_OPTIONS_CONFLICT')
   const topic = osTopic(name)
-  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   const bindings = () => app.session.authority?.latest().registers.bindings
   const bound = bindings()?.get(topic)
   if (!bound) throw new Error(`OS_NOT_BOUND:${topic}`)
@@ -765,7 +761,7 @@ export async function upgradeOs(app: OsBindApp, {
   const maxFuel = boundConfig?.maxFuel
   const image = osImageDigest({ packages, shellWasmBytes, image: root, maxFuel, maxMemoryBytes, jobs })
   const rebind = async (target: string, binding: TopicBinding, next: { module: string, imports?: Readonly<Record<string, string>>, config: unknown }) => {
-    const done = await app.session.bindTopic({ domain: binding.domain ?? resolvedDomain, topic: target, module: next.module,
+    const done = await app.session.bindTopic({ topic: target, module: next.module,
       exportName: binding.exportName ?? 'default', imports: next.imports, builtins: binding.builtins ?? {},
       initialState: binding.initialState ?? null, config: next.config })
     if (done.ok === false) throw new Error(`OS_UPGRADE_REFUSED:${target}:${done.code ?? 'refused'}`)
@@ -835,16 +831,15 @@ async function isProcTreeBinding(app: OsBindApp, binding: Pick<TopicBinding, 'mo
  * tree keeps its reducer when the OS is upgraded. An occupied address is never taken over on a retry, and an unrelated
  * program gets no new descriptors.
  */
-export async function bindJobTree(app: OsBindApp & { session: Pick<import('./shapes.ts').LogSession, 'setReducer' | 'getEngine'> }, { name, rootPid, domain }: { name: string, rootPid: string, domain?: string }) {
+export async function bindJobTree(app: OsBindApp & { session: Pick<import('./shapes.ts').LogSession, 'setReducer' | 'getEngine'> }, { name, rootPid }: { name: string, rootPid: string }) {
   const { bindProcTree } = await import('./proc-tree.ts')
   const topic = processTreeTopic(rootPid)
   const osName = osTopic(name)
-  const resolvedDomain = resolveTopicDomain(app, osName, domain)
   const bindings = app.session.authority?.latest().registers.bindings, os = bindings?.get(osName)
   const config = (os?.config as OsConfig | null | undefined)
-  if (!bindings || os?.domain !== resolvedDomain || config?.procs !== PROCESS_TREE_PREFIX) throw new Error('OS_TREE_ROUTE_REQUIRED')
-  if (bindings.has(topic) || app.session.getEngine(resolvedDomain).ownTopic(topic) !== undefined) throw new Error('OS_TREE_ALREADY_BOUND')
-  return bindProcTree(app, { domain: resolvedDomain, rootPid, descriptors: jobDescriptors(config) })
+  if (!bindings || app.session.domainOf(osName) !== app.session.domainOf(topic) || config?.procs !== PROCESS_TREE_PREFIX) throw new Error('OS_TREE_ROUTE_REQUIRED')
+  if (bindings.has(topic) || app.session.getEngine(topic).ownTopic(topic) !== undefined) throw new Error('OS_TREE_ALREADY_BOUND')
+  return bindProcTree(app, { rootPid, descriptors: jobDescriptors(config) })
 }
 
 /** The descriptors a process tree must list to run an OS's jobs (its binding config's `jobs`). */
@@ -861,12 +856,12 @@ export function upgradeOsServices(app: OsBindApp, { name = 'dev', accountsTopic 
 }
 
 /** Bind the signed mail ledger and sudo vote. */
-export function bindOsServices(app: OsBindApp, { name = 'dev', accountsTopic = osTopic(name), ...options }: OsServicesOptions & { domain?: string } = {}) {
+export function bindOsServices(app: OsBindApp, { name = 'dev', accountsTopic = osTopic(name), ...options }: OsServicesOptions = {}) {
   return bindOsServicesFromBytes(app, { ...options, accountsTopic })
 }
 
 /** Prepare mail and sudo bindings to provide through `createOs({ alsoBind })`. */
-export function prepareOsServiceBindings(app: Pick<OsBindApp, 'cas' | 'session'>, { name = 'dev', accountsTopic = osTopic(name), ...options }: OsServicesOptions & { domain?: string, pendingAccounts?: boolean } = {}) {
+export function prepareOsServiceBindings(app: Pick<OsBindApp, 'cas' | 'session'>, { name = 'dev', accountsTopic = osTopic(name), ...options }: OsServicesOptions = {}) {
   return prepareOsServiceBindingsFromBytes(app, { ...options, accountsTopic })
 }
 
@@ -878,7 +873,6 @@ export interface InstallOsPackageOptions {
   ref?: CasRef | null
   description?: string | null
   schema?: JsonObject | null
-  domain?: string
 }
 /**
  * Hot-install a raw `.wasm` binary (or `chronolog-pkg/v1` ref) as `/pkg/<pkgName>` on `os/<name>`.
@@ -892,10 +886,8 @@ export async function installOsPackage(app: OsApp & Pick<Session, 'cas' | 'sync'
   ref = null,
   description = null,
   schema = null,
-  domain,
 }: InstallOsPackageOptions = ({} as InstallOsPackageOptions)) {
   const topic = osTopic(name)
-  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   let pkgRef = ref
   if (pkgRef === null) {
     if (!(wasmBytes instanceof Uint8Array)) throw new Error('OS_PACKAGE_BYTES_OR_REF_REQUIRED')
@@ -903,8 +895,8 @@ export async function installOsPackage(app: OsApp & Pick<Session, 'cas' | 'sync'
     pkgRef = casRef(hash)
   }
   const hash = pkgRef.slice('cas:sha256-'.length)
-  const op = await submitOperation(app, {
-    domain: resolvedDomain, operationId,
+  const { accepted, reason } = await write(app, {
+    operationId,
     updates: [{
       topic,
       command: 'installPackage',
@@ -917,9 +909,7 @@ export async function installOsPackage(app: OsApp & Pick<Session, 'cas' | 'sync'
     }],
     content: [hash],
   })
-  const done = await observeOperation(op)
-  if (done.outcome !== 'accepted') throw new Error(`OS_INSTALL_PACKAGE_REFUSED:${done.rejectionCode ?? 'refused'}`)
-  await observeOperation(op, 'sync', () => app.sync())
+  if (!accepted) throw new Error(`OS_INSTALL_PACKAGE_REFUSED:${reason}`)
   return { name: pkgName, ref: pkgRef }
 }
 
@@ -936,7 +926,6 @@ export async function describeOs(app: OsApp, { name }: { name: string }): Promis
  */
 export async function createSandbox(app: OsBindApp & OsApp, {
   name = 'dev',
-  domain,
   drive = 'vfs',
   procs = 'procs',
   preset = null,
@@ -947,20 +936,19 @@ export async function createSandbox(app: OsBindApp & OsApp, {
 }: Omit<CreateOsOptions, 'name'> & { name?: string, preset?: string | import('./env.ts').EnvManifest | null,
    envOptions?: Omit<Partial<Parameters<typeof applyEnv>[1]>, 'lock' | 'manifest'>, latency?: boolean, caughtUp?: boolean } = {}) {
   const topic = osTopic(name)
-  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   const bindings = app?.session?.authority?.latest?.()?.registers?.bindings
   const bound = bindings instanceof Map ? bindings.has(topic) : false
   if (!bound) {
-    await createOs(app, { name, domain: resolvedDomain, drive, procs, ...osOptions })
+    await createOs(app, { name, drive, procs, ...osOptions })
   }
   if (preset !== null && preset !== undefined) {
     const manifest = typeof preset === 'string' ? (ENV_PRESETS as Record<string, import('./env.ts').EnvManifest | undefined>)[preset] : preset
     if (!manifest) {
       throw Object.assign(new Error(`Unknown sandbox preset: ${typeof preset === 'string' ? preset : JSON.stringify(preset)}`), { code: 'SANDBOX_UNKNOWN_PRESET' })
     }
-    await applyEnv(app, { manifest, osName: name, domain: resolvedDomain, ...envOptions })
+    await applyEnv(app, { manifest, osName: name, ...envOptions })
   }
-  return openSandbox(app, { name, domain: resolvedDomain, drive, caughtUp, latency })
+  return openSandbox(app, { name, drive, caughtUp, latency })
 }
 
 const PREVIEW_MIME: Readonly<Record<string, string>> = Object.freeze({
@@ -1013,7 +1001,7 @@ export async function serveOsPreview(app: OsApp, {
     const argv = runtime === 'python3'
       ? ['python3', '-c', `import importlib.util, json, os, sys; s = importlib.util.spec_from_file_location('_h', sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); req = json.loads(os.environ['cl_preview_req']); print(json.dumps(m.handle(req)))`, entry]
       : ['node', '-e', `import(${JSON.stringify(entry)}).then(async m => { const fn = m.default || m.handle || m.fetch; const req = JSON.parse(process.env.cl_preview_req); const out = await fn(req); console.log(JSON.stringify(out)); })`]
-    const run = await runOnOs(app, { name, argv, env: { cl_preview_req: payload }, ephemeral: 'always' })
+    const run = await runOnOs(app, { name, argv, env: { cl_preview_req: payload }, preview: true })
     if (run.result?.exitCode !== 0) {
       res.writeHead(500, { 'content-type': 'application/json', 'cache-control': 'no-store' })
       res.end(JSON.stringify({ error: 'PREVIEW_HANDLER_FAILED', stderr: run.result?.stderr ?? run.code ?? '' }))

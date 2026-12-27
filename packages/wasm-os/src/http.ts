@@ -9,7 +9,7 @@
 // back to a host relay only when the origin refuses cross-origin requests, and
 // records the decision and the response in one receipt. The receipt travels in
 // the owner device's signed fact, so every replica replays the same response.
-import { queryOptionalTopic, refusalReason, writeAndWatch } from './operation.ts'
+import { queryOptionalTopic, refusalReason, write as submitWrite } from './operation.ts'
 import { principalOf } from './principal.ts'
 import { canonicalJson } from '@chronolog/peer-session/browser'
 import { casRefPattern, checkHttpRequest, credentialHeaders, httpRequestOrigin, validId } from './http-policy.ts'
@@ -26,7 +26,7 @@ export type HttpApp = OsApp & { content: Pick<Session['content'], 'get' | 'put'>
 /** `operations`: without it a gateway cannot tell which deliveries are final, so it keeps every journal row. */
 export type GatewayApp = HttpApp & Pick<Session, 'simulate' | 'onChange'> & Partial<Pick<Session, 'operations'>>
 /** A fork whose requests a gateway releases. */
-export type GatewayBranch = Pick<LogBranch, 'query' | 'simulate' | 'submit' | 'subscribe'>
+export type GatewayBranch = Pick<OsApp, 'query' | 'simulate' | 'submit' | 'onChange'>
 /** A request as a guest staged it (`checkHttpRequest` decides). */
 export type HttpRequest = HttpRequestPayload | ProcHttpRequest
 export type HttpApproval = 'once' | 'origin' | 'denied'
@@ -416,7 +416,7 @@ const neverTaken = (error: unknown) => {
 
 /** The rest are `releaseHttpRequest`'s options. */
 export type CreateEgressGatewayOptions = Partial<ReleaseHttpRequestOptions> & {
-   owner: string, approve: ApproveHttp, branch?: GatewayBranch | null, procTopic?: string, driveTopic?: string, domain?: string | null, watchFiles?: boolean,
+   owner: string, approve: ApproveHttp, branch?: GatewayBranch | null, procTopic?: string, driveTopic?: string, watchFiles?: boolean,
    journal?: HttpJournal, onError?: ((error: unknown, key: string) => void) | null,
    onReceipt?: ((receipt: HttpReceipt, about: { pid: string | null, id: string, requestEntry?: VfsEntry }) => void) | null,
    programOf?: (proc: ProcRecord) => string }
@@ -451,7 +451,7 @@ export type CreateEgressGatewayOptions = Partial<ReleaseHttpRequestOptions> & {
  * whose row was deleted before the fork's gateway began is a dispatch of unknown outcome to the fork.
  */
 export function createEgressGateway(app: GatewayApp, {
-  owner, approve, branch = null, procTopic = 'procs', driveTopic = 'vfs', domain = null, watchFiles = true,
+  owner, approve, branch = null, procTopic = 'procs', driveTopic = 'vfs', watchFiles = true,
   journal = memoryHttpJournal(), onError = null, onReceipt = null, programOf = proc => proc.argv?.[0] ?? proc.pid,
   ...options
 }: CreateEgressGatewayOptions = ({} as CreateEgressGatewayOptions)) {
@@ -459,7 +459,6 @@ export function createEgressGateway(app: GatewayApp, {
   if (typeof owner !== 'string' || !owner) throw new Error('HTTP_OWNER_REQUIRED')
   /** Where requests wait and their receipts go: the session, or the fork. */
   const target = branch ?? app
-  const log = writeAndWatch(target)
   const running: Map<string, Promise<unknown>> = new Map()
   const controller = new AbortController()
   let unsubscribe: (() => void) | null = null
@@ -475,11 +474,11 @@ export function createEgressGateway(app: GatewayApp, {
   // refusal (say a `late` write) leaves the process waiting, and the next scan delivers the
   // journaled response again; nothing waits for finality.
   const write = async (submission: OsSubmission) => {
-    const { op, accepted, outcome, reason: refusal } = await log.write(submission)
+    const { operationId, accepted, outcome, reason: refusal } = await submitWrite(target, submission)
     if (accepted) return
     const reason = refusal ?? outcome
     throw Object.assign(new Error('HTTP_REFUSED:' + reason), {
-      phase: 'materialized', operationId: op.operationId ?? submission.operationId, outcome, reason,
+      phase: 'materialized', operationId, outcome, reason,
     })
   }
 
@@ -608,7 +607,7 @@ export function createEgressGateway(app: GatewayApp, {
   /** Write a command to the process tree; one that comes too late (killed, forked away, delivered by another device) is dropped. */
   async function writeProc(operationId: string, command: string, args: Record<string, unknown>) {
     const updates: LogTopicUpdate[] = [{ topic: procTopic, input: { command, arguments: args } }]
-    try { await write({ ...(domain ? { domain } : {}), operationId, updates }) } catch (error) {
+    try { await write({ operationId, updates }) } catch (error) {
       const refused = (error as { outcome?: string, reason: string })
       if (refused.outcome !== 'rejected' || !/^proc:(continuation_fenced|terminated|already_terminated|unknown_pid)$/u.test(refused.reason)) throw error
     }
@@ -642,7 +641,7 @@ export function createEgressGateway(app: GatewayApp, {
         onDispatch: () => journal.set(key, { phase: 'dispatching' }) }))
     if (!settled) return
     const { receipt, operationId } = settled
-    const submission = { ...(domain ? { domain } : {}), operationId,
+    const submission = { operationId,
       updates: [{ topic: driveTopic, command: 'writeFile', input: { command: 'writeFile', arguments: {
         path: RESPONSES + '/' + id + '.json', text: JSON.stringify(receipt), expectedVersion: 0, onConflict: 'reject',
       } } }] }
@@ -731,7 +730,7 @@ export function createEgressGateway(app: GatewayApp, {
     async idle() { while (scanning || running.size) await Promise.allSettled([scanning, ...running.values()]) },
     start() {
       if (unsubscribe) return
-      unsubscribe = log.watch(change => {
+      unsubscribe = target.onChange(change => {
         if (!change?.changedTopics || change.changedTopics.some(t => relevant.has(t))) scheduleScan()
       })
       scheduleScan()

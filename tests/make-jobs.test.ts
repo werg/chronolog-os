@@ -20,8 +20,7 @@ test('make -j compiles at the same time on a session with workers, and gives wha
   const image = (await osImageRoot(cas)).ref, held = await cas.reachable([image.slice('cas:sha256-'.length)])
   const content = contentInStore({ store, whole: async hashes => hashes.map(hash => held.has(hash)) })
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), content: [content] }), identity = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'builder',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'builder' })
   const device = async (workers: boolean) => {
     const reducerHost = workers ? createNodeReducerHostAt({ workerUrl: new URL(import.meta.resolve('@chronolog/peer-session/reducer-worker')) }) : undefined
     const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
@@ -31,7 +30,7 @@ test('make -j compiles at the same time on a session with workers, and gives wha
     return app
   }
   const first = await device(false), imports = await seedStandardModules(first.cas)
-  assert.ok((await first.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
+  assert.ok((await first.session.bindTopic({ topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await first.sync()
   await createOs(first, { name: 'dev', image })
   const wrote = await runOnOs(first, { name: 'dev', cmd: `cd /mnt && for i in $(seq 1 ${UNITS}); do printf '#include <stdio.h>\\n#include <stdlib.h>\\n#include <string.h>\\n#include <math.h>\\nint unit%s(int n) { int s = 0; for (int i = 0; i < n; i++) s += i %% (%s + 1); return s; }\\n' $i $i > u$i.c; done
@@ -41,7 +40,7 @@ printf 'all: ${Array.from({ length: UNITS }, (_, i) => `u${i + 1}.o`).join(' ')}
   // One operation on two devices: a compiler names its temporary files by chance, which another operation has other numbers for,
   // and what make does with the names it lists costs more or less fuel
   const build = async (app: typeof first) => {
-    const sh = async (cmd: string, operationId: string) => present((await runOnOs(app, { name: 'dev', cmd, operationId, ephemeral: 'always' })).result)
+    const sh = async (cmd: string, operationId: string) => present((await runOnOs(app, { name: 'dev', cmd, operationId, preview: true })).result)
     // The compiler is there and compiled
     assert.equal((await sh('cd /tmp && cp /mnt/u1.c . && cc -c u1.c -o u1.o', 'warm')).exitCode, 0)
     const from = performance.now(), made = await sh(`cd /mnt && make -j${UNITS} && sha256sum *.o`, 'make'), ms = performance.now() - from

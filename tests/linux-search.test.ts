@@ -13,7 +13,6 @@ test('rg.wasm, fd.wasm (.gitignore, --json, context, globs) and in-shell chronol
   const alice = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: alice, creatorAccountId: 'alice',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/search', 'procs'] }],
   })
   const app = await LogApplicationSession.open({
     genesis,
@@ -27,19 +26,18 @@ test('rg.wasm, fd.wasm (.gitignore, --json, context, globs) and in-shell chronol
   try {
     await app.sync()
     const std = await seedStandardModules(app.cas)
-    await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })
+    await app.session.bindTopic({ topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })
     await app.sync()
 
-    const os = await createOs(app, { name: 'search', domain: 'os', drive: 'vfs' })
+    const os = await createOs(app, { name: 'search', drive: 'vfs' })
     await app.session.bindTopic({
-      domain: 'os',
       topic: 'procs',
       module: present(std['chronolog/proc-tree']),
       imports: std,
       config: { derive: { descriptors: [os.descriptor] } },
     })
     await app.sync()
-    await installStarterPackages(app, { name: 'search', domain: 'os', packages: ['rg', 'fd', 'jq'] })
+    await installStarterPackages(app, { name: 'search', packages: ['rg', 'fd', 'jq'] })
 
     // Seed a repo with .gitignore, nested dirs, and code files
     const seed = await runOnOs(app, {

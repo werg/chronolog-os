@@ -4,7 +4,7 @@ import test from 'node:test'
 import { ownedHttpWaits } from '../packages/wasm-os/src/http.ts'
 import { listDueProcs } from '../packages/wasm-os/src/proc-tree.ts'
 
-import type { ProcMap, ProcView } from '../packages/wasm-os/src/shapes.ts'
+import type { OsApp, ProcMap, ProcView } from '../packages/wasm-os/src/shapes.ts'
 
 test('only runnable work is scheduled at an exact clock boundary', async () => {
   const waiting: ProcView = { status: 'waiting', nextDeadlineMs: 17, inbox: [] }
@@ -22,7 +22,7 @@ test('only runnable work is scheduled at an exact clock boundary', async () => {
     killed: { ...waiting, status: 'killed' },
   }
   for (const [pid, proc] of Object.entries(procs)) proc.pid = pid
-  const due = await listDueProcs({ query: async () => ({ procs }) }, { nowMs: 17 })
+  const due = await listDueProcs({ query: async () => ({ procs }) } as unknown as OsApp, { nowMs: 17 })
   assert.deepEqual(due.map(p => [p.pid, p.reason]).sort(),
     [['beside', 'deadline'], ['message', 'inbox'], ['preempted', 'yielded'], ['spawned', 'ready'], ['start', 'running'], ['timer', 'deadline']], 'runnable set')
 })

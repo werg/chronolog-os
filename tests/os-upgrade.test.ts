@@ -200,7 +200,7 @@ test('foreground exec routes to the root binding and rejects a different signed 
   assert.match((await get('one')).stdout, /a:hi/)
   assert.deepEqual(await get('two'), other)
   const jobs = { echo: await putJobProgram(g.app.cas, await echo('b:')) }
-  const runs = () => present(g.app.session.getEngine('os').ownTopic(processTreeTopic('one'))).programHash, before = runs()
+  const runs = () => present(g.app.session.getEngine('/').ownTopic(processTreeTopic('one'))).programHash, before = runs()
   await upgradeOs(g.app, { name: 'dev', packages: {}, jobs })
   assert.equal(runs(), before)
   await bindJobTree(g.app, { name: 'dev', rootPid: 'three' })
@@ -246,7 +246,6 @@ test('upgradeOs grants new job descriptors on prefix-bound proc-tree family bind
   const module = await putProcTreeProgram(g.app.cas)
   const std = await seedStandardModules(g.app.cas)
   const bound = await g.app.session.bindTopic({
-    domain: 'os',
     topic: 'proc-tree/*',
     module,
     imports: std,
@@ -286,7 +285,7 @@ test('upgradeOs grants job builds only to the process-tree reducer bound at the 
     files: { 'index.mjs': 'export default { reduce(state) { return { ok: true, state } }, query(state) { return state } }\n' },
     exports: { '.': 'index.mjs' }, builtins: [],
   }, 'public')).ref
-  const bound = await g.app.session.bindTopic({ domain: 'os', topic: 'proc-tree/*', module, imports: {},
+  const bound = await g.app.session.bindTopic({ topic: 'proc-tree/*', module, imports: {},
     config: { derive: { descriptors: [oldDesc] } } })
   assert.equal(bound.ok, true, bound.ok === false ? bound.code : undefined)
 
