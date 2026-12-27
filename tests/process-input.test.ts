@@ -170,7 +170,7 @@ test('a shape that is being drawn is a write of its own, and only with its last 
       draft({ updates, untilEnd = false }) {
         let settle!: (write: { operationId: string, commandIds: string[], materialized: () => Promise<object>, finalized: () => Promise<object> } | null) => void
         const ended = new Promise<Parameters<typeof settle>[0]>(resolve => { settle = resolve }), done = () => Promise.resolve({ outcome: 'accepted' })
-        const say = (what: string, now: typeof updates) => said.push(`${what}${untilEnd ? ' until its end' : ''}: ${now.map(u => (u.input as { arguments: { data: string } }).arguments.data).join(' ')}`)
+        const say = (what: string, now: typeof updates) => said.push(`${what}${untilEnd ? ' until its end' : ''}: ${now.map(u => (u.input as unknown as { arguments: { data: string } }).arguments.data).join(' ')}`)
         let now = updates
         say('opens', now)
         return {
