@@ -781,6 +781,21 @@ fn a_substitution_keeps_errexit_only_with_inherit_errexit() {
     ]);
 }
 
+/// The words are expanded before what is named behind `>` is emptied
+#[test]
+fn words_come_before_redirections() {
+    as_bash("words_come_before_redirections", &[
+        (r#"cd @; echo 1 > n; echo $(($(cat n) + 1)) > n; cat n; printf "%s-" $(cat n) $(cat n) > n; cat n"#, 0, "2\n2-2-"),
+        (r#"cd @; echo a > n; x=$(cat n)b > n; echo $? $x; wc -c < n; echo a > n; x=$(cat n) cat n > m; cat m"#, 0, "0 ab\n0\na\n"),
+        (r#"cd @; echo a > n; f() { echo "<$1$(cat n)>"; }; f "$(cat n)" > n; cat n; echo b > n; { echo "[$(cat n)]"; } > n; cat n"#, 0, "<a>\n[]\n"),
+        (r#"cd @; echo a > n; [ "$(cat n)" = a ] > n; echo $?; f=n; echo c > n; echo "$(cat n)" d 2>&1 > "$f"; cat n; echo e > n; cat <<< "$(cat n)" > n; cat n"#, 0, "0\nc d\ne\n"),
+        (r#"cd @; i=1; echo $((i++)) > f$i; ls; cat f2; > g$i; y=$(false) > h; echo $?; ls"#, 0, "f2\n1\n1\nf2\ng2\nh\n"),
+        (r#"cd @; x=1; { x=2 > no/f; } 2> /dev/null; echo $? $x; { echo $((x = 5)) > no/f; } 2> /dev/null; echo $? $x;"#, 0, "1 2\n1 5\n"),
+        (r#"cd @; echo a > f; (echo ${none?gone} > f) 2> /dev/null; echo $?; cat f; exec 3> l; echo $(echo to >&3) x >&3; exec 3>&-; cat l"#, 0, "1\na\nto\nx\n"),
+        (r#"cd @; echo a > n; exec {fd}< n; echo "$(cat <&$fd)" "$fd" > n; [ $(cat n | wc -w) = 2 ] && echo both"#, 0, "both\n"),
+    ]);
+}
+
 /// `declare -l` and `-u`
 #[test]
 fn a_variable_keeps_its_case() {

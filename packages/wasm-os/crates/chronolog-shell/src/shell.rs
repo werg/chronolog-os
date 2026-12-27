@@ -991,19 +991,17 @@ impl Shell {
         let stage = tail;
         let mut group = None;
         self.substitution_status = None;
-        // Parse redirections and words
+        // The words, and where redirections begin. Those are done once the words are expanded: `echo $(cat f) > f` reads what `f` held
         let mut raw_words: Vec<&str> = Vec::new();
-        let mut io = fds::Redirected { input: None, to: self.to.clone() };
+        let mut redirections: Vec<usize> = Vec::new();
 
         let mut i = 0;
         while i < stage.len() {
-            match self.redirect(stage, &mut i, &mut io, stdin, stderr) {
-                Ok(true) => continue,
-                Ok(false) => {}
-                Err((status, why)) => {
-                    let _ = writeln!(stderr, "sh: {why}");
-                    return status;
-                }
+            let len = fds::redirection_len(&stage[i]);
+            if len > 0 {
+                redirections.push(i);
+                i += len;
+                continue;
             }
             match &stage[i] {
                 Token::Word(w) => raw_words.push(w.as_str()),
@@ -1029,6 +1027,7 @@ impl Shell {
         }
         if !grouped && raw_words == ["exec"] && tail.len() > 1 {
             // They are the shell's from here on
+            let io = match self.redirected(stage, &redirections, stdin, stderr) { Ok(io) => io, Err(status) => return status };
             if let Some(given) = io.input {
                 match self.input(given, false) {
                     Ok(input) => self.own_input = Some(input),
@@ -1075,7 +1074,8 @@ impl Shell {
         }
         if pure {
             self.last_word.clear();
-            return self.substitution_status.take().unwrap_or(0);
+            let rc = self.substitution_status.take().unwrap_or(0);
+            return self.redirected(stage, &redirections, stdin, stderr).map_or_else(|status| status, |_| rc);
         }
 
         // Expand command & arguments
@@ -1100,7 +1100,8 @@ impl Shell {
         }
         if let Some(code) = self.exit_requested { return code; }
         if argv.is_empty() && !grouped {
-            return self.substitution_status.take().unwrap_or(0);
+            let rc = self.substitution_status.take().unwrap_or(0);
+            return self.redirected(stage, &redirections, stdin, stderr).map_or_else(|status| status, |_| rc);
         }
         if self.xtrace && !argv.is_empty() {
             let words = assigns.iter().map(|(k, v)| format!("{k}={}", quoted(v)));
@@ -1110,6 +1111,7 @@ impl Shell {
 
         // What the words had to say comes before what the command does
         if self.merged() { stdout.append(stderr); }
+        let io = match self.redirected(stage, &redirections, stdin, stderr) { Ok(io) => io, Err(status) => return status };
         // Prepare input/output buffers according to redirections
         let redirected = io.input.is_some();
         // What a group or a function runs may put another file in its place

@@ -123,17 +123,22 @@ pub(super) fn redirects_descriptors(token: &Token) -> bool {
     matches!(token, Token::OpenFd { .. } | Token::DupFd { .. })
 }
 
+/// How many tokens the redirection that begins with `token` takes: with a file's name two. 0 where none begins.
+pub(super) fn redirection_len(token: &Token) -> usize {
+    match token {
+        Token::RedirOut | Token::RedirOver | Token::RedirAppend | Token::RedirIn | Token::RedirErr | Token::RedirErrAppend | Token::RedirBoth
+        | Token::RedirBothAppend | Token::HereString | Token::OpenFd { .. } | Token::DupFd { from: Dup::Word, .. } => 2,
+        Token::ErrToOut | Token::OutToErr | Token::Heredoc { .. } | Token::DupFd { .. } => 1,
+        _ => 0,
+    }
+}
+
 /// `exec` with redirections and no command, which stay.
 pub(super) fn lone_exec(stage: &[Token]) -> bool {
-    let mut tokens = stage.iter();
-    if !matches!(tokens.next(), Some(Token::Word(w)) if w == "exec") { return false; }
-    while let Some(token) = tokens.next() {
-        match token {
-            Token::ErrToOut | Token::OutToErr | Token::Heredoc { .. } | Token::DupFd { from: Dup::Close | Dup::Number(_), .. } => {}
-            Token::Word(_) => return false,
-            // The file's name
-            _ => { tokens.next(); }
-        }
+    if !matches!(stage.first(), Some(Token::Word(w)) if w == "exec") { return false; }
+    let mut i = 1;
+    while let Some(token) = stage.get(i) {
+        match redirection_len(token) { 0 => return false, len => i += len }
     }
     stage.len() > 1
 }
@@ -220,22 +225,30 @@ impl Shell {
         fs::read(&path).map(Input::of).map_err(failed)
     }
 
-    /// Apply the redirection at `i` to `io`, and step over it; false when there is none. An error
-    /// has the status the command ends with.
-    pub(super) fn redirect<'a>(&mut self, tail: &'a [Token], i: &mut usize, io: &mut Redirected<'a>, stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> Result<bool, (i32, String)> {
+    /// Apply the redirections that begin at `places` of `tail`, in their order; or the status the command ends with.
+    pub(super) fn redirected<'a>(&mut self, tail: &'a [Token], places: &[usize], stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> Result<Redirected<'a>, i32> {
+        let mut io = Redirected { input: None, to: self.to.clone() };
+        for &i in places {
+            if let Err((status, why)) = self.redirect(tail, i, &mut io, stdin, stderr) {
+                let _ = writeln!(stderr, "sh: {why}");
+                return Err(status);
+            }
+        }
+        Ok(io)
+    }
+
+    fn redirect<'a>(&mut self, tail: &'a [Token], i: usize, io: &mut Redirected<'a>, stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> Result<(), (i32, String)> {
         let failed = |why: String| (1, why);
-        let named = matches!(&tail[*i], Token::RedirOut | Token::RedirOver | Token::RedirAppend | Token::RedirIn | Token::RedirErr | Token::RedirErrAppend | Token::RedirBoth
-            | Token::RedirBothAppend | Token::HereString | Token::OpenFd { .. } | Token::DupFd { from: Dup::Word, .. });
-        let name = match tail.get(*i + 1) {
-            _ if !named => String::new(),
+        let name = match tail.get(i + 1) {
+            _ if redirection_len(&tail[i]) < 2 => String::new(),
             Some(Token::Word(word)) => self.expand_single(word, stdin, stderr),
             _ => return Err((2, "invalid syntax".into())),
         };
-        match &tail[*i] {
-            Token::RedirOut | Token::RedirOver | Token::RedirAppend => io.to[0] = self.writer(&name, tail[*i] == Token::RedirAppend, tail[*i] == Token::RedirOver, io).map_err(failed)?,
-            Token::RedirErr | Token::RedirErrAppend => io.to[1] = self.writer(&name, tail[*i] == Token::RedirErrAppend, false, io).map_err(failed)?,
+        match &tail[i] {
+            Token::RedirOut | Token::RedirOver | Token::RedirAppend => io.to[0] = self.writer(&name, tail[i] == Token::RedirAppend, tail[i] == Token::RedirOver, io).map_err(failed)?,
+            Token::RedirErr | Token::RedirErrAppend => io.to[1] = self.writer(&name, tail[i] == Token::RedirErrAppend, false, io).map_err(failed)?,
             Token::RedirBoth | Token::RedirBothAppend => {
-                io.to[0] = self.writer(&name, tail[*i] == Token::RedirBothAppend, false, io).map_err(failed)?;
+                io.to[0] = self.writer(&name, tail[i] == Token::RedirBothAppend, false, io).map_err(failed)?;
                 io.to[1] = Rc::clone(&io.to[0]);
             }
             Token::ErrToOut => io.to[1] = Rc::clone(&io.to[0]),
@@ -293,10 +306,9 @@ impl Shell {
                     if from != fd { self.copy(fd, from, io, stdin).map_err(failed)?; }
                 }
             }
-            _ => return Ok(false),
+            _ => {}
         }
-        *i += 1 + usize::from(named);
-        Ok(true)
+        Ok(())
     }
 
     /// `fd>&from` and `fd<&from`
