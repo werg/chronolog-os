@@ -205,7 +205,28 @@ test('a program that closes an exchange stops the fetch', async t => {
   await until(() => closed)
 })
 
-test('keys and tokens are never on the log', async t => {
+test('without a vault a program holds its keys and tokens itself', async t => {
+  const KEY = 'sk-ant-api03-DirectHeldKey123456', TOKEN = 'issued-direct-token-9876543210'
+  const seen: (string | undefined)[] = []
+  const base = await setUp(t, (request, response) => {
+    seen.push(request.headers['x-api-key'] as string)
+    response.setHeader('content-type', 'application/json')
+    response.setHeader('set-cookie', 'session=real-cookie-value-12345; HttpOnly')
+    response.end(JSON.stringify({ access_token: TOKEN, echoed: request.headers['x-api-key'] }))
+  })
+  const questions: OutsideQuestion[] = []
+  const log = fakeLog([{ url: base + '/token', method: 'POST', headers: [['x-api-key', KEY]], body: '{}' }])
+  outside(t, log, { approve: question => { questions.push(structuredClone(question)); return 'once' } })
+  await until(() => log.got[0]!.end === 'end')
+  assert.deepEqual(seen, [KEY])
+  assert.deepEqual(questions[0]!.exposed, [])
+  const parsed = JSON.parse(String(log.got[0]!.body))
+  assert.equal(parsed.access_token, TOKEN)
+  assert.equal(parsed.echoed, KEY)
+  assert.match(log.got[0]!.head, /real-cookie-value-12345/u)
+})
+
+test('with a vault keys and tokens are never on the log', async t => {
   const KEY = 'sk-ant-api03-Zm9vYmFyYmF6cXV4', TOKEN = 'issued-token-0123456789'
   const seen: (string | undefined)[] = []
   const base = await setUp(t, (request, response) => {

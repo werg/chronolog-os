@@ -14,7 +14,7 @@ import { principalOf } from './principal.ts'
 import { bytesToBase64 } from './base64.ts'
 import { canonicalJson, sha256Hex } from './internal/util.ts'
 import { failsAlways, stepRefusals } from './step-refusals.ts'
-import { concealHead, concealing, concealIssued, exposedIn, mayIssue, memoryVault, reveal, secretsIn } from './vault.ts'
+import { concealHead, concealing, concealIssued, exposedIn, mayIssue, reveal, secretsIn } from './vault.ts'
 import type { HeaderList, Vault } from './vault.ts'
 import type { GatewayApp, GatewayBranch, HttpApproval, HttpJournal } from './http.ts'
 import type { CasRef, LogSubmission, OsSubmission, ProcRecord, ProcTreeState } from './shapes.ts'
@@ -54,7 +54,11 @@ export interface OutsideOptions {
   /** The account that owns the processes, or this device's id without one. */
   owner: string
   approve: (question: OutsideQuestion) => HttpApproval | Promise<HttpApproval>
-  vault?: Vault
+  /**
+   * Where this device keeps the keys and tokens of programs, which then hold placeholders (vault.ts). Without one a program holds
+   * its keys itself. They are then where its files and memory are: on a shared page every member can read them.
+   */
+  vault?: Vault | null
   branch?: GatewayBranch | null
   procTopic?: string
   domain?: string | null
@@ -169,7 +173,7 @@ class Answer {
  * caller's to remember: it is asked each time.
  */
 export function createOutside(app: GatewayApp, {
-  owner, approve, vault = memoryVault(), branch = null, procTopic = 'procs', domain = null, journal, fetchFn = (...args) => globalThis.fetch(...args),
+  owner, approve, vault = null, branch = null, procTopic = 'procs', domain = null, journal, fetchFn = (...args) => globalThis.fetch(...args),
   programOf = proc => proc.argv?.[0] ?? proc.pid, adopts = () => false, allowHttp = () => false, contentOptions = { visibility: 'public' },
   submitOptions = {}, headTimeoutMs = 600_000, onError, onDone,
 }: OutsideOptions) {
@@ -257,17 +261,18 @@ export function createOutside(app: GatewayApp, {
       const headers = Array.isArray(exchange.headers) ? exchange.headers as HeaderList
         : JSON.parse(new TextDecoder().decode(await blob((exchange.headers as { ref: CasRef }).ref, 1024 * 1024, signal))) as HeaderList
       const body = exchange.body === null ? null : await wholeBody(exchange.body, signal)
-      const secrets = secretsIn(await vault.all(), headers, body)
+      const secrets = vault ? secretsIn(await vault.all(), headers, body) : []
       const elsewhere = secrets.filter(secret => !secret.origins.includes(url.origin))
       const program = programOf(proc)
       answer.approval = await ask({
         origin: url.origin, method: exchange.method, program, pid: proc.pid, url: url.href, urls: [url.href], headers: headers.map(([name]) => name),
-        secrets: secrets.map(secret => ({ label: secret.label, elsewhere: elsewhere.includes(secret) })), exposed: exposedIn(headers).map(({ header }) => header),
+        secrets: secrets.map(secret => ({ label: secret.label, elsewhere: elsewhere.includes(secret) })),
+        exposed: vault ? exposedIn(headers).map(({ header }) => header) : [],
       })
       if (signal.aborted) return
       if (answer.approval !== 'once' && answer.approval !== 'origin') { answer.approval = 'denied'; throw new OutsideFailure('denied', `${url.host} was not allowed`) }
-      for (const secret of elsewhere) await vault.put({ ...secret, origins: [...secret.origins, url.origin] })
-      const sent = reveal(await vault.all(), url.origin, headers, body)
+      for (const secret of elsewhere) await vault!.put({ ...secret, origins: [...secret.origins, url.origin] })
+      const sent = vault ? reveal(await vault.all(), url.origin, headers, body) : { headers, body }
       if (!SAFE.has(exchange.method)) await journal?.set(key, { phase: 'dispatching' })
       if (signal.aborted) return
       answer.sent = true
@@ -346,31 +351,31 @@ export function createOutside(app: GatewayApp, {
     }
     const { origin } = new URL(response.url || url.href)
     answer.status = response.status
-    answer.parts.push({ head: { status: response.status, headers: await concealHead(vault, origin, received), url: response.url || url.href } })
+    answer.parts.push({ head: { status: response.status, headers: vault ? await concealHead(vault, origin, received) : received, url: response.url || url.href } })
     if (method === 'HEAD' || !response.body) { answer.finish(); return stir(job) }
     stir(job)
     const reader = response.body.getReader()
-    const issues = mayIssue(method, response.status, received)
+    const issues = vault !== null && mayIssue(method, response.status, received)
     const whole: Uint8Array[] = []
     let held = 0
-    const hide = concealing(await vault.all())
+    const hide = vault ? concealing(await vault.all()) : null
     try {
       for (;;) {
         const { done, value } = await reader.read()
         if (done) break
         if (issues && held < ISSUED_BYTES) { whole.push(value); held += value.length; if (held < ISSUED_BYTES) continue }
-        for (const bytes of whole.length ? whole.splice(0) : [value]) answer.push(hide.push(bytes))
+        for (const bytes of whole.length ? whole.splice(0) : [value]) answer.push(hide ? hide.push(bytes) : bytes)
         stir(job)
         if (answer.looseBytes >= AHEAD) await new Promise<void>(resolve => { answer.room = resolve })
         if (signal.aborted) return
       }
-      if (whole.length) {
+      if (whole.length && vault) {
         const all = new Uint8Array(await new Blob(whole as BlobPart[]).arrayBuffer())
         const given = await concealIssued(vault, origin, received, all)
         const rest = concealing(await vault.all())
         answer.push(rest.push(given))
         answer.push(rest.end())
-      } else answer.push(hide.end())
+      } else if (hide) answer.push(hide.end())
       answer.finish()
     } catch (error) {
       if (!signal.aborted) answer.fail('network', `the answer of ${url.host} broke off`)

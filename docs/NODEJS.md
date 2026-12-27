@@ -96,8 +96,10 @@ The device of the person who started the process serves it (`packages/wasm-os/sr
 puts the answer on the log part by part, so every replica runs the program on the same bytes. TLS is the device's. A TLS socket in
 the program reports a verified connection.
 
-Keys and tokens stay on the device (`packages/wasm-os/src/vault.ts`). The program holds a placeholder, and the device puts the value
-in only for an origin the secret is bound to. Everything else on the drive is visible to the page's members.
+A program can hold keys and tokens like any other data. They are then where its files and memory are, which in a private page only its
+members can read, and in a shared one everybody there. Whoever wants to use a login of their own in a shared page gives `createOutside` a
+`vault` (`packages/wasm-os/src/vault.ts`), as the Desktop does: the values stay on the device, the program holds placeholders, and the
+device puts the value in only for an origin the secret is bound to.
 
 ## Native addons
 
