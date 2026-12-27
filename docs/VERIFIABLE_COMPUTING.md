@@ -43,9 +43,11 @@ The money is in a [`chronolog-ledger`](https://github.com/werg/chronolog-ledger)
 | | How |
 |---|---|
 | **Read** a balance, an entry or a contract's state | A run is *shown* rows of the ledger: the rows and the proof that its signers signed them come with the command, every device checks them before the program starts, and they are part of the run's inputs. So the run record has them |
-| **Pay** | A program writes a request. The page shows it with the ledger's own review, made from the bytes that are signed, and the person signs with their key. A program never has a person's key, and its own words are shown as its words |
+| **Pay** | A program writes a request. The page shows it with the ledger's own review, made from the bytes that are signed, and the person signs with their key. Its own words are shown as its words. A program can also hold a key of its own and sign with it, without a request |
 | **Pay without being asked each time** | The program's device gets a right in the person's account: up to so much a day, or only to these. The ledger enforces it |
 | **Be paid for a result** | The checkers named in a contract run the record again and note what came out. The contract pays when enough of them noted the same |
+
+A key that a program holds is as private as the place it lies in: in a private page or window only those with access can read it, and in a shared OS every member can, because files and memory are on the log.
 
 ### How a program reads the ledger
 
