@@ -112,7 +112,7 @@ computing at 1.5 billion a second. **So more than nine tenths of the time isn't 
 
 One command runs an install or a start in a whole OS and splits its time into: computing, waiting for the network, reading nodes, writing
 nodes, comparing and compressing memory, hashing, signing, converting programs, restarts. The parts must add up to the wall time within
-5 %. It extends `npm run perf`, uses local copies of the packages, and prints operations, steps, restarts and bytes beside the times.
+5 %. It extends `npm run bench:os`, uses local copies of the packages, and prints operations, steps, restarts and bytes beside the times.
 
 The work below is ordered by what we know now. The first run of this command may change the order.
 
