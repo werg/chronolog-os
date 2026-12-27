@@ -20,7 +20,7 @@ const root = resolve(import.meta.dirname, '..')
  *    recipe (`packages/nix-autoport/default.nix`); changing path or bytes invalidates image hashes.
  * 4. `packages/nix-autoport/python/{collect,image,pyext-link,pyext-object,smoke,wheel}.mjs` — Node
  *    steps hashed whole into the published Nix Python & Clang image recipes (`toolchain.nix`).
- * 5. `packages/nodejs/{lib/,library.js,patches/sqlite/,programs/,webassembly/edge/}` — compiled into or run by the sandbox's Node.js, which
+ * 5. `packages/nodejs/{lib/,library.js,patches/sqlite/,programs/,webassembly/js/}` — compiled into or run by the sandbox's Node.js, which
  *    is Edge.js over QuickJS and does not strip TS types (docs/NODEJS.md).
  * 6. `packages/nodejs/test/` and the programs of `packages/nodejs/webassembly/test/` — guest programs that the sandbox's Node.js
  *    runs as JS source, and that must do the same on stock Node.
@@ -31,7 +31,7 @@ export const ALLOWED_JS_PREFIXES: readonly string[] = Object.freeze([
   'packages/nodejs/lib/',
   'packages/nodejs/patches/sqlite/',
   'packages/nodejs/programs/',
-  'packages/nodejs/webassembly/edge/',
+  'packages/nodejs/webassembly/js/',
   'packages/nodejs/test/',
 ])
 
