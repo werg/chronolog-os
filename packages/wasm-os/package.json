@@ -101,6 +101,10 @@
       "types": "./dist/proc-interactions.d.ts",
       "default": "./dist/proc-interactions.js"
     },
+    "./process-input": {
+      "types": "./dist/process-input.d.ts",
+      "default": "./dist/process-input.js"
+    },
     "./typed-input": {
       "types": "./dist/typed-input.d.ts",
       "default": "./dist/typed-input.js"
