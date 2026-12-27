@@ -45,6 +45,7 @@ nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to anot
   `pendingAccounts` are gone everywhere: leave them out.
 - `runOnOs` and `sandbox.exec` take `preview: true` for what was `ephemeral: 'always'`, and the other two modes are gone. They answer
   `stored` in place of `ephemeral` and `modified`: false for a command that changed nothing and so went to nobody.
+- `runOnOs` takes `also`: commands of other topics that go in the same write as the run.
 - Every write goes through `write(app, submission)` (`@chronolog/wasm-os/operation`), on the log and on a branch, and says what it came
   to. It takes the place of `writeAndWatch`, `whenFolded`, `afterTrial`, `isOsRunModifying`, `likelyReadOnlyShellCommand`
   and `@chronolog/wasm-os/read-only-commands`.

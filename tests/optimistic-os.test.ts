@@ -87,6 +87,20 @@ test('a command that changes nothing is answered and not sent, one that writes i
   assert.equal(await app.query('vfs', { query: 'stat', arguments: { path: '/two' } }), null)
 })
 
+test('a command of another topic goes in the same write as a run, and the run falls with it', async () => {
+  const { app } = await createOsTestSession()
+  await createOs(app, { name: 'dev', packages: {} })
+  const note = (args: object) => [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: { path: '/note', text: 'ran', ...args } } }]
+  const run = (operationId: string, cmd: string, args = {}) => runOnOs(app, { name: 'dev', cmd, operationId, also: note(args) })
+  const exists = async (path: string) => await app.query('vfs', { query: 'stat', arguments: { path } }) !== null
+  // The run only reads. The write is stored for the other command
+  const both = await run('both', 'echo one')
+  assert.deepEqual([both.result?.stdout, both.stored, await exists('/note')], ['one\n', true, true])
+  const refused = await run('stale', 'echo two > /mnt/two', { expectedVersion: 7, onConflict: 'reject' })
+  assert.deepEqual([refused.result, refused.stored, await exists('/two')], [null, true, false])
+  assert.match(refused.code ?? '', /^vfs:/u)
+})
+
 test('native command receipts use the binding scope while retries keep the local ID', async () => {
   let reply = 'bound.run1'
   const app = {

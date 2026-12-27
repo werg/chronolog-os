@@ -725,6 +725,7 @@ export interface RunOnOsOptions {
   maxFuel?: number | null
   pure?: boolean
   terminal?: boolean // `argv` is started in a terminal: refused as `os:needs_terminal` once it wants to hear from the person there, and then for `execOnOs` (`classifyEffectCommand`)
+  also?: OsSubmission['updates'] // commands of other topics in the same write, after the run: a record of it, or what takes its output. Refused with it, or it with them
   operationId?: string | null
   preview?: boolean // only say what it would do: nothing is written or installed
   wait?: boolean // false: answer once it is written. One that installs packages then changes nothing, and whoever waits for it sends it again (`bringing`)
@@ -737,7 +738,7 @@ async function runCommand(app: OsApp, {
   // What the run may write besides the drive (`run.writes`); by default every topic of the OS's
   // domain its policy lets a run write. Never inferred from the command text.
   writes = null,
-  maxFuel = null, pure = false, terminal = false, operationId, preview = false, wait = true, shows = null, provide = null, signal,
+  maxFuel = null, pure = false, terminal = false, also = [], operationId, preview = false, wait = true, shows = null, provide = null, signal,
 }: RunOnOsOptions & { operationId: string }): Promise<OsRun> {
   const topic = osTopic(name)
   const command = {
@@ -759,7 +760,7 @@ async function runCommand(app: OsApp, {
   }
   // The run is the write's one signed part: the OS applies the drive and every topic the run
   // writes to right after it (derived applies), so its signed write set is exact.
-  const asked: OsSubmission & { operationId: string } = { operationId, updates: [{ topic, command: 'run', input }], ...(signal === undefined ? {} : { signal }) }
+  const asked: OsSubmission & { operationId: string } = { operationId, updates: [{ topic, command: 'run', input }, ...also], ...(signal === undefined ? {} : { signal }) }
   if (!wait) return { operationId, operation: await submitOperation(app, asked), queued: true, stored: true }
   const { operationId: ranId, stored, reason, record } = await submitRun(app, asked, { provide, preview, show: shows === null ? null : rows => showRows(app, allowedRows(rows, shows)) })
   if (record === null) return { operationId: ranId, result: null, code: reason ?? 'os:not_settled', stored }
