@@ -114,3 +114,16 @@ static int jump_cut(const JumpCut *cuts, int count, int addr)
 '''+head)
 s=s.replace('line_num, col_num, patch_offsets;','line_num, col_num;')
 open(Q,'w').write(s)
+# A handler runs where a program calls the system: in a loop that only computes, SIGINT did not end a program, nor what is typed at the prompt
+sub('napi/quickjs/src/internal/napi_env.cc',('''namespace
+{
+// quickjs-ng exposes a runtime's current interrupt handler only through
+''','''extern "C" void __chronolog_signals_poll(void);
+
+namespace
+{
+// quickjs-ng exposes a runtime's current interrupt handler only through
+'''),('''  auto *interrupts = static_cast<napi_runtime_interrupts__ *>(opaque);
+  for (napi_env env''','''  auto *interrupts = static_cast<napi_runtime_interrupts__ *>(opaque);
+  __chronolog_signals_poll();
+  for (napi_env env'''))

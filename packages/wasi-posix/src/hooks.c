@@ -3,7 +3,7 @@
  * here routes every libc read, write and poll through the Chronolog semantics:
  *  - a terminal read or poll that would wait answers EAGAIN and suspends the process at its next
  *    poll point (wasi-proc-v3 continuations); retrying makes the call block as POSIX expects;
- *  - pending signals are handled before each retry (EINTR unless SA_RESTART);
+ *  - pending signals are handled before each retry (EINTR unless SA_RESTART), and after what did not wait;
  *  - EPIPE raises SIGPIPE;
  *  - relative poll timeouts become absolute, so a suspended wait ends at its first deadline. */
 #include <errno.h>
@@ -51,7 +51,7 @@ int32_t __imported_wasi_snapshot_preview1_fd_read(int32_t fd, int32_t iovs, int3
   for (;;) {
     CHRONOLOG_CANCELLATION_POINT();
     int32_t rc = __chronolog_real_fd_read(fd, iovs, count, nread);
-    if (!interrupted(fd, rc)) return rc;
+    if (!interrupted(fd, rc)) { __chronolog_signals_poll(); return rc; }
     if (__chronolog_signals_dispatch()) return __WASI_ERRNO_INTR;
   }
 }
@@ -111,7 +111,7 @@ int32_t __imported_wasi_snapshot_preview1_fd_write(int32_t fd, int32_t iovs, int
     CHRONOLOG_CANCELLATION_POINT();
     int32_t rc = __chronolog_real_fd_write(fd, iovs, count, nwritten);
     if (rc == __WASI_ERRNO_PIPE) raise(SIGPIPE);
-    if (!interrupted(fd, rc)) return rc;
+    if (!interrupted(fd, rc)) { __chronolog_signals_poll(); return rc; }
     if (__chronolog_signals_dispatch()) return __WASI_ERRNO_INTR;
   }
 }

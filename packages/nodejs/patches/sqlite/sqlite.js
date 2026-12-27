@@ -121,6 +121,8 @@ class Database {
   open() {
     if (this.#handle !== null) throw state('database is already open');
     const o = this.#options;
+    if (o.extensions && require('internal/process/permission').isEnabled())
+      throw fail(Error, 'ERR_LOAD_SQLITE_EXTENSION', 'Cannot load SQLite extensions when the permission model is enabled.');
     const handle = binding.open(this.#path, this.#flags, o.timeout);
     binding.dbConfig(handle, kForeignKeys, o.foreignKeys ? 1 : 0);
     binding.dbConfig(handle, kDqsDml, o.dqs ? 1 : 0);
