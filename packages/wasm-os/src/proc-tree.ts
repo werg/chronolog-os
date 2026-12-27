@@ -542,6 +542,8 @@ async function inspectSchedule(app: Pick<OsApp, 'query'>, topic: string, nowMs: 
   return { due, deadline }
 }
 
+/** Refusals that say that the process is not where it was. */
+const MOVED_ON = /^proc:(?:continuation_fenced|terminated|already_terminated|unknown_pid)$/u
 /**
  * End a process whose step writes more than the page takes at once, as a crash ends a program: every
  * device refuses that step, so it would wait for ever. Only while it still is where that step began.
@@ -556,7 +558,7 @@ async function endOverBudget(app: OsApp, { topic, domain, attest, proc: { pid, i
   } catch (error) {
     // Another device was faster, or the process moved on
     const { outcome, reason } = (error as { outcome?: unknown, reason?: unknown })
-    if (outcome !== 'rejected' || !/^proc:(?:continuation_fenced|terminated|already_terminated|unknown_pid)$/u.test(String(reason))) throw error
+    if (outcome !== 'rejected' || !MOVED_ON.test(String(reason))) throw error
   }
 }
 
@@ -606,8 +608,8 @@ async function runQuantum(app: DriverApp, {
       slices.took(item.proc, after, performance.now() - started)
     } catch (error) {
       if (slices.less(item.proc, error)) { needsFollowUp = true; continue }
-      // Another device's step came first, with a slice of its own size
-      if (fuel !== undefined && /(?:^|:)proc:continuation_fenced$/u.test(String((error as { reason?: unknown }).reason)) && refusals.note(item.pid, from, error, { moved: true }) <= nowMs) { needsFollowUp = true; continue }
+      // Another device's step or an answer from outside came first: look again at once, and only if nothing changed wait
+      if (tried === 0 && MOVED_ON.test(String((error as { reason?: unknown }).reason))) { refusals.note(item.pid, from, error, { moved: true }); needsFollowUp = true; continue }
       // The other processes go on: one refused step says nothing of theirs.
       nextDeadline = Math.min(nextDeadline, refusals.note(item.pid, from, error))
       errors.push(error)
