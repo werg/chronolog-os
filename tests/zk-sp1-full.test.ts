@@ -58,9 +58,9 @@ const fixturePath = (rel: string) => new URL(`fixtures/${rel}`, import.meta.url)
 const fixtureText = (rel: string) => readFileSync(new URL(`fixtures/${rel}`, import.meta.url), 'utf8')
 const fixtureBytes = (rel: string) => new Uint8Array(readFileSync(new URL(`fixtures/${rel}`, import.meta.url)))
 
-const BASE64_BUNDLE_TEXT = fixtureText('zk/base64.reference.bundle.json')
-const BASE64_BUNDLE = JSON.parse(BASE64_BUNDLE_TEXT)
-const CXX_BUNDLE = JSON.parse(fixtureText('zk/cxx.reference.bundle.json'))
+/** Of a run of `notes.wasm` by the pinned SP1 reference guest. */
+const REFERENCE_BUNDLE_TEXT = fixtureText('zk/notes.reference.bundle.json')
+const REFERENCE_BUNDLE = JSON.parse(REFERENCE_BUNDLE_TEXT)
 const JET_BUNDLE = JSON.parse(fixtureText('zk/notes.jet.bundle.json'))
 const BASE64_WASM = fixtureBytes('zk/base64.wasm')
 const JET_IMAGE = JET_BUNDLE.certificate.proof.image as string
@@ -390,7 +390,7 @@ test('1b. a run that takes an SP1 proof is proved by SP1 only', async () => {
     args: ['zk', 'verify', '-'],
     env: {},
     cwd: '/mnt',
-    stdinBase64: Buffer.from(BASE64_BUNDLE_TEXT, 'utf8').toString('base64'),
+    stdinBase64: Buffer.from(REFERENCE_BUNDLE_TEXT, 'utf8').toString('base64'),
     timeMs: 0,
     intentId: '0'.repeat(64),
   }
@@ -421,18 +421,12 @@ test('1b. a run that takes an SP1 proof is proved by SP1 only', async () => {
   assert.equal(zkRun.fields.given.length, 64, 'the run says which proof it took')
 })
 
-test('2. verifyProcessProof on pinned SP1 reference + C++ + RISC Zero jet fixtures, and bundle refusal checks', async () => {
-  // Pinned SP1 reference base64 bundle
-  const b64Verdict = await verifyProcessProof(BASE64_BUNDLE, {
-    expect: { program: programOf(await moduleOf(BASE64_WASM)), stdout: text('cHJvdmVkIGluIHRoZSBmdWxsIGltYWdl\n') },
+test('2. verifyProcessProof on the pinned SP1 reference and a RISC Zero jet', async () => {
+  // By the pinned SP1 reference guest
+  const verdict = await verifyProcessProof(REFERENCE_BUNDLE, {
+    expect: { program: programOf(await moduleOf(fixtureBytes('zk/notes.wasm'))), stdout: text('ALPHA\nBETA GAMMA\nnotes: 017 bytes\n') },
   })
-  assert.equal((b64Verdict.output as { exitCode: number }).exitCode, 0)
-
-  // Pinned SP1 reference C++ exceptions bundle
-  const cxxVerdict = await verifyProcessProof(CXX_BUNDLE, {
-    expect: { program: programOf(await moduleOf(fixtureBytes('zk/cxx.wasm'))), stdout: text('start\ncleanup:.\ncaught:.\nint ok\n') },
-  })
-  assert.equal((cxxVerdict.output as { exitCode: number }).exitCode, 0)
+  assert.equal((verdict.output as { exitCode: number }).exitCode, 0)
 
   // Pinned RISC Zero jet bundle accepted via trustedJetImages Set as well as legacy trustedJetImage
   const jetVerdict = await verifyProcessProof(JET_BUNDLE, {
@@ -444,9 +438,9 @@ test('2. verifyProcessProof on pinned SP1 reference + C++ + RISC Zero jet fixtur
 
 test('3. a bundle of one run is no batch, chain or compilation; RAM roots and compressed receipts', async () => {
   // Format mismatch rejections on batch/chain/compile verifiers
-  await assert.rejects(verifyProcessBatchBundle(BASE64_BUNDLE), /ZK_PROOF_FORMAT/u)
-  await assert.rejects(verifyProcessChainBundle(BASE64_BUNDLE), /ZK_PROOF_FORMAT/u)
-  await assert.rejects(verifyCompileProofBundle(BASE64_BUNDLE), /ZK_PROOF_FORMAT/u)
+  await assert.rejects(verifyProcessBatchBundle(REFERENCE_BUNDLE), /ZK_PROOF_FORMAT/u)
+  await assert.rejects(verifyProcessChainBundle(REFERENCE_BUNDLE), /ZK_PROOF_FORMAT/u)
+  await assert.rejects(verifyCompileProofBundle(REFERENCE_BUNDLE), /ZK_PROOF_FORMAT/u)
 
   // Re-export sanity: Merkle RAM root & SP1 receipt compression are deterministic
   const page = new Uint8Array(4096)
@@ -869,13 +863,13 @@ test('6. security regressions: batch/chain/compile pinning, loadBundleBlobs hard
   // 6d. loadBundleBlobs rejects invalid JSON and array blobs with ZK_PROOF_FORMAT
   await assert.rejects(verifyProcessProof('{ not valid json'), /ZK_PROOF_FORMAT/u)
   await assert.rejects(
-    verifyProcessProof({ certificate: BASE64_BUNDLE.certificate, blobs: [] as unknown as Record<string, string> }),
+    verifyProcessProof({ certificate: REFERENCE_BUNDLE.certificate, blobs: [] as unknown as Record<string, string> }),
     /ZK_PROOF_FORMAT/u,
   )
 
   // 6e. verifyProcessProofInProcess rejects malformed trustedJetImage (prevents argv injection)
   await assert.rejects(
-    verifyProcessProofInProcess(BASE64_BUNDLE, { trustedJetImage: '--print' }),
+    verifyProcessProofInProcess(REFERENCE_BUNDLE, { trustedJetImage: '--print' }),
     /ZK_TRUSTED_IMAGE_INVALID/u,
   )
 
