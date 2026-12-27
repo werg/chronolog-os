@@ -8,10 +8,10 @@ static void js_free_code(JSRuntime *rt, JSCode *code);
 static const char *js_code_text(JSCode *code, uint32_t pos, uint32_t len);
 
 typedef struct JSFunctionBytecode {
-'''),('''    /* XXX: 5 bits available */
+'''),('''    /* XXX: 4 bits available */
     uint8_t *byte_code_buf; /* (self pointer) */
 ''','''    uint8_t is_read : 1; /* from a compiled form. Without byte_code_buf: not yet, see js_read_function() */
-    /* XXX: 4 bits available */
+    /* XXX: 3 bits available */
     uint8_t *byte_code_buf; /* (self pointer) */
 '''),('''    int source_len;
     int pc2line_len;
@@ -103,8 +103,9 @@ static int js_parse_expect(JSParseState *s, int tok)
     b->byte_code_buf = b->pc2line_buf = NULL;
     b->vardefs = NULL;
     b->body = NULL;
-    b->cpool_count = b->closure_var_count = 0;
+    b->cpool_count = 0;
     b->func_name = b->filename = JS_ATOM_NULL;
+    /* closure_var_count stays: in a cycle the closures are freed after their function, and each has to give back as many variables */
 }
 
 static void free_function_bytecode(JSRuntime *rt, JSFunctionBytecode *b)
@@ -159,7 +160,7 @@ static void free_function_bytecode(JSRuntime *rt, JSFunctionBytecode *b)
             return JS_NewStringLen(ctx, text, b->source_len);
 '''),
 # --- the compiled form: a function has its size before it, the names a table of where they are
-('#define BC_VERSION 28\n','#define BC_VERSION 128\n'),
+('#define BC_VERSION 30\n','#define BC_VERSION 128\n'),
 ('''    uint32_t flags;
     int idx, i;
 
@@ -541,6 +542,7 @@ static int js_read_function(JSContext *ctx, JSFunctionBytecode *b)
     s->ctx = NULL;
     if (JS_IsException(ret)) {
         clear_function_bytecode(ctx->rt, b);
+        b->closure_var_count = 0;
         return -1;
     }
     return 0;

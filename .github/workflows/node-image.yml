@@ -48,6 +48,17 @@ jobs:
           name: node-build-${{ github.sha }}
           path: node-build.tar.zst
           retention-days: 14
+      - name: The engine does as real Node does
+        run: |
+          ours() { node packages/nodejs/run.mts "$NODE_BUILD/build/edge" -m 2048 -f 300000000000 -p "node=$NODE_BUILD/data" -p "t=$PWD/packages/nodejs/test" -- "/pkg/t/lib/$1.cjs" "${@:2}"; }
+          for test in lexical lookup detected-modules syntax-errors text stat; do ours "$test"; done
+          for seed in 1 2 3; do
+            node packages/nodejs/test/random-programs.cjs "$seed" 4000 > "$RUNNER_TEMP/node.txt"
+            ours random-programs "$seed" 4000 > "$RUNNER_TEMP/ours.txt"
+            diff "$RUNNER_TEMP/node.txt" "$RUNNER_TEMP/ours.txt"
+          done
+      - name: The engine counts its references right
+        run: packages/nodejs/test/memory/check.sh "$NODE_BUILD/edgejs/napi/quickjs/deps/quickjs" "$RUNNER_TEMP/memory" 4 60
       - name: Compare with the image
         if: hashFiles('packages/nix-autoport/node.json') != ''
         run: node scripts/build-node-image.ts --from "$NODE_BUILD" --check

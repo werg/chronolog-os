@@ -12,11 +12,16 @@ In `packages/nodejs/`:
 
 - `build.sh`, `toolchain.cmake`, `compat.h`: fetch the sources and build.
 - `patches/`: changes to Edge.js, applied by `patch.py` to the files as fetched. Each names its reason. `src/` holds C++ that they include.
+- `quickjs-napi.patch`: the engine is QuickJS (quickjs-ng) as upstream has it, in place of the older copy that comes with Edge.js. This patch is
+  what that copy adds for native addons. The commit is `QUICKJS` in `build.sh`. The `src` step puts it there.
+- `patches/engine-*.py`: faults of the engine where it does something else than the language says, found with `test/random-programs.cjs`.
 - `lib/outside.js`: connections to other hosts.
 - `programs/esbuild`: stands in for esbuild's program, which exists for processors only. The program sets `ESBUILD_BINARY_PATH` to it, and an
   unchanged `esbuild` package then runs the WebAssembly build of its version.
 - `programs/twins.cjs`: part of npm. Rollup and Lightning CSS have native parts for processors only, and WebAssembly under another package's name.
   npm unpacks that one in their place; `package.json` and the lock file say what they say on any machine.
+- `programs/prebuilds.cjs`: part of npm. Some packages bring native parts for several processors and tell npm not to build them. When none is for
+  WebAssembly, npm builds the package all the same.
 - `programs/npmrc`: npm's own defaults here.
 - [`webassembly/`](../packages/nodejs/webassembly/README.md): the `WebAssembly` object.
 - `library.js`, `index.ts`: the compiled form of Node's library, read one module at a time.

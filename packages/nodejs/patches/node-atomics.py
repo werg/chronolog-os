@@ -258,7 +258,7 @@ static JSValue js_atomics_wait(JSContext *ctx,
             n += __builtin_wasm_memory_atomic_notify((int *)ptr, count - n);
 #endif
 '''),
-('    JS_CFUNC_DEF("wait", 4, js_atomics_wait ),','    JS_CFUNC_MAGIC_DEF("wait", 4, js_atomics_wait, 0 ),\n    JS_CFUNC_MAGIC_DEF("waitAsync", 4, js_atomics_wait, 1 ),'),
+('    JS_CFUNC_DEF(&builtin[JS_ATOM_wait], 4, js_atomics_wait ),','    JS_CFUNC_MAGIC_DEF(&builtin[JS_ATOM_wait], 4, js_atomics_wait, 0 ),\n    JS_CFUNC_MAGIC_DEF("waitAsync", 4, js_atomics_wait, 1 ),'),
 ('static js_mutex_t js_atomics_mutex;\n','static js_mutex_t js_atomics_mutex;\nstatic void js__atomics_init(void);\n'))
 s=open(Q).read(); a='    init_list_head(&rt->job_list);\n\n'; i=s.index('    init_list_head(&rt->job_list);\n'); s=s[:i]+'    init_list_head(&rt->atomics_done);\n'+s[i:]; open(Q,'w').write(s)
 sub('napi/quickjs/deps/quickjs/quickjs.h',('JS_EXTERN void JS_SetCanBlock(','''/* Atomics.waitAsync: `post` is called from any thread and has the runtime's own call JS_AtomicsSettle(rt, timed_out) after `ms`. It must not call the engine. */

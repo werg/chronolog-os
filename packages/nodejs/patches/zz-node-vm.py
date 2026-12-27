@@ -3,7 +3,7 @@
 Q='napi/quickjs/deps/quickjs/'
 s=open(Q+'quickjs.c').read(); open(Q+'quickjs.c','w').write(s+open(os.path.join(HERE,'patches','realm.c')).read())
 sub(Q+'quickjs.c',('#define JS_ERROR_MAP(X)     \\\n','#define JS_ERROR_MAP(X)     \\\n    X(Eval, EVAL)           \\\n'),('    JS_CLASS_RAWJSON,\n\n    JS_CLASS_INIT_COUNT,','    JS_CLASS_RAWJSON,\n    JS_CLASS_REALM_GLOBAL,\n\n    JS_CLASS_INIT_COUNT,'),
-('    double time_origin;\n\n    uint64_t random_state;','    double time_origin;\n\n    struct list_head own_jobs; /* list of JSJobEntry.link, whose ctx is this one, uncounted */\n    bool has_own_jobs, no_code_from_strings;\n\n    uint64_t random_state;'),
+('    int64_t monotonic_origin; // for performance.now()\n\n    uint64_t random_state;','    int64_t monotonic_origin; // for performance.now()\n\n    struct list_head own_jobs; /* list of JSJobEntry.link, whose ctx is this one, uncounted */\n    bool has_own_jobs, no_code_from_strings;\n\n    uint64_t random_state;'),
 ('static JSValue JS_EvalObject(JSContext *ctx, JSValueConst this_obj,\n                             JSValueConst val, int flags, int scope_idx);\n','''static JSValue JS_EvalObject(JSContext *ctx, JSValueConst this_obj,
                              JSValueConst val, int flags, int scope_idx);
 struct JSRealmGlobal;
@@ -17,7 +17,7 @@ static JSValue js_realm_get(JSContext *ctx, JSValueConst obj, JSAtom prop, JSVal
 static JSContext *js_job_context(JSContext *ctx, JSValueConst func);
 static void js_free_own_jobs(JSContext *ctx);
 '''),
-('    init_list_head(&ctx->loaded_modules);\n    // TODO','    init_list_head(&ctx->loaded_modules);\n    init_list_head(&ctx->own_jobs);\n    // TODO'),
+('    init_list_head(&ctx->loaded_modules);\n    if (js_random_bytes(','    init_list_head(&ctx->loaded_modules);\n    init_list_head(&ctx->own_jobs);\n    if (js_random_bytes('),
 ('    JS_MarkValue(rt, ctx->global_obj, mark_func);\n','''    list_for_each(el, &ctx->own_jobs) {
         JSJobEntry *e = list_entry(el, JSJobEntry, link);
         for(i = 0; i < e->argc; i++)
@@ -31,13 +31,15 @@ static void js_free_own_jobs(JSContext *ctx);
 ('        args[4] = value;\n        JS_EnqueueJob(ctx, promise_reaction_job','        args[4] = value;\n        JS_EnqueueJob(js_job_context(ctx, rd->handler), promise_reaction_job'),
 ('        args[4] = s->promise_result;\n        JS_EnqueueJob(ctx, promise_reaction_job','        args[4] = s->promise_result;\n        JS_EnqueueJob(js_job_context(ctx, rd->handler), promise_reaction_job'),
 ('        JS_EnqueueJob(ctx, js_promise_resolve_thenable_job','        JS_EnqueueJob(js_job_context(ctx, then), js_promise_resolve_thenable_job'),
-('''    if (!JS_IsString(val))
-        return js_dup(val);
-    str = JS_ToCStringLen(ctx, &len, val);''','''    if (!JS_IsString(val))
-        return js_dup(val);
-    if (unlikely(ctx->no_code_from_strings))
-        return JS_ThrowEvalError(ctx, "Code generation from strings disallowed for this context");
-    str = JS_ToCStringLen(ctx, &len, val);'''),
+('''    JSRuntime *rt = ctx->rt;
+
+    if (!rt->dynamic_code_hooks.ensure_can_compile)''','''    JSRuntime *rt = ctx->rt;
+
+    if (unlikely(ctx->no_code_from_strings)) {
+        JS_ThrowEvalError(ctx, "Code generation from strings disallowed for this context");
+        return -1;
+    }
+    if (!rt->dynamic_code_hooks.ensure_can_compile)'''),
 ('''    return JS_GetPropertyInternal(ctx, ctx->global_obj, prop,
                                  ctx->global_obj, throw_ref_error);''','''    if (js_realm_global(ctx))
         return js_realm_get(ctx, ctx->global_obj, prop, ctx->global_obj, throw_ref_error);
@@ -77,7 +79,7 @@ static void js_free_own_jobs(JSContext *ctx);
     /* slow path */
     ret = JS_HasProperty(ctx, ctx->global_obj, prop);'''),
 # Not of the language
-('    JS_PROP_STRING_DEF("[Symbol.toStringTag]", "global", JS_PROP_CONFIGURABLE ),\n',''),
+('    JS_PROP_STRING_DEF(&builtin[JS_ATOM_Symbol_toStringTag], "global", JS_PROP_CONFIGURABLE ),\n',''),
 ('        JS_NewGlobalCConstructor2(ctx, func_obj, native_error_name[i],\n                                  ctx->native_error_proto[i]);','''        if (i == JS_INTERNAL_ERROR) { /* no global of the language */
             JS_SetConstructor(ctx, func_obj, ctx->native_error_proto[i]);
             JS_FreeValue(ctx, func_obj);
@@ -448,3 +450,29 @@ swap(L,'  napi_value code_value = GetNamedPropertyOrUndefined(env, this_arg, "co
 sub(M,('''  JS_SetPropertyStr(ctx_, napi_quickjs_value_inner(env_, wrapper), "contextifyHostDefinedOptionId",
                     JS_DupValue(ctx_, value));
 ''',''),('  entry->host_defined_option_id = host_id;\n  napi_status wrapper_status','  entry->host_defined_option_id = host_id;\n  JS_SetScriptId(ctx, module_value, host_id);\n  napi_status wrapper_status'))
+# Which module a function is of: found by its code. By the name alone it was the first with that name, such as the one that
+# only looked whether a file is a module, whose `import.meta` nobody fills in
+sub(Q+'quickjs.c',('static JSValue js_import_meta(JSContext *ctx)\n{\n','''/* The module that runs, or else one with the name */
+static JSModuleDef *js_find_running_module(JSContext *ctx, JSAtom name)
+{
+    JSCode *code = js_running_code(ctx);
+    struct list_head *el;
+    if (code) list_for_each(el, &ctx->loaded_modules) {
+        JSModuleDef *m = list_entry(el, JSModuleDef, link);
+        JSFunctionBytecode *b = NULL;
+        if (JS_VALUE_GET_TAG(m->func_obj) == JS_TAG_FUNCTION_BYTECODE)
+            b = JS_VALUE_GET_PTR(m->func_obj);
+        else if (JS_VALUE_GET_TAG(m->func_obj) == JS_TAG_OBJECT && js_class_has_bytecode(JS_VALUE_GET_OBJ(m->func_obj)->class_id))
+            b = JS_VALUE_GET_OBJ(m->func_obj)->u.func.function_bytecode;
+        if (b && b->code == code)
+            return m;
+    }
+    return js_find_loaded_module_by_name(ctx, name);
+}
+
+static JSValue js_import_meta(JSContext *ctx)
+{
+'''),
+('    m = js_find_loaded_module_by_name(ctx, filename);\n','    m = js_find_running_module(ctx, filename);\n'),
+('    /* XXX: inefficient, need to add a module or script pointer in\n       JSFunctionBytecode */\n',''),
+('            referrer = js_find_loaded_module_by_name(ctx, basename_atom);\n','            referrer = js_find_running_module(ctx, basename_atom);\n'))

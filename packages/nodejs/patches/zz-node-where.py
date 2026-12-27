@@ -13,8 +13,8 @@ sub(Q+'quickjs.c',('        JSValue object_data;    /* for JS_SetObjectData(): 8
 ('    case JS_CLASS_ERROR:\n    case JS_CLASS_NUMBER:','    case JS_CLASS_ERROR:\n        p->u.error.place = NULL;\n        /* fall through */\n    case JS_CLASS_NUMBER:'),
 ('{ JS_ATOM_Error, js_object_data_finalizer, js_object_data_mark }, /* JS_CLASS_ERROR */','{ JS_ATOM_Error, js_error_finalizer, js_error_mark }, /* JS_CLASS_ERROR */'),
 ('    if (needs_backtrace(rt->current_exception)\n    || JS_IsUndefined(ctx->error_back_trace)) {','    if (needs_backtrace(rt->current_exception)) {'),
-('    JS_CGETSET_DEF("stack", js_error_get_stack, js_error_set_stack ),\n',''),
-('    JS_CGETSET_DEF("stackTraceLimit", js_error_get_stackTraceLimit, js_error_set_stackTraceLimit ),\n    JS_CGETSET_DEF("prepareStackTrace", js_error_get_prepareStackTrace, js_error_set_prepareStackTrace ),\n','    JS_PROP_INT32_DEF("stackTraceLimit", 10, JS_PROP_C_W_E ),\n'),
+('    JS_CGETSET_DEF(&builtin[JS_ATOM_stack], js_error_get_stack, js_error_set_stack ),\n',''),
+('    JS_CGETSET_DEF(&builtin[JS_ATOM_stackTraceLimit], js_error_get_stackTraceLimit, js_error_set_stackTraceLimit ),\n    JS_CGETSET_DEF(&builtin[JS_ATOM_prepareStackTrace], js_error_get_prepareStackTrace, js_error_set_prepareStackTrace ),\n','    JS_PROP_INT32_DEF(&builtin[JS_ATOM_stackTraceLimit], 10, JS_PROP_C_W_E ),\n'),
 ('    JSValue error_prepare_stack;\n    JSValue error_stack_trace_limit;\n','    JSValue stack_get, stack_set; /* of every error */\n'),
 ('    ctx->error_prepare_stack = JS_UNDEFINED;\n    ctx->error_stack_trace_limit = js_int32(10);\n','    ctx->stack_get = JS_UNDEFINED;\n    ctx->stack_set = JS_UNDEFINED;\n'),
 ('    JS_MarkValue(rt, ctx->error_prepare_stack, mark_func);\n    JS_MarkValue(rt, ctx->error_stack_trace_limit, mark_func);\n','    JS_MarkValue(rt, ctx->stack_get, mark_func);\n    JS_MarkValue(rt, ctx->stack_set, mark_func);\n'),
@@ -181,7 +181,7 @@ s=s.replace('.line_num = std::max<int32_t>(1, line_offset + 1),\n','.line_num = 
 assert s.count('        (void)column_offset;')==2
 i=s.index('::run_script('); j=s.index('        (void)column_offset;\n',i); s=s[:j]+s[j+len('        (void)column_offset;\n'):]
 s=s.replace('        (void)column_offset;           // QuickJS JS_Eval2 keys only on line_num.\n',''); open(C,'w').write(s)
-sub(Q+'quickjs-atom.h',('DEF(stack, "stack")\n','DEF(stack, "stack")\nDEF(stackTraceLimit, "stackTraceLimit")\nDEF(prepareStackTrace, "prepareStackTrace")\n'),('DEF(Private_brand, "<brand>")\n','DEF(Private_brand, "<brand>")\nDEF(Private_stack, "<stack>")\n'))
+sub(Q+'quickjs-atom.h',('DEF(Private_brand, "<brand>")\n','DEF(Private_brand, "<brand>")\nDEF(Private_stack, "<stack>")\n'))
 sub('napi/quickjs/src/unofficial_napi.cc',("""        (void)callback;
         if (!napi_util__::check_env(env))
             return napi_invalid_arg;
@@ -189,7 +189,7 @@ sub('napi/quickjs/src/unofficial_napi.cc',("""        (void)callback;
             return napi_invalid_arg;
         JS_SetPrepareStack(env->context(), callback == nullptr ? JS_UNDEFINED : napi_quickjs_value_inner(env, callback));
         return napi_ok;"""))
-s=open(Q+'quickjs.c').read(); i=s.index('    rt->current_exception = JS_UNINITIALIZED;\n',s.index('JSRuntime *JS_NewRuntime2('))
+s=open(Q+'quickjs.c').read(); i=s.index('    rt->current_exception = JS_UNINITIALIZED;\n',s.index('JSRuntime *JS_NewRuntime3('))
 s=s[:i]+'    rt->prepare_stack = rt->thrown = rt->thrown_by = JS_UNDEFINED;\n'+s[i:]; open(Q+'quickjs.c','w').write(s)
 sub(Q+'quickjs.c',('    int position;\n} JSCallSiteData;','    int position, promise_index;\n} JSCallSiteData;'),
 ('static void js_callsite_init_data(JSCallSiteData *csd)\n{\n','static void js_callsite_init_data(JSCallSiteData *csd)\n{\n    csd->promise_index = -1;\n'),
@@ -277,3 +277,53 @@ text = open(Q+'quickjs.c').read()
 start = '    sf->prev_frame = prev_sf;\n    rt->current_stack_frame = sf;\n'
 assert text.count(start) == 3
 open(Q+'quickjs.c', 'w').write(text.replace(start, start + '    sf->cur_gc_obj = NULL;\n'))
+# `import` where there is no module, in V8's words and at the word itself: what Node looks for to say that the file is an ES module
+sub(Q+'quickjs.c',("""        import_col_num = s->token.col_num;
+        if (next_token(s))
+            return -1;
+        if (s->token.val == '.') {
+""","""        import_col_num = s->token.col_num;
+        import_token = s->token;
+        if (next_token(s))
+            return -1;
+        if (s->token.val != '.' && s->token.val != '(' && !s->is_module) {
+            js_place_token(s, &import_token);
+            return js_parse_error(s, "Cannot use import statement outside a module");
+        }
+        if (s->token.val == '.') {
+"""),
+("""            if (!s->is_module)
+                return js_parse_error(s, "import.meta only valid in module code");
+""","""            if (!s->is_module) {
+                js_place_token(s, &import_token);
+                return js_parse_error(s, "Cannot use 'import.meta' outside a module");
+            }
+"""),
+('static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)\n{\n','''/* The place of `s->token` is that of `at`, for an error; its value stays, which has to be freed */
+static void js_place_token(JSParseState *s, const JSToken *at)
+{
+    s->token.line_num = at->line_num;
+    s->token.col_num = at->col_num;
+    s->token.ptr = at->ptr;
+    s->token.line_start = at->line_start;
+}
+
+static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
+{
+    JSToken import_token;
+'''))
+sub(Q+'quickjs.c',('js_parse_error(s, "unsupported keyword: %s",',"js_parse_error(s, \"Unexpected token '%s'\","))
+# What stands where a statement should have ended, worded as everywhere else
+sub(Q+'quickjs.c',("""        return js_parse_error(s, "expecting '%c'", ';');
+    }
+    return next_token(s);
+}
+""","""        /* `await x` where await is only a name */
+        if (s->last_ptr - s->buf_start >= 5 && !memcmp(s->last_ptr - 5, "await", 5) &&
+            (s->last_ptr - s->buf_start == 5 || !lre_js_is_ident_next(s->last_ptr[-6])))
+            return js_parse_error(s, "await is only valid in async functions and the top level bodies of modules");
+        return js_parse_expect(s, ';');
+    }
+    return next_token(s);
+}
+"""))

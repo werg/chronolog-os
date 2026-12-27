@@ -399,3 +399,46 @@ sub('src/crypto/edge_crypto_binding.cc',('''      &unique_hashes);
       },
       &unique_hashes);
   static const char* kFallbackCandidates[] = {'''))
+# What an earlier call left in OpenSSL's queue is no reason of this one: ERR_get_error() takes the oldest
+sub('src/crypto/edge_secure_context_bridge.h',('#include <openssl/ssl.h>\n','#include <openssl/err.h>\n#include <openssl/ssl.h>\n'),('  *out = reinterpret_cast<SecureContextHolder*>(raw);\n','  ERR_clear_error();\n  *out = reinterpret_cast<SecureContextHolder*>(raw);\n'))
+# A file with module syntax that has to be a script: Node says how to make it a module, before the error itself
+sub('src/edge_process.h',('#endif  // EDGE_PROCESS_H_','''// process.emit('warning') at once, for what is said before an error that ends the program
+void EdgeEmitWarningSync(napi_env env, const char* message);
+
+#endif  // EDGE_PROCESS_H_'''))
+s=open('src/edge_process.cc').read(); open('src/edge_process.cc','w').write(s+'''
+void EdgeEmitWarningSync(napi_env env, const char* message) {
+  EmitProcessMethodsWarningSync(env, message, "Warning", "");
+}
+''')
+sub('src/edge_module_loader.cc',('static napi_value CreateContextifyCjsLoaderResult(napi_env env,\n','''// The pending exception stays
+static void SayHowToLoadAsModule(napi_env env, napi_value filename) {
+  napi_value error = nullptr;
+  if (napi_get_and_clear_last_exception(env, &error) != napi_ok || error == nullptr) return;
+  EdgeEmitWarningSync(env, ("Failed to load the ES module: " + ValueToUtf8(env, filename) +
+                            ". Make sure to set \\"type\\": \\"module\\" in the nearest package.json file or use the .mjs extension.").c_str());
+  napi_throw(env, error);
+}
+
+static napi_value CreateContextifyCjsLoaderResult(napi_env env,
+'''),
+('        return CreateContextifyCjsLoaderResult(env, nullptr, true);\n      }\n      return nullptr;  // Preserve the compile error.\n','        return CreateContextifyCjsLoaderResult(env, nullptr, true);\n      }\n      if (produce_status == napi_pending_exception && !should_detect_module && can_parse_as_module) SayHowToLoadAsModule(env, filename);\n      return nullptr;  // Preserve the compile error.\n'),
+('''  if (status != napi_pending_exception || !should_detect_module) {
+    return nullptr;
+  }
+''','''  if (status != napi_pending_exception) {
+    return nullptr;
+  }
+'''),
+('''  if (!can_parse_as_esm) {
+    if (compile_error != nullptr) napi_throw(env, compile_error);
+    return nullptr;
+  }
+
+  return CreateContextifyCjsLoaderResult(env, nullptr, true);''','''  if (!can_parse_as_esm || !should_detect_module) {
+    if (compile_error != nullptr) napi_throw(env, compile_error);
+    if (can_parse_as_esm) SayHowToLoadAsModule(env, filename);
+    return nullptr;
+  }
+
+  return CreateContextifyCjsLoaderResult(env, nullptr, true);'''))

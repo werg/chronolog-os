@@ -19,7 +19,8 @@
 
   // ---- arguments ----
   const lengthOf = getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get
-  const sharedLengthOf = getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength').get
+  // `--no-harmony-sharedarraybuffer` leaves the name out
+  const sharedLengthOf = typeof SharedArrayBuffer === 'undefined' ? null : getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength').get
   const is = (get, v) => { try { apply(get, v, []); return true } catch { return false } }
   const bytesOf = (v, where) => {
     if (ArrayBuffer.isView(v)) return new Uint8Array(v.buffer, v.byteOffset, v.byteLength)
@@ -141,7 +142,7 @@
       return had !== undefined && had.byteLength !== 0 ? had : this.#fetch()
     }
 
-    #fetch () { const b = native.memoryBuffer(this.#h); if (!(b instanceof SharedArrayBuffer)) this.#buffer = b; return b }
+    #fetch () { const b = native.memoryBuffer(this.#h); if (!is(sharedLengthOf, b)) this.#buffer = b; return b }
     static { js.memoryHandle = (v) => isObject(v) && #h in v ? v.#h : undefined; js.memoryOf = made(Memory) }
   }
 
