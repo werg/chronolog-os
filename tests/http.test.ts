@@ -57,7 +57,7 @@ async function setup(t: { after(run: () => unknown): void }, { settlement = null
   const open = async (identity: ReturnType<typeof createLogIdentity>, mode: 'execute' | 'trust' = 'execute') => {
     const app = await LogApplicationSession.open({
       genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
-      derive: { policy: mode === 'execute' ? { mode } : { mode, trustedSigners: '*', threshold: 1 }, attest: 'all' },
+      derive: { policy: mode === 'execute' ? { mode } : { mode, trustedSigners: '*', threshold: 1 } },
     })
     t.after(() => app.close())
     await app.sync()

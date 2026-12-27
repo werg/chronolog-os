@@ -77,7 +77,7 @@ async function page(t: test.TestContext, visibility: 'public' | 'private') {
     return app
   }
   // The stub computes little and writes much: running it again would be cheaper than sending that, and nobody would claim it
-  const app = await open(alice, { policy: { mode: 'execute' }, attest: 'all', claimAnySize: true })
+  const app = await open(alice, { policy: { mode: 'execute' }, claimAnySize: true })
   const { descriptorRef } = await bindProcTree(app, { wasmBytes: stubKernel(), maxMemoryBytes: MEMORY, maxFuel: 50_000_000 })
   return { app, bob: () => open(bob, { policy: { mode: 'trust', trustedSigners: '*', threshold: 1 } }), descriptorRef }
 }

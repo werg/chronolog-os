@@ -25,7 +25,7 @@ test('python3, python and py are the image CPython, whose chronolog module write
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'db', 'os/dev'] }] })
   const open = (derive: NonNullable<Parameters<typeof LogApplicationSession.open>[0]['derive']>) => LogApplicationSession.open({ genesis, identity: alice, host, store: new MemoryBytesStore(), syncIntervalMs: 0, derive })
-  const app = await open({ policy: { mode: 'execute' }, attest: 'all' })
+  const app = await open({ policy: { mode: 'execute' } })
   try {
     await app.sync()
     const std = await seedStandardModules(app.cas as unknown as Parameters<typeof seedStandardModules>[0]) // each vendored package declares its own copy of the class

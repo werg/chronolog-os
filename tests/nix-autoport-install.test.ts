@@ -50,7 +50,7 @@ async function openLog(t: test.TestContext, topics: { domain: string, topic: str
 }
 
 async function settleOn(app: LogApplicationSession, _domain: string, updates: LogSubmissionUpdate[], operationId = `op.${globalThis.crypto.randomUUID()}`) {
-  const done = await (await app.submit({ operationId, updates, attest: true })).materialized()
+  const done = await (await app.submit({ operationId, updates })).materialized()
   await app.sync()
   return done.outcome === 'accepted' ? 'accepted' : done.rejectionCode
 }

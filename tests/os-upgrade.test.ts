@@ -226,7 +226,7 @@ test('a tree keeps seeding warm templates: an ended one leaves the list and the 
   }
   assert.equal(present((await start('warm-9'))).parentPid, templates[9], 'the newest template is kept and used')
   // Nearest refused case: an ended template is never forked; its profile boots cold and seeds anew.
-  const killed = await (await g.app.submit({ attest: true, updates: [{ topic: 'procs', command: 'signal',
+  const killed = await (await g.app.submit({ updates: [{ topic: 'procs', command: 'signal',
     input: { command: 'signal', arguments: { pid: present(templates[9]), signal: 'SIGKILL' } } }] })).materialized()
   assert.equal(killed.outcome, 'accepted', killed.rejectionCode ?? undefined)
   const again = present(await start('again-9'))

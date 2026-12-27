@@ -51,7 +51,7 @@ async function openOs(t: { after(run: () => unknown): void }) {
     // The store's defaults: a cold run loads the toolchain (75 MB of Clang, 74 MB of headers and
     // libraries) a package tree at a time and holds it for the run (maxRetainedBytes, 512 MiB).
     const app = await LogApplicationSession.open({ genesis, identity, host, store, syncIntervalMs: 0,
-      derive: { policy: { mode: 'execute' }, attest: false } })
+      derive: { policy: { mode: 'execute' } } })
     t.after(() => app.close())
     await app.sync()
     return app

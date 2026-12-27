@@ -165,7 +165,7 @@ test('a command that reached the log late is written again, and exec still answe
   const g = await openJobOs(t, async cas => ({
     curl: { descriptor: await putJobProgram(cas, continuationProgram(TOOLS)), argv: ['curl'], effects: ['http'] },
   }))
-  const other = await g.open({ policy: { mode: 'execute' }, attest: 'all' })
+  const other = await g.open({ policy: { mode: 'execute' } })
   t.after(() => other.close())
   await other.caughtUp()
   // Offline from the write until the log's window has closed on another device's write

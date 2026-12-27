@@ -20,7 +20,7 @@ test('install exactly the reviewed /mnt bytes as a public WASI package in one fa
   })
   const app = await LogApplicationSession.open({
     genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: false },
+    derive: { policy: { mode: 'execute' } },
   })
   t.after(() => app.close())
   await app.sync()
@@ -74,7 +74,7 @@ test('install a module larger than a run records inline, which the drive keeps b
     creator: identity, creatorAccountId: 'builder', domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: false } })
+    derive: { policy: { mode: 'execute' } } })
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
@@ -107,7 +107,7 @@ test('a command named c++ installs and runs, and the shell runs a program file b
     creator: identity, creatorAccountId: 'builder', domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: false } })
+    derive: { policy: { mode: 'execute' } } })
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
@@ -181,7 +181,7 @@ test('install-built admits a program with exceptions, whether or not it shares i
   const store = new MemoryBytesStore()
   const open = () => LogApplicationSession.open({
     genesis, identity, host, store, syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: false },
+    derive: { policy: { mode: 'execute' } },
   })
   const app = await open()
   t.after(() => app.close())

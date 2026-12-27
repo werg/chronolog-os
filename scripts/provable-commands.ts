@@ -30,7 +30,7 @@ async function record(): Promise<void> {
   mkdirSync(runs, { recursive: true })
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() }), identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'owner', domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }] })
-  const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false, derive: { policy: { mode: 'execute' }, attest: 'all' } })
+  const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false, derive: { policy: { mode: 'execute' } } })
   await app.sync()
   await createOs(app, { name: 'dev' })
   await claimOsAccount(app, { name: 'dev', accountName: 'ada' })

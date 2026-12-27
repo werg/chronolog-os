@@ -17,7 +17,7 @@ import { failsAlways, stepRefusals } from './step-refusals.ts'
 import { concealHead, concealing, concealIssued, exposedIn, mayIssue, memoryVault, reveal, secretsIn } from './vault.ts'
 import type { HeaderList, Vault } from './vault.ts'
 import type { GatewayApp, GatewayBranch, HttpApproval, HttpJournal } from './http.ts'
-import type { CasRef, LogSubmission, OsSubmission, ProcRecord, ProcTreeState } from './shapes.ts'
+import type { CasRef, OsSubmission, ProcRecord, ProcTreeState } from './shapes.ts'
 
 /** What a process's record says of one exchange. */
 export interface Exchange {
@@ -67,7 +67,6 @@ export interface OutsideOptions {
   /** Whether a request may go out in the clear. Browsers refuse it on a page that came safely. */
   allowHttp?: (url: URL) => boolean
   contentOptions?: Record<string, unknown>
-  submitOptions?: Omit<Partial<LogSubmission>, 'updates'>
   /** How long a site has for the head of its answer. */
   headTimeoutMs?: number
   onError?: (error: unknown, key: string) => void
@@ -171,7 +170,7 @@ class Answer {
 export function createOutside(app: GatewayApp, {
   owner, approve, vault = memoryVault(), branch = null, procTopic = 'procs', domain = null, journal, fetchFn = (...args) => globalThis.fetch(...args),
   programOf = proc => proc.argv?.[0] ?? proc.pid, adopts = () => false, allowHttp = () => false, contentOptions = { visibility: 'public' },
-  submitOptions = {}, headTimeoutMs = 600_000, onError, onDone,
+  headTimeoutMs = 600_000, onError, onDone,
 }: OutsideOptions) {
   if (typeof approve !== 'function') throw new Error('HTTP_APPROVAL_REQUIRED')
   if (typeof owner !== 'string' || !owner) throw new Error('HTTP_OWNER_REQUIRED')
@@ -502,7 +501,7 @@ export function createOutside(app: GatewayApp, {
   }
 
   async function submit(operationId: string, input: Record<string, unknown>) {
-    const submission: OsSubmission = { ...submitOptions, ...(domain ? { domain } : {}), operationId, updates: [{ topic: procTopic, input }] } as OsSubmission
+    const submission: OsSubmission = { ...(domain ? { domain } : {}), operationId, updates: [{ topic: procTopic, input }] } as OsSubmission
     const { accepted, outcome, reason } = await log.write(submission)
     if (!accepted) throw Object.assign(new Error('HTTP_REFUSED:' + (reason ?? outcome)), { outcome, reason: reason ?? outcome })
   }

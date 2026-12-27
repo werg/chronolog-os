@@ -30,7 +30,7 @@ async function setup(t: test.TestContext, { claim = true } = {}) {
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
   const open = async (identity: ReturnType<typeof createLogIdentity>) => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), now,
-      syncIntervalMs: 0, derive: { policy: { mode: 'execute' }, attest: 'all' } })
+      syncIntervalMs: 0, derive: { policy: { mode: 'execute' } } })
     t.after(() => app.close())
     await app.sync()
     return app

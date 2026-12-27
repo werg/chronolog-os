@@ -721,7 +721,7 @@ export function createProcessTemplatePool({
 }
 
 /** Create a template-pool transport directly over a Chronolog `LogApplicationSession`. */
-export function procTreeTemplateTransport(app: OsApp, { topic = 'procs', domain: rawDomain, attest = true }: { topic?: string, domain?: string, attest?: boolean } = {}): Required<TemplateTransport> {
+export function procTreeTemplateTransport(app: OsApp, { topic = 'procs', domain: rawDomain }: { topic?: string, domain?: string } = {}): Required<TemplateTransport> {
   const domain = resolveTopicDomain(app, topic, rawDomain)
   const get = (pid: string) => (app.query(topic, { query: 'get', arguments: { pid } }) as Promise<ProcRecord | null>)
   return {
@@ -732,7 +732,7 @@ export function procTreeTemplateTransport(app: OsApp, { topic = 'procs', domain:
     },
     async apply(updates, { check, signal = null } = ({} as TemplateApplyOptions)) {
       if (signal?.aborted) throw templateError('aborted', 'Template operation was cancelled.')
-      const { op, accepted, reason } = await writeAndWatch(app).write({ domain, attest, updates, ...(signal && { signal }) })
+      const { op, accepted, reason } = await writeAndWatch(app).write({ domain, updates, ...(signal && { signal }) })
       if (!accepted) throw templateError('refused', String(reason ?? 'Template operation was refused.'), { reason })
       const pids = new Set((updates.filter(u => u.topic === topic).map(u => u.input?.arguments?.childPid ?? u.input?.arguments?.pid).filter(Boolean) as string[]))
       const procs: Record<string, ProcRecord> = {}
@@ -852,7 +852,6 @@ export async function ensureWarmProcessTemplate(app: OsApp, {
     const { op, accepted, rejectionCode } = await writeAndWatch(app).write({
       domain,
       operationId: `${operationPrefix}.${globalThis.crypto.randomUUID()}`,
-      attest: true,
       updates,
     }, { after: 'caughtUp' })
     if (!accepted) throw new Error(String(rejectionCode ?? 'prewarm refused'))

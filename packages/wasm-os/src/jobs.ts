@@ -399,7 +399,6 @@ export interface ExecOnOsOptions {
   procs?: string
   domain?: string
   operationId?: string
-  attest?: boolean
 }
 /**
  * `useTemplate: true` requests a clean fork for eligible interactive jobs. A
@@ -411,7 +410,7 @@ export interface ExecOnOsOptions {
  */
 export async function execOnOs(app: import('./shapes.ts').OsApp, {
   name, argv, pid, tty, cwd = null, env = null, permissions, writes = null, useTemplate = false, protectFile, procs = 'procs', domain: rawDomain,
-  operationId = `os.exec.${globalThis.crypto.randomUUID()}`, attest = true,
+  operationId = `os.exec.${globalThis.crypto.randomUUID()}`,
 }: ExecOnOsOptions): Promise<import('./shapes.ts').ProcView | null> {
   if (procs === PROCESS_TREE_PREFIX) procs = processTreeTopic(pid)
   const topic = `os/${name}`
@@ -433,7 +432,7 @@ export async function execOnOs(app: import('./shapes.ts').OsApp, {
         (await app.query(procs, { query: 'get', arguments: { pid } }) as import('./shapes.ts').ProcView | null)
     }
     const { observeOperation, submitOperation } = await import('./operation.ts')
-    const op = await submitOperation(app, { domain, operationId, attest, updates })
+    const op = await submitOperation(app, { domain, operationId, updates })
     phase = 'materialized'
     const folded = async () => {
       const done = await observeOperation(op)

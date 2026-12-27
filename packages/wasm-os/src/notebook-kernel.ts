@@ -978,7 +978,7 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
  * the run commits first; a refused cell then leaves the kernel past the state
  * the document names, and the next run is stale until the user restores it.
  */
-export function procTreeKernelTransport(app: OsApp & { subscribe?: import('./shapes.ts').LogBranch['subscribe'] }, { topic = 'procs', domain: rawDomain, attest = true, simulate = null }: { topic?: string, domain?: string, attest?: boolean, simulate?: ((input: { updates: KernelUpdate[], signal?: AbortSignal }) => unknown) | null } = {}): KernelTransport {
+export function procTreeKernelTransport(app: OsApp & { subscribe?: import('./shapes.ts').LogBranch['subscribe'] }, { topic = 'procs', domain: rawDomain, simulate = null }: { topic?: string, domain?: string, simulate?: ((input: { updates: KernelUpdate[], signal?: AbortSignal }) => unknown) | null } = {}): KernelTransport {
   const domain = resolveTopicDomain(app, topic, rawDomain)
   const whole = stepOutputReader(app, { domain })
   const query = async (pid: string) => whole((await app.query(topic, { query: 'get', arguments: { pid } }) as KernelProc | null | undefined))
@@ -1009,7 +1009,7 @@ export function procTreeKernelTransport(app: OsApp & { subscribe?: import('./sha
         tried = afterTrial(preview) as Pick<import('./shapes.ts').OsSubmission, 'operationId' | 'from'>
       }
       if (signal?.aborted) throw interrupted()
-      const { op, accepted, reason } = await writeAndWatch(app).write({ domain, attest, updates, ...tried, ...(signal && { signal }) })
+      const { op, accepted, reason } = await writeAndWatch(app).write({ domain, updates, ...tried, ...(signal && { signal }) })
       if (!accepted) throw refusal('refused', String(reason ?? 'The kernel operation was refused.'), { reason })
       const procs: KernelProcs = {}
       for (const pid of touched(updates)) procs[pid] = (await observeOperation(op, 'readback', () => query(pid)) as KernelProc)

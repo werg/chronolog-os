@@ -31,4 +31,4 @@ Long-running Wasm computations are compiled by Chronolog's pausing pass, which l
 
 ## Unified Tool Contract (`chronolog-tool/v1`)
 
-Both tiers, `os/<name>` and `procs`, expose `{ query: 'describe' }` returning `format: 'chronolog-tool/v1'` with capabilities, builtins/packages, and `supportsBranchPreview: true`. Both humans and agents can preview edits locally on `app.branch({ domain: 'os' })`, inspect diffs, and `publish({ attest: true })` atomically.
+Both tiers, `os/<name>` and `procs`, expose `{ query: 'describe' }` returning `format: 'chronolog-tool/v1'` with capabilities, builtins/packages, and `supportsBranchPreview: true`. Both humans and agents can preview edits locally on `app.branch({ domain: 'os' })`, inspect diffs, and `publish()` atomically.

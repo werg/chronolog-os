@@ -48,7 +48,7 @@ test.before(async () => {
   })
   const app = await LogApplicationSession.open({
     genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: false },
+    derive: { policy: { mode: 'execute' } },
   })
   await app.sync()
   const imports = await seedStandardModules(app.cas)

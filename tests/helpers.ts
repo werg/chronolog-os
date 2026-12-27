@@ -4,7 +4,7 @@ import { MemoryBytesStore } from '@chronolog/records'
 import { osBuiltins } from '../packages/wasm-os/src/sql.ts'
 import { bindOsTopic } from '../packages/wasm-os/src/os-browser.ts'
 
-/** The `derive` option of `LogApplicationSession.open`: how a replica treats derivation claims (`policy`, `attest`). */
+/** The `derive` option of `LogApplicationSession.open`: how a replica treats derivation claims (`policy`). */
 export type DeriveOptions = NonNullable<Parameters<typeof LogApplicationSession.open>[0]['derive']>
 /** A derivation policy: `{ mode: 'execute' }`, or trust/claims-only with `trustedSigners` and `threshold`. */
 export type DerivePolicy = NonNullable<DeriveOptions['policy']>

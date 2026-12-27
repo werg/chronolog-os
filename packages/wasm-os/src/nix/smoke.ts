@@ -36,7 +36,7 @@ export async function openScratchLog(topics: string[] = ['vfs', 'os/smoke', 'os/
   const genesis = await createLog(host, { finality: osSettlement(host.info()), creator: identity,
     domains: [{ domain: 'os', isDefaultDomain: true, topics }] })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
-    prefetch: false, derive: { policy: { mode: 'execute' }, attest: false } })
+    prefetch: false, derive: { policy: { mode: 'execute' } } })
   await app.sync()
   const imports = await seedStandardModules(app.cas)
   const bound = await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: (imports['chronolog/vfs'] as string), imports, config: { takesFrom: COMMAND_SENDERS, ...RUN_CLOCK } })

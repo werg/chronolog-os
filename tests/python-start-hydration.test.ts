@@ -128,7 +128,7 @@ test('a Python job starts on the image\'s python3 and the library its lock names
       const fence: { incarnation: unknown, expectedCheckpointRoot: unknown, consumedStepId: unknown } = { incarnation: c.incarnation, expectedCheckpointRoot: c.checkpointRoot, consumedStepId: c.stepId }
       const updates = [{ topic: 'procs', command: 'step', input: { command: 'step', arguments: { pid: 'py', fence } } }]
       const operationId: string = 'wake.' + createHash('sha256').update(JSON.stringify(['py', fence, p.stateRoot ?? null])).digest('hex')
-      const done: { outcome: string, rejectionCode?: string | null } = await (await app.submit({ operationId, attest: true, updates })).materialized()
+      const done: { outcome: string, rejectionCode?: string | null } = await (await app.submit({ operationId, updates })).materialized()
       assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
       await app.sync()
       p = await proc('py')

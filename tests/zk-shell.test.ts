@@ -27,7 +27,7 @@ test('zk verify in the shell accepts a real process proof and refuses a changed 
     await app.sync()
     return app
   }
-  const app = await open(identity, { policy: { mode: 'execute' }, attest: false })
+  const app = await open(identity, { policy: { mode: 'execute' } })
   const imports = await seedStandardModules(app.cas)
   assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()

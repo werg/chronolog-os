@@ -130,7 +130,7 @@ test('sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C di
   // The job's descriptor mounts the image's hello; tree is installed afterwards, and exec mounts it.
   const g = await openJobOs(t, { sqlite3: program('sqlite', 'sqlite3') }, async cas => ({ hello: present((await preinstalledPackages(cas)).hello) }))
   const tree = (await preinstalledPackages(g.app.cas)).tree
-  const installed = await (await g.app.submit({ attest: true, updates: [{ topic: 'os/dev', command: 'installPackage', input: { name: 'tree', ref: tree } }] })).materialized()
+  const installed = await (await g.app.submit({ updates: [{ topic: 'os/dev', command: 'installPackage', input: { name: 'tree', ref: tree } }] })).materialized()
   assert.equal(installed.outcome, 'accepted', installed.rejectionCode ?? undefined)
   await g.app.sync()
   const started = present(await g.exec(['sqlite3'], 'sql', { permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' } }))
@@ -264,7 +264,7 @@ test('one guarded conversation saves and exits atomically, mismatched prompts an
     }),
   ]
   const save = 'Save modified buffer?'
-  const spec = { domain: 'os', updates: steps(save, '/note.txt'), operationId: 'save.once', attest: true, authorTimeMs: Date.now() }
+  const spec = { domain: 'os', updates: steps(save, '/note.txt'), operationId: 'save.once', authorTimeMs: Date.now() }
   const preview = await g.app.simulate(spec)
   assert.ok(preview.outcomes.every(o => o.outcome === 'accepted'), JSON.stringify(preview.outcomes))
   for (const [i, updates] of [steps('Other prompt', '/note.txt'), steps(save, '/wrong.txt'),

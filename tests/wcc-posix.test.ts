@@ -85,7 +85,7 @@ test('a C program compiled by wcc in the OS uses processes, pipes and signals', 
   })
   const app = await LogApplicationSession.open({
     genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: false },
+    derive: { policy: { mode: 'execute' } },
   })
   t.after(() => app.close())
   await app.sync()

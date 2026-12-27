@@ -25,7 +25,7 @@ test('make -j compiles at the same time on a session with workers, and gives wha
   const device = async (workers: boolean) => {
     const reducerHost = workers ? createNodeReducerHostAt({ workerUrl: new URL(import.meta.resolve('@chronolog/peer-session/reducer-worker')) }) : undefined
     const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
-      derive: { policy: { mode: 'execute' }, attest: false }, ...(reducerHost === undefined ? {} : { reducerHost }) })
+      derive: { policy: { mode: 'execute' } }, ...(reducerHost === undefined ? {} : { reducerHost }) })
     t.after(async () => { await app.close(); await reducerHost?.close() })
     await app.sync()
     return app

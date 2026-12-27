@@ -22,9 +22,9 @@ import { quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
 
 const TTY = Object.freeze({ cols: 80, rows: 24 })
-// The Desktop's derive policy (Tendriller `derive: 'submitters'`): take any signer's claim, attest
+// The Desktop's derive policy (Tendriller `derive: 'submitters'`): take any signer's claim
 // what this device runs itself.
-const DESKTOP = Object.freeze({ policy: { mode: ('trust' as const), trustedSigners: ('*' as const), threshold: 1 }, attest: 'all',
+const DESKTOP = Object.freeze({ policy: { mode: ('trust' as const), trustedSigners: ('*' as const), threshold: 1 },
   claimAnySize: true }) // the stub computes little and writes a megabyte: running it again would be cheaper than sending that
 const MARK = '\x1echronolog-kernel/1 '
 const FILLER = { from: 4 * 65536, to: 20 * 65536 }
@@ -174,10 +174,10 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   await a.sync()
 
   // A runs a Shared Terminal command, starts a terminal job and types a line into it.
-  const ran = await runOnOs(a, { name: 'dev', cmd: 'echo from-alice > /mnt/note.txt && echo ran', attest: true })
+  const ran = await runOnOs(a, { name: 'dev', cmd: 'echo from-alice > /mnt/note.txt && echo ran' })
   assert.equal(ran.result?.exitCode, 0, ran.result?.stderr ?? ran.code)
   await execOnOs(a, { name: 'dev', argv: ['kern'], pid: 'job-1', tty: TTY, permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' } })
-  const typed = await (await a.submit({ attest: true, updates: [{ topic: 'procs', command: 'deliver',
+  const typed = await (await a.submit({ updates: [{ topic: 'procs', command: 'deliver',
     input: { command: 'deliver', arguments: { pid: 'job-1', kind: 'stdin', data: '{"id":"j1","op":"execute","cell":"term","source":"x"}\r', step: true } } }] })).materialized()
   assert.equal(typed.outcome, 'accepted', typed.rejectionCode ?? undefined)
 
@@ -260,8 +260,8 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   const pages = await held(b.cas, heavy.memory)
   assert.ok(programs.size > 0, 'running a cell fetches the kernel program')
   assert.ok(pages.size > 0, 'running a cell reads the kernel memory')
-  // Not yet page by page: the session fetches a missing checkpoint with everything it links
-  // (docs/notes/lazy-replicas-audit.md, U2), so the cell brings the whole memory image.
+  // Not yet page by page: the session fetches a missing checkpoint with everything it links,
+  // so the cell brings the whole memory image.
   console.log(`# acting: ${pages.size} of ${heavy.memory.size} memory nodes, ${programs.size} of ${heavy.programs.size} program nodes fetched`)
 
   // Every replica ends in one state: the author, the visitor, a replica that executes everything,

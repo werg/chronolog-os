@@ -86,11 +86,11 @@ test('runOnOs submits a mutating command at once, and a read-only one that wrote
   const executions = countShellExecutions(t)
   // A read-only command runs as a simulation first. An account's first command creates its account,
   // so this one wrote: it is submitted as the simulated request and reuses its run.
-  const first = await runOnOs(app, { name: 'dev', operationId: 'auto-first', cmd: 'ls /mnt', attest: true })
+  const first = await runOnOs(app, { name: 'dev', operationId: 'auto-first', cmd: 'ls /mnt' })
   assert.equal(first.ephemeral, false)
   assert.equal(first.modified, true)
   assert.equal(executions(), 1, 'one shell execution for simulate plus submit')
-  const result = await runOnOs(app, { name: 'dev', operationId: 'auto-write', cmd: 'echo once > /mnt/once', attest: true })
+  const result = await runOnOs(app, { name: 'dev', operationId: 'auto-write', cmd: 'echo once > /mnt/once' })
   assert.ok(result.result)
   assert.equal(result.modified, true)
   assert.equal(result.result.exitCode, 0, result.result.stderr)
@@ -528,7 +528,7 @@ test('anonymous guests decide no derivations unless a grant gives them decide, t
     identity: creator,
     store: new MemoryBytesStore(),
     syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: 'all' },
+    derive: { policy: { mode: 'execute' } },
   })
   t.after(() => app.close())
   await app.sync()
@@ -548,7 +548,7 @@ test('anonymous guests decide no derivations unless a grant gives them decide, t
     identity: createLogIdentity(),
     store: new MemoryBytesStore(),
     syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: 'all' },
+    derive: { policy: { mode: 'execute' } },
   })
   t.after(() => anonApp.close())
   await anonApp.caughtUp()

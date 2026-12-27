@@ -148,7 +148,7 @@ test('200 KB delivered to a running process, again under the same id, and stoppe
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'procs'] }] })
   const app = await LogApplicationSession.open({ genesis, identity: alice, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: 'all' } })
+    derive: { policy: { mode: 'execute' } } })
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas)

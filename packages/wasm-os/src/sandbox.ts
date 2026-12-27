@@ -203,7 +203,6 @@ export interface SandboxKernelOptions {
   permissions?: object
   simulate?: ((input: { updates: import('./notebook-kernel.ts').KernelUpdate[], signal?: AbortSignal }) => unknown) | null
   transport?: KernelTransport | null
-  attest?: boolean
   maxQuanta?: number
   templatePid?: string | null
   useTemplate?: CreateKernelSessionOptions['useTemplate']
@@ -303,7 +302,7 @@ export interface Sandbox {
   leases: SandboxLeases
   egressPresets: typeof HTTP_EGRESS_PRESETS
   kernel: (options?: SandboxKernelOptions) => SandboxKernel
-  templates: (options?: { procsTopic?: string, maxTemplates?: number, transport?: import('./proc-templates.ts').TemplateTransport | null, attest?: boolean }) => SandboxTemplates
+  templates: (options?: { procsTopic?: string, maxTemplates?: number, transport?: import('./proc-templates.ts').TemplateTransport | null }) => SandboxTemplates
   agentTools: () => AgentTool[]
 }
 export type ForkedSandbox = Sandbox & Required<Pick<Sandbox, 'branch' | 'diff' | 'publish' | 'discard'>>
@@ -1924,13 +1923,12 @@ function buildSandbox(target: SandboxApp, {
     permissions = { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' },
     simulate = null,
     transport: customTransport = null,
-    attest = true,
     maxQuanta: defaultMaxQuanta = 1,
     templatePid = null,
     useTemplate = 'auto',
     autoSeedTemplate = false,
   }: SandboxKernelOptions = {}): SandboxKernel {
-    const base = customTransport ?? procTreeKernelTransport(target, { topic: procsTopic, domain, attest, simulate })
+    const base = customTransport ?? procTreeKernelTransport(target, { topic: procsTopic, domain, simulate })
     const transport = timings ? {
       get: timed('kernel.read', base.get.bind(base)),
       apply: timed('kernel.apply', (((...args) => base.apply(...args)) as KernelTransport['apply'])),
@@ -2052,7 +2050,6 @@ function buildSandbox(target: SandboxApp, {
           permissions,
           simulate,
           transport,
-          attest,
           maxQuanta: defaultMaxQuanta,
         })
       },
@@ -2086,8 +2083,8 @@ function buildSandbox(target: SandboxApp, {
    * Pre-boots heavy resident programs (`python-kernel`, `python3`, `ipython`, `pi`, `sqlite3`, `js`)
    * once into write-protected clean templates so every subsequent launch O(1) CoW forks in one fact.
    */
-  function templates({ procsTopic = 'procs', maxTemplates, transport: customTransport = null, attest = true }: NonNullable<Parameters<Sandbox['templates']>[0]> = {}): SandboxTemplates {
-    const tx = customTransport ?? procTreeTemplateTransport(target, { topic: procsTopic, domain, attest })
+  function templates({ procsTopic = 'procs', maxTemplates, transport: customTransport = null }: NonNullable<Parameters<Sandbox['templates']>[0]> = {}): SandboxTemplates {
+    const tx = customTransport ?? procTreeTemplateTransport(target, { topic: procsTopic, domain })
     const pool = createProcessTemplatePool({
       transport: tx,
       topic: procsTopic,

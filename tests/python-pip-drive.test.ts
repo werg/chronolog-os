@@ -138,7 +138,7 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   }
 
   // A second peer that executes every step itself, and a kernel of its own there.
-  const other = await g.open({ policy: { mode: 'execute' }, attest: 'all', claimAnySize: true })
+  const other = await g.open({ policy: { mode: 'execute' }, claimAnySize: true })
   let open = true
   t.after(() => open && other.close())
   await other.caughtUp()
@@ -155,7 +155,7 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   // What a step came to can be 14 MB, which goes to the host after the write. Whoever finds only the claim runs the step.
   await other.session.publishContent([...new Set(other.session.derivationAnswers().flatMap(answer => [answer.outputRoot, answer.readsRoot]).map(root => parseCasRef(root)))])
   await other.close()
-  const reopened = await g.open({ policy: { mode: 'trust', trustedSigners: '*', threshold: 1 }, attest: 'own' })
+  const reopened = await g.open({ policy: { mode: 'trust', trustedSigners: '*', threshold: 1 } })
   t.after(() => reopened.close())
   await reopened.caughtUp()
   assert.deepEqual([...new Set(reopened.session.derivationAnswers().map(answer => answer.basis))], ['claimed'])

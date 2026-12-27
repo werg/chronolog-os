@@ -28,7 +28,7 @@ before(async () => {
   const genesis = await createLog(host, { finality: quickSettlement(host), creator, creatorAccountId: 'ann',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'sudo'] }] })
   const open = (identity: typeof creator) => LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: false } })
+    derive: { policy: { mode: 'execute' } } })
   app = await open(creator)
   await app.sync()
   const imports = await seedStandardModules(app.cas)

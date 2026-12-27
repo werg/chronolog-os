@@ -23,7 +23,7 @@ const genesis = await createLog(host, {
 })
 const app = await LogApplicationSession.open({
   genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
-  derive: { policy: { mode: 'execute' }, attest: false },
+  derive: { policy: { mode: 'execute' } },
 })
 try {
   await app.sync()

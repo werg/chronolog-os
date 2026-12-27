@@ -31,7 +31,7 @@ test('a job\'s files are saved at its start, by its steps and by the driver, on 
   assert.equal(p.status, 'yielded')
   const saved = [p.savedStep]
   for (let n = 0; n < 32 && p.status === 'yielded'; n++) {
-    p = present(await stepProc(app, { pid: 'steps', proc: p as ProcRecord, attest: true }))
+    p = present(await stepProc(app, { pid: 'steps', proc: p as ProcRecord }))
     saved.push(p.savedStep)
   }
   assert.equal(p.status, 'exited')
@@ -42,7 +42,7 @@ test('a job\'s files are saved at its start, by its steps and by the driver, on 
   assert.deepEqual([...new Set(saved.slice(at))], [at + 1])
 
   await exec(program('driver.txt'), 'driver')
-  const driver = createProcTreeDriver(app, { attest: true, onError(error) { throw error } })
+  const driver = createProcTreeDriver(app, { onError(error) { throw error } })
   for (let n = 0; n < 32 && (await proc('driver')).status === 'yielded'; n++) await driver.tick()
   assert.equal((await file('/driver.txt')).text, 'hi\n')
 
@@ -103,7 +103,7 @@ test('what a job writes to a topic arrives with the step that wrote it, its star
   let p = present(await exec(['awk', `BEGIN { ${insert('t', 1)} ${count} ${count} ${insert('t', 2)} }`], 'job', { writes: ['db'] }))
   assert.equal(p.status, 'yielded')
   assert.deepEqual(await rows(), [1], 'the job\'s start wrote it')
-  for (let n = 0; n < 32 && p.status === 'yielded'; n++) p = present(await stepProc(app, { pid: 'job', proc: p as ProcRecord, attest: true }))
+  for (let n = 0; n < 32 && p.status === 'yielded'; n++) p = present(await stepProc(app, { pid: 'job', proc: p as ProcRecord }))
   assert.equal(p.status, 'exited')
   assert.deepEqual(await rows(), [1, 2])
 

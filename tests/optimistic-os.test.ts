@@ -25,7 +25,7 @@ test('installs, commands, SQL writes and process steps complete on a log that ne
   })
   const app = await LogApplicationSession.open({
     genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: false },
+    derive: { policy: { mode: 'execute' } },
   })
   t.after(() => app.close())
   await app.sync()

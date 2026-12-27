@@ -19,7 +19,7 @@ async function openRoom(t: test.TestContext) {
   const creator = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator,
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }] })
-  const open = async (identity: ReturnType<typeof createLogIdentity>, derive: DeriveOptions = { policy: { mode: 'execute' }, attest: 'all' }, store = new MemoryBytesStore()) => {
+  const open = async (identity: ReturnType<typeof createLogIdentity>, derive: DeriveOptions = { policy: { mode: 'execute' } }, store = new MemoryBytesStore()) => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store, syncIntervalMs: 0, prefetch: false, derive })
     t.after(() => app.close())
     await app.sync()

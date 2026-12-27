@@ -55,7 +55,7 @@ async function buildOs(t: test.TestContext) {
   }
   const g = await openJobOs(t, () => ({ python: entry('python'), pip: entry('pip') }), { shared: await sharedImageContent(store, { descriptors: [descriptor] }) })
   const put = async (path: string, bytes: Uint8Array) => {
-    const done = await (await g.app.submit({ attest: true, updates: [{ topic: 'vfs', command: 'writeFile',
+    const done = await (await g.app.submit({ updates: [{ topic: 'vfs', command: 'writeFile',
       input: { command: 'writeFile', arguments: { path, base64: Buffer.from(bytes).toString('base64') } } }] })).materialized()
     assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
     await g.app.sync()
@@ -101,7 +101,7 @@ test('pip builds mmh3 from its sdist in the OS with the image\'s cc; the next Py
   await truster.caughtUp()
   // An executing one makes every step itself, in workers, as a browser does: what a compiler's first start writes there is large.
   const reducerHost = createNodeReducerHostAt({ workerUrl: new URL(import.meta.resolve('@chronolog/peer-session/reducer-worker')) })
-  const executor = await g.open({ policy: { mode: 'execute' }, attest: false }, { reducerHost })
+  const executor = await g.open({ policy: { mode: 'execute' } }, { reducerHost })
   t.after(async () => { await executor.close(); await reducerHost.close() })
   await executor.caughtUp()
   for (const pid of ['pip-1', 'py-1', 'pip-2']) {

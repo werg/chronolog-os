@@ -97,7 +97,7 @@ export async function openJobOs(
   /** `reducerHost`: the session makes its steps in this host's workers. */
   const open = (derive: import('./helpers.ts').DeriveOptions, { reducerHost }: { reducerHost?: ReturnType<typeof import('@chronolog/peer-session/native').createNodeReducerHostAt> } = {}) =>
     LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0, builtins: osBuiltins(), derive, ...(reducerHost === undefined ? {} : { reducerHost }) })
-  const app = await open({ policy: { mode: 'execute' }, attest: 'all', ...(claimAnySize === undefined ? {} : { claimAnySize }) })
+  const app = await open({ policy: { mode: 'execute' }, ...(claimAnySize === undefined ? {} : { claimAnySize }) })
   assert.ok(app.session.authority)
   t.after(() => app.close())
   await app.sync()
@@ -148,7 +148,7 @@ export async function openJobOs(
   const submitStep = async (pid: string, updates: import('../packages/wasm-os/src/shapes.ts').LogTopicUpdate[], operationId: string) => {
     const preview = await app.simulate({ updates, operationId })
     assert.ok(preview.outcomes.every(o => o.outcome === 'accepted'), JSON.stringify(preview.outcomes))
-    const done = await (await app.submit({ operationId, attest: true, updates, from: preview })).materialized()
+    const done = await (await app.submit({ operationId, updates, from: preview })).materialized()
     assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
     await app.sync()
     return proc(pid)
@@ -158,7 +158,7 @@ export async function openJobOs(
   const exec = (argv: string[], pid: string, extra = {}) => execOnOs(app, { name: 'dev', argv, pid, tty: TTY, cwd: '/mnt', ...extra })
   const file = (path: string, session = app) => session.query<import('../packages/wasm-os/src/shapes.ts').VfsRange>('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })
   const writeFile = async (path: string, text: string) => {
-    const done = await (await app.submit({ attest: true, updates: [{ topic: 'vfs', command: 'writeFile',
+    const done = await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile',
       input: { command: 'writeFile', arguments: { path, text } } }] })).materialized()
     assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
     await app.sync()

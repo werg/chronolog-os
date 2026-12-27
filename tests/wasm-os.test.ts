@@ -106,21 +106,21 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
   })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
 
-  const open = async (identity: ReturnType<typeof createLogIdentity>, policy: NonNullable<NonNullable<Parameters<typeof LogApplicationSession.open>[0]['derive']>['policy']>, attest: 'all' | false = false) => {
+  const open = async (identity: ReturnType<typeof createLogIdentity>, policy: NonNullable<NonNullable<Parameters<typeof LogApplicationSession.open>[0]['derive']>['policy']>) => {
     const app = await LogApplicationSession.open({
       genesis,
       identity,
       host,
       store: new MemoryBytesStore(),
       syncIntervalMs: 0,
-      derive: { policy, attest },
+      derive: { policy },
     })
     await app.sync()
     return app
   }
 
-  const submitter = await open(alice, { mode: 'execute' }, 'all')
-  const truster = await open(bob, { mode: 'trust', trustedSigners: new Set([alice.id]), threshold: 1 }, false)
+  const submitter = await open(alice, { mode: 'execute' })
+  const truster = await open(bob, { mode: 'trust', trustedSigners: new Set([alice.id]), threshold: 1 })
 
   try {
     const std = await seedStandardModules(submitter.cas as unknown as Parameters<typeof seedStandardModules>[0]) // each vendored package declares its own copy of the class
@@ -265,7 +265,7 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
       // Main log does NOT see the un-published branch write!
       assert.equal(await submitter.query('vfs', { query: 'stat', arguments: { path: '/draft.txt' } }), null)
       // Publish promotes it cleanly to main with attestation!
-      const published = await branch.publish({ attest: true })
+      const published = await branch.publish()
       assert.equal(published.length, 1)
       await submitter.sync()
       const firstPublished = published[0]

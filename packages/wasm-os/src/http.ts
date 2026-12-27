@@ -419,7 +419,7 @@ export type CreateEgressGatewayOptions = Partial<ReleaseHttpRequestOptions> & {
    owner: string, approve: ApproveHttp, branch?: GatewayBranch | null, procTopic?: string, driveTopic?: string, domain?: string | null, watchFiles?: boolean,
    journal?: HttpJournal, onError?: ((error: unknown, key: string) => void) | null,
    onReceipt?: ((receipt: HttpReceipt, about: { pid: string | null, id: string, requestEntry?: VfsEntry }) => void) | null,
-   programOf?: (proc: ProcRecord) => string, submitOptions?: Omit<Partial<import('./shapes.ts').LogSubmission>, 'updates'> }
+   programOf?: (proc: ProcRecord) => string }
 /**
  * Release this owner's requests as they appear, without polling. `owner` is the
  * account id the process tree records as `proc.owner` (a device key for a device
@@ -442,7 +442,6 @@ export type CreateEgressGatewayOptions = Partial<ReleaseHttpRequestOptions> & {
  * A row is deleted once its delivery is final: until then the log can still refuse the delivery (as
  * `late`, say), and the same response is delivered again as a new write. That happens in the
  * background, and `start` picks up what an earlier gateway left behind.
- * `submitOptions` is spread into each submission (a page passes `{ attest: true }`).
  *
  * With `branch`, the gateway releases what waits on that fork: requests are read and receipts
  * written there, while `app` stays the owner's session, which signs, stores the bodies and names
@@ -454,7 +453,6 @@ export type CreateEgressGatewayOptions = Partial<ReleaseHttpRequestOptions> & {
 export function createEgressGateway(app: GatewayApp, {
   owner, approve, branch = null, procTopic = 'procs', driveTopic = 'vfs', domain = null, watchFiles = true,
   journal = memoryHttpJournal(), onError = null, onReceipt = null, programOf = proc => proc.argv?.[0] ?? proc.pid,
-  submitOptions = {},
   ...options
 }: CreateEgressGatewayOptions = ({} as CreateEgressGatewayOptions)) {
   if (typeof approve !== 'function') throw new Error('HTTP_APPROVAL_REQUIRED')
@@ -610,7 +608,7 @@ export function createEgressGateway(app: GatewayApp, {
   /** Write a command to the process tree; one that comes too late (killed, forked away, delivered by another device) is dropped. */
   async function writeProc(operationId: string, command: string, args: Record<string, unknown>) {
     const updates: LogTopicUpdate[] = [{ topic: procTopic, input: { command, arguments: args } }]
-    try { await write({ ...submitOptions, ...(domain ? { domain } : {}), operationId, updates }) } catch (error) {
+    try { await write({ ...(domain ? { domain } : {}), operationId, updates }) } catch (error) {
       const refused = (error as { outcome?: string, reason: string })
       if (refused.outcome !== 'rejected' || !/^proc:(continuation_fenced|terminated|already_terminated|unknown_pid)$/u.test(refused.reason)) throw error
     }
@@ -644,7 +642,7 @@ export function createEgressGateway(app: GatewayApp, {
         onDispatch: () => journal.set(key, { phase: 'dispatching' }) }))
     if (!settled) return
     const { receipt, operationId } = settled
-    const submission = { ...submitOptions, ...(domain ? { domain } : {}), operationId,
+    const submission = { ...(domain ? { domain } : {}), operationId,
       updates: [{ topic: driveTopic, command: 'writeFile', input: { command: 'writeFile', arguments: {
         path: RESPONSES + '/' + id + '.json', text: JSON.stringify(receipt), expectedVersion: 0, onConflict: 'reject',
       } } }] }

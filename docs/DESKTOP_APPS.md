@@ -44,8 +44,6 @@ A Desktop is lazy by default: each browser pays for what its visitor looks at or
 - **Apps warm** only when a pointer rests on a launcher or it has keyboard focus, and only if the
   app is small and data saver is off.
 
-The rule and the remaining exceptions are in [the lazy-everywhere audit](notes/lazy-everywhere-audit.md).
-
 ### How you know a result
 
 Every result from someone else carries a badge that says how your browser knows it:

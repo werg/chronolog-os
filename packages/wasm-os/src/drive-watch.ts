@@ -11,7 +11,7 @@ import { queryOptionalTopic, writeAndWatch } from './operation.ts'
 import { canonicalJson, sha256Hex } from './internal/util.ts'
 import { stepRefusals } from './step-refusals.ts'
 import type { GatewayApp } from './http.ts'
-import type { LogSubmission, OsSubmission, ProcRecord, ProcTreeState } from './shapes.ts'
+import type { OsSubmission, ProcRecord, ProcTreeState } from './shapes.ts'
 
 /** What a process waits to hear of: that the drive has another tree than `drive`, at one of `paths`. `/mnt/a/` stands for all below it, `/mnt/a` for itself and what is in it. */
 export interface Watching { drive: string | null, paths: readonly string[] }
@@ -26,7 +26,6 @@ export interface DriveWatchOptions {
   vfsTopic?: string
   /** A process is woken once in this time at most. The last change always wakes it. */
   everyMs?: number
-  submitOptions?: Omit<Partial<LogSubmission>, 'updates'>
   onError?: (error: unknown, key: string) => void
 }
 
@@ -43,7 +42,7 @@ interface Job {
   restsUntil: number
 }
 
-export function createDriveWatch(app: GatewayApp, { mine, procTopic = 'procs', vfsTopic = 'vfs', everyMs = 100, submitOptions = {}, onError }: DriveWatchOptions) {
+export function createDriveWatch(app: GatewayApp, { mine, procTopic = 'procs', vfsTopic = 'vfs', everyMs = 100, onError }: DriveWatchOptions) {
   if (typeof mine !== 'function') throw new Error('DRIVE_WATCH_MINE_REQUIRED')
   const log = writeAndWatch(app)
   const refusals = stepRefusals()
@@ -124,7 +123,7 @@ export function createDriveWatch(app: GatewayApp, { mine, procTopic = 'procs', v
     const { pid, incarnation, step } = job.proc, basis = String(step), settled = comparison(job, tree)
     try {
       const name = [app.logId, pid, incarnation, step, tree, refusals.count(key, basis)]
-      const submission = { ...submitOptions, operationId: 'drive-watch:' + (await sha256Hex(encoder.encode(canonicalJson(name)))).slice(0, 40),
+      const submission = { operationId: 'drive-watch:' + (await sha256Hex(encoder.encode(canonicalJson(name)))).slice(0, 40),
         updates: [{ topic: procTopic, input: { command: 'step', arguments: { pid, wake: 'drive' } } }] } as OsSubmission
       if (stopped) return
       const { accepted, outcome, reason } = await log.write(submission)

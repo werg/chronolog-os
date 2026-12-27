@@ -85,7 +85,7 @@ test('each program runs within its package\'s limits wherever it starts, clamped
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'builder',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'os/small'] }] })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: false } })
+    derive: { policy: { mode: 'execute' } } })
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)

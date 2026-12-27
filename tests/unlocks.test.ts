@@ -149,7 +149,7 @@ test('Unlock 1 & structured cwd: forkComputer forks VFS, SQL, Git source, and li
     host,
     store: new MemoryBytesStore(),
     syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: 'all' },
+    derive: { policy: { mode: 'execute' } },
   })
   try {
     await app.sync()
@@ -267,7 +267,7 @@ test('Unlock 2: sleep-at-zero-cost resident WASI daemon driven by createProcTree
     host,
     store: new MemoryBytesStore(),
     syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: 'all' },
+    derive: { policy: { mode: 'execute' } },
   })
   try {
     await app.sync()
@@ -280,7 +280,6 @@ test('Unlock 2: sleep-at-zero-cost resident WASI daemon driven by createProcTree
       pid: 'agent-1',
       lifecycle: 'resident',
       halt: { mode: 'quantum', fuelPolicy: 'lifetime', maxFuel: 100_000, quantumFuel: 10_000 },
-      attest: true,
     }))
     assert.equal(d1.status, 'waiting')
     assert.equal(d1.stdout, 'boot\n')
@@ -366,7 +365,7 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
       host,
       store: new MemoryBytesStore(),
       syncIntervalMs: 0,
-      derive: { policy: { mode: 'execute' }, attest: false },
+      derive: { policy: { mode: 'execute' } },
     })
     await app.sync()
     const std = await seedStandardModules(app.cas as unknown as Parameters<typeof seedStandardModules>[0]) // each vendored package declares its own copy of the class
@@ -425,7 +424,6 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
       cmd: 'echo "hello cross-log cache" | shout',
       pure: true,
       ephemeral: 'never',
-      attest: false,
     })
     assert.equal(resA.result?.exitCode, 0)
     assert.equal(resA.result?.stdout, 'HELLO CROSS-LOG CACHE\n')
@@ -446,7 +444,6 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
         cmd: 'echo "hello cross-log cache" | shout',
         pure: true,
         ephemeral: 'never',
-        attest: false,
       })
       assert.equal(resB.result?.exitCode, 0)
       assert.equal(resB.result?.stdout, 'HELLO CROSS-LOG CACHE\n')

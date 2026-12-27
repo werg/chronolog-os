@@ -48,7 +48,7 @@ test('a Canvas2D program suspends, resumes and forks', { timeout: 120_000 }, asy
     host,
     store: new MemoryBytesStore(),
     syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: 'all' },
+    derive: { policy: { mode: 'execute' } },
   })
   t.after(() => app.close())
   await app.sync()
@@ -114,7 +114,7 @@ async function openGuests(t: { after(run: () => unknown): void }, programs: [str
   })
   const app = await LogApplicationSession.open({
     genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: 'all' },
+    derive: { policy: { mode: 'execute' } },
   })
   t.after(() => app.close())
   await app.sync()
@@ -132,7 +132,7 @@ async function openGuests(t: { after(run: () => unknown): void }, programs: [str
   const proc = (pid: string) => app.query<import('../packages/wasm-os/src/shapes.ts').ProcRecord>('procs', { query: 'get', arguments: { pid } })
   const settle = async (next: import('../packages/wasm-os/src/shapes.ts').ProcRecord) => {
     for (let steps = 0; next.status === 'yielded' && steps < 20; steps++) {
-      next = present(await stepProc(app, { pid: next.pid, attest: true }))
+      next = present(await stepProc(app, { pid: next.pid }))
     }
     assert.ok(['waiting', 'exited'].includes(next.status), JSON.stringify({
       status: next.status, stderr: next.stderr, waitReason: next.waitReason,

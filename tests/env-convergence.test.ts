@@ -21,7 +21,7 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
   })
   const app = await LogApplicationSession.open({
     genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: false },
+    derive: { policy: { mode: 'execute' } },
   })
   t.after(() => app.close())
   await app.sync()
@@ -83,7 +83,7 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
   assert.deepEqual((await applyEnv(app, { lock: smaller, prune: true })).removed, ['json'])
   assert.deepEqual(Object.keys((await app.query('os/dev', null)).packages as Record<string, unknown>), ['jq'])
   assert.equal(present((await listDueProcs(app))[0]).pid, 'watcher')
-  assert.equal(present((await stepProc(app, { pid: 'watcher', attest: true } as Parameters<typeof stepProc>[1]))).status, 'exited')
+  assert.equal(present((await stepProc(app, { pid: 'watcher' } as Parameters<typeof stepProc>[1]))).status, 'exited')
 })
 
 test('verified transfer walks past the single collectSubgraph page and deduplicates aliases', async () => {

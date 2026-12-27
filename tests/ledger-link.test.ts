@@ -39,7 +39,7 @@ async function openRoom() {
     { domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'requests'] },
     { domain: 'bank', finality: quickSettlement(host), topics: ['accounts'] },
   ] })
-  const app = await LogApplicationSession.open({ genesis, host, identity: creator, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false, derive: { policy: { mode: 'execute' }, attest: 'all' } })
+  const app = await LogApplicationSession.open({ genesis, host, identity: creator, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false, derive: { policy: { mode: 'execute' } } })
   const module = 'cas:sha256-' + await app.cas.put(new TextEncoder().encode(ACCOUNTS), [], 'public')
   assert.ok((await app.session.bindTopic({ domain: 'bank', topic: 'accounts', module, initialState: {} })).ok)
   await createOs(app, { name: 'dev' })

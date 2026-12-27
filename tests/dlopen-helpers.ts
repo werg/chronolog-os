@@ -34,7 +34,7 @@ export async function runPromptJob(t: { after(run: () => unknown): void }, { mai
   assert.match(plain(text.stdoutDelta), /dlopen failed: [^\n]*notes\.txt[\s\S]*library\? $/u)
 
   // The library is written after the process started: dlopen builds it from the bytes it reads.
-  const put = await (await g.app.submit({ attest: true, updates: [{ topic: 'vfs', command: 'writeFile',
+  const put = await (await g.app.submit({ updates: [{ topic: 'vfs', command: 'writeFile',
     input: { command: 'writeFile', arguments: { path: '/libprompt.so', base64: Buffer.from(lib).toString('base64') } } }] })).materialized()
   assert.equal(put.outcome, 'accepted', put.rejectionCode ?? undefined)
   await g.app.sync()

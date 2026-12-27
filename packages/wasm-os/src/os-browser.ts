@@ -1073,7 +1073,6 @@ export interface RunOnOsOptions {
   domain?: string
   operationId?: string | null
   ephemeral?: 'auto' | 'always' | 'never'
-  attest?: boolean // claim what the command came to, in an entry that follows it, so that others need not run it (the default)
   wait?: boolean // false: answer once it is written. One that installs packages then changes nothing, and whoever waits for it sends it again (`bringing`)
   shows?: ShowsOption | null // rows of other domains that the program may be shown when it asks for them (shown-rows.ts); it runs before it is recorded then
   provide?: ProvidePackages | null // brings packages that the command installs (`pkg add`), where the log's host doesn't hold the catalogue
@@ -1099,7 +1098,6 @@ async function runCommand(app: OsApp, {
   // simulation and is submitted only if it wrote; any other is submitted at once and its local
   // fold is the result. `always`: simulate only. `never`: submit at once.
   ephemeral = 'auto',
-  attest = true,
   wait = true,
   shows = null,
   provide = null,
@@ -1200,7 +1198,7 @@ async function runCommand(app: OsApp, {
     // It wrote after all: submitted as the same request
     if (typeof sim.operationId === 'string' && typeof sim.authorTimeMs === 'number') tried = afterTrial({ ...sim, operationId: sim.operationId, authorTimeMs: sim.authorTimeMs })
   }
-  const submission = { domain: resolvedDomain, operationId: id, ...tried, attest, ...write, ...shown, ...stoppable }
+  const submission = { domain: resolvedDomain, operationId: id, ...tried, ...write, ...shown, ...stoppable }
   if (!wait) return { operationId: id, operation: await submitOperation(app, submission), queued: true, ephemeral: false, modified: true }
   const { operationId: ranId, done, record } = await submitRun(app, submission, { provide, settled: async op => {
     // The local fold can answer while catch-up goes on sending the claim of the run.

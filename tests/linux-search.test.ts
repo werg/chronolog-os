@@ -21,7 +21,7 @@ test('rg.wasm, fd.wasm (.gitignore, --json, context, globs) and in-shell chronol
     host,
     store: new MemoryBytesStore(),
     syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: 'all' },
+    derive: { policy: { mode: 'execute' } },
   })
 
   try {
