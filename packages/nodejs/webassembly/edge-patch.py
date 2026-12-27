@@ -124,7 +124,7 @@ void EdgeWebAssemblyMemoryBytes(void *memory, char **data, size_t *size);
 #endif // EDGE_WEBASSEMBLY'''))
 
 # A context of node:vm has WebAssembly too: the one of the program, whose memories and tables these are
-sub('napi/quickjs/src/internal/napi_contextify.cc', ('''        // The context keeps its global alive; the record borrows it.
+sub('napi/quickjs/src/internal/napi_contextify.cc', ('''        // Not the language's, so not in a new context
 ''', '''        JSValue own_global = JS_GetGlobalObject(ctx_);
         JSValue wasm = JS_GetPropertyStr(ctx_, own_global, "WebAssembly");
         JS_FreeValue(ctx_, own_global);
@@ -132,5 +132,5 @@ sub('napi/quickjs/src/internal/napi_contextify.cc', ('''        // The context k
             JS_DefinePropertyValueStr(child_ctx, child_global, "WebAssembly", wasm, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
         else
             JS_FreeValue(ctx_, JS_IsException(wasm) ? JS_GetException(ctx_) : wasm);
-        // The context keeps its global alive; the record borrows it.
+        // Not the language's, so not in a new context
 '''))
