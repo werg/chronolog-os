@@ -5,7 +5,7 @@ use crate::text::regex_of;
 use regex::{Captures, Regex, RegexBuilder};
 use crate::support::unsupported;
 use std::collections::BTreeMap;
-use std::fs;
+use crate::files as fs;
 use std::io::Write;
 use std::rc::Rc;
 

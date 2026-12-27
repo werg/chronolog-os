@@ -8,7 +8,7 @@ use crate::shell::ProcessIdentity;
 use crate::support::unsupported;
 use chronolog_proc_sdk as sdk;
 use std::collections::BTreeMap;
-use std::fs;
+use crate::files as fs;
 use std::io::{Read, Write};
 use std::path::Path;
 
@@ -766,7 +766,7 @@ fn mkfifo(cmd: &str, args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
         1
     };
     let mode = match given.value('m').map(|spec| (spec, crate::coreutils::new_mode(spec, 0o666, false))) {
-        None => 0o644,
+        None => fs::masked(0o666),
         Some((_, Some(mode))) if mode <= 0o777 => mode,
         Some((spec, _)) => return fail(format!("invalid mode '{spec}'")),
     };
@@ -812,7 +812,7 @@ fn truncate(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
     for name in &given.names {
         let path = resolve_path(cwd, name);
         if given.has('c') && !Path::new(&path).exists() { continue; }
-        let done = fs::OpenOptions::new().write(true).create(true).truncate(false).open(&path).and_then(|file| {
+        let done = fs::open(fs::OpenOptions::new().write(true).create(true).truncate(false), &path).and_then(|file| {
             let old = file.metadata()?.len();
             file.set_len(match sign {
                 Some('+') => old.saturating_add(bytes),

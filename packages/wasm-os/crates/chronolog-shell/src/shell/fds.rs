@@ -11,7 +11,7 @@ use crate::input::Input;
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
-use std::fs;
+use crate::files as fs;
 use std::io::{Seek, SeekFrom, Write};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -331,9 +331,8 @@ impl Shell {
         if name == "/dev/null" { return Ok(OpenFile::of(Source::Null, true, true)); }
         let path = coreutils::resolve_path(&self.cwd, name);
         if let Some(fifo) = OpenFile::fifo(&path, true, true).map_err(|e| format!("{name}: {}", coreutils::reason(&e)))? { return Ok(fifo); }
-        let new = self.makes(&path);
-        fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).map_err(|e| format!("{name}: {}", coreutils::reason(&e)))?;
-        if new { self.made(&path, false); }
+        crate::files::set_umask(self.umask);
+        fs::open(fs::OpenOptions::new().read(true).write(true).create(true).truncate(false), &path).map_err(|e| format!("{name}: {}", coreutils::reason(&e)))?;
         Ok(OpenFile::of(Source::File(path), true, true))
     }
 
@@ -350,14 +349,13 @@ impl Shell {
         }
         let path = coreutils::resolve_path(&self.cwd, name);
         if let Some(fifo) = OpenFile::fifo(&path, false, true).map_err(|e| format!("{name}: {}", coreutils::reason(&e)))? { return Ok(fifo); }
-        let new = self.makes(&path);
         // With `set -C` only one of several scripts gets the file, which is how they lock
         let first = self.noclobber && !append && !over && fs::metadata(&path).map_or(true, |meta| meta.is_file());
-        fs::OpenOptions::new().create(true).create_new(first).write(true).append(append).truncate(!append).open(&path).map_err(|e| match e.kind() {
+        crate::files::set_umask(self.umask);
+        fs::open(fs::OpenOptions::new().create(true).create_new(first).write(true).append(append).truncate(!append), &path).map_err(|e| match e.kind() {
             std::io::ErrorKind::AlreadyExists if first => format!("{name}: cannot overwrite existing file"),
             _ => format!("{name}: {}", coreutils::reason(&e)),
         })?;
-        if new { self.made(&path, false); }
         Ok(OpenFile::new(Source::File(path), true))
     }
 }

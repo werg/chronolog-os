@@ -58,12 +58,22 @@ pub fn make_fifo(path: &str, mode: u32) -> io::Result<()> {
     system::make_fifo(path, mode)
 }
 
-/// Give copies the modes of the files they were made from: all of a mode, or only that a file is
-/// executable.
-pub fn copied(pairs: &[(String, String)], all: bool) -> Result<(), String> {
-    for (from, to) in pairs {
+/// A copy whose mode may not be the right one yet.
+pub struct Copied {
+    pub from: String,
+    pub to: String,
+    /// Nothing was at `to`
+    pub new: bool,
+}
+
+/// Give copies the modes of the files they were made from: `all` of it, or what `umask` leaves of it.
+/// A file that was there before only becomes executable.
+pub fn copied(pairs: &[Copied], all: bool) -> Result<(), String> {
+    for Copied { from, to, new } in pairs {
+        // Nobody can change a package, but a copy of it
+        let mine = if from.starts_with("/pkg/") { 0o200 } else { 0 };
         let &[Some(from), Some(old)] = &modes(&[from.clone(), to.clone()])[..] else { continue };
-        let new = if all { from } else if old & 0o111 == 0 { old | (from & 0o111) } else { old };
+        let new = if all { from } else if *new { crate::files::masked(from | mine) } else if old & 0o111 == 0 { old | (from & 0o111) } else { old };
         if new != old { set_mode(to, new)?; }
     }
     Ok(())

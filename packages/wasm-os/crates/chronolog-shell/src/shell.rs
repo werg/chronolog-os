@@ -1237,6 +1237,7 @@ impl Shell {
     }
 
     fn run_command(&mut self, cmd: &str, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        crate::files::set_umask(self.umask);
         let is_function = self.functions.contains_key(cmd);
         // A directory of the script's own on PATH comes before the system's commands
         if !is_function && !cmd.contains('/') && !lookup::is_builtin(cmd) {
@@ -1658,14 +1659,20 @@ impl Shell {
             if let Some(rc) = self.pass_on(args, stdin, stdout, stderr) { return rc; }
         }
         if cmd == "find" { return self.find(args, stdin, stdout, stderr); }
+        if cmd == "awk" {
+            let args = crate::support::short_options(cmd, args);
+            let (cwd, env) = (self.cwd.clone(), self.exported());
+            return crate::awk::run(&args, &cwd, &env, &mut |command, given, stdout, stderr| {
+                let mut shell = self.subshell(Vec::new(), "sh".into());
+                let status = shell.eval(command, &given.map_or_else(|| Rc::clone(stdin), Input::of), stdout, stderr);
+                self.clock += shell.clock;
+                status
+            }, stdin, stdout, stderr);
+        }
         // Those that read the environment get the exported variables
-        let env = if matches!(cmd, "env" | "printenv" | "awk" | "jq" | "date" | "ls" | "ll" | "la" | "stat" | "diff" | "cal" | "pr" | "envsubst") { self.exported() } else { Rc::clone(&self.env) };
-        let makes = self.to_be_made(cmd, args);
+        let env = if matches!(cmd, "env" | "printenv" | "jq" | "date" | "ls" | "ll" | "la" | "stat" | "diff" | "cal" | "pr" | "envsubst") { self.exported() } else { Rc::clone(&self.env) };
         if matches!(cmd, "ls" | "ll" | "la" | "stty") { crate::support::set_terminal(self.output_columns()); }
         if let Some(rc) = coreutils::try_run(cmd, args, &self.cwd, &env, &self.identity, stdin, stdout, stderr) {
-            for path in makes {
-                if let Ok(meta) = fs::metadata(&path) { self.made(&path, meta.is_dir()); }
-            }
             return rc;
         }
 

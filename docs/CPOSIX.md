@@ -31,7 +31,7 @@ Traditional POSIX assumes a mutable local machine with ambient clocks, entropy, 
 - `trap` takes every signal, from other processes too: its commands run after the command that is running, and a signal ends a `wait` with 128 + its number. A subshell starts without its shell's traps. `read` runs them once its line has come.
 - What bash adds is there too: `declare -A`, `shopt -s extglob`, `$LINENO`, `$RANDOM`, `$SECONDS`, `time`, `trap … ERR`, `<(…)` and `>(…)`, `|&`, `<>`, `select`, `export -f`. `mkfifo` makes named pipes, which join the programs of one job. `set -C` keeps files from being overwritten, `>|` does it all the same. There is no `coproc`, `shopt -s failglob` or `enable -n`.
 - Time is what the run did and slept, not what the computer took, so `time` and `$SECONDS` are the same wherever it is run again.
-- The commands beside it (`cat`, `sort`, `date`, `tar`, `awk` and so on) answer as GNU's do. What one of them does not support it refuses, and the installed program of that name runs instead: `gawk` for `print | cmd`, `diffutils` for `diff -y`, `grep` for a pattern that refers back.
+- The commands beside it (`cat`, `sort`, `date`, `tar`, `awk` and so on) answer as GNU's do. What one of them does not support it refuses, and the installed program of that name runs instead: `gawk` for `gensub`, `diffutils` for `diff -y`, `grep` for a pattern that refers back.
 - `uname` says `Linux` and `wasm32`: scripts ask it which commands and files they may count on.
 - `ls -l`, `ls -F`, `stat -c %a`, `test -r|-w|-x`, `chmod`, `cp` of a program or script and packing with `tar` ask the runtime for a file's mode (`path_stat`, `path_chmod`). Runs that do so can be proved from Chronolog 0.7.0 on.
 

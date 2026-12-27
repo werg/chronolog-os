@@ -3,7 +3,7 @@ use crate::input::Input;
 use crate::coreutils::resolve_path;
 use diffy::patch_set::{FileMode, FileOperation, ParseOptions, PatchSet};
 use std::collections::BTreeMap;
-use std::fs;
+use crate::files as fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 

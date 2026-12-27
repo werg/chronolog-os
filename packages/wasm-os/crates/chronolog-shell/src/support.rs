@@ -94,7 +94,7 @@ pub fn short_options<'a>(cmd: &str, args: &'a [String]) -> Cow<'a, [String]> {
         "wc" => &[("lines", "-l"), ("words", "-w"), ("bytes", "-c"), ("chars", "-m"), ("max-line-length", "-L")],
         "sort" => &[("numeric-sort", "-n"), ("general-numeric-sort", "-g"), ("human-numeric-sort", "-h"), ("version-sort", "-V"), ("reverse", "-r"),
             ("unique", "-u"), ("stable", "-s"), ("ignore-case", "-f"), ("ignore-leading-blanks", "-b"), ("zero-terminated", "-z"), ("check", "-c"),
-            ("key=", "-k"), ("field-separator=", "-t"), ("output=", "-o"), ("month-sort", "-M"), ("dictionary-order", "-d"), ("merge", "-m"), ("parallel=", ""),
+            ("key=", "-k"), ("field-separator=", "-t"), ("output=", "-o"), ("month-sort", "-M"), ("dictionary-order", "-d"), ("random-sort", "-R"), ("merge", "-m"), ("parallel=", ""),
             ("buffer-size=", "")],
         "uniq" => &[("count", "-c"), ("repeated", "-d"), ("unique", "-u"), ("ignore-case", "-i"), ("all-repeated", "-D"), ("skip-fields=", "-f"),
             ("skip-chars=", "-s"), ("check-chars=", "-w"), ("zero-terminated", "-z")],
@@ -153,7 +153,7 @@ pub fn short_options<'a>(cmd: &str, args: &'a [String]) -> Cow<'a, [String]> {
             ("recursive", "-r"), ("extended-regexp", "-E"), ("basic-regexp", "-G"), ("perl-regexp", "-P"), ("fixed-strings", "-F"), ("invert-match", "-v"),
             ("files-with-matches", "-l"), ("files-without-match", "-L"), ("word-regexp", "-w"), ("line-regexp", "-x"), ("no-filename", "-h"),
             ("with-filename", "-H"), ("no-messages", "-s"), ("regexp=", "-e"), ("file=", "-f"), ("max-count=", "-m"), ("context=", "-C"),
-            ("after-context=", "-A"), ("before-context=", "-B"), ("text", "-a"), ("line-buffered", ""), ("color", ""), ("color=", ""), ("colour=", "")],
+            ("after-context=", "-A"), ("before-context=", "-B"), ("text", "-a"), ("null-data", "-z"), ("null", "-Z"), ("line-buffered", ""), ("color", ""), ("color=", ""), ("colour=", "")],
         _ => return Cow::Borrowed(args),
     };
     let mut out = Vec::with_capacity(args.len());
