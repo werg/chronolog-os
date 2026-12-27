@@ -15,3 +15,11 @@ runs:
         skipPush: ${{ github.ref != 'refs/heads/main' || inputs.cachix-token == '' }}
         # Sources are fetched again as fast as they'd come from here
         pushFilter: '(-source$|-vendor$|\.tar\.[a-z0-9]+$|\.tgz$|\.crate$|\.drv$)'
+    # The action above goes on when an upload is refused, and the next run then builds everything again
+    - if: github.ref == 'refs/heads/main' && inputs.cachix-token != ''
+      shell: bash
+      run: |
+        echo "run $GITHUB_RUN_ID" > cache-probe
+        cachix push chronolog-os "$(nix-store --add cache-probe)" ||
+          echo "::warning title=Nothing is cached::chronolog-os.cachix.org refuses uploads. CACHIX_AUTH_TOKEN has to be a token with write access to that cache."
+        rm cache-probe
