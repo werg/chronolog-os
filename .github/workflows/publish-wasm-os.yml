@@ -38,6 +38,7 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
+          verify=false
           # A push changing both the release version and build inputs needs one pair of builders.
           if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null || ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- \
             'flake.*' rust-toolchain.toml package-lock.json packages/specialty packages/wasi-posix/include \
@@ -45,7 +46,7 @@ jobs:
             packages/nix-autoport/python packages/nix-autoport/clang packages/nix-autoport/rust-toolchain tests/fixtures/python-extension \
             'scripts/build-*.ts' scripts/package_notices.py scripts/verify-wasi-builds.ts \
             .github/actions/wasi-output .github/workflows/reproducible-wasi.yml; then
-            echo 'verify=true' >> "$GITHUB_OUTPUT"
+            verify=true
           fi
           # wasm-os-nixpkgs goes out with the GitHub release only
           version_of() { git show "$1:packages/nix-autoport/package.json" 2>/dev/null | jq -er .version || true; }
@@ -60,7 +61,15 @@ jobs:
               *) echo "npm did not answer for $url" >&2; exit 1 ;;
             esac
           done
-          if [[ $changed == true ]]; then echo 'changed=true' >> "$GITHUB_OUTPUT"; fi
+          # Of the commits that wait here with one version, the newest releases it
+          git fetch --quiet origin main
+          versions_of() { for manifest in packages/{nix-autoport,wasm-os,wasm-os-apps,wasm-os-tools}/package.json; do git show "$1:$manifest" | jq -r .version; done; }
+          if [[ $changed == true && "$(git rev-parse origin/main)" != "$GITHUB_SHA" && "$(versions_of origin/main)" == "$(versions_of HEAD)" ]]; then
+            echo "::notice::$(git rev-parse --short origin/main) has the same version and releases it"
+          else
+            echo "verify=$verify" >> "$GITHUB_OUTPUT"
+            echo "changed=$changed" >> "$GITHUB_OUTPUT"
+          fi
 
   # What would stop the release anyway, before the long builds begin
   preflight:
