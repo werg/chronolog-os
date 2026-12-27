@@ -223,6 +223,7 @@ export interface ProcRecord {
   nextDeadlineMs: number | null
   stateRoot: string
   createdAtMs: number
+  startedMs: number // what its waits and its monotonic clock count from, also in a fork
   lastTimeMs: number
   sharedTemplate?: boolean // booted by an administrator as a template (proc-tree-topic.ts)
   fileGuard?: { path: string, digest: string } // the file an interaction may write, as it was at launch

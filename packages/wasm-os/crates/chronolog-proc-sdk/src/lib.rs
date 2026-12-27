@@ -743,6 +743,8 @@ static TAKEN: AtomicU64 = AtomicU64::new(0);
 static IGNORED: AtomicU64 = AtomicU64::new(0);
 static OWN_IGNORED: AtomicU64 = AtomicU64::new(0);
 static CAME: AtomicU64 = AtomicU64::new(0);
+/// What the programs that this one starts ignore: `IGNORED`, if nothing else was said.
+static STARTS_IGNORE: AtomicU64 = AtomicU64::new(0);
 
 /// What this program was started to ignore, which goes on to those that it starts.
 fn born_deaf_to() -> u64 {
@@ -763,7 +765,13 @@ pub fn take_signals(taken: u64, ignored: u64, own: u64) {
     TAKEN.store(taken, Relaxed);
     IGNORED.store(ignored, Relaxed);
     OWN_IGNORED.store(own & !ignored, Relaxed);
+    STARTS_IGNORE.store(ignored, Relaxed);
     catch(taken, ignored | own);
+}
+
+/// The programs started from here on ignore `ignored`, whatever this one does: a part of a shell may have traps of its own.
+pub fn starts_ignore(ignored: u64) {
+    STARTS_IGNORE.store(ignored | born_deaf_to() & !TAKEN.load(Relaxed), Relaxed);
 }
 
 fn catch(taken: u64, ignored: u64) {
@@ -1068,13 +1076,15 @@ pub fn start_with(
     ]);
     for fd in [io.out, io.err].into_iter().flatten().filter(|fd| *fd > 2) { actions.extend([2, fd, 0]); }
     if io.out.is_some() && io.out == io.err && io.out.is_some_and(|fd| fd > 2) { actions.truncate(actions.len() - 3); }
-    let deaf = OWN_IGNORED.load(Relaxed);
-    if deaf != 0 { actions.extend([8, deaf as i32, (deaf >> 32) as i32]); }
+    // It ignores what this program does, except these, and `more`
+    let (taken, ignored, starts) = (TAKEN.load(Relaxed), IGNORED.load(Relaxed) | OWN_IGNORED.load(Relaxed), STARTS_IGNORE.load(Relaxed));
+    let (except, more) = (ignored & !starts, starts & !ignored);
+    if except != 0 { actions.extend([8, except as i32, (except >> 32) as i32]); }
     let mut pid = 0i32;
     if io.behind && unsafe { ext_fork(0, &mut pid as *mut i32 as i32) } == 0 {
         if pid != 0 { return Ok(Running { pid, status: None, out, err, given }) }
         // What comes for it meanwhile is not this program's to take
-        take_signals(0, IGNORED.load(Relaxed), 0);
+        take_signals(0, starts, 0);
         if let Some(group) = io.group { set_process_group(0, group); }
         std::thread::yield_now();
         let rc = unsafe {
@@ -1090,10 +1100,12 @@ pub fn start_with(
         std::process::exit(status);
     }
     if let Some(group) = io.group { actions.extend([6, group, 0]); }
+    if more != 0 { catch(taken & !more, ignored | more); }
     let rc = unsafe {
         ext_posix_spawn(path.as_ptr() as i32, path.len() as i32, argv.as_ptr() as i32, argv.len() as i32,
             actions.as_ptr() as i32, (actions.len() / 3) as i32, &mut pid as *mut i32 as i32)
     };
+    if more != 0 { catch(taken, ignored); }
     if rc != 0 { return Err(format!("errno:{rc}")) }
     Ok(Running { pid, status: None, out, err, given })
 }

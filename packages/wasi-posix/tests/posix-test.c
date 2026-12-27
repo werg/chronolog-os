@@ -173,8 +173,7 @@ static int calloc_clears(void) {
 
 int main(int argc, char **argv, char **envp) {
   if (envp != environ) return 3;
-  /* Every run begins in the root directory */
-    const char *name = strrchr(argv[0], '/') ? strrchr(argv[0], '/') + 1 : argv[0];
+  const char *name = strrchr(argv[0], '/') ? strrchr(argv[0], '/') + 1 : argv[0];
   if (!strcmp(name, "child")) return child(argc, argv);
   const char *c = argc > 1 ? argv[1] : "";
 

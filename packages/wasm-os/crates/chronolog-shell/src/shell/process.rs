@@ -30,8 +30,7 @@ const LIMITS: [(char, &str, &str); 8] = [
 ];
 
 impl Shell {
-    /// `nohup`, `setsid` and `nice`: no hangup, terminal or other process to share time with, so
-    /// the command just runs.
+    /// `nohup`, whose command ignores a hangup, and `setsid` and `nice`, whose command just runs.
     pub(super) fn run_as(&mut self, cmd: &str, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let mut at = 0;
         while let Some(flag) = args.get(at).filter(|a| a.starts_with('-') && a.len() > 1) {
@@ -61,6 +60,7 @@ impl Shell {
         let mut child = self.child_of_rest();
         child.env = self.exported();
         child.beside = self.beside.take();
+        if cmd == "nohup" { Rc::make_mut(&mut child.traps).insert(1, String::new()); }
         child.dispatch(command, &args[at + 1..], stdin, stdout, stderr)
     }
 

@@ -25,7 +25,7 @@ for (const [file, names] of commands) for (const name of names.split(',')) {
   packages[name] = (await putPackageDag(cas, { runtime: 'wasi-proc-v3', files: { 'bin/sh.wasm': new Uint8Array(readFileSync(file)) }, tool: { bin: { [name]: 'bin/sh.wasm' }, limits: { maxMemoryBytes: 64 << 20 } } } as never, 'public')).ref
 }
 // The same store: the two packages only declare it apart
-const run = () => executeWasiProcV3({ cas: cas as unknown as Parameters<typeof executeWasiProcV3>[0]['cas'], partition: 'public', context: {}, inputs: { args: ['node', ...argv], cwd: '/tmp', env, ...(stdin ? { stdin } : {}) },
+const run = () => executeWasiProcV3({ cas: cas as unknown as Parameters<typeof executeWasiProcV3>[0]['cas'], partition: 'public', context: {}, inputs: { args: ['node', ...argv], env: { PWD: '/tmp', ...env }, ...(stdin ? { stdin } : {}) },
   descriptor: { format: 'chronolog-wasi-process-descriptor/v4', profile: 'wasi-proc-v3', program, packages, maxMemoryBytes: mem * 1048576, maxFuel: fuel, processes: 'posix-processes-v1' } as never })
 // Runs before the last only say how long they took: what a page that has the program already waits for
 for (; times > 1; times--) { const t = performance.now(); await run(); console.error(`run ${(performance.now() - t).toFixed(0)} ms`) }

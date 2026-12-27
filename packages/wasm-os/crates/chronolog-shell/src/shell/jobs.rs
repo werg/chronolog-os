@@ -401,17 +401,22 @@ impl Shell {
         Rc::make_mut(&mut self.traps).entry(number).or_insert(action);
     }
 
+    /// The signals that its traps ignore.
+    pub(super) fn ignores(&self) -> u64 {
+        self.traps.iter().filter(|(_, action)| action.is_empty()).fold(0, |all, (number, _)| all | 1u64 << (number - 1))
+    }
+
     /// Say which signals this shell takes, where it is a process.
     pub(super) fn tell_signals(&self) {
         if !self.is_process { return; }
         // What a trap ignores, the programs that this shell starts ignore, too
-        let (mut taken, mut ignored, mut own) = (0, 0, 0);
+        let (mut taken, mut own, ignored) = (0, 0, self.ignores());
         if self.ctl.interactive.get() {
             (taken, own) = (1 << (super::control::SIGINT - 1), 1 << 2 | 1 << 14);
             if self.ctl.terminal.get().is_some() { own |= super::control::SHELL_IGNORES; }
             if self.ctl.editing.get() { taken |= 1 << 27; }
         }
-        for (number, action) in self.traps.iter() { *(if action.is_empty() { &mut ignored } else { &mut taken }) |= 1u64 << (number - 1); }
+        for (number, _) in self.traps.iter().filter(|(_, action)| !action.is_empty()) { taken |= 1u64 << (number - 1); }
         sdk::take_signals(taken & !ignored, ignored, own);
     }
 

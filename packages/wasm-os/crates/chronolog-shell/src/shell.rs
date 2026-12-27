@@ -406,6 +406,7 @@ impl Shell {
     /// Child environment for `/pkg/*` invocations: keeps user shell exports while restoring
     /// immutable OS-assigned Chronolog provenance and package-map variables from startup.
     pub fn spawn_env(&self) -> BTreeMap<String, String> {
+        sdk::starts_ignore(self.ignores());
         let mut child = Rc::unwrap_or_clone(self.exported());
         child.insert("CHRONOLOG_IDENTITY".into(), self.identity.kind.clone());
         match self.identity.principal.as_deref() {
@@ -1759,11 +1760,10 @@ impl Shell {
             && stands_for_package(cmd == "sh", self.dynamic_packages.contains_key(name), std::path::Path::new("/pkg").join(name).exists(), crate::support::is_shell_name(name))
     }
 
-    /// Run the file at `path`, which `cmd` names: a Wasm program, or an executable script through
-    /// its `#!` line, or by this shell without one. A program is told the name it was called by, a
+    /// Run the file at `path`, which `cmd` names: a Wasm program or an executable script. A program is told the name it was called by, a
     /// script the file that PATH led to.
     fn run_file(&mut self, cmd: &str, path: &str, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-        let file = if cmd.contains('/') { cmd } else { path };
+        let file = if cmd.contains('/') { cmd.to_string() } else { path.to_string() };
         let mut refuse = |code: i32, why: &str| {
             let _ = writeln!(stderr, "sh: {file}: {why}");
             code
@@ -1777,36 +1777,27 @@ impl Shell {
         if let Err(e) = fs::File::open(path).and_then(|f| f.take(512).read_to_end(&mut head)) { return refuse(126, &e.to_string()); }
         if head.starts_with(b"\0asm") { return self.run_program(cmd, path, args, stdin, stdout, stderr); }
         if crate::access::access(path) & crate::access::EXECUTE == 0 { return refuse(126, "Permission denied (chmod +x makes it executable)"); }
-        let line = head.strip_prefix(b"#!").map(|rest| String::from_utf8_lossy(rest.split(|b| *b == b'\n').next().unwrap_or(rest)).trim().to_string());
-        if line.is_none() && head.contains(&0) { return refuse(126, "cannot execute binary file"); }
-        let line = line.filter(|l| !l.is_empty()).unwrap_or_else(|| "/bin/sh".into());
-        let (interpreter, option) = line.split_once(char::is_whitespace).unwrap_or((&line, ""));
-        // The rest of the line is one argument, but `env -S` splits it
-        let mut argv: Vec<String> = Vec::new();
-        let mut name = system_command(interpreter).unwrap_or(interpreter).to_string();
-        let option = option.trim();
-        if name == "env" {
-            let mut words = option.split_whitespace().skip_while(|w| *w == "-S").map(str::to_string);
-            name = words.next().unwrap_or_default();
-            argv.extend(words);
-        } else if !option.is_empty() {
-            argv.push(option.into());
+        // This shell runs its own scripts itself, and one without `#!`; the kernel starts any other's interpreter
+        let mut words = Vec::new();
+        if let Some(rest) = head.strip_prefix(b"#!") {
+            let line = String::from_utf8_lossy(rest.split(|b| *b == b'\n').next().unwrap_or(rest)).trim().to_string();
+            let (interpreter, option) = line.split_once(char::is_whitespace).unwrap_or((&line, ""));
+            words = [interpreter, option.trim()].iter().filter(|word| !word.is_empty()).map(|word| word.to_string()).collect();
+            // An OS without a package of that name has this shell's own command
+            if let Some(name) = system_command(interpreter).filter(|name| fs::metadata(interpreter).is_err() && !self.is_own_shell(name) && coreutils::locate(name, &self.env).is_some()) {
+                let argv: Vec<String> = words.iter().skip(1).cloned().chain([file]).chain(args.iter().cloned()).collect();
+                return self.dispatch(name, &argv, stdin, stdout, stderr);
+            }
+            if words.len() == 2 && system_command(interpreter) == Some("env") { words.remove(0); }
+            if words.first().is_some_and(|name| !self.is_own_shell(system_command(name).unwrap_or(name))) {
+                return self.run_wasm(cmd, &file, args, stdin, stdout, stderr);
+            }
+        } else if head.contains(&0) {
+            return refuse(126, "cannot execute binary file");
         }
-        argv.push(file.to_string());
-        argv.extend_from_slice(args);
-        if self.is_own_shell(&name) {
-            return self.run_shell(&name, &argv, stdin, stdout, stderr);
-        }
-        let program = coreutils::resolve_path(&self.cwd, &name);
-        let package = package_command(&name).is_some();
-        if name.contains('/') && !package && fs::metadata(&program).is_ok() {
-            // An interpreter is a program, not another script
-            return self.run_program(&name, &program, &argv, stdin, stdout, stderr);
-        }
-        if name.is_empty() || (name.contains('/') && !package) || coreutils::locate(&name, &self.env).is_none() {
-            return refuse(127, &format!("{line}: bad interpreter: No such file or directory"));
-        }
-        self.dispatch(&name, &argv, stdin, stdout, stderr)
+        let name = if words.is_empty() { "sh".to_string() } else { words.remove(0) };
+        let argv: Vec<String> = words.into_iter().chain([file]).chain(args.iter().cloned()).collect();
+        self.run_shell(system_command(&name).unwrap_or(&name), &argv, stdin, stdout, stderr)
     }
 
     /// Run the Wasm program at `path`, or this shell's own command it is a link to.
@@ -1833,7 +1824,9 @@ impl Shell {
         };
         let (code, why) = match ran {
             Ok(status) => return status,
-            Err(code) if code == format!("errno:{}", sdk::ERRNO_NOENT) => (127, "No such file or directory".into()),
+            Err(code) if code == format!("errno:{}", sdk::ERRNO_NOENT) =>
+                (127, if fs::metadata(&self.cwd).is_err() { "the current directory is gone" }
+                    else if fs::metadata(coreutils::resolve_path(&self.cwd, path)).is_ok() { "bad interpreter: No such file or directory" } else { "No such file or directory" }.into()),
             Err(code) if code == format!("errno:{}", sdk::ERRNO_NOEXEC) || code == format!("errno:{}", sdk::ERRNO_ACCES) =>
                 (126, "cannot execute: not a Wasm program".into()),
             Err(code) if code == format!("errno:{}", sdk::ERRNO_AGAIN) => (126, "this command has started too many programs".into()),

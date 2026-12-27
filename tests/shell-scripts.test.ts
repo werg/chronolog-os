@@ -128,6 +128,30 @@ test('a started sh takes options before its script, and refuses a missing script
   }
 })
 
+test('a program that a script starts is in its directory and has its umask and what it ignores; the kernel starts any interpreter', async t => {
+  const { app, put } = await openOs(t)
+  const base64 = readFileSync(new URL('../packages/wasi-posix/artifacts/posix-test.wasm', import.meta.url)).toString('base64')
+  await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: { path: '/child', base64, mode: 0o755 } } }] })).materialized()
+  const said = (at: string, umask: string, usr2: string, hup = 'default') => `/mnt/${at}, umask ${umask}, USR1 open, USR2 ${usr2}, HUP ${hup}, 40 closed, 41 closed\n`
+  // `child state` prints what it was started with. HUP is caught here, which nobody inherits
+  assert.deepEqual(await run(app, `mkdir d e; cd d; /mnt/child state
+umask 027; trap '' USR2; trap 'echo hup' HUP; /mnt/child state
+(cd ../e; umask 0; trap - USR2; /mnt/child state; trap '' HUP; /mnt/child state); /mnt/child state; /mnt/child state | cat
+nohup /mnt/child state; /mnt/child state; rmdir ../d; /mnt/child state`),
+  { exitCode: 127, stderr: 'sh: /mnt/child: the current directory is gone\n', stdout: [said('d', '022', 'default'), said('d', '027', 'ignored'), said('e', '000', 'default'),
+    said('e', '000', 'default', 'not default'), said('d', '027', 'ignored'), said('d', '027', 'ignored'), said('d', '027', 'ignored', 'not default'), said('d', '027', 'ignored')].join('') })
+
+  await put('/words', '#!/usr/bin/env -S awk -f\n{ print $2 }\n', 0o755)
+  await put('/named', '#!/bin/echo\n', 0o755)
+  await put('/nobody', '#!/bin/nobody\n', 0o755)
+  await put('/own', '#!/usr/bin/env bash\necho "$0 $1"\n', 0o755)
+  assert.deepEqual(await run(app, 'echo a b | /mnt/words; cd /; mnt/own c; cd /mnt; ./named d'), { exitCode: 0, stdout: 'b\nmnt/own c\n./named d\n', stderr: '' })
+  assert.deepEqual(await run(app, '/mnt/nobody'), { exitCode: 127, stdout: '', stderr: 'sh: /mnt/nobody: bad interpreter: No such file or directory\n' })
+  // Where a run ends, the session goes on
+  assert.equal(present((await runOnOs(app, { name: 'dev', cmd: 'cd /mnt/e; (cd /)' })).result).cwd, '/mnt/e')
+  assert.equal(present((await runOnOs(app, { name: 'dev', cmd: 'cd ..', cwd: '/mnt/e' })).result).cwd, '/mnt')
+})
+
 test('chmod changes the mode on the drive for later runs, ./script follows it, and every replica agrees', async t => {
   const { app, put, store, open } = await openOs(t)
   await put('/build.sh', '#!/bin/sh -e\necho "built $1"\nfalse\necho never\n', 0o644)
@@ -254,8 +278,9 @@ test('bash, dash and sh are the installed package of that name by every spelling
       const ran = await run(app, cmd)
       assert.deepEqual(ran, { exitCode: 0, stdout: packaged ? `package:${name}\0s\0a\0` : 'ours a\n', stderr: '' }, cmd)
     }
-    for (const script of [`${shell}-path`, `${shell}-env`]) {
-      assert.deepEqual(await run(app, `./${script} a`), { exitCode: 0, stdout: packaged ? `package:${shell}\0./${script}\0a\0` : 'ours a\n', stderr: '' }, script)
+    // The first line's own name for it
+    for (const [script, name] of [[`${shell}-path`, `/bin/${shell}`], [`${shell}-env`, shell]] as const) {
+      assert.deepEqual(await run(app, `./${script} a`), { exitCode: 0, stdout: packaged ? `package:${name}\0./${script}\0a\0` : 'ours a\n', stderr: '' }, script)
     }
     // Started by its name rather than from a command line, and with a script on its input
     if (shell !== 'sh') {
