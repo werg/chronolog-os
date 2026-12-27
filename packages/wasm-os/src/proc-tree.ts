@@ -46,6 +46,20 @@ export const INTERACTIVE_APPS = Object.freeze({
     manifestPath: appArtifact('pi.continuation.json'),
     description: 'Minimalist POSIX coding agent TUI with virtual OpenAI LLM bridge',
   }),
+  'freedoom': Object.freeze({
+    name: 'freedoom',
+    kind: 'canvas',
+    wasmPath: appArtifact('freedoom.continuation.wasm'),
+    manifestPath: appArtifact('freedoom.continuation.json'),
+    description: 'Freedoom for up to four players, a live process (freedoom.lib.zip is its package)',
+  }),
+  'life': Object.freeze({
+    name: 'life',
+    kind: 'canvas',
+    wasmPath: appArtifact('life.continuation.wasm'),
+    manifestPath: appArtifact('life.continuation.json'),
+    description: 'Conway\'s Game of Life on one board for everybody, a live process',
+  }),
 })
 
 /** Load a continuation program made ahead (`pi`). */
@@ -188,7 +202,7 @@ export async function bindProcTree(app: BindApp, {
 
 class ProcRefused extends Error {}
 
-function submissionError(refused: boolean, reason: string | null | undefined, operationId: string | undefined) {
+export function submissionError(refused: boolean, reason: string | null | undefined, operationId: string | undefined) {
   const ErrorType = refused ? ProcRefused : Error
   return Object.assign(new ErrorType(`PROC_TREE_REFUSED:${reason ?? 'refused'}`), { reason, operationId, phase: 'materialized', ...(refused && { outcome: 'rejected' }) })
 }

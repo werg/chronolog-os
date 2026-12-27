@@ -101,7 +101,7 @@ export async function liveFixtureProgram() {
     const mod = binaryen.parseText(WAT)
     try {
       if (!mod.validate()) throw new Error('live fixture does not validate')
-      compiled = compileWasmContinuation(mod.emitBinary(), { maxMemoryBytes: 1 << 20, stackMemoryBytes: 64 * 1024, allowWasi: true })
+      compiled = compileWasmContinuation(mod.emitBinary(), { maxMemoryBytes: 1 << 20, stackMemoryBytes: 64 * 1024, allowWasi: true, residency: true })
     } finally { mod.dispose() }
   }
   return compiled

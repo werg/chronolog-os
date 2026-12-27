@@ -21,6 +21,9 @@ export const LIVE_IDLE_MS = 10 * 60_000
 /** Of one command. More is refused, whatever it would cost. */
 const MAX_TICKS = 100_000
 
+/** Asked in the log: the digest, and a picture, which the process keeps for whoever looks at it without running it (a preview, its history). */
+const SEEN = { draw: 0, digest: true }
+
 const refuse = (code: string) => ({ ok: false as const, code: 'proc:' + code })
 const natural = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0
 const principal = (tx: ProcTx): string => tx.account || tx.author
@@ -60,14 +63,15 @@ export function liveAction(state: TreeState, tx: ProcTx, ctx: ProcContext, tools
   const input: ProcCommand = tx.payload, { action } = input, nowMs = Number(tx.clockMs) || 0
   const live = state?.live
   if (action === 'openLive') {
-    const { pid, seats } = input
-    if (typeof pid !== 'string' || !natural(seats) || seats < 1 || seats > MAX_LIVE_SEATS) return refuse('invalid_live')
+    // A game that goes on from a checkpoint of another one is at that one's tick, which the program checks
+    const { pid, seats, tick = 0 } = input
+    if (typeof pid !== 'string' || !natural(tick) || !natural(seats) || seats < 1 || seats > MAX_LIVE_SEATS) return refuse('invalid_live')
     if (live !== undefined) return refuse('live_already')
     if (!tools.may(state, pid, 'owner')) return refuse('live_denied')
     if (state.procs[pid]?.waitReason !== 'stdin') return refuse('live_not_ready')
-    const out = go(state, pid, liveLines(0, [], seats, { digest: true }), 0, tools)
+    const out = go(state, pid, liveLines(tick, [], seats, SEEN), tick, tools)
     if ('ok' in out) return out
-    return { ...out.ran, state: { ...out.ran.state, live: { pid, tick: 0, digest: out.digest, seats: Array<null>(seats).fill(null) } } }
+    return { ...out.ran, state: { ...out.ran.state, live: { pid, tick, digest: out.digest, seats: Array<null>(seats).fill(null) } } }
   }
   if (live === undefined) return refuse('not_live')
   const { pid, seats } = live
@@ -99,7 +103,7 @@ export function liveAction(state: TreeState, tx: ProcTx, ctx: ProcContext, tools
   if (!seats.some(sits)) return refuse('live_denied')
   if (from !== live.tick) return refuse('live_tick')
   const tick = rows.reduce((sum, [count]) => sum + count, live.tick)
-  const out = go(state, pid, liveLines(live.tick, rows, seats.length, { digest: true }), tick, tools)
+  const out = go(state, pid, liveLines(live.tick, rows, seats.length, SEEN), tick, tools)
   if ('ok' in out) return out
   if (liveDigest(out.digest, seats.map(seat => seat?.key ?? null)) !== digest) return refuse('live_digest')
   const played = seats.map((seat, i) => seat !== null && rows.some(([, row]) => typeof row[i] === 'string' && row[i] !== '-') ? { ...seat, atMs: nowMs } : seat)

@@ -510,7 +510,7 @@ export default componentProgram({
       { name: 'claimVirtualHttp', description: 'Claim one active virtual HTTP request before an external call', input: anyObj },
       { name: 'completeVirtualHttp', description: 'Resume one active virtual HTTP request with its claimed response', input: anyObj },
       { name: 'openLive', description: 'Let a process that speaks the live protocol run by ticks, with so many seats',
-        input: { type: 'object', properties: { pid: { type: 'string' }, seats: { type: 'integer', minimum: 1, maximum: 16 } }, required: ['pid', 'seats'], additionalProperties: false } },
+        input: { type: 'object', properties: { pid: { type: 'string' }, seats: { type: 'integer', minimum: 1, maximum: 16 }, tick: { type: 'integer', minimum: 0 } }, required: ['pid', 'seats'], additionalProperties: false } },
       { name: 'seat', description: 'Take a seat of the live process, the first free one unless it is named, or leave it',
         input: { type: 'object', properties: { slot: { type: 'integer', minimum: 0 }, leave: { type: 'boolean' } }, additionalProperties: false } },
       { name: 'live', description: 'Run a stretch of ticks that was played live: refused if the program comes to another digest',

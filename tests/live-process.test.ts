@@ -5,6 +5,8 @@ import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, Lo
 import { MemoryBytesStore } from '@chronolog/records'
 import { processTreeTopic } from '../packages/wasm-os/src/jobs.ts'
 import { liveAnswer, liveDigest, liveLines, type LiveRows } from '../packages/wasm-os/src/live-lines.ts'
+import { serveLiveProcesses } from '../packages/wasm-os/src/live-process.ts'
+import { leaveSeat, liveTree, openLiveProcessIn, openLiveSession, takeSeat } from '../packages/wasm-os/src/live-session.ts'
 import { LIVE_IDLE_MS, type LiveTree } from '../packages/wasm-os/src/live-tree.ts'
 import { bindProcTree } from '../packages/wasm-os/src/proc-tree.ts'
 import type { ProcRecord } from '../packages/wasm-os/src/shapes.ts'
@@ -90,6 +92,84 @@ test('a stretch played live runs again in the process, on every device, and only
   assert.deepEqual(present(await live(bob)).seats.map(seat => seat?.key), [eve.id, bob.id])
   assert.equal(await say(eve, ['seat', { slot: 1, leave: true }]), 'proc:seat_denied')
   assert.equal(await say(bob, ['seat', { leave: true }]), null)
+})
+
+for (const where of ['in this thread', 'in a worker'] as const) test(`a process runs live ${where}: ticks are in no command, and what is sealed the log's own run comes to`, { timeout: 120_000 }, async t => {
+  const { owner, open, say, live, proc } = await room(t), [ada, bob] = [await open(), await open()]
+  const { descriptorRef } = await bindProcTree(ada, { rootPid: 'game', compiledProgram: await liveFixtureProgram(), maxFuel: 50_000_000 })
+  const halt = { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 50_000_000, quantumFuel: 50_000_000 }
+  assert.equal(await say(ada, ['spawn', { pid: 'game', descriptorRef, halt, tty: { cols: 80, rows: 25 }, permissions: { deliver: 'writers' }, runFirstQuantum: true }]), null)
+  let worker: MessagePort | undefined
+  if (where === 'in a worker') {
+    const { port1, port2 } = new MessageChannel()
+    t.after(() => { port1.close(); port2.close() })
+    serveLiveProcesses(port2)
+    worker = port1
+  }
+  const faults: string[] = [], options = { topic: TOPIC, hz: 100, segment: 50, every: 5, onFault: (e: Error) => { faults.push(e.message) }, ...(worker === undefined ? {} : { worker }) }
+  assert.equal(await liveTree(ada, TOPIC), null)
+  await assert.rejects(openLiveSession(ada, options), /LIVE_PROCESS_NOT_OPEN/u)
+  await openLiveProcessIn(ada, TOPIC, { pid: 'game', seats: 2 })
+  await takeSeat(ada, TOPIC)
+  const sync = async () => { for (const app of [ada, bob, ada, bob]) await app.sync() }
+  await sync()
+  await assert.rejects(takeSeat(bob, TOPIC, 0), /proc:seat_taken/u)
+
+  const run = await openLiveSession(ada, options)
+  t.after(() => run.close())
+  assert.deepEqual([run.tick, run.seat], [0, 0])
+  const before = await proc(ada), until = async (tick: number) => {
+    for (const end = Date.now() + 40_000; run.tick < tick && Date.now() < end;) {
+      const out = await run.step('3')
+      if (out !== null) assert.deepEqual(out.picture, { frame: null, shown: {} })
+      await new Promise(done => setTimeout(done, 5))
+    }
+  }
+  await until(30)
+  assert.deepEqual([await proc(ada), run.counts.refused], [before, 0], 'the log knows of no tick yet')
+  await run.seal()
+  const first = present(await live(ada))
+  assert.ok(first.tick >= 20, String(first.tick))
+  // The first input is for every tick that is open by then, so none may be without, or some; then it is the same one for each
+  const without = Array.from({ length: first.tick }, (_, n) => n).find(n => first.digest === liveSum([[n, ['-', '-']], [first.tick - n, ['3', '-']]]))
+  assert.ok(without !== undefined, `${first.digest} after ${first.tick} ticks`)
+
+  // Somebody else sits down: the run goes on from the log's state, with the new seat
+  await sync()
+  await takeSeat(bob, TOPIC)
+  await sync()
+  await until(first.tick + 40)
+  await run.seal()
+  const second = present(await live(ada))
+  assert.ok(second.tick > first.tick)
+  assert.deepEqual([second.seats.map(seat => seat?.key), run.counts.refused, faults], [[ada.id, bob.id], 0, []])
+  // A device that was never there runs the commands and comes to the same
+  await sync()
+  const cold = await open(owner, null), there = present(await live(cold))
+  assert.deepEqual([there.tick, there.digest, await proc(cold)], [second.tick, second.digest, await proc(ada)])
+  run.close()
+  await leaveSeat(ada, TOPIC)
+  assert.equal(present(await live(ada)).seats[0], null)
+})
+
+test('a game goes on from a moment of another one, at that one\'s tick and no other', { timeout: 60_000 }, async t => {
+  const { open, say, proc } = await room(t), ada = await open(), again = processTreeTopic('again')
+  const { descriptorRef } = await bindProcTree(ada, { rootPid: 'game', compiledProgram: await liveFixtureProgram(), maxFuel: 50_000_000 })
+  const halt = { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 50_000_000, quantumFuel: 50_000_000 }
+  const spawn = { descriptorRef, halt, tty: { cols: 80, rows: 25 }, permissions: { deliver: 'writers' }, runFirstQuantum: true }
+  const rows: [number, string[]][] = [[40, ['3', '-']]], digest = liveDigest(liveSum(rows), [ada.id, null])
+  assert.equal(await say(ada, ['spawn', { ...spawn, pid: 'game' }], ['openLive', { pid: 'game', seats: 2 }], ['seat', {}], ['live', { from: 0, runs: rows, digest }]), null)
+  const checkpointRoot = present((await proc(ada)).checkpointRoot)
+  await bindProcTree(ada, { rootPid: 'again', descriptors: [present(descriptorRef)] })
+  const from = async (tick: number) => {
+    const updates = [['spawn', { ...spawn, pid: 'again', initialCheckpointRoot: checkpointRoot }], ['openLive', { pid: 'again', seats: 2, tick }]] as const
+    const { outcome, rejectionCode } = await (await ada.submit({ updates: updates.map(([command, args]) => ({ topic: again, command, input: { command, arguments: args } })) })).materialized()
+    return outcome === 'accepted' ? null : rejectionCode ?? outcome
+  }
+  assert.equal(await from(39), 'proc:live_ended')
+  assert.equal(await liveTree(ada, again), null)
+  assert.equal(await from(40), null)
+  assert.deepEqual(await liveTree(ada, again), { pid: 'again', tick: 40, digest: liveSum(rows), seats: [null, null] })
 })
 
 test('a program that doesn\'t speak the protocol is not opened, and stays as it was', { timeout: 60_000 }, async t => {

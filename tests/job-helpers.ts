@@ -81,10 +81,13 @@ export async function openJobOs(
     os: osOptions = { packages: {} },
     factFuel,
     shared,
+    claimAnySize,
   }: {
     os?: Partial<Parameters<typeof createOs>[1]>
     factFuel?: NonNullable<Parameters<typeof createLog>[1]['domains']>[number]['factFuel']
     shared?: import('@chronolog/peer-session/log-service').ContentHost
+    /** The first session claims steps too whose result is larger than what running them again costs. */
+    claimAnySize?: boolean
   } = {},
 ) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), ...(shared === undefined ? {} : { content: [shared] }) })
@@ -94,7 +97,7 @@ export async function openJobOs(
   /** `reducerHost`: the session makes its steps in this host's workers. */
   const open = (derive: import('./helpers.ts').DeriveOptions, { reducerHost }: { reducerHost?: ReturnType<typeof import('@chronolog/peer-session/native').createNodeReducerHostAt> } = {}) =>
     LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0, builtins: osBuiltins(), derive, ...(reducerHost === undefined ? {} : { reducerHost }) })
-  const app = await open({ policy: { mode: 'execute' }, attest: 'all' })
+  const app = await open({ policy: { mode: 'execute' }, attest: 'all', ...(claimAnySize === undefined ? {} : { claimAnySize }) })
   assert.ok(app.session.authority)
   t.after(() => app.close())
   await app.sync()

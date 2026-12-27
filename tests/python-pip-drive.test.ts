@@ -87,7 +87,7 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   const descriptor = await putJobProgram(cas, await interpreterJobProgram(wasm), { image: await putWasiImage(cas, packages), maxFuel: CELL_FUEL })
   // Applying the linked files to the drive is metered separately from Python.
   const g = await openJobOs(t, () => ({ python: { descriptor, maxFuel: CELL_FUEL } }),
-    { shared: await sharedImageContent(shared, { roots: builds, descriptors: [descriptor] }) })
+    { shared: await sharedImageContent(shared, { roots: builds, descriptors: [descriptor] }), claimAnySize: true })
   // The Desktop starts with a shared directory. Without a drive root a
   // process has only its private overlay and cannot link files into a drive.
   const seeded = await (await g.app.submit({ updates: [{
@@ -138,7 +138,7 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   }
 
   // A second peer that executes every step itself, and a kernel of its own there.
-  const other = await g.open({ policy: { mode: 'execute' }, attest: 'all' })
+  const other = await g.open({ policy: { mode: 'execute' }, attest: 'all', claimAnySize: true })
   let open = true
   t.after(() => open && other.close())
   await other.caughtUp()

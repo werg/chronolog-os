@@ -81,6 +81,18 @@
       "types": "./dist/timeline.d.ts",
       "default": "./dist/timeline.js"
     },
+    "./live-lines": {
+      "types": "./dist/live-lines.d.ts",
+      "default": "./dist/live-lines.js"
+    },
+    "./live-process": {
+      "types": "./dist/live-process.d.ts",
+      "default": "./dist/live-process.js"
+    },
+    "./live-session": {
+      "types": "./dist/live-session.d.ts",
+      "default": "./dist/live-session.js"
+    },
     "./proc-tree": {
       "types": "./dist/proc-tree.d.ts",
       "default": "./dist/proc-tree.js"
