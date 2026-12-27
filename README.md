@@ -106,12 +106,12 @@ You need Node 24, npm and Git. WASI builds need Nix with flakes; Rust packages n
 
 ```sh
 npm ci --ignore-scripts
-node scripts/fetch-os-image.ts   # the OS image's files, about 110 MB, kept in ~/.cache
-npm test                          # same as npm run verify
-npm run test:rust                 # for Rust changes
+npm run check       # types, the Chronolog pin and the indexes, under a minute
+npm test            # everything a change has to pass; fetches the OS image first
+npm run test:rust   # for Rust changes
 ```
 
-`npm test` type-checks every JavaScript file (`npm run typecheck`), fetches the OS image, checks the Chronolog packages, then runs the models, portable tests and VFS chaos suite. The test runner treats a skipped test as a failure. For a focused rerun, use `node scripts/test-strict.ts <test file>` or `--group <name>`.
+`npm test` runs `npm run check`, fetches what the tests read (`npm run fetch`, kept in `~/.cache`), then checks the npm packages and runs the models, the portable tests and the VFS chaos suite. A skipped test counts as a failure. For one test file use `node scripts/test-strict.ts <test file>`, for one group `--group <name>`. [checks.yml](.github/workflows/checks.yml) runs the same on GitHub, each check in a job of its own.
 
 Before you change behavior, read [AGENTS.md](AGENTS.md) and the [verification guide](docs/VERIFICATION.md). They list what must stay identical across execution paths and which checks each kind of change needs.
 

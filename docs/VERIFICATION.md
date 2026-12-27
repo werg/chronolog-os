@@ -4,16 +4,15 @@ For the same admitted inputs and clock, compare the result, state and RAM roots,
 
 ## Start in a clean checkout
 
-Use Node 24, npm and Git. The tests need no Python, Nix or C compiler on the host: they run the image's CPython, and the `clang` group compiles with the image's Clang. `npm test` type-checks, validates the npm-pinned `@chronolog/*` packages, checks the Wasm app and distributable package, explores the models, and runs the portable tests and the VFS chaos suite.
+Use Node 24, npm and Git. The tests need no Python, Nix or C compiler on the host: they run the image's CPython, and the `clang` group compiles with the image's Clang. `npm run check` type-checks and validates the pins and indexes in under a minute. `npm test` starts with it, fetches the files the image, its C toolchain and the live processes are made of (`npm run fetch`), validates the npm-pinned `@chronolog/*` packages, checks the Wasm app and distributable package, explores the models, and runs the portable tests and the VFS chaos suite.
 
 ```sh
 npm ci --ignore-scripts
-node scripts/fetch-os-image.ts
-node scripts/fetch-clang-image.ts
+npm run check
 npm test
 ```
 
-The OS image's files are not in Git. `packages/nix-autoport/image-files.json` lists each one with its SHA-256 and names the archive that `fetch-os-image.ts` downloads, checks and keeps in `~/.cache/chronolog-os/os-image`, so another worktree on the same machine fetches nothing. A test that needs the image fails with `OS_IMAGE_NOT_FETCHED` and this command when the files are not there.
+The OS image's files are not in Git. `packages/nix-autoport/image-files.json` lists each one with its SHA-256 and names the archive that `fetch-os-image.ts` downloads, checks and keeps in `~/.cache/chronolog-os/os-image`, so another worktree on the same machine fetches nothing. `scripts/test-strict.ts` fetches them too when the checkout lacks them or has an older image's. Files somebody built there are never replaced: the tests run on them.
 
 To change the image, build it (`scripts/nix-autoport.ts preinstall`, `scripts/build-python-image.ts`, `scripts/build-job-programs.ts --changed`), then run `node scripts/pack-os-image.ts`. It first makes the builds that the image lacks: the coding tools', and those a Python job takes of the image's extension modules (numpy's, scipy's), which compile when a module, the Python job's limits or Chronolog's compiler changed (`--jobs` at a time). It writes the archive and `image-files.json`, and prints the command that publishes the archive. The publisher uploads it before the index is pushed. A file that `preinstalled.json`, `jobs.json`, `python.json` or `tool-builds.json` names and `image-files.json` lacks is an error in the fetch, in `npm test` and in `tests/os-image-fetch.test.ts`. A fetch never replaces files you built yourself unless you pass `--force`.
 
@@ -22,6 +21,8 @@ When the release includes a compiler index, the package check requires every fil
 `npm run verify` is the same command. For a focused rerun use `node scripts/test-strict.ts tests/process-writes.test.ts` or pass `--group` and a group name. `portable` is every test file that [the runner](../scripts/test-strict.ts) does not list under a group needing its own environment, so a new test file needs no registration. The runner rejects failures, skips, todos and files without a passing test, so a group whose artifacts this machine lacks fails rather than passing on skips.
 
 ## Reusing WASI builds
+
+Nix takes what the workflows on main built before from <https://chronolog-os.cachix.org> (`nixConfig` in [flake.nix](../flake.nix); Nix asks once whether you accept it, `--accept-flake-config` says yes). The [setup action](../.github/actions/nix/action.yml) writes there only on main. The cache is no part of a build: without it Nix makes the same outputs from source. The two builds the release compares don't read it.
 
 A main push runs the WASI matrix once through the OS release plan. Changes to build inputs trigger verification. Publishing still requires a version change or an explicit publish dispatch. Pull requests run the comparison workflow directly.
 

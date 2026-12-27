@@ -1,5 +1,10 @@
 {
   description = "Locked WASI commands for the Chronolog sandbox";
+  # What this repository's workflows built: compilers, Python, Node and the image
+  nixConfig = {
+    extra-substituters = [ "https://chronolog-os.cachix.org" ];
+    extra-trusted-public-keys = [ "chronolog-os.cachix.org-1:WTOJ3XbMaqNxHTROlbI0FSBIDf/E4b/aGiW/JW9TjwY=" ];
+  };
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     rust-overlay = {

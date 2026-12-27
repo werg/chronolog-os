@@ -162,7 +162,7 @@ jobs:
           unzip -q verified/typst.lib.zip -d packages/specialty/artifacts/typst-lib
           node scripts/test-strict.ts --group specialty
           node packages/specialty/duckdb/build.ts --test-native
-          # The same bytes as in the commit: the workflow "Wasm apps and OS performance" runs these tests on it.
+          # The same bytes as in the commit: the workflow "Checks" runs these tests on it.
           if ! git diff --stat --exit-code -- packages/wasm-os/artifacts packages/wasm-os-tools/artifacts; then
             node scripts/test-strict.ts --group portable
           fi

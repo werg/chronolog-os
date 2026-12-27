@@ -5,6 +5,7 @@ import { run } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { resolve, relative } from 'node:path'
 import { globSync } from 'node:fs'
+import { fetchOsImage } from './fetch-os-image.ts'
 
 const tests = (...names: string[]) => names.map(name => 'tests/' + name + '.test.ts')
 // What needs more than a checkout with Node: each group names the files its environment runs.
@@ -72,9 +73,18 @@ export async function checkTests(
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let files = process.argv.slice(2)
   if (files[0] === '--group') {
-    const group = files[1] as keyof typeof groups
-    if (files.length !== 2 || !Object.hasOwn(groups, group)) throw new Error('Expected one known test group')
-    files = groups[group]
+    // --part 2/4: the second of four parts, for machines that share a group
+    const [, name, option, part] = files, group = name as keyof typeof groups
+    const [, at, of] = /^([1-9]\d*)\/([1-9]\d*)$/u.exec(part ?? '1/1') ?? []
+    if ((files.length !== 2 && !(files.length === 4 && option === '--part')) || !Object.hasOwn(groups, group) || at === undefined || Number(at) > Number(of)) {
+      throw new Error(`Expected --group <${Object.keys(groups).join('|')}> [--part i/n]`)
+    }
+    files = groups[group].filter((_, i) => i % Number(of) === Number(at) - 1)
+  }
+  // The image's files as this checkout's indexes name them; what somebody built here is tested as it is
+  try { await fetchOsImage() } catch (error) {
+    if (!(error instanceof Error && error.message.startsWith('OS_IMAGE_LOCAL_CHANGES'))) throw error
+    console.error(error.message)
   }
   if (!(await checkTests(files)).ok) process.exitCode = 1
 }

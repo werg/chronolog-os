@@ -105,6 +105,11 @@ async function main() {
     fail(`CLANG_IMAGE_INDEX_MISSING:${values.index}`)
   }
   const out = resolve(values.out ?? join(dirname(values.index), 'artifacts', index?.dir ?? 'clang'))
+  const present = (path: string, digest: string) => { try { return sha256(readFileSync(join(out, path))) === digest } catch { return false } }
+  if (values.archive === undefined && Object.entries((index as ClangImageIndex).files).every(([path, digest]) => present(path, digest))) {
+    console.log('clang: every indexed file is present')
+    return
+  }
   const files = unpackClangImage(await readArchive(source), { index, sha256: expected })
   installClangImage(files, out)
   const bytes = [...files.values()].reduce((n, b) => n + b.length, 0)

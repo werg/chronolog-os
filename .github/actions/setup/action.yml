@@ -1,0 +1,14 @@
+name: Set up a checkout
+description: Node, the packages, and the files the OS image, its C toolchain and the live processes are made of
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+        cache: npm
+    - shell: bash
+      run: npm ci --ignore-scripts
+    - uses: ./.github/actions/os-image
+    - shell: bash
+      run: npm run fetch

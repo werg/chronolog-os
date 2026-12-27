@@ -7,7 +7,7 @@ on:
   schedule:
     - cron: '17 4 * * 3'
   pull_request:
-    paths:
+    paths: &made-of
       - '.github/actions/wasi-output/**'
       - '.github/actions/os-image/**'
       - 'flake.*'
@@ -36,33 +36,7 @@ on:
       - '.github/workflows/python-image.yml'
   push:
     branches: [main]
-    paths:
-      - '.github/actions/wasi-output/**'
-      - '.github/actions/os-image/**'
-      - 'flake.*'
-      - 'packages/nix-autoport/python/**'
-      - 'packages/nix-autoport/clang/**'
-      - 'packages/nix-autoport/image-files.json'
-      - 'packages/wasi-posix/include/**'
-      - 'packages/wasi-posix/src/**'
-      - 'packages/wasi-posix/Makefile'
-      - 'packages/wasm-os/src/cpython.ts'
-      - 'packages/wasm-os/src/python-libs.ts'
-      - 'packages/wasm-os/src/python-node.ts'
-      - 'packages/wasm-os/src/jobs.ts'
-      - 'packages/wasm-os/src/env.ts'
-      - 'packages/wasm-os/src/preinstalled.ts'
-      - 'scripts/build-python-image.ts'
-      - 'scripts/build-job-programs.ts'
-      - 'scripts/build-python-job-builds.ts'
-      - 'scripts/fetch-clang-image.ts'
-      - 'tests/python-extension-jobs.test.ts'
-      - 'tests/python-wheels-runtime.test.ts'
-      - 'tests/python-pip-drive.test.ts'
-      - 'tests/fixtures/python-extension/**'
-      - 'tests/python-sdist-build.test.ts'
-      - 'tests/fixtures/python-sdist/**'
-      - '.github/workflows/python-image.yml'
+    paths: *made-of
 
 concurrency:
   group: python-image-${{ github.event_name }}-${{ github.ref }}
@@ -81,7 +55,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - uses: ./.github/actions/nix
+        with:
+          cachix-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
       - uses: ./.github/actions/wasi-output
         with:
           package: autoport.python.image.dynamic
@@ -111,7 +87,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - uses: ./.github/actions/nix
+        with:
+          cachix-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
       - uses: ./.github/actions/wasi-output
         with:
           package: autoport.python.image.dynamic
