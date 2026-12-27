@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Browser-safe: the `chronolog-pkg/v1` form of one WASI command.
-import { casRef, putBlobDag, putPackageDag, putTreeDag, wasiProcV3BuildKey, wasiProcV3BuildSource } from '@chronolog/peer-session/kernel'
+import { casRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { sha256Hex } from './internal/util.ts'
+import { toolBuildKey, toolLowering } from './program-forms.ts'
 import { admitWasmProgram, wasmImportNames } from './wasm-admit.ts'
 
-export { wasmImportNames }
+export { toolBuildKey, toolLowering, wasmImportNames }
 
 import type { ContentAddressedStore } from '@chronolog/peer-session/kernel'
 export type PackageTool = import('@chronolog/peer-session/kernel').ChronologPackageNode['tool']
@@ -16,38 +17,6 @@ export type ToolBuild = { root: string, tool?: string, sourceHash?: string, maxM
 export type ToolBuildsIndex = { format: string, dir: string, programs: Record<string, ToolBuild> }
 
 const prebuildMemo: Map<string, { key: string, builtBytes: Uint8Array }> = new Map()
-
-/**
- * The form tools are built in: it stops where the tool waits for another process, which one that others start has to, and
- * a run takes it wherever the tool runs.
- */
-const TOOL_LOWERING = 'stopping'
-const DLOPEN = [3, ...new TextEncoder().encode('env'), 6, ...new TextEncoder().encode('dlopen'), 0]
-
-/** The form a run of this tool takes: one that loads libraries has only one, `main`. */
-export function toolLowering(bytes: Uint8Array): 'main' | 'stopping' {
-  let at = 8
-  while (at < bytes.length) {
-    const id = bytes[at++]
-    let size = 0, shift = 0, byte
-    do { byte = bytes[at++] ?? 0; size += (byte & 127) * 2 ** shift; shift += 7 } while (byte & 128)
-    if (id === 2) {
-      const dlopen0 = DLOPEN[0]!
-      for (let from = at; (from = bytes.indexOf(dlopen0, from)) !== -1 && from < at + size; from++) {
-        if (DLOPEN.every((b, i) => bytes[from + i] === b)) return 'main'
-      }
-    }
-    if (id !== undefined && id >= 2) break
-    at += size
-  }
-  return TOOL_LOWERING
-}
-
-/** The key a run asks for the build of a tool by. */
-export function toolBuildKey(wasmBytes: Uint8Array, maxMemoryBytes: number) {
-  const lowering = toolLowering(wasmBytes)
-  return wasiProcV3BuildKey(wasiProcV3BuildSource(wasmBytes, lowering), { maxMemoryBytes, lowering })
-}
 
 /**
  * Pre-instrument a `wasm32-wasip1` binary with `wasiProcV3Build` and store its ready-to-run

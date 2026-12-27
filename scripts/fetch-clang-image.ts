@@ -106,7 +106,7 @@ async function main() {
   }
   const out = resolve(values.out ?? join(dirname(values.index), 'artifacts', index?.dir ?? 'clang'))
   const present = (path: string, digest: string) => { try { return sha256(readFileSync(join(out, path))) === digest } catch { return false } }
-  if (values.archive === undefined && Object.entries((index as ClangImageIndex).files).every(([path, digest]) => present(path, digest))) {
+  if (values.archive === undefined && Object.entries((index as { files: Record<string, string> }).files).every(([path, digest]) => present(path, digest))) {
     console.log('clang: every indexed file is present')
     return
   }
