@@ -373,11 +373,24 @@ export interface LaunchOptions {
   env?: Record<string, string> | null
   permissions?: Partial<import('./shapes.ts').ProcPermissions>
   writes?: readonly string[] | null
-  protectFile?: { path: string, digest: string }
+  /** The drive's file that is refused when somebody else changed it since; by default the one that nano opens. */
+  protectFile?: string
   procs?: string
 }
+/** The file of the drive that `argv` edits, where that is known before it runs. */
+function editedFile(argv: readonly string[], cwd: string | null): string | undefined {
+  const [program = '', name] = argv
+  if (argv.length !== 2 || name === undefined || cwd === null || !['nano', 'rnano'].includes(program.split('/').pop() ?? '') || !/^(?![-+])[\w./-]+$/u.test(name)) return
+  const parts: string[] = []
+  for (const part of (name.startsWith('/') ? name : `${cwd}/${name}`).split('/')) {
+    if (part === '..') parts.pop()
+    else if (part && part !== '.') parts.push(part)
+  }
+  const path = '/' + parts.slice(1).join('/')
+  return parts[0] === 'mnt' && parts.length > 1 && parts.length <= 33 && path.length <= 1024 && parts.every(part => part.length <= 255) && !/[\0\\]/u.test(path) ? path : undefined
+}
 /** The two updates that start `argv` as a foreground job of `os/<name>` (`execOnOs` says what each option is). */
-export function launchUpdates({ name, argv, pid, tty, cwd = null, env = null, permissions, writes = null, protectFile, procs = 'procs' }: LaunchOptions): import('./shapes.ts').LogTopicUpdate[] {
+export function launchUpdates({ name, argv, pid, tty, cwd = null, env = null, permissions, writes = null, protectFile = editedFile(argv, cwd), procs = 'procs' }: LaunchOptions): import('./shapes.ts').LogTopicUpdate[] {
   const input = {
     command: { argv: argv.map(String), ...(cwd !== null ? { cwd } : {}), ...(env !== null ? { env } : {}) },
     pid, tty: { cols: tty.cols, rows: tty.rows }, ...(permissions ? { permissions } : {}), ...(writes ? { writes } : {}),

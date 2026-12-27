@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   checkedInteraction, guardSave, interactionUpdates, planProcOperation, posixTerminalInputPolicy, prepareProcessSubmission,
-  terminalJobStart, validProcSubmission,
+  validProcSubmission,
 } from '../packages/wasm-os/src/proc-interactions.ts'
+import { launchUpdates } from '../packages/wasm-os/src/jobs.ts'
 import { createProcessCoprocessor, PROC_ACTIVITY_FORMAT, processLiveStatus } from '../packages/wasm-os/src/proc-coprocessor.ts'
 import { createKernelSession, KERNEL_PROTOCOL, procTreeKernelTransport, type KernelTransport, type KernelUpdate } from '../packages/wasm-os/src/notebook-kernel.ts'
 import type { OsApp, ProcRecord } from '../packages/wasm-os/src/shapes.ts'
@@ -41,7 +42,10 @@ test('interactions and saves guard process basis, file protection, and reject st
   assert.equal(validProcSubmission(task, 'proc-tree/other'), false)
 
   // nano's file is protected from concurrent changes, and Enter in a line program saves to the drive
-  assert.deepEqual(terminalJobStart(['nano', '/mnt/shared/a.txt'], 'nano-1', '/mnt/shared'), { pid: 'nano-1', protectFile: '/shared/a.txt' })
+  const started = (argv: string[], cwd?: string) => launchUpdates({ name: 'dev', argv, pid: 'nano-1', tty: { cols: 80, rows: 24 }, cwd })[1]?.input
+  assert.deepEqual(started(['nano', '../a.txt'], '/mnt/shared/x'), { command: 'start', arguments: { pid: 'nano-1', protectFile: '/shared/a.txt' } })
+  for (const [argv, cwd] of [[['nano', '/tmp/a.txt'], '/mnt'], [['nano', '-v'], '/mnt'], [['nano', 'a.txt']], [['cat', 'a.txt'], '/mnt']] as [string[], string?][])
+    assert.deepEqual(started(argv, cwd), { command: 'start', arguments: { pid: 'nano-1' } })
   assert.equal(posixTerminalInputPolicy({ data: '\r', tty: { cols: 80, rows: 24, raw: false, echo: true, blockingStdin: true } }).flushVfs, true)
 
   // guardSave builds ancestor assertReads and rejects stale reads or directory deletes

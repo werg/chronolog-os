@@ -331,25 +331,6 @@ export function roomProcessPermissions(guests: GuestPolicy | null | undefined, r
   return permissions
 }
 
-/** The arguments of the `start` that follows an `exec` of `argv`. */
-export function terminalJobStart(argv: readonly string[], pid: string, cwd?: string): { pid: string, protectFile?: string } {
-  const a0 = argv[0]
-  const a1 = argv[1]
-  if (argv.length === 2 && a0 !== undefined && a1 !== undefined && ['nano', 'rnano'].includes(a0.split('/').pop() ?? '') &&
-      typeof cwd === 'string' && !/^[-+]/u.test(a1) && /^[\w./-]+$/u.test(a1)) {
-    const parts: string[] = []
-    for (const part of (a1.startsWith('/') ? a1 : `${cwd}/${a1}`).split('/')) {
-      if (part === '..') parts.pop()
-      else if (part && part !== '.') parts.push(part)
-    }
-    const path = '/' + parts.slice(1).join('/')
-    if (parts[0] === 'mnt' && isCanonicalVfsPath(path) && parts.length <= 33 && path.length <= 1024) {
-      return { pid, protectFile: path }
-    }
-  }
-  return { pid }
-}
-
 /** Whether `tty` is in POSIX canonical cooked line-mode (echo on, raw off). */
 export function isCookedLineTty(tty: Partial<Tty> | null | undefined) {
   return Boolean(tty?.echo === true && !tty.raw)
@@ -404,31 +385,6 @@ export function posixTerminalInputPolicy({ data = '', tty = null, prompt = '', s
 /** True when a local preview reached terminal process exit/kill and should flush staged edits. */
 export function terminalPreviewBarrier(proc: { status?: string } | null | undefined) {
   return proc?.status === 'exited' || proc?.status === 'killed'
-}
-
-export interface TerminalJobUpdatesOptions {
-  topic: string // the OS's
-  procTopic?: string
-  pid: string
-  argv: readonly string[]
-  cwd?: string
-  tty?: Partial<Tty> | null
-  permissions?: Partial<ProcPermissions> | null
-  extraUpdates?: readonly LogTopicUpdate[]
-}
-/**
- * Build the OS updates (`os/<name> exec` + `<procTopic> start`) to spawn a foreground job.
- * Callers with a window manager or other co-committed topics may pass `extraUpdates`.
- */
-export function terminalJobUpdates({ topic, procTopic = 'procs', pid, argv, cwd, tty, permissions, extraUpdates = [] }: TerminalJobUpdatesOptions): LogTopicUpdate[] {
-  const input: { command: { argv: readonly string[], cwd?: string }, pid: string, tty?: Partial<Tty> | null, permissions?: Partial<ProcPermissions> } = { command: { argv, cwd }, pid, tty }
-  if (permissions) input.permissions = permissions
-  const updates: LogTopicUpdate[] = [
-    { topic, command: 'exec', input },
-    { topic: procTopic, command: 'start', input: { command: 'start', arguments: terminalJobStart(argv, pid, cwd) } },
-  ]
-  if (Array.isArray(extraUpdates) && extraUpdates.length > 0) updates.push(...extraUpdates)
-  return updates
 }
 
 /** True when a `stepHistory` entry already carries renderable historical output (`stdout` or `frame`). */

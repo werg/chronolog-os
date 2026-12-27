@@ -154,8 +154,8 @@ device, and the prompt is a job of its image.
   `APPLY_NOT_TAKEN:<topic>`. `createOs`, `bindOsVfs` and the rest of this package do so for their topics.
   A program of your own gets them as `applyFrom { commands }`, and the sender is `tx.from.topic`.
 - `exec` is followed by `start { pid, protectFile }` to the process tree in the same write, else
-  it is refused as `os:exec_unstarted`. `execOnOs` does both. `terminalJobStart(argv, pid, cwd)` gives its
-  arguments, in place of `terminalJobApply`.
+  it is refused as `os:exec_unstarted`. `execOnOs` does both, and
+  `launchUpdates` (`./jobs`) gives the two updates to a page that sends more with them.
 - `upgradeOsServices` updates the mail and sudo programs and keeps the page's rules. `setSudoRules(app, { minQuorum, voters })`
   changes those.
 - `isOsRunModifying(state, outcome, before)` and `isMachineRunModifying` take the whole outcome.
