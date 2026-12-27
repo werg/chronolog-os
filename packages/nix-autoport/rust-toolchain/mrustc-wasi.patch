@@ -863,3 +863,177 @@ index 2a5eafb..a8d88a6 100644
  // - Unknown
  #else
  # warning "Unable to detect a suitable default target"
+diff --git a/src/main.cpp b/src/main.cpp
+index 1a580ebd..7af96487 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -745,7 +745,18 @@ int main(int argc, char *argv[])
+         trans_opt.panic_crate = params.codegen.panic_type == "" ? "panic_abort" : "panic_"+params.codegen.panic_type;
+         for(const char* libdir : params.lib_search_dirs ) {
+             // Store these paths for use in final linking.
+-            hir_crate->m_link_paths.push_back( libdir );
++            // MRUSTC_PATH_PREFIX_MAP=<old>=<new> (as `-ffile-prefix-map`): the metadata of a library
++            // must not name the directory it happened to be built in.
++            ::std::string   path = libdir;
++            if( const char* map = getenv("MRUSTC_PATH_PREFIX_MAP") ) {
++                if( const char* eq = ::std::strchr(map, '=') ) {
++                    ::std::string   from(map, eq);
++                    if( !from.empty() && path.compare(0, from.size(), from) == 0 && (path.size() == from.size() || path[from.size()] == '/') ) {
++                        path = eq+1 + path.substr(from.size());
++                    }
++                }
++            }
++            hir_crate->m_link_paths.push_back( path );
+         }
+         for(const char* libname : params.libraries ) {
+             hir_crate->m_ext_libs.push_back(::HIR::ExternLibrary { libname });
+diff --git a/src/hir_conv/constant_evaluation.cpp b/src/hir_conv/constant_evaluation.cpp
+index f52d0204..93bbb2c7 100644
+--- a/src/hir_conv/constant_evaluation.cpp
++++ b/src/hir_conv/constant_evaluation.cpp
+@@ -1696,10 +1696,10 @@ namespace {
+             auto r = local_state.read_param_float(ti.bits, val_r);
+             switch(op)
+             {
+-            case ::MIR::eBinOp::ADD:    dst.write_float(state, ti.bits, l + r);  break;
+-            case ::MIR::eBinOp::SUB:    dst.write_float(state, ti.bits, l - r);  break;
+-            case ::MIR::eBinOp::MUL:    dst.write_float(state, ti.bits, l * r);  break;
+-            case ::MIR::eBinOp::DIV:    dst.write_float(state, ti.bits, l / r);  break;
++            case ::MIR::eBinOp::ADD:    dst.write_float(state, ti.bits, float_result(l + r));  break;
++            case ::MIR::eBinOp::SUB:    dst.write_float(state, ti.bits, float_result(l - r));  break;
++            case ::MIR::eBinOp::MUL:    dst.write_float(state, ti.bits, float_result(l * r));  break;
++            case ::MIR::eBinOp::DIV:    dst.write_float(state, ti.bits, float_result(l / r));  break;
+             case ::MIR::eBinOp::MOD:
+             case ::MIR::eBinOp::ADD_OV:
+             case ::MIR::eBinOp::SUB_OV:
+@@ -2083,10 +2083,7 @@ namespace HIR {
+                         dst.write_uint( state, ti.bits, inval.read_uint(state, src_ti.bits) );
+                         break;
+                     case TypeInfo::Float:
+-                        if( ti.ty == TypeInfo::Signed )
+-                            dst.write_uint( state, ti.bits, static_cast<int64_t>(inval.read_float(state, src_ti.bits)) );
+-                        else
+-                            dst.write_uint( state, ti.bits, static_cast<uint64_t>(inval.read_float(state, src_ti.bits)) );
++                        dst.write_uint( state, ti.bits, float_to_int_saturate(inval.read_float(state, src_ti.bits), ti.bits, ti.ty == TypeInfo::Signed) );
+                         break;
+                     case TypeInfo::Other: {
+                         MIR_ASSERT(state, TU_TEST1(src_ty.data(), Path, .binding.is_Enum()), "Constant cast Variant to integer with invalid type - " << src_ty);
+@@ -2116,7 +2113,7 @@ namespace HIR {
+                         dst.write_float(state, ti.bits, ti.bits == 32 ? v.to_float() : v.to_double() );
+                         break; }
+                     case TypeInfo::Float:
+-                        dst.write_float(state, ti.bits, inval.read_float(state, src_ti.bits) );
++                        dst.write_float(state, ti.bits, float_result(inval.read_float(state, src_ti.bits)) );
+                         break;
+                     case TypeInfo::Other:
+                         MIR_TODO(state, "Cast " << src_ty << " to float");
+diff --git a/src/include/floats.hpp b/src/include/floats.hpp
+index 95b0a569..2cf87a72 100644
+--- a/src/include/floats.hpp
++++ b/src/include/floats.hpp
+@@ -1,5 +1,36 @@
+ #pragma once
+ #include <cstdint>
++#include <cmath>
++#include <limits>
++#include "int128.h"
++
++// What a constant evaluates to must not depend on the machine that the compiler runs on.
++
++/// The result of float arithmetic or of a cast between float widths: one quiet NaN, positive, whose
++/// payload is clear (Rust's `f64::NAN`). The host's own NaN is negative on x86 and positive on ARM,
++/// and wasm leaves it open. Not for copies: a NaN that the program states keeps its bits.
++static inline double float_result(double v) {
++    return v != v ? ::std::numeric_limits<double>::quiet_NaN() : v;
++}
++
++/// Rust's float-to-integer `as`, as the bits of the two's complement result: NaN is 0 and a value
++/// out of range saturates. C++ leaves both undefined, and x86 and ARM answer differently.
++static inline U128 float_to_int_saturate(double v, unsigned bits, bool is_signed) {
++    if( v != v )
++        return U128(0);
++    const unsigned value_bits = bits - (is_signed ? 1 : 0);
++    const U128 max = U128::max() >> (128 - value_bits);
++    const double limit = ::std::ldexp(1.0, static_cast<int>(value_bits));
++    if( v >= limit )
++        return max;
++    if( is_signed ? v <= -limit : v <= 0 )
++        return is_signed ? ~max : U128(0);
++    const double mag = ::std::fabs(::std::trunc(v));
++    const double two64 = ::std::ldexp(1.0, 64);
++    const double hi = ::std::floor(mag / two64);
++    const U128 rv( static_cast<uint64_t>(mag - hi * two64), static_cast<uint64_t>(hi) );
++    return v < 0 ? ~rv + U128(1) : rv;
++}
+ 
+ struct F16
+ {
+diff --git a/src/mir/optimise.cpp b/src/mir/optimise.cpp
+index 66c462ba..aef29420 100644
+--- a/src/mir/optimise.cpp
++++ b/src/mir/optimise.cpp
+@@ -15,6 +15,7 @@
+ #include <mir/visit_crate_mir.hpp>
+ #include <algorithm>
+ #include <cmath>
++#include <floats.hpp>
+ #include <iomanip>
+ #include <trans/target.hpp>
+ #include <trans/trans_list.hpp> // Note: This is included for inlining after enumeration and monomorph
+@@ -3565,16 +3566,10 @@ bool MIR_Optimise_ConstPropagate(::MIR::TypeResolve& state, ::MIR::Function& fcn
+                                 }
+                                 else if( const auto* vp = nv.opt_Float() )
+                                 {
+-                                    if( 0.0 <= vp->v && vp->v <= UINT64_MAX )
+-                                    {
+-                                        new_value = ::MIR::Constant::make_Uint({
+-                                            H::truncate_u(*te, U128(static_cast<uint64_t>(vp->v))),
+-                                            *te
+-                                            });
+-                                    }
+-                                    else {
+-                                        // UB: Casting float out of range?
+-                                    }
++                                    const unsigned bits =
++                                        *te == ::HIR::CoreType::U8 ? 8 : *te == ::HIR::CoreType::U16 ? 16 : *te == ::HIR::CoreType::U32 ? 32 :
++                                        *te == ::HIR::CoreType::U64 ? 64 : *te == ::HIR::CoreType::U128 ? 128 : Target_GetPointerBits();
++                                    new_value = ::MIR::Constant::make_Uint({ float_to_int_saturate(vp->v, bits, false), *te });
+                                 }
+                                 else
+                                 {
+@@ -3721,7 +3716,7 @@ bool MIR_Optimise_ConstPropagate(::MIR::TypeResolve& state, ::MIR::Function& fcn
+                                     break;
+                                 TU_ARMA(Float, le, re) {
+                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::ADD - " << val_l << " / " << val_r);
+-                                    new_value = ::MIR::Constant::make_Float({ le.v + re.v, le.t });
++                                    new_value = ::MIR::Constant::make_Float({ float_result(le.v + re.v), le.t });
+                                     }
+                                 TU_ARMA(Int  , le, re) {
+                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::ADD - " << val_l << " + " << val_r);
+@@ -3740,7 +3735,7 @@ bool MIR_Optimise_ConstPropagate(::MIR::TypeResolve& state, ::MIR::Function& fcn
+                                     break;
+                                 TU_ARMA(Float, le, re) {
+                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::SUB - " << val_l << " / " << val_r);
+-                                    new_value = ::MIR::Constant::make_Float({ le.v - re.v, le.t });
++                                    new_value = ::MIR::Constant::make_Float({ float_result(le.v - re.v), le.t });
+                                     }
+                                 TU_ARMA(Int, le, re) {
+                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::SUB - " << val_l << " - " << val_r);
+@@ -3759,7 +3754,7 @@ bool MIR_Optimise_ConstPropagate(::MIR::TypeResolve& state, ::MIR::Function& fcn
+                                     break;
+                                 TU_ARMA(Float, le, re) {
+                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::MUL - " << val_l << " / " << val_r);
+-                                    new_value = ::MIR::Constant::make_Float({ le.v * re.v, le.t });
++                                    new_value = ::MIR::Constant::make_Float({ float_result(le.v * re.v), le.t });
+                                     }
+                                 TU_ARMA(Int  , le, re) {
+                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::MUL - " << val_l << " * " << val_r);
+@@ -3778,7 +3773,7 @@ bool MIR_Optimise_ConstPropagate(::MIR::TypeResolve& state, ::MIR::Function& fcn
+                                     break;
+                                 TU_ARMA(Float, le, re) {
+                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::DIV - " << val_l << " / " << val_r);
+-                                    new_value = ::MIR::Constant::make_Float({ le.v / re.v, le.t });
++                                    new_value = ::MIR::Constant::make_Float({ float_result(le.v / re.v), le.t });
+                                     }
+                                 TU_ARMA(Int  , le, re) {
+                                     MIR_ASSERT(state, le.t == re.t, "Mismatched types for eBinOp::DIV - " << val_l << " / " << val_r);
