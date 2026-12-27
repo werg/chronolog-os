@@ -18,14 +18,14 @@ import { ownedTempDir } from './temp-dir.ts'
 
 const fixture = (name: string) => readFileSync(new URL(`fixtures/zk/${name}`, import.meta.url), 'utf8')
 const path = (name: string) => new URL(`fixtures/zk/${name}`, import.meta.url).pathname
-const proof = JSON.parse(fixture('base64.reference.bundle.json'))
+const proof = JSON.parse(fixture('notes.reference.bundle.json'))
 const earlier = JSON.parse(fixture('pipeline.reference.bundle.json'))
 const jet = JSON.parse(fixture('notes.jet.bundle.json'))
 /** The build whoever trusts the jet has checked. */
 const JET_IMAGE = jet.certificate.proof.image as string
-/** The program the bundle is about, and what it printed for "proved in the full image". */
-const { hash: MODULE } = await putBlobDag(new ContentAddressedStore({ store: new MemoryBytesStore() }), new Uint8Array(readFileSync(path('base64.wasm'))), 'public')
-const STDOUT = 'cHJvdmVkIGluIHRoZSBmdWxsIGltYWdl\n'
+/** The program the bundle is about, and what it printed: it reads a file of the drive and writes it in capitals to another. */
+const { hash: MODULE } = await putBlobDag(new ContentAddressedStore({ store: new MemoryBytesStore() }), new Uint8Array(readFileSync(path('notes.wasm'))), 'public')
+const STDOUT = 'ALPHA\nBETA GAMMA\nnotes: 017 bytes\n'
 const text = (value: string) => new TextEncoder().encode(value)
 const bytes = (hex: string) => new Uint8Array(Buffer.from(hex, 'hex'))
 /** A copy of a bundle with one blob's bytes changed (and re-keyed, so only the content is wrong). */
@@ -37,14 +37,14 @@ function withBlob(bundle: typeof proof, ref: string, edit: (bytes: Buffer) => Ui
 test('a sound proof is accepted: by the host, by the zk command in a process and by chronolog zk verify', async () => {
   assert.equal(proof.certificate.format, ZK_PROOF_FORMAT)
   const { open, hiding, ...run } = await verifyProcessProof(proof, { expect: { program: bytes(MODULE), stdout: text(STDOUT) } })
-  assert.deepEqual([run.program, run.args, run.place, (run.output as { stdout?: unknown }).stdout], [casRef(MODULE), ['base64'], '', STDOUT])
+  assert.deepEqual([run.program, run.args, run.place, (run.output as { stdout?: unknown }).stdout], [casRef(MODULE), ['notes', '/mnt/notes/a.txt', '/mnt/notes/upper.txt'], '', STDOUT])
   assert.equal(hiding, 'none', 'what the certificate keeps closed is no secret of an SP1 proof')
   // The input is not in the certificate. A checker who has it can compare
   assert.equal(open.input, undefined)
-  await verifyProcessProof(proof, { expect: { input: text('proved in the full image') } })
+  await verifyProcessProof(proof, { expect: { input: new Uint8Array() } })
   const { usage: _, ...inProcess } = await verifyProcessProofInProcess(proof)
   assert.deepEqual([inProcess.run, inProcess.place, inProcess.opened.program, inProcess.opened.args, inProcess.opened.stdout], [run.run, run.place, run.program, run.args, STDOUT])
-  assert.deepEqual(await runCli(['zk', 'verify', path('base64.reference.bundle.json')]), run)
+  assert.deepEqual(await runCli(['zk', 'verify', path('notes.reference.bundle.json')]), run)
 })
 
 test('nearest refusals: a changed run, another program, input, stdout or place, a jet nobody trusts', async () => {
@@ -54,7 +54,7 @@ test('nearest refusals: a changed run, another program, input, stdout or place, 
     await assert.rejects(verifyProcessProof(proof, { expect }), /ZK_PROOF_INVALID: WASI_PROCESS_RUN_MISMATCH/u)
   }
   await assert.rejects(verifyProcessProof(proof, { place: bytes('c0de') }), /ZK_PROOF_INVALID: WASI_PROCESS_PLACE_MISMATCH/u)
-  await assert.rejects(runCli(['zk', 'verify', path('base64.reference.bundle.json'), '--place', 'c0de']), /WASI_PROCESS_PLACE_MISMATCH/u)
+  await assert.rejects(runCli(['zk', 'verify', path('notes.reference.bundle.json'), '--place', 'c0de']), /WASI_PROCESS_PLACE_MISMATCH/u)
   const jet = { ...proof, certificate: { ...proof.certificate, proof: { ...proof.certificate.proof, engine: 'aot' } } }
   await assert.rejects(verifyProcessProof(jet), /WASI_PROCESS_JET_UNTRUSTED/u)
 })

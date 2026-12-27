@@ -26,7 +26,7 @@ test('the pin check names each committed program and example proof that another 
   assert.ok(programs.some(line => line.startsWith('packages/wasm-os-apps/artifacts/pi.continuation.json: made by another compiler')), programs.join('\n'))
   const proofs = madeForAnother({ ...pinned, guest: '0'.repeat(64) }).map(line => line.split(':')[0])
   // The proof by an earlier guest, of another profile, is there to be refused
-  assert.deepEqual(proofs, ['tests/fixtures/zk/base64.reference.bundle.json', 'tests/fixtures/zk/cxx.reference.bundle.json'])
+  assert.deepEqual(proofs, ['tests/fixtures/zk/notes.reference.bundle.json'])
 })
 
 test('a Python module that changed since the image was made is named', async () => {
