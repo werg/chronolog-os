@@ -1,0 +1,22 @@
+{
+  "webkit": {
+    "url": "https://github.com/oven-sh/WebKit", "rev": "98ba5155977261a0fdb17431816ab17b7fff031b",
+    "only": ["/CMakeLists.txt", "/Source/CMakeLists.txt", "/Source/JavaScriptCore/", "/Source/WTF/", "/Source/bmalloc/", "/Source/cmake/", "/Tools/Scripts/", "/Source/ThirdParty/unifdef/", "/Source/ThirdParty/simdutf/", "/Source/WebGPU/"],
+    "hash": "sha256-0ydvj7EmWwLQezpQ1TcN0/PlnszHeK4gsKGVRaywNF8="
+  },
+  "bun": {"url": "https://github.com/oven-sh/bun", "rev": "9749a871ac9f4fec0bc51eea60116890314e5e37", "hash": "sha256-TGMZIyWfB+J/pGqP15LZQKjpvW2awTa/CwarJgpSvEw="},
+  "release": {
+    "x86_64-linux": {"url": "https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-linux-x64.zip", "hash": "sha256-qIJw1DASw90L9B8Zd691OFHDg7F5yImuHbqCLENTO44="},
+    "aarch64-linux": {"url": "https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-linux-aarch64.zip", "hash": "sha256-JPAjC8twdHz0iSAZeiK6TgV9Z2NjgaOnZLanf3Bi8Vk="}
+  },
+  "packages": {"x86_64-linux": "sha256-3wHJDarFW412Bzx8WqtpGNnsSAB5AOVFzxuNuKdd2ks="},
+  "crates": {"own": "sha256-yTgdraFy29PsCUiudhIqopf0cqpx02m+TvN1UUrKKI0=", "std": "sha256-/GgvEULBTkb/mznbBJ/dF9WRHDh9wBoM5/rwtoFSbXw="},
+  "archives": {
+    "lolhtml": {"url": "https://github.com/oven-sh/lol-html/archive/725ce499aa9b71e38b7a2d0a9fbb6d7294a4079e.tar.gz", "hash": "sha256-r9g+2+Gi1KzLcuhpzUIYu4Zl/aK3yyxRBvxL6AABp0g="},
+    "rust-argon2": {"url": "https://github.com/sru-systems/rust-argon2/archive/ed81866f163f0c7026aa6fd8388adf37242eb32a.tar.gz", "hash": "sha256-53x5dETxkfr0iNScdsT0XBCz2SdeA2TuELbQXPvle68="},
+    "boringssl": {"url": "https://github.com/oven-sh/boringssl/archive/3b0ec9f1c48faf732ff266a876053a503da3cb2d.tar.gz", "hash": "sha256-9G6y/74jeV0RuBHshwwNRAqb0iD0eDWUJqL3HTeLJk0="},
+    "highway": {"url": "https://github.com/google/highway/archive/2607d3b5b0113992fe84d3848859eae13b3b52c1.tar.gz", "hash": "sha256-dB1wV4Hgs+QGvtqPH5lPuuATISN86AI6GtkPuveUDCU="},
+    "nodejs": {"url": "https://nodejs.org/dist/v26.12.1/node-v26.12.1-headers.tar.gz", "hash": "sha256-qYPNzqluhdE3ubgHzHdrtVZPyePhyRhdWbv6p4Hv0I8="},
+    "libc": {"url": "https://static.crates.io/crates/libc/libc-0.2.191.crate", "hash": "sha256-Zc2HyabWBTZYCzFq2YVyYQRzClFRyZhF8kkEKO+RJAo="}
+  }
+}

@@ -8,6 +8,7 @@
 #   icu    ICU with the data of root and English
 #   cfg    CMake, from nothing
 #   mk     the program
+#   lib    instead of the last two: the engine's libraries, for Bun itself (port/link.sh), with EVENT_LOOP=ON
 #   spill  spill.py: without it the collector frees what only native code holds; then the names are stripped
 # Without arguments: all of them, leaving out what is already there. Needs node >= 24, cmake >= 3.28, ruby, perl, python3.
 set -eu
@@ -74,7 +75,7 @@ icu() {
 cfg() {
   local b=$arch; [ "$b" = x86_64 ] && b=x64
   rm -rf build; cmake -S webkit -B build -G "Unix Makefiles" -DCMAKE_TOOLCHAIN_FILE="$HERE/toolchain.cmake" -DCMAKE_BUILD_TYPE=Release \
-    -DPORT=JSCOnly -DENABLE_STATIC_JSC=ON -DUSE_BUN_JSC_ADDITIONS=ON -DUSE_BUN_EVENT_LOOP=OFF \
+    -DPORT=JSCOnly -DENABLE_STATIC_JSC=ON -DUSE_BUN_JSC_ADDITIONS=ON -DUSE_BUN_EVENT_LOOP=${EVENT_LOOP:-OFF} \
     -DENABLE_C_LOOP=ON -DENABLE_JIT=OFF -DENABLE_DFG_JIT=OFF -DENABLE_FTL_JIT=OFF -DENABLE_WEBASSEMBLY=OFF -DENABLE_SAMPLING_PROFILER=OFF \
     -DENABLE_REMOTE_INSPECTOR=OFF -DUSE_SYSTEM_MALLOC=ON -DENABLE_API_TESTS=OFF -DENABLE_TOOLS=OFF \
     -DBUN_EXECUTABLE="$X/bun-linux-$b/bun" -DICU_ROOT="$X/icu" > cfg.log 2>&1 || { tail -25 cfg.log; return 1; }
@@ -82,6 +83,10 @@ cfg() {
 
 mk() {
   cmake --build build --target jsc -j$J -- -k > make.log 2>&1 || { grep -m20 "error:\|undefined symbol" make.log; return 1; }
+}
+
+lib() {
+  cmake --build build --target JavaScriptCore -j$J -- -k > make.log 2>&1 || { grep -m20 "error:" make.log; return 1; }
 }
 
 # jsc.names.wasm keeps the function names (for stack traces of the engine itself); jsc.wasm, 10 MB less, goes without

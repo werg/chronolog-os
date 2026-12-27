@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""spill.py in.wasm out.wasm: make a WebAssembly program's native stack scannable by a conservative GC.
+"""spill.py in.wasm out.wasm [crates]: make a WebAssembly program's native stack scannable by a conservative GC.
 
 A collector that scans linear memory cannot see wasm locals or the operand stack. Before every call this puts
 into a frame on the linear (C) stack every i32, i64 and f64 that the caller still holds and that may be a pointer:
@@ -15,8 +15,12 @@ A local has a slot of its own, and is stored only where the slot may not hold it
 no call has stored it since. A value made only of constants, comparisons, loads of 8, 16 bits and floats and
 arithmetic on these is not a pointer.
 
+`crates` names the Rust crates that can hold a pointer to a cell (port/link/crates.py). Rust's names have the crate of
+every type in them, so a function whose name has none of these crates stores nothing. What it was given is in the frame of
+the caller that knew what it was. It keeps the frame, which bounds recursion.
+
 Needs the export __stack_pointer. Functions that set up the stack pointer themselves are left alone."""
-import sys, time
+import re, sys, time
 
 I32, I64, F32, F64, V128 = 0x7F, 0x7E, 0x7D, 0x7C, 0x7B
 FUNCREF, EXTERNREF, EXNREF = 0x70, 0x6F, 0x69
@@ -171,7 +175,13 @@ def may_collect(mod, bodies):
             if not may[caller]: may[caller] = True; work.append(caller)
     return may
 
-def instrument(mod, type_index, body, stats, collects):
+def is_plain_rust(name, holding):
+    """Whether this is a Rust function that has to do with none of the crates `holding`."""
+    if 'c_void' in name or 'std::__' in name: return False
+    crates = set(re.findall(r'(?<![\w:])([a-z]\w*)::', name))
+    return not crates & holding and any(crate in ('core', 'alloc', 'hashbrown') or crate.startswith('bun_') for crate in crates)
+
+def instrument(mod, type_index, body, stats, collects, stores):
     params, results = mod.types[type_index]
     n, i = uleb(body, 0)
     decls, local_types = [], list(params)
@@ -340,10 +350,10 @@ def instrument(mod, type_index, body, stats, collects):
         elif op in (0x10, 0x11, 0x12, 0x13):
             if op in (0x10, 0x12):
                 x, i = uleb(body, i); sig = types[ftypes[x]]; extra = 0
-                collecting = collects[x]
+                collecting = stores and collects[x]
             else:
                 x, i = uleb(body, i); i = skip_leb(body, i); sig = types[x]; extra = 1
-                collecting = True
+                collecting = stores
             if op >= 0x12:
                 if live_now(): returns.append(pos)
                 kill()
@@ -610,7 +620,8 @@ def main():
     data = open(sys.argv[1], 'rb').read()
     mod = Module(data)
     mod.types_changed = False
-    stats = {'calls': 0, 'framed': 0, 'max_slots': 0}
+    stats = {'calls': 0, 'framed': 0, 'max_slots': 0, 'plain': 0}
+    holding = set(open(sys.argv[3]).read().split()) if len(sys.argv) > 3 else None
     for section in mod.sections:
         if section[0] != 10: continue
         s = section[1]
@@ -626,8 +637,10 @@ def main():
             index = mod.n_imported_funcs + k
             name = mod.names.get(index, '')
             if name not in NO_FRAME:
+                plain = holding is not None and is_plain_rust(name, holding)
+                stats['plain'] += plain
                 try:
-                    body = instrument(mod, mod.func_types[index], body, stats, collects)
+                    body = instrument(mod, mod.func_types[index], body, stats, collects, not plain)
                 except Exception as e:
                     raise SystemExit('spill.py: function %d %s: %r' % (index, name, e))
             out += enc(len(body)) + body
@@ -640,7 +653,7 @@ def main():
     with open(sys.argv[2], 'wb') as f:
         f.write(data[:8])
         for sid, s in mod.sections: f.write(bytes([sid]) + enc(len(s)) + s)
-    print('spill.py: %(functions)d functions, %(collecting)d may collect, %(framed)d with a frame, %(calls)d calls stored for, at most %(max_slots)d slots' % stats,
+    print('spill.py: %(functions)d functions, %(collecting)d may collect, %(plain)d hold no cell, %(framed)d with a frame, %(calls)d calls stored for, at most %(max_slots)d slots' % stats,
           '%d -> %d bytes, %.0f s' % (len(data), sum(len(s) + 6 for _, s in mod.sections) + 8, time.time() - start))
 
 if __name__ == '__main__':

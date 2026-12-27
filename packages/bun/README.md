@@ -6,6 +6,13 @@ beyond them.
 
     BUN_BUILD=<folder> bash build-jsc.sh      # → $BUN_BUILD/jsc.wasm
 
+Bun itself with Nix, each step a derivation (`default.nix`); every download is in `sources.json` with its hash:
+
+    nix build .#bun.program    # result/bun.wasm; also engine, generated, objects, library
+
+The workflow `bun.yml` does that for each change here, and keeps `bun.wasm` with its run.
+
+
 - `webkit.patch`: the changes to WebKit, each file with its reason at the top
 - `toolchain.cmake`: wasi-sdk 34, `wasm32-wasip1-threads`, our C library (`packages/wasi-posix`)
 - `icu-trim.py`: ICU's data down to root and English (33 MB → 7.7 MB)

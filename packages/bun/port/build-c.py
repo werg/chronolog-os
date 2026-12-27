@@ -38,7 +38,7 @@ bun_includes = [f'{port}/{p}' for p in (
     codegen, vendor, f'{vendor}/boringssl/include', f'{vendor}/nodejs/include', f'{vendor}/nodejs/include/node', f'{vendor}/highway',
     jsc, f'{jsc}/JavaScriptCore/Headers', f'{jsc}/JavaScriptCore/PrivateHeaders', f'{jsc}/WTF/Headers',
     f'{jsc}/bmalloc/Headers', f'{jsc}/JavaScriptCore/Headers/JavaScriptCore',
-    f'{jsc}/JavaScriptCore/PrivateHeaders/JavaScriptCore', env['ICU']]
+    f'{jsc}/JavaScriptCore/PrivateHeaders/JavaScriptCore', f"{env['ICU']}/include"]
 bun_flags = common + ['-fno-rtti'] + [f'-D{d}' for d in bun_defines] + [f'-I{i}' for i in bun_includes] + system
 
 
