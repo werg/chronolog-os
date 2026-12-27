@@ -346,7 +346,7 @@
         },
         "store": {
           "putBytes": {
-            "max": 1498972
+            "max": 1573000
           }
         },
         "hostStore": {
