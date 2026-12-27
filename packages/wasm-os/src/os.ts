@@ -418,7 +418,8 @@ export function preinstalledPackages(cas: Cas, { dir = PREINSTALLED_DIR, include
     ])
     const shell = await putShellPackage(cas, casRef(shellBlob.hash), { builds: shellBuilds })
     return {
-      ...Object.fromEntries(SHELL_COMMANDS.map(name => [name, shell])),
+      // `sh` as well: a job mounts this image alone, and its programs start a shell by that name (`npm run`, `system()`)
+      ...Object.fromEntries(['sh', ...SHELL_COMMANDS].map(name => [name, shell])),
       // What the terminal's `pkg search` and `pkg add` read: the list alone, never the packages
       [NIX_CATALOGUE_MOUNT]: await putNixCatalogueMount(cas, shippedNixCatalogue(), { image }),
       ...image,
