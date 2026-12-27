@@ -83,3 +83,14 @@ print("child", child.returncode, child.stdout, child.stderr)`], 'py')
   const [sqliteRaw] = (Object.values(index.jobBuilds.programs) as { source: string, root: string }[]).filter(({ source }) => /_sqlite3/u.test(source))
   assert.ok(await held(g.app.cas, present(sqliteRaw).root))
 })
+
+test('a program in a terminal starts the shell of the image, by its name and by its path', gate, async t => {
+  const g = await openJobOs(t, () => ({}), { os: {} })
+  await g.exec(['python3', '-c', `import subprocess, os
+print(subprocess.run(["sh", "-c", "echo by name; exit 3"], capture_output=True, text=True))
+print(subprocess.run("echo by path | cat", shell=True, capture_output=True, text=True).stdout)
+print("status", os.system("exit 4") >> 8)`], 'py')
+  const done = present(await g.settle('py')) as unknown as ProcRecord
+  assert.equal(done.exitCode, 0, plain(done.stdout) + plain(done.stderr))
+  assert.match(plain(done.stdout), /returncode=3, stdout='by name\\n'[^]*by path[^]*status 4\b/u)
+})
