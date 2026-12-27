@@ -73,13 +73,16 @@ function countShellExecutions(t: test.TestContext) {
   return () => executions + jetRuns() - jetBefore
 }
 
+// Each vendored package declares its own copy of the entry types
+const claimsOf = (entries: readonly Uint8Array[]) => entries.flatMap(entry => claimsIn(readEntry(decodeEntry(entry)) as unknown as Parameters<typeof claimsIn>[0]))
+
+/** The claims in a command's own entry. */
 async function commandClaims(app: LogApplicationSession, operationId: string) {
   const operation = present(await app.operations.get(operationId))
   assert.equal((await operation.materialized()).outcome, 'accepted')
   const history = await app.exportHistory({ factIds: [operation.id] })
   assert.equal(history.facts.length, 1)
-  // Each vendored package declares its own copy of the entry types
-  return claimsIn(readEntry(decodeEntry(present(history.facts[0]).entry)) as unknown as Parameters<typeof claimsIn>[0])
+  return claimsOf(history.facts.map(fact => fact.entry))
 }
 
 test('runOnOs submits a mutating command at once, and a read-only one that wrote reuses its simulation: one Wasm execution each', async t => {
@@ -92,15 +95,16 @@ test('runOnOs submits a mutating command at once, and a read-only one that wrote
   assert.equal(first.ephemeral, false)
   assert.equal(first.modified, true)
   assert.equal(executions(), 1, 'one shell execution for simulate plus submit')
-  // Inline attestation: the claim rides in the command's own fact
   const result = await runOnOs(app, { name: 'dev', operationId: 'auto-write', cmd: 'echo once > /mnt/once', attest: true })
   assert.ok(result.result)
   assert.equal(result.modified, true)
   assert.equal(result.result.exitCode, 0, result.result.stderr)
   assert.equal(executions(), 2, 'a mutating command is submitted at once and runs once')
-  const claims = await commandClaims(app, 'auto-write')
-  assert.equal(claims.length, 1)
-  assert.equal(present(claims[0]).runtime, 'wasi-proc-v3')
+  assert.equal((await commandClaims(app, 'auto-write')).length, 0, 'the command went out before it ran')
+  await app.sync()
+  const claims = claimsOf((await app.exportHistory({ domain: 'os' })).runs.flatMap(run => run.entries.map(e => present(e.entry))))
+  assert.equal(claims.filter(claim => claim.runtime === 'wasi-proc-v3').length, 2, 'what both came to is claimed afterwards')
+  assert.equal(executions(), 2, 'claiming runs nothing')
   assert.equal(present(await readFile(app, '/once')).text, 'once\n')
 
   const preview = await runOnOs(app, { name: 'dev', operationId: 'preview-write', cmd: 'echo ignored > /mnt/preview', ephemeral: 'always' })
@@ -116,11 +120,10 @@ test('runOnOs by default runs a mutating command once, and a claims-only replica
   const created = await createOs(app, { packages: {}, name: 'dev' })
   await claimOsAccount(app, { name: 'dev', accountName: 'alice' })
   const executions = countShellExecutions(t)
-  // The default path: a mutating command is a deferred intent queued at once (submit-first), and
-  // this device's fold of it is its one run
+  // A mutating command goes out at once, and this device's fold of it is its one run
   await app.sync()
   // Hold every claim-upload path (putContent and claim-bearing submitEntries), while letting the
-  // deferred command intent itself sequence first.
+  // command itself sequence first.
   const release: PromiseWithResolvers<void> = Promise.withResolvers()
   const hostRecord = host as unknown as Record<string, (...args: unknown[]) => unknown>
   const uploads: [string, (...args: unknown[]) => unknown][] = ['putContent', 'submitEntries'].map(method => [method, present(hostRecord[method])])
@@ -137,7 +140,7 @@ test('runOnOs by default runs a mutating command once, and a claims-only replica
   const run = runOnOs(app, { name: 'dev', operationId: 'default-write', cmd: 'echo default > /mnt/default' })
   let result
   try {
-    result = await promptly(run, 'the deferred command reports its result before uploading its execution claim', 15_000)
+    result = await promptly(run, 'a command reports its result before its claim is sent', 15_000)
   } finally {
     release.resolve()
     for (const [method, upload] of uploads) hostRecord[method] = upload
@@ -148,7 +151,7 @@ test('runOnOs by default runs a mutating command once, and a claims-only replica
   await app.session.publishAttestations()
   await app.sync()
   assert.equal(executions(), 1, 'publishing the claim runs nothing')
-  assert.equal((await commandClaims(app, 'default-write')).length, 0, 'the deferred claim is its own fact')
+  assert.equal((await commandClaims(app, 'default-write')).length, 0, 'the claim is its own fact')
 
   const reader = await openPeer(t, fixture, createLogIdentity(),
     { policy: { mode: 'claims-only', trustedSigners: new Set([creator.id]), threshold: 1 } })
@@ -517,7 +520,7 @@ test('anonymous guests decide no derivations unless a grant gives them decide, t
     identity: creator,
     store: new MemoryBytesStore(),
     syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: true },
+    derive: { policy: { mode: 'execute' }, attest: 'all' },
   })
   t.after(() => app.close())
   await app.sync()
@@ -537,7 +540,7 @@ test('anonymous guests decide no derivations unless a grant gives them decide, t
     identity: createLogIdentity(),
     store: new MemoryBytesStore(),
     syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: true },
+    derive: { policy: { mode: 'execute' }, attest: 'all' },
   })
   t.after(() => anonApp.close())
   await anonApp.caughtUp()

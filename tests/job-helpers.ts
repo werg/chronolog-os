@@ -94,7 +94,7 @@ export async function openJobOs(
   /** `reducerHost`: the session makes its steps in this host's workers. */
   const open = (derive: import('./helpers.ts').DeriveOptions, { reducerHost }: { reducerHost?: ReturnType<typeof import('@chronolog/peer-session/native').createNodeReducerHostAt> } = {}) =>
     LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0, builtins: osBuiltins(), derive, ...(reducerHost === undefined ? {} : { reducerHost }) })
-  const app = await open({ policy: { mode: 'execute' }, attest: true })
+  const app = await open({ policy: { mode: 'execute' }, attest: 'all' })
   assert.ok(app.session.authority)
   t.after(() => app.close())
   await app.sync()

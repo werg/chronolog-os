@@ -149,7 +149,7 @@ test('Unlock 1 & structured cwd: forkComputer forks VFS, SQL, Git source, and li
     host,
     store: new MemoryBytesStore(),
     syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: true },
+    derive: { policy: { mode: 'execute' }, attest: 'all' },
   })
   try {
     await app.sync()
@@ -267,7 +267,7 @@ test('Unlock 2: sleep-at-zero-cost resident WASI daemon driven by createProcTree
     host,
     store: new MemoryBytesStore(),
     syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: 'deferred' },
+    derive: { policy: { mode: 'execute' }, attest: 'all' },
   })
   try {
     await app.sync()
@@ -292,7 +292,7 @@ test('Unlock 2: sleep-at-zero-cost resident WASI daemon driven by createProcTree
 
     // Driver at rest: ZERO CPU when inboxes are empty and deadline not reached
     let nowMs = 1_000
-    const driver = createProcTreeDriver(app, { topic: 'procs', domain: 'os', attest: 'deferred', now: () => nowMs })
+    const driver = createProcTreeDriver(app, { topic: 'procs', domain: 'os', now: () => nowMs })
     const idle1 = await driver.tick()
     assert.equal(idle1.idle, true)
     assert.equal(idle1.stepped.length, 0)

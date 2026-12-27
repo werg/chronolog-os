@@ -139,7 +139,7 @@ test('a page stopped at a command answers what follows, and taking that command 
 
 test('a command this device tried first and could not finish is not recorded, and the page goes on', async t => {
   const { app } = await openPage(t)
-  for (const options of ([{ ephemeral: 'always' }, { attest: true }] as const)) {
+  for (const options of ([{ ephemeral: 'always' }, { ephemeral: 'auto', signal: new AbortController().signal }] as const)) {
     const error = await failureOf(run(app, STOPS, options))
     assert.equal(error.code, 'OS_RUN_FAULT')
     assert.match(present(explainFailure(error)).title, /Nothing was changed or recorded/u)
@@ -236,11 +236,12 @@ test('a shell session keeps its directory and variables past output that is not 
 test('an update that can finish the command frees the page without taking anything back', async t => {
   const { app, open } = await openPage(t)
   const stopped = present((await failureOf(run(app, STOPS, { operationId: 'stops' }))).stopped)
+  // By now it rests: the same command again, by its operation id, asks for another try
+  assert.equal(present([...app.session.interruptedFolds.values()][0]).resting, true)
+  assert.equal((await failureOf(run(app, STOPS, { operationId: 'stops' }))).code, 'FOLD_STOPPED')
   repair()
-  await app.sync()
-  assert.deepEqual(stoppedCommands(app), [])
-  // The same command again, by its operation id, answers what it did
   assert.equal((await run(app, STOPS, { operationId: 'stops' })).result?.exitCode, 0)
+  assert.deepEqual(stoppedCommands(app), [])
   assert.equal((await failureOf(takeBackCommand(app, present(stopped.factId), { confirmed: true }))).code, 'OS_TAKE_BACK_NOT_STOPPED')
   assert.deepEqual(await files(await open()), ['/checked'])
 })

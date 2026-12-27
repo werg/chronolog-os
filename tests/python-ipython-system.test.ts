@@ -24,7 +24,7 @@ test('!cmd in IPython runs through subprocess: its output joins the cell and _ex
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }] })
   const app = await LogApplicationSession.open({ genesis, identity: alice, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: true } })
+    derive: { policy: { mode: 'execute' }, attest: 'all' } })
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas as unknown as Parameters<typeof seedStandardModules>[0]) // each vendored package declares its own copy of the class

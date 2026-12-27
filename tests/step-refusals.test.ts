@@ -44,7 +44,7 @@ async function page(t: test.TestContext, programs: Record<string, string>) {
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'procs'] }] })
   const app = await LogApplicationSession.open({ genesis, identity: alice, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: true } })
+    derive: { policy: { mode: 'execute' }, attest: 'all' } })
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas)

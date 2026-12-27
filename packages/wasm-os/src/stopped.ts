@@ -99,7 +99,7 @@ function describe(app: OsApp, { domain, factId, message }: Interruption): Stoppe
       : 'Someone who may moderate this page can take this one command back, which frees the page for everyone.'
   return withTime({
     ...base, title: '',
-    next: `It is tried again with every sync, and an update of the page may fix it. ${who}`,
+    next: `It is tried again now and then, and at once when the page is reloaded. An update of the page may fix it. ${who}`,
     factId, what, topics: [...new Set(commands.flatMap(part => part.topic ?? []))], author, atMs,
     takeBack: { allowed, by, confirm: '' },
   }, exactly)
@@ -164,7 +164,8 @@ async function lastingStop(app: OsApp, domain?: string) {
 
 /**
  * Refuse a write that could only wait: the page stands still at a command on one of its topics.
- * A write this device already stored goes through, to be answered as what it is.
+ * A write this device already stored goes through, to be answered as what it is: sending it again asks for
+ * another try, also where the command it waits for rests after several (`FoldInterruption.resting`).
  */
 export async function assertGoesOn(app: OsApp, { operationId, updates }: { operationId: string, updates: readonly { topic: string }[] }) {
   if (typeof app.sync !== 'function' || !lasting(app).length) return
@@ -173,7 +174,10 @@ export async function assertGoesOn(app: OsApp, { operationId, updates }: { opera
   const stop = await lastingStop(app, firstTopic !== undefined ? app.session?.domainOfTopic?.(firstTopic) : undefined)
   if (!stop) return
   const at = await described(app, stop)
-  if (at.topics.some(topic => topics.has(topic)) && !await app.operations?.get(operationId)) throw stoppedError(at, { sent: false, own: false })
+  if (!at.topics.some(topic => topics.has(topic))) return
+  if (!await app.operations?.get(operationId)) throw stoppedError(at, { sent: false, own: false })
+  if (app.session?.retryFold) await app.session.retryFold(stop.domain)
+  else await app.operations?.retry?.(operationId)
 }
 
 /**

@@ -116,5 +116,5 @@ const { columns, rows } = await sqlQuery(app, { sql: 'SELECT * FROM tasks' })
 ```
 
 A device's derive policy (`LogApplicationSession.open({ derive })`) says whose runs it believes:
-`execute`, `trust` or `claims-only`. With `attest: true`, it also publishes attestations of the
-runs it executes.
+`execute`, `trust` or `claims-only`. `attest` says whose runs it
+also claims, so that others need not run them: `'own'`, or `'all'` that it executes.

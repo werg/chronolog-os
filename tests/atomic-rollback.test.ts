@@ -39,7 +39,7 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
   await createOs(app, { name: 'dev' })
 
   // Always submit a signed fact. A local simulation would stop at the first rejection.
-  async function run(operationId: string, cmd: string, attest: boolean | 'deferred' = true) {
+  async function run(operationId: string, cmd: string, attest = true) {
     const { operation } = await runOnOs(app, { name: 'dev', writes: ['db'], operationId, cmd,
       ephemeral: 'never', wait: false, attest })
     await app.sync()
@@ -62,7 +62,7 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
     'chronolog sql "INSERT INTO jobs VALUES (2)"',
     'chronolog sql "INSERT INTO jobs VALUES (' + lastId + ')"',
   ].join(' && ')
-  for (const attest of ([true, 'deferred'] as (boolean | 'deferred')[])) {
+  for (const attest of [true, false]) {
     const failure = await run('conflict-' + attest, command(1), attest)
     assert.ok(failure.rejectionCode)
     assert.equal(failure.outcome, 'rejected')
@@ -70,7 +70,7 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
     assert.deepEqual(await snapshot(app), before)
   }
   const rejected = await runOnOs(app, { name: 'dev', writes: ['db'], operationId: 'reported-conflict', cmd: command(1),
-    ephemeral: 'never', attest: 'deferred' })
+    ephemeral: 'never' })
   assert.ok(rejected.code)
   assert.match(rejected.code, /^sql:constraint_unique/)
   assert.equal(rejected.result, null)

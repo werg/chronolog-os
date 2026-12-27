@@ -138,7 +138,7 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   }
 
   // A second peer that executes every step itself, and a kernel of its own there.
-  const other = await g.open({ policy: { mode: 'execute' }, attest: true })
+  const other = await g.open({ policy: { mode: 'execute' }, attest: 'all' })
   let open = true
   t.after(() => open && other.close())
   await other.caughtUp()

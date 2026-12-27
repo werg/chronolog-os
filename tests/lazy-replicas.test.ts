@@ -24,7 +24,8 @@ import { present } from './present.ts'
 const TTY = Object.freeze({ cols: 80, rows: 24 })
 // The Desktop's derive policy (Tendriller `derive: 'submitters'`): take any signer's claim, attest
 // what this device runs itself.
-const DESKTOP = Object.freeze({ policy: { mode: ('trust' as const), trustedSigners: ('*' as const), threshold: 1 }, attest: true })
+const DESKTOP = Object.freeze({ policy: { mode: ('trust' as const), trustedSigners: ('*' as const), threshold: 1 }, attest: 'all',
+  claimAnySize: true }) // the stub computes little and writes a megabyte: running it again would be cheaper than sending that
 const MARK = '\x1echronolog-kernel/1 '
 const FILLER = { from: 4 * 65536, to: 20 * 65536 }
 

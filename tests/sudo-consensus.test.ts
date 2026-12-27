@@ -212,17 +212,18 @@ test('a fresh OS and its pending account services share one binding batch and pr
   assert.deepEqual(read(reopened), expected)
 })
 
-async function settle(app: LogApplicationSession, updates: LogSubmissionUpdate[], operationId = `op.${globalThis.crypto.randomUUID()}`) {
-  const done = await (await app.submit({ operationId, updates, attest: true })).materialized()
+async function settle(app: LogApplicationSession, updates: LogSubmissionUpdate[], operationId = `op.${globalThis.crypto.randomUUID()}`, from?: Awaited<ReturnType<LogApplicationSession['simulate']>>) {
+  const done = await (await app.submit({ operationId, updates, ...(from && { from }) })).materialized()
   await app.sync()
   return done.outcome === 'accepted' ? 'accepted' : done.rejectionCode
 }
 
 // The fact the requester's tab submits once the vote passes.
-const rootRun = (app: LogApplicationSession, request: SudoRequest & { id: string }, { argv = request.argv, cwd = request.cwd, id = request.id } = {}, operationId?: string) => settle(app, [
+const rootRunOf = (request: SudoRequest & { id: string }, { argv = request.argv, cwd = request.cwd, id = request.id } = {}) => [
   { topic: 'os/dev', command: 'run', input: { command: { argv, cwd } } },
   update('sudo', 'execute', { id }),
-], operationId)
+]
+const rootRun = (app: LogApplicationSession, request: SudoRequest & { id: string }, change = {}, operationId?: string) => settle(app, rootRunOf(request, change), operationId)
 
 test('a passed vote lets its requester run the voted command as root once, which installs a package', async t => {
   const room = await openRoom(t)
@@ -365,7 +366,7 @@ test('when only the approval refuses, nothing of the finished root run stays', a
   }
 })
 
-test('an approval that runs out during its root run leaves nothing of the run; one that ends in time counts', async t => {
+test('a root run counts if it went out before its approval ran out, however long it takes; one tried in time and sent too late leaves nothing', async t => {
   const clock = { ms: Date.now() }
   const room = await openRoom(t, () => clock.ms)
   const { admin, bob } = room
@@ -383,16 +384,19 @@ test('an approval that runs out during its root run leaves nothing of the run; o
     },
   })
   t.after(() => { WebAssembly.Instance = Instance })
-  /** Asks for root and runs `cmd` with it: the run ends `beforeEnd` ms before the approval does. */
-  const run = async (cmd: string, beforeEnd: number) => {
+  /** Asks for root and runs `cmd` with it: the approval has run out when the run ends. `tried`: it runs in a simulation, and goes out after that. */
+  const run = async (cmd: string, tried: boolean) => {
     clock.ms += 1000
     assert.equal(await settle(bob, [update('sudo', 'request', { argv: ['sh', '-c', cmd], cwd: '/mnt', quorum: 1 })]), 'accepted')
     const request = (await bob.query('sudo', { query: 'recent', arguments: {} }) as (SudoRequest & { id: string, deadlineMs: number })[]).find(r => r.argv[2] === cmd)!
     assert.equal(request.status, 'approved')
-    during = request.deadlineMs + SUDO_EXECUTE_MS - beforeEnd
+    during = request.deadlineMs + SUDO_EXECUTE_MS
     begun = 0
-    const operationId = `root-${beforeEnd}`
-    const outcome = await rootRun(bob, request, {}, operationId)
+    const operationId = tried ? 'root-tried' : 'root-sent'
+    const updates = rootRunOf(request)
+    const from = tried ? await bob.simulate({ operationId, updates }) : undefined
+    assert.equal(from?.outcomes.every(o => o.outcome === 'accepted') ?? true, true, 'the approval stood when it was tried')
+    const outcome = await settle(bob, updates, operationId, from)
     during = null
     assert.equal(begun, 1, 'the program ran, and once')
     await admin.sync()
@@ -400,10 +404,10 @@ test('an approval that runs out during its root run leaves nothing of the run; o
   }
   const file = async (replica: OsApp, path: string) => ((await replica.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })) as { text?: string } | null)?.text ?? null
 
-  const intime = await run('echo root > /mnt/intime', 1000)
+  const intime = await run('echo root > /mnt/intime', false)
   assert.equal(intime.outcome, 'accepted')
   const before = await bob.query('os/dev', null)
-  const late = await run('echo root > /mnt/late', 0)
+  const late = await run('echo root > /mnt/late', true)
   assert.match(present(late.outcome), /sudo[:_]expired/u)
   for (const replica of [bob, admin, await room.trusting()]) {
     assert.equal(await file(replica, '/intime'), 'root\n')

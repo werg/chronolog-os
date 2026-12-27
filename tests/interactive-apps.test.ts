@@ -48,7 +48,7 @@ test('a Canvas2D program suspends, resumes and forks', { timeout: 120_000 }, asy
     host,
     store: new MemoryBytesStore(),
     syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: true },
+    derive: { policy: { mode: 'execute' }, attest: 'all' },
   })
   t.after(() => app.close())
   await app.sync()
@@ -114,7 +114,7 @@ async function openGuests(t: { after(run: () => unknown): void }, programs: [str
   })
   const app = await LogApplicationSession.open({
     genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: true },
+    derive: { policy: { mode: 'execute' }, attest: 'all' },
   })
   t.after(() => app.close())
   await app.sync()

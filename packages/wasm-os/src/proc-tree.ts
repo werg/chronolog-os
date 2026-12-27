@@ -28,8 +28,6 @@ import {
 
 import type { CasRef, LogSession, OsApp, ProcCapabilities, ProcHalt, ProcPermissions, ProcRecord, ProcTreeState, Session, Tty } from './shapes.ts'
 import type { WasmContinuationProgram } from '@chronolog/peer-session/kernel'
-/** whether the device signs what it derived with the write, or after it */
-export type Attest = boolean | 'deferred'
 export type BindApp = Pick<Session, 'cas' | 'sync'> & { session: Pick<LogSession, 'bindTopic'> & Partial<Pick<LogSession, 'domainOfTopic' | 'domains'>> }
 /** What every process call takes besides its own arguments. */
 export interface ProcCallOptions {
@@ -186,7 +184,7 @@ function submissionError(refused: boolean, reason: string | null | undefined, op
   return Object.assign(new ErrorType(`PROC_TREE_REFUSED:${reason ?? 'refused'}`), { reason, operationId, phase: 'materialized', ...(refused && { outcome: 'rejected' }) })
 }
 
-export type SubmitProcActionOptions = ProcCallOptions & { input: Record<string, unknown>, attest?: Attest }
+export type SubmitProcActionOptions = ProcCallOptions & { input: Record<string, unknown>, attest?: boolean }
 /** `preview`: a branch's answer, with its states */
 export type ProcActionDone = { outcome: string, preview?: import('./shapes.ts').LogBranchSubmitResult }
 /**
@@ -202,13 +200,6 @@ async function submitProcAction(app: OsApp, { topic = 'procs', domain: rawDomain
     return { outcome: 'accepted', preview: (preview as import('./shapes.ts').LogBranchSubmitResult) }
   }
   const op = await submitOperation(app, { domain, attest, ...submission })
-  if (attest === 'deferred') {
-    // A deferred intent folds here once the service has it back; that fold, not finality, answers.
-    await observeOperation(op, 'sync', () => app.sync?.())
-    const done = await observeOperation(op)
-    if (done.outcome !== 'accepted') throw submissionError(done.outcome === 'rejected', refusalReason(done), operationId)
-    return done
-  }
   const done = await observeOperation(op)
   if (done.outcome !== 'accepted') throw submissionError(done.outcome === 'rejected', refusalReason(done), operationId)
   await observeOperation(op, 'sync', () => app.sync?.())
@@ -242,7 +233,7 @@ export interface ProcLaunch {
   capabilities?: ProcCapabilities
   permissions?: Partial<ProcPermissions>
   step?: boolean // run the first quantum in the same write
-  attest?: Attest
+  attest?: boolean
 }
 export type SpawnProcOptions = ProcCallOptions & ProcLaunch
 /** Spawn a process inside `chronolog/proc-tree`. */
@@ -303,7 +294,7 @@ export interface ProcEvent {
   kind?: string // `message` or `stdin`
   data?: unknown // text for `stdin`, any JSON for `message`
   step?: boolean
-  attest?: Attest
+  attest?: boolean
   returnProc?: boolean // false: do not read the process back
   signal?: AbortSignal // ends a long `stdin` before its next piece
   onWaiting?: import('./typed-input.ts').TypedInputOptions['onWaiting'] // a long `stdin` waits for the program to read
@@ -403,7 +394,7 @@ export async function resizeProc(app: OsApp, {
   step = true,
   operationId = 'proc.' + globalThis.crypto.randomUUID(),
   attest = true,
-}: ProcCallOptions & { pid: string, cols: number, rows: number, signal?: boolean, step?: boolean, attest?: Attest } = ({} as ProcCallOptions & { pid: string, cols: number, rows: number, signal?: boolean, step?: boolean, attest?: Attest })) {
+}: ProcCallOptions & { pid: string, cols: number, rows: number, signal?: boolean, step?: boolean, attest?: boolean } = ({} as ProcCallOptions & { pid: string, cols: number, rows: number, signal?: boolean, step?: boolean, attest?: boolean })) {
   await submitProcAction(app, {
     topic,
     domain,
@@ -423,7 +414,7 @@ export async function signalProc(app: OsApp, {
   step = false,
   operationId = 'proc.' + globalThis.crypto.randomUUID(),
   attest = true,
-}: ProcCallOptions & { pid: string, signal: string, step?: boolean, attest?: Attest } = ({} as ProcCallOptions & { pid: string, signal: string, step?: boolean, attest?: Attest })) {
+}: ProcCallOptions & { pid: string, signal: string, step?: boolean, attest?: boolean } = ({} as ProcCallOptions & { pid: string, signal: string, step?: boolean, attest?: boolean })) {
   await submitProcAction(app, {
     topic,
     domain,
@@ -443,7 +434,7 @@ export async function forkProc(app: OsApp, {
   capabilities,
   operationId = 'proc.' + globalThis.crypto.randomUUID(),
   attest = true,
-}: ProcCallOptions & { pid: string, childPid: string, capabilities?: ProcCapabilities, attest?: Attest } = ({} as ProcCallOptions & { pid: string, childPid: string, capabilities?: ProcCapabilities, attest?: Attest })) {
+}: ProcCallOptions & { pid: string, childPid: string, capabilities?: ProcCapabilities, attest?: boolean } = ({} as ProcCallOptions & { pid: string, childPid: string, capabilities?: ProcCapabilities, attest?: boolean })) {
   await submitProcAction(app, {
     topic,
     domain,
@@ -459,7 +450,7 @@ export interface ProcStepOptions {
   proc?: Pick<ProcRecord, 'pendingContinuation'> | null // the record to step from, when the caller just read it
   quantumFuel?: number | null
   deadlineMs?: number | null
-  attest?: Attest // `'deferred'` queues the intent first (the default); `true` signs the claim with it
+  attest?: boolean // claim what the step came to, so that others need not run it (the default)
 }
 export type StepProcOptions = ProcCallOptions & ProcStepOptions
 /** Step one fenced continuation quantum for `pid`. */
@@ -471,7 +462,7 @@ export async function stepProc(app: OsApp, {
   quantumFuel = null,
   deadlineMs = null,
   operationId = 'proc.' + globalThis.crypto.randomUUID(),
-  attest = 'deferred',
+  attest = true,
 }: StepProcOptions = ({} as StepProcOptions)) {
   const cur = proc ?? (await app.query(topic, { query: 'get', arguments: { pid } }) as ProcRecord | null)
   if (!cur) throw new Error(`PROC_NOT_FOUND:${pid}`)
@@ -545,7 +536,7 @@ async function inspectSchedule(app: Pick<OsApp, 'query'>, topic: string, nowMs: 
  * End a process whose step writes more than the page takes at once, as a crash ends a program: every
  * device refuses that step, so it would wait for ever. Only while it still is where that step began.
  */
-async function endOverBudget(app: OsApp, { topic, domain, attest, proc: { pid, incarnation, stateRoot }, from }: { topic: string, domain: string, attest: Attest, proc: ProcRecord, from: string }) {
+async function endOverBudget(app: OsApp, { topic, domain, attest, proc: { pid, incarnation, stateRoot }, from }: { topic: string, domain: string, attest: boolean, proc: ProcRecord, from: string }) {
   try {
     await submitProcAction(app, {
       topic, domain, attest,
@@ -568,11 +559,7 @@ async function runQuantum(app: DriverApp, {
   attest,
   refusals,
   maxSteps = 16,
-  beforePublish = null,
-  afterPublish = null,
-}: { topic: string, domain: string, nowMs: number, attest: Attest,
-   refusals: ReturnType<typeof stepRefusals>, maxSteps?: number,
-   beforePublish?: (() => void) | null, afterPublish?: (() => void) | null } = ({} as { topic: string, domain: string, nowMs: number, attest: Attest, refusals: ReturnType<typeof stepRefusals>, maxSteps?: number, beforePublish?: (() => void) | null, afterPublish?: (() => void) | null })) {
+}: { topic: string, domain: string, nowMs: number, attest: boolean, refusals: ReturnType<typeof stepRefusals>, maxSteps?: number }) {
   await app.caughtUp()
   const { due: all, deadline } = await inspectSchedule(app, topic, nowMs)
   refusals.keep(new Set(all.map(item => item.pid)))
@@ -625,14 +612,6 @@ async function runQuantum(app: DriverApp, {
     const { due: left } = await inspectSchedule(app, topic, nowMs)
     if (left.some(item => !steppedPids.has(item.pid) && refusals.waits(item.pid, stepBasis(item.proc)) === null && (item.reason === 'yielded' || item.reason === 'ready'))) needsFollowUp = true
   }
-  if (stepped.length > 0 && attest === 'deferred' && typeof app.session?.publishAttestations === 'function') {
-    beforePublish?.()
-    try {
-      await app.session.publishAttestations()
-    } finally {
-      afterPublish?.()
-    }
-  }
   return { stepped, idle: stepped.length === 0, deadline: nextDeadline, needsFollowUp, errors }
 }
 
@@ -643,7 +622,7 @@ export interface ProcTreeDriverOptions {
   domain?: string
   drive?: string // the drive a watch's `prefix` is read on
   watches?: readonly ProcWatch[]
-  attest?: Attest
+  attest?: boolean
   now?: () => number
   onStep?: ((stepped: SteppedItem[]) => void) | null
   onError?: ((error: unknown) => void) | null
@@ -666,7 +645,7 @@ export function createProcTreeDriver(app: DriverApp, {
   domain: rawDomain,
   drive = 'vfs',
   watches = [],
-  attest = 'deferred',
+  attest = true,
   now = () => Date.now(),
   onStep = null,
   onError = null,
@@ -729,10 +708,8 @@ export function createProcTreeDriver(app: DriverApp, {
     timer.unref?.()
   }
 
-  let publishingAttestations = false
-
   function changed(event?: { changedTopics?: readonly string[] }) {
-    if (!active || publishingAttestations || (event?.changedTopics && !event.changedTopics.some(t => watchedTopics.has(t)))) return
+    if (!active || (event?.changedTopics && !event.changedTopics.some(t => watchedTopics.has(t)))) return
     if (event?.changedTopics) {
       if (dirtyWatchTopics !== null) {
         for (const t of event.changedTopics) dirtyWatchTopics.add(t)
@@ -756,11 +733,7 @@ export function createProcTreeDriver(app: DriverApp, {
     try {
       ticks++
       if (watches.length > 0) await processWatches(topicsFilter)
-      const { stepped, idle, deadline, needsFollowUp, errors } = await runQuantum(app, {
-        topic, domain, nowMs: now(), attest, refusals,
-        beforePublish: () => { publishingAttestations = true },
-        afterPublish: () => { publishingAttestations = false },
-      })
+      const { stepped, idle, deadline, needsFollowUp, errors } = await runQuantum(app, { topic, domain, nowMs: now(), attest, refusals })
       totalSteps += stepped.length
       next = needsFollowUp ? 0 : deadline
       if (!idle && onStep) onStep(stepped)

@@ -183,7 +183,7 @@ test('two peers collaboratively share and continue a real CPython notebook kerne
   })
   assert.equal(kicked.yielded, true, 'the long real CPython loop must yield cleanly on quantumFuel')
   // Peer B (separate session & store) catches up and continues Peer A's exact CPython checkpoint
-  const peerBApp = await g.open({ policy: { mode: 'execute' }, attest: true })
+  const peerBApp = await g.open({ policy: { mode: 'execute' }, attest: 'all' })
   await peerBApp.caughtUp()
   const peerB = makeKernel(peerBApp, 'shared-nb')
   const cont = await peerB.continueRun({ pid: kicked.kernel.pid, requestId: kicked.requestId, cell: 'c2', maxQuanta: 16 })

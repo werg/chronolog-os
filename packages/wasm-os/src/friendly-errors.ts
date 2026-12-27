@@ -404,7 +404,7 @@ export const ERROR_MESSAGES = Object.freeze(({
   FOLD_INTERRUPTED: unavailable('Catching up was interrupted.', 'It continues by itself.'),
   // A `host-fault` that is no closing connection: the page stands still at one command until an update
   // can finish it or somebody takes it back (stopped.ts names the command and who may)
-  FOLD_STOPPED: unavailable('This page stopped at a command this device cannot finish. Changes after it wait.', 'It is tried again with every sync, and an update of the page may fix it. Someone who may moderate this page can also take that one command back.'),
+  FOLD_STOPPED: unavailable('This page stopped at a command this device cannot finish. Changes after it wait.', 'It is tried again now and then, and at once when the page is reloaded. An update of the page may fix it. Someone who may moderate this page can also take that one command back.'),
   OS_RUN_FAULT: unavailable('This device could not finish this command. Nothing was changed or recorded.', 'An update of the page may fix it. Until then, try another way to do the same.'),
   OS_TAKE_BACK_DENIED: denied('You may not take back commands on this page.'),
   OS_TAKE_BACK_NOT_STOPPED: conflict('This page is not stopped at that command, so there is nothing to take back.', 'Look again at what the page is stopped at.'),

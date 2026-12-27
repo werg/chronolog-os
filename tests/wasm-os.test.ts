@@ -106,7 +106,7 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
   })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
 
-  const open = async (identity: ReturnType<typeof createLogIdentity>, policy: NonNullable<NonNullable<Parameters<typeof LogApplicationSession.open>[0]['derive']>['policy']>, attest = false) => {
+  const open = async (identity: ReturnType<typeof createLogIdentity>, policy: NonNullable<NonNullable<Parameters<typeof LogApplicationSession.open>[0]['derive']>['policy']>, attest: 'all' | false = false) => {
     const app = await LogApplicationSession.open({
       genesis,
       identity,
@@ -119,7 +119,7 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
     return app
   }
 
-  const submitter = await open(alice, { mode: 'execute' }, true)
+  const submitter = await open(alice, { mode: 'execute' }, 'all')
   const truster = await open(bob, { mode: 'trust', trustedSigners: new Set([alice.id]), threshold: 1 }, false)
 
   try {
@@ -345,19 +345,16 @@ echo "$XARGS_OUT"
       assert.match(rPy.result?.stdout.trim(), /^py_sum=5050 h=8f434346$/u)
     }
 
-    // 10. Shared-machine fast path (`attest: 'deferred', wait: false`): enqueue intent immediately
-    //     without blocking on local computation; it folds (and publishes its claim) once synced.
+    // 10. With `wait: false` the handle comes back as soon as the write is folded or waits to be
     const q1 = await runOnOs(submitter, {
       name: 'dev',
       cmd: 'printf "fast-path-1" > /mnt/notes/fast1.txt && cat /mnt/notes/fast1.txt',
-      attest: 'deferred',
       wait: false,
     })
     assert.ok(q1.operation)
     const q2 = await runOnOs(submitter, {
       name: 'dev',
       cmd: 'printf "fast-path-2" > /mnt/notes/fast2.txt && cat /mnt/notes/fast2.txt',
-      attest: 'deferred',
       wait: false,
     })
     assert.ok(q2.operation)

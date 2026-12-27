@@ -37,7 +37,7 @@ export type Submitted = (LogOperation & { accepted?: undefined, outcomes?: undef
    (LogBranchSubmitResult & { operationId?: undefined, materialized?: undefined, finalized?: undefined })
 /** The parts of the log under a session the OS helpers use, each checked before use. */
 export type OsLog = Partial<Pick<LogSession, 'authority' | 'identity' | 'domains' | 'domainOfTopic' | 'bindTopic' | 'bindTopics' |
-   'fetchContent' | 'nextAuthorTime' | 'publishAttestations' | 'interruptedFolds' | 'knownFact'>> & { genesis?: Session['genesis'] }
+   'fetchContent' | 'nextAuthorTime' | 'publishAttestations' | 'interruptedFolds' | 'retryFold' | 'knownFact'>> & { genesis?: Session['genesis'] }
 /**
  * The application an OS helper reads, runs and writes on. A `Session` is one. So is a `LogBranch` (it
  * has no `sync`: its writes answer at once) and a page's attachment, which may lack more: what is

@@ -540,6 +540,8 @@ export async function proveCompileSp1({
     maxFuel: 1_000_000_000,
     maxMemoryBytes,
     saltHex: '00'.repeat(32),
+    purposeHex: '00'.repeat(32),
+    referenceHex: '00'.repeat(32),
     packageInodes: false,
     queriesLog: false,
     packages: {},

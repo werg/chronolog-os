@@ -1032,7 +1032,7 @@ export function isOsRunModifying(simState: Partial<OsState> | null | undefined, 
   return false
 }
 
-/** Browser-safe `runOnOs`: submit-first runs, simulated read-only commands, the `attest: 'deferred'` fast path, and `LogBranch`. */
+/** Browser-safe `runOnOs`: a command goes out at once and runs then; a read-only one, and one that a person may stop, is tried here first. */
 export async function runOnOs(app: OsApp, options: RunOnOsOptions = ({} as RunOnOsOptions)): Promise<OsRun> {
   const operationId = options.operationId ?? 'os.' + globalThis.crypto.randomUUID()
   let phase = 'prepare'
@@ -1060,10 +1060,10 @@ export interface RunOnOsOptions {
   domain?: string
   operationId?: string | null
   ephemeral?: 'auto' | 'always' | 'never'
-  attest?: boolean | 'deferred'
+  attest?: boolean // claim what the command came to, in an entry that follows it, so that others need not run it (the default)
   wait?: boolean
   shows?: ShowsOption | null // rows of other domains that the program may be shown when it asks for them (shown-rows.ts); it runs before it is recorded then
-  signal?: AbortSignal // stops a command that runs before it is recorded: in a fork, as a simulation and with `attest: true`. Such a run leaves the page's thread for a worker, when the session has a run lane.
+  signal?: AbortSignal // stops a command before it is recorded. With `ephemeral: 'auto'` the command is tried here first then, in a worker where the session has a run lane, and goes out if it wrote. With `never` it goes out at once, and the signal counts until it is stored.
 }
 async function runCommand(app: OsApp, {
   name,
@@ -1081,15 +1081,11 @@ async function runCommand(app: OsApp, {
   terminal = false,
   domain,
   operationId = null,
-  // `auto`: a read-only command (`likelyReadOnlyShellCommand`) runs as a simulation and is
-  // submitted only if it wrote; any other is submitted at once (submit-first) and its local fold
-  // is the result. `always`: simulate only. `never`: submit at once.
+  // `auto`: a read-only command (`likelyReadOnlyShellCommand`), and one with a `signal`, runs as a
+  // simulation and is submitted only if it wrote; any other is submitted at once and its local
+  // fold is the result. `always`: simulate only. `never`: submit at once.
   ephemeral = 'auto',
-  // Queue the intent at once and run the command afterwards, recording the execution claim as its
-  // own fact: a command of any length is then never refused as late. `true` runs it before
-  // signing and puts the claim in the same fact; use it only for commands far shorter than the
-  // settlement window (offline, 'deferred' does the same).
-  attest = 'deferred',
+  attest = true,
   wait = true,
   shows = null,
   signal,
@@ -1108,7 +1104,7 @@ async function runCommand(app: OsApp, {
   const isBranch = typeof app.sync !== 'function'
   if (shows !== null && (isBranch || typeof app.simulate !== 'function')) throw Object.assign(new Error('OS_ROWS_UNSUPPORTED: only a log can show rows'), { code: 'OS_ROWS_UNSUPPORTED' })
   const simulateFirst = !isBranch && typeof app.simulate === 'function' && (ephemeral === 'always' || shows !== null ||
-    (ephemeral === 'auto' && wait !== false && likelyReadOnlyShellCommand(cmd, argv)))
+    (ephemeral === 'auto' && wait !== false && (signal !== undefined || likelyReadOnlyShellCommand(cmd, argv))))
   const skipAccountCount = !simulateFirst || ephemeral === 'always' || (accountName === null && hasCommittedAccount(app, topic))
   const [capability, before] = skipAccountCount
     ? [await osWriteCapability(app, topic, resolvedDomain, writes), null]
@@ -1171,19 +1167,13 @@ async function runCommand(app: OsApp, {
   const op = await submitOperation(app, { domain: resolvedDomain, operationId: id, ...tried, attest, updates, ...shown, ...stoppable })
   if (!wait) return { operationId: id, operation: op, queued: true, ephemeral: false, modified: true }
   let rejectionCode = 'os:not_settled'
-  if (attest === 'deferred') {
-    // The local fold can answer while catch-up continues publishing the execution claim.
-    // Surface delivery errors if they arrive before the result without leaking unhandled rejections.
-    const result = observeOperation(op)
-    const caught = observeOperation(op, 'caughtUp', () => app.caughtUp?.()).then(() => result)
-    caught.catch(() => {})
-    const done = await Promise.race([result, caught])
-    if (done.outcome !== 'accepted') rejectionCode = refusalReason(done) ?? 'os:refused'
-  } else {
-    const done = await observeOperation(op)
-    if (done.outcome !== 'accepted') rejectionCode = refusalReason(done) ?? 'os:refused'
-    await observeOperation(op, 'caughtUp', () => app.caughtUp?.())
-  }
+  // The local fold can answer while catch-up goes on sending the claim of the run.
+  // Surface delivery errors if they arrive before the result without leaking unhandled rejections.
+  const result = observeOperation(op)
+  const caught = observeOperation(op, 'caughtUp', () => app.caughtUp?.()).then(() => result)
+  caught.catch(() => {})
+  const done = await Promise.race([result, caught])
+  if (done.outcome !== 'accepted') rejectionCode = refusalReason(done) ?? 'os:refused'
   // A native attachment submits a local ID. Only the stored receipt uses the binding scope.
   const found = await observeOperation(op, 'output', async () => {
     const receiptId = app.scopeOperationId?.(id) ?? id

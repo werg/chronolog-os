@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 // A computation that outlasts the settlement window is never refused as late. A write's author
-// time is what its signers' window is measured from, so the OS queues the intent at once and runs
-// a long command afterwards (`attest: 'deferred'`, the execution claim recorded as its own fact
-// authored when the run ends), and a submit after a simulation (a read-only command that wrote) is dated when it goes out.
+// time is what its signers' window is measured from, so the write goes out at once and its command
+// runs afterwards (what it came to is claimed in an entry of its own), and a submit after a simulation (a read-only command that wrote) is dated when it goes out.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
@@ -31,7 +30,7 @@ async function setup(t: test.TestContext, { claim = true } = {}) {
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
   const open = async (identity: ReturnType<typeof createLogIdentity>) => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), now,
-      syncIntervalMs: 0, derive: { policy: { mode: 'execute' }, attest: true } })
+      syncIntervalMs: 0, derive: { policy: { mode: 'execute' }, attest: 'all' } })
     t.after(() => app.close())
     await app.sync()
     return app

@@ -22,6 +22,7 @@ export interface OperationInput {
 export type Operation = Required<OperationInput> & { readonly format: 'chronolog/operation/v1' }
 
 import { assertGoesOn, notRecorded, whenFolded } from './stopped.ts'
+import { afterTrial } from './trial.ts'
 
 import type { JsonValue, LogBranchOutcome, LogMaterialized, LogOperation, OsApp, OsSubmission, Submitted, TopicReader } from './shapes.ts'
 import type { LogChange } from '@chronolog/peer-session'
@@ -333,11 +334,27 @@ export async function observeOperation(op: Submitted | { operationId?: string },
 /** A session or a branch of one, as writing and waiting use it. */
 export interface WritableApp {
   submit: (submission: OsSubmission) => Promise<Submitted>
+  simulate?: OsApp['simulate'] // tries a write that a person may stop
   sync?: () => unknown // a Node session's
   caughtUp?: () => unknown // a session's
   onChange?: (listener: (change?: LogChange) => void) => () => void // a session's
   subscribe?: (listener: () => void) => () => void // a branch's
 }
+/**
+ * A write goes out before its programs run, and can't be stopped then. One that a person may stop (`signal`) is
+ * tried here first, unless it was already: an abort leaves nothing behind, and what the trial ran stands.
+ */
+async function stoppable(app: WritableApp, submission: OsSubmission): Promise<OsSubmission> {
+  const { signal, updates, operationId = 'os.' + globalThis.crypto.randomUUID(), shown } = submission
+  if (signal === undefined || submission.from !== undefined || !app.simulate || !app.caughtUp) return submission
+  await assertGoesOn(app as unknown as OsApp, { operationId, updates })
+  const simulate = (app.simulate as NonNullable<import('./shapes.ts').Session['simulate']>).bind(app)
+  const trial = await simulate({ updates, operationId, signal, ...(shown && { shown }) }).catch(async error => {
+    throw operationError(await notRecorded(app as unknown as OsApp, error, operationId), operationId, 'simulate')
+  })
+  return { ...submission, ...afterTrial(trial) }
+}
+
 /**
  * One interface over a session and a branch. `write` submits and settles: a session's write is
  * observed as this device folds it, then synced (a Node session syncs on request; a browser tab's
@@ -349,7 +366,7 @@ export interface WritableApp {
 export function writeAndWatch(app: WritableApp) {
   return {
     async write(submission: OsSubmission, { after = 'sync' }: { after?: 'sync' | 'caughtUp' } = {}) {
-      const op = await submitOperation(app, submission)
+      const op = await submitOperation(app, await stoppable(app, submission))
       const stored = typeof op.materialized === 'function'
       let done = stored ? await observeOperation(op) : (op as import('./shapes.ts').LogBranchSubmitResult)
       let accepted = 'outcome' in done ? done.outcome === 'accepted' : done.accepted

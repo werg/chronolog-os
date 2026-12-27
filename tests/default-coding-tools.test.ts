@@ -154,7 +154,7 @@ test('native Chronolog/Tendril Git supports switch, restore, reset, rm, mv, stas
 
   const submitter = await LogApplicationSession.open({
     genesis, host, identity: alice, store: new MemoryBytesStore(), syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: true },
+    derive: { policy: { mode: 'execute' }, attest: 'all' },
   })
   const truster = await LogApplicationSession.open({
     genesis, host, identity: bob, store: new MemoryBytesStore(), syncIntervalMs: 0,

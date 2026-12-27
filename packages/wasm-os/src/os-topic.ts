@@ -553,7 +553,7 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
   const maxFuel = typeof input.maxFuel === 'number' && Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
 
   const drive = ctx.topic(state.drive)
-  const answer = derive({
+  const answer = derive<{ output: DerivedRun, reads: { entries?: ReadSet } | null }>({
     fn,
     reads: true,
     inputs: {
@@ -574,7 +574,7 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
     context: { drive, ...(!pureMode ? { accounts } : {}) },
   })
   // With `reads: true` derive answers `{ output, reads }` (reads null: more than a read set holds)
-  const out = (answer.output as DerivedRun)
+  const out = answer.output
   if (out.rejected !== undefined) return { ok: false, code: `os:${runnerCode(out.rejected)}` }
   if (terminal && out.exitCode === NEEDS_TERMINAL) return { ok: false, code: 'os:needs_terminal' }
 

@@ -161,7 +161,7 @@ async function terminalLog(t: test.TestContext) {
   })
   const open = async () => {
     const app = await LogApplicationSession.open({
-      genesis, identity: alice, host, store, syncIntervalMs: 0, derive: { policy: { mode: 'execute' }, attest: true },
+      genesis, identity: alice, host, store, syncIntervalMs: 0, derive: { policy: { mode: 'execute' }, attest: 'all' },
     })
     t.after(() => app.close())
     await app.sync()

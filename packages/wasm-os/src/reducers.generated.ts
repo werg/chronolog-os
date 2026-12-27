@@ -1243,7 +1243,7 @@ const ceiling = fuelCeiling(state, ctx, tx)
 const maxFuel = typeof input.maxFuel === 'number' && Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
 
 const drive = ctx.topic(state.drive)
-const answer = derive({
+const answer = derive ({
 fn,
 reads: true,
 inputs: {
@@ -1264,7 +1264,7 @@ maxFuel,
 context: { drive, ...(!pureMode ? { accounts } : {}) },
 })
 
-const out = (answer.output )
+const out = answer.output
 if (out.rejected !== undefined) return { ok: false, code: \`os:\${runnerCode(out.rejected)}\` }
 if (terminal && out.exitCode === NEEDS_TERMINAL) return { ok: false, code: 'os:needs_terminal' }
 

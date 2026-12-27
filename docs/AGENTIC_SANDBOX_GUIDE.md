@@ -526,7 +526,8 @@ A page can stop at a command that a device cannot finish. Commands that only rea
 A command that would have to wait fails with `FOLD_STOPPED`: `error.stopped` says which command it is,
 who sent it and when, and `error.sent` whether your change is stored and goes on later. The stops are
 in `sb.diagnostics().stopped`, `stoppedCommands(app)` and `chronolog os stopped --session ./host.mjs`.
-An update may finish the command. Until then a member who holds `moderate` can take that one command
+The command is tried again now and then, at once when the page is reloaded, and when its author sends it again
+with the same operation ID. An update may finish it. Until then a member who holds `moderate` can take that one command
 back with `sb.takeBack(factId, { confirmed: true })` (the tool `sandbox_take_back_command`),
 `takeBackCommand(app, factId, { confirmed: true })` or
 `chronolog os take-back <fact id> --session ./host.mjs --yes`. It is dropped for everyone and cannot be

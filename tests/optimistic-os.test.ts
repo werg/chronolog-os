@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Finality is a hook an app calls for a genuine transaction (a registry claim), never a step of
 // an OS operation. On a log whose settlement signer never anchors, nothing becomes final, and
-// installs, deferred commands, SQL writes and process steps still complete at once.
+// installs, commands, SQL writes and process steps still complete at once.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
@@ -16,7 +16,7 @@ import type { OsApp, OsSubmission } from '../packages/wasm-os/src/shapes.ts'
 import { present } from './present.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
-test('installs, deferred commands, SQL writes and process steps complete on a log that never settles', { timeout: 600_000 }, async t => {
+test('installs, commands, SQL writes and process steps complete on a log that never settles', { timeout: 600_000 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: neverAnchors(),
@@ -53,15 +53,15 @@ test('installs, deferred commands, SQL writes and process steps complete on a lo
   assert.equal(installed.changed, true)
   assert.deepEqual(Object.keys((await app.query<{ packages: Record<string, unknown> }>('os/dev', null)).packages), ['jq'])
 
-  const deferred = await promptly(runOnOs(app, { name: 'dev', cmd: 'echo later > work/deferred && cat work/first', attest: 'deferred' }),
-    'a deferred command must not wait for finality')
-  assert.equal(deferred.result?.stdout, 'hello')
+  const ran = await promptly(runOnOs(app, { name: 'dev', cmd: 'echo later > work/deferred && cat work/first' }),
+    'a command must not wait for finality')
+  assert.equal(ran.result?.stdout, 'hello')
   assert.equal((await app.query('vfs', { query: 'readRange', arguments: { path: '/work/deferred', encoding: 'utf8' } }))?.text, 'later\n')
 
   await promptly(sqlExec(app, { topic: 'db', sql: "INSERT INTO setup VALUES ('row')" }), 'a SQL write must not wait for finality')
   assert.equal((await runOnOs(app, { name: 'dev', cmd: 'chronolog sql "SELECT v FROM setup"' })).result?.stdout.trim(), 'v\nrow')
 
-  // A process step (timers and wakes use the deferred path) answers from this device's fold
+  // A process step answers from this device's fold
   assert.equal((await promptly(stepProc(app, { pid: 'watcher' }), 'a process step must not wait for finality'))?.status, 'exited')
 
   // None of it is final, and none of it needed to be

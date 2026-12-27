@@ -179,7 +179,7 @@ export async function osGroup({ rounds = 9, shared = false, shellOnly = false }:
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'procs', 'os/dev', 'os/warm', 'os/inst'] }],
   })
   const app = countFinality(await LogApplicationSession.open({
-    genesis, identity, host, store, syncIntervalMs: 0, derive: { policy: { mode: 'execute' }, attest: true },
+    genesis, identity, host, store, syncIntervalMs: 0, derive: { policy: { mode: 'execute' }, attest: 'all' },
   }))
   await app.sync()
   const tLog = performance.now()
