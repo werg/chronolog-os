@@ -5,7 +5,7 @@ use super::repo::{clean_message, norm_abs, parse_date, signature, Repo};
 use super::{history, note, out, parse, sequence, work, Fail, Io, Res};
 use crate::input::Input;
 use serde_json::{json, Value};
-use std::fs;
+use crate::files as fs;
 use std::io::Write;
 
 fn mail(repo: &Repo, sha: &str, number: &str) -> Result<Vec<u8>, Fail> {
