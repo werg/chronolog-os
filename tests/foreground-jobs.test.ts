@@ -10,8 +10,7 @@ import { join } from 'node:path'
 import { PREINSTALLED_DIR, preinstalledPackages } from '../packages/wasm-os/src/os.ts'
 import { foregroundArgv, putJobProgram } from '../packages/wasm-os/src/jobs.ts'
 import { forkProc, signalProc } from '../packages/wasm-os/src/proc-tree.ts'
-import { jobProgram } from '../packages/image/program.ts'
-import { continuationProgram, openJobOs as openOs, plain, TTY } from './job-helpers.ts'
+import { continuationProgram, openJobOs as openOs, plain, signalProgram, TTY } from './job-helpers.ts'
 import { present } from './present.ts'
 
 const binary = (attr: string, name: string) => new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', attr, 'bin', name)))
@@ -164,45 +163,6 @@ test('sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C di
   assert.equal(killed.exitCode, 137)
   assert.equal((await g.send('sql', '.quit\r')).exitCode, 0)
 })
-
-// A program that exports libc `raise` gets its signals where it waits: the read is interrupted
-// (EINTR), and `raise` ran first. This one prints the signal number it caught, and what it read.
-const signalProgram = async ({ raise }: { raise?: boolean }) => {
-  const { default: binaryen } = await import('binaryen')
-  const module = binaryen.parseText(`(module
-  (import "wasi_snapshot_preview1" "fd_read" (func $fd_read (param i32 i32 i32 i32) (result i32)))
-  (import "wasi_snapshot_preview1" "fd_write" (func $fd_write (param i32 i32 i32 i32) (result i32)))
-  (memory (export "memory") 1)
-  (data (i32.const 96) "caught ")
-  (data (i32.const 112) "got ")
-  (global $caught (mut i32) (i32.const 0))
-  (func $raise ${raise ? '(export "raise")' : ''} (param $sig i32) (result i32)
-    (global.set $caught (local.get $sig)) (i32.const 0))
-  (func $out (param $ptr i32) (param $len i32)
-    (i32.store (i32.const 24) (local.get $ptr)) (i32.store (i32.const 28) (local.get $len))
-    (drop (call $fd_write (i32.const 1) (i32.const 24) (i32.const 1) (i32.const 32))))
-  (func (export "_start") (local $r i32)
-    (i32.store (i32.const 16) (i32.const 64)) (i32.store (i32.const 20) (i32.const 32))
-    (loop $next
-      (local.set $r (call $fd_read (i32.const 0) (i32.const 16) (i32.const 1) (i32.const 8)))
-      (if (i32.eq (local.get $r) (i32.const 27)) (then
-        (i32.store8 (i32.const 103) (i32.add (i32.const 48) (i32.div_u (global.get $caught) (i32.const 10))))
-        (i32.store8 (i32.const 104) (i32.add (i32.const 48) (i32.rem_u (global.get $caught) (i32.const 10))))
-        (i32.store8 (i32.const 105) (i32.const 10))
-        (call $out (i32.const 96) (i32.const 10))
-        (br $next)))
-      (br_if $next (i32.eq (local.get $r) (i32.const 6)))
-      (if (i32.or (local.get $r) (i32.eqz (i32.load (i32.const 8)))) (then (return)))
-      (call $out (i32.const 112) (i32.const 4))
-      (call $out (i32.const 64) (i32.load (i32.const 8)))
-      (br $next))))`)
-  try {
-    module.setFeatures(binaryen.Features.All)
-    return await jobProgram(module.emitBinary())
-  } finally {
-    module.dispose()
-  }
-}
 
 test('Ctrl-C interrupts a waiting job through its own raise; a program without one ends, as SIGINT does by default', { timeout: 120_000 }, async t => {
   const g = await openJobOs(t, { catcher: await signalProgram({ raise: true }), plain: await signalProgram({ raise: false }) })

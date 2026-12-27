@@ -29,6 +29,15 @@ Long-running Wasm computations are compiled by Chronolog's pausing pass, which l
 - Continuation fencing (`{ incarnation, branchId, expectedCheckpointRoot, consumedStepId }`) prevents double-resume races.
 - Pure derivations (`reads.pure === true`) are globally memoized across logs and branches by canonical derivation hash.
 
+## Typing into a process (`@chronolog/wasm-os/process-input`)
+
+`openProcessInput({ app, pid, proc, shown })` is one person's input to one process. `input.act({ kind: 'text', data })` shows the others at once what the program makes of it, as a draft of the log, and writes it once when it ends. When that is, and who gets it, is [Chronolog's to say](https://github.com/werg/chronolog/blob/main/docs/DRAFTS.md).
+
+- **An act that finishes something** (Enter, a control key, a signal) is given with `now`, and is written at once. A line that the terminal collects, and text that it doesn't show, such as a passphrase, stay on the device until then.
+- **Single keys count only after the input that was last when they were typed**, or after one's own. If somebody else was first, the process takes nothing of them, and `input.refused` has the text and the reason (`proc:input_moved`). With `together` they land behind the other's.
+- **Text the program has no room for** is sent again in pieces as it reads (`input.waiting`).
+- `input.open` is what isn't written yet, and `input.discard()` takes it back.
+
 ## Unified Tool Contract (`chronolog-tool/v1`)
 
 Both tiers, `os/<name>` and `procs`, expose `{ query: 'describe' }` returning `format: 'chronolog-tool/v1'` with capabilities, builtins/packages, and `supportsBranchPreview: true`. Both humans and agents can preview edits locally on `app.branch({ domain: 'os' })`, inspect diffs, and `publish()` atomically.
