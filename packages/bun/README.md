@@ -1,17 +1,16 @@
-# JavaScriptCore for Chronolog OS
+# Bun for Chronolog OS
 
-The first step of a port of Bun: Bun's JavaScript engine (oven-sh/WebKit, at Bun 1.5.0's commit) as a program of the
-process kernel. The `jsc` shell runs. Bun itself links and runs first scripts (below): an early state, not tested
-beyond them.
+Bun 1.5.0 as a program of the process kernel, on its own JavaScript engine (oven-sh/WebKit at Bun's commit). It is not
+in the OS image yet. How far it is: [below](#bun-port).
 
-    BUN_BUILD=<folder> bash build-jsc.sh      # → $BUN_BUILD/jsc.wasm
-
-Bun itself with Nix, each step a derivation (`default.nix`); every download is in `sources.json` with its hash:
+Each step is a derivation (`default.nix`), and every download is in `sources.json` with its hash:
 
     nix build .#bun.program    # result/bun.wasm; also engine, generated, objects, library
 
-The workflow `bun.yml` does that for each change here, and keeps `bun.wasm` with its run.
+The workflow `bun.yml` does that for each change here (35 minutes with nothing cached, 2026-12-27), and keeps `bun.wasm`
+with its run. The engine alone, with the shell `jsc`, without Nix:
 
+    BUN_BUILD=<folder> bash build-jsc.sh      # → $BUN_BUILD/jsc.wasm
 
 - `webkit.patch`: the changes to WebKit, each file with its reason at the top
 - `toolchain.cmake`: wasi-sdk 34, `wasm32-wasip1-threads`, our C library (`packages/wasi-posix`)
@@ -49,14 +48,19 @@ image ships done: run with `-n 2` and quote the second run (a benchmark loop 1.8
 - `bind` on a bound function keeps a name as long as the chain: heap grows with the square of its length (native JSC too).
 - The kernel loses a process's output when it traps.
 
-## Bun (`port/`): scripts and child processes run
+## Bun (`port/`)
 
-2026-12-27, on the dgx, on the kernel: `bun --version` prints `1.5.0`; a TypeScript file with a `setTimeout`,
-`readFileSync` and `Bun.file().text()` prints what it should; `port/test/processes.ts` (child processes) as below. None
-of Bun's own tests, and no stress of the collector under Bun. The module is 143 MB. The first run pays about 45 s for
-the host engine to prepare it; a second run of `console.log(1)` takes under 0.1 s. `link/bun.map` says where the bytes
-are. The cold crates (type checker, linter, formatter, AOT, installer, bundler, CSS) are built for size
-(`port/Cargo.toml` in `bun.patch`).
+2026-12-27, on the dgx, on Chronolog 0.9.0:
+
+- Of Bun's own tests, a sample of 390 files: 9,547 pass, 881 fail, 672 are skipped. That was before the last fixes to
+  `fs.cp` and to files as bodies. Most failures are in `Bun.spawn`, module resolution and TLS.
+- `port/test/wrappers.ts`: 14 of 14, by the program that `bun.yml` built.
+- **Known faults:** `bun build` with macros or with plugins in JavaScript can panic with `index out of bounds`; a file
+  compressed with zstd can be one that nothing decompresses.
+
+`bun.wasm` has 128 MB. The first run pays 30 to 45 s for the host engine to prepare it, a second `console.log(1)` takes
+under 0.1 s. `link/bun.map` says where the bytes are. The cold crates (type checker, linter, formatter, AOT, installer,
+bundler, CSS) are built for size (`port/Cargo.toml` in `bun.patch`).
 
 ### Child processes
 
@@ -207,7 +211,7 @@ Known differences from Linux (also at the top of `epoll.c`):
 ### Still to do
 
 1. Messages between threads with a `Module` or a `Memory`.
-2. Bun's own tests; the functions of `absent.txt` that ordinary programs can reach.
+2. The faults and failing tests above; the functions of `absent.txt` that ordinary programs can reach.
 3. `epoll`: stays a shim over `poll`; a registration that needs an edge on top of unread bytes becomes level-triggered
    (none found yet).
 4. Startup time: the host engine's preparation, which an OS image ships done.
