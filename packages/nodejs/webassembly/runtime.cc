@@ -611,7 +611,13 @@ int32_t TO_LIBRARIES(cwasm_wait64)(long long *at, int64_t expected, int64_t time
   if (!shared) trap(kTrapWait);
   return __builtin_wasm_memory_atomic_wait64(at, expected, timeout);
 }
-int32_t TO_LIBRARIES(cwasm_notify)(int32_t *at, uint32_t n, uint32_t shared) { return shared ? int32_t(__builtin_wasm_memory_atomic_notify(at, n)) : 0; }
+int JS_AtomicsWake(void *at, int n) __attribute__((weak)); // those that wait there in JavaScript, if there is any
+int32_t TO_LIBRARIES(cwasm_notify)(int32_t *at, uint32_t n, uint32_t shared) {
+  if (!shared) return 0;
+  uint32_t woken = __builtin_wasm_memory_atomic_notify(at, n);
+  if (JS_AtomicsWake && woken < n) woken += JS_AtomicsWake(at, n - woken > INT32_MAX ? INT32_MAX : int(n - woken));
+  return int32_t(woken);
+}
 uint32_t TO_LIBRARIES(cwasm_tail_target)(uint32_t place) { const Place &p = place_at(place); return p.tail ? p.tail : place; }
 } // extern "C"
 

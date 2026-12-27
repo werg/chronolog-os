@@ -100,6 +100,19 @@ test('an answer comes as it streams, in few writes', async t => {
   assert.deepEqual(it.errors, [])
 })
 
+test('a body that comes quickly goes in few deliveries', async t => {
+  const size = 3_000_000, base = await setUp(t, async (_request, response) => {
+    response.writeHead(200)
+    for (let i = 0; i < 60; i++) { response.write(Buffer.alloc(size / 60, i)); await new Promise(resolve => setTimeout(resolve, 5)) }
+    response.end()
+  })
+  const log = fakeLog([{ url: base + '/big' }]), it = outside(t, log)
+  await until(() => log.got[0]!.end === 'end')
+  assert.equal(log.got[0]!.body.length, size)
+  assert.ok(log.writes() <= 10, `${log.writes()} writes for 3 MB in 300 ms`)
+  assert.deepEqual(it.errors, [])
+})
+
 test('many small files are one question and share their writes', async t => {
   const base = await setUp(t, (request, response) => response.end('file ' + request.url))
   const log = fakeLog(Array.from({ length: 40 }, (_, i) => ({ url: `${base}/${i}` }))), questions: OutsideQuestion[] = []
