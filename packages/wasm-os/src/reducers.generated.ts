@@ -1463,7 +1463,7 @@ const env = { ...job.env, ...commandEnv(state, { command, cwd, pkgRefs, account,
 const maxFuel = job.maxFuel ?? fuelCeiling(state, ctx, tx)
 const spawn = {
 pid: input.pid, descriptorRef: job.descriptor, lifecycle: 'resident', entry: '_start', wasi: true,
-argv, env, cwd, tty: { cols: tty.cols, rows: tty.rows },
+argv, env, tty: { cols: tty.cols, rows: tty.rows },
 halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel, quantumFuel: Math.min(maxFuel, JOB_SLICE_FUEL) },
 permissions, runFirstQuantum: true,
 
@@ -1542,7 +1542,6 @@ reads: true,
 inputs: {
 args,
 env,
-cwd,
 ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
 writes: [...writes, ...(self !== null && !pureMode && !needsVote.includes(EVERY_NAME) ? [self] : []), ...(pureMode ? [] : [SIGNALS_TOPIC]), ...(input.asks === true ? [SHOWN_TOPIC] : [])],
 ...(hasDynamicPkgs ? { packages: pkgRefs } : {}),
@@ -1598,7 +1597,7 @@ stderr: out.stderr ?? '',
 
 ...(typeof out.stdoutRef === 'string' ? { stdoutRef: out.stdoutRef } : {}),
 ...(typeof out.stderrRef === 'string' ? { stderrRef: out.stderrRef } : {}),
-cwd: typeof out.cwd === 'string' && out.cwd.startsWith('/') ? out.cwd : cwd,
+cwd: out.cwd ?? '/',
 user,
 usage: out.usage ?? null,
 ...runReads(answer.reads),
@@ -1804,7 +1803,7 @@ const own = (map , key ) => map && key != null && Object.hasOwn(map, key) ? map[
 const procOf = (state , pid ) => typeof pid === 'string' ? own(state?.procs, pid) : null
 const liveProc = (proc ) => proc !== null && proc.status !== 'killed' && proc.status !== 'exited'
 const refuse = (code ) => ({ ok: false, code: 'proc:' + code })
-const SPAWN_FIELDS = ['pid', 'descriptorRef', 'lifecycle', 'entry', 'wasi', 'argv', 'env', 'cwd', 'tty', 'halt', 'permissions', 'runFirstQuantum', 'packages']
+const SPAWN_FIELDS = ['pid', 'descriptorRef', 'lifecycle', 'entry', 'wasi', 'argv', 'env', 'tty', 'halt', 'permissions', 'runFirstQuantum', 'packages']
 
 const SPAWN_WITH_CAPABILITIES = [...SPAWN_FIELDS, 'capabilities']
 

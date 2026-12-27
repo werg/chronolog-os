@@ -457,10 +457,13 @@ static int run(sqlite3 *db, const char *sql, int readonly, int *changed, int int
     return fflush(stdout) ? error("cannot flush output") : 0;
 }
 
+/* The kernel keeps the directory; wasi-libc's getcwd has one of its own. */
+__attribute__((import_module("wasi_ext"), import_name("proc_getcwd"))) extern int32_t ext_getcwd(char *path, size_t cap, uint32_t *len);
 static char *database_path(const char *name) {
-    const char *cwd = getenv("PWD");
-    return name[0] == '/' ? sqlite3_mprintf("%s", name) :
-        sqlite3_mprintf("%s/%s", cwd ? cwd : "/mnt", name);
+    char cwd[4097];
+    uint32_t n = 0;
+    if (name[0] == '/') return sqlite3_mprintf("%s", name);
+    return ext_getcwd(cwd, sizeof cwd, &n) ? NULL : sqlite3_mprintf("%.*s/%s", (int)n, cwd, name);
 }
 
 static ssize_t read_key(char *c) {

@@ -46,7 +46,6 @@ mod zone;
 
 use std::collections::BTreeMap;
 use std::env;
-use std::fs;
 use std::io::{self, Write};
 
 #[global_allocator]
@@ -60,18 +59,27 @@ extern "C" fn raise(signal: i32) -> i32 {
     0
 }
 
+/// The directory this shell begins in, by the name in `PWD` where that is one of it. A run begins in `/` whatever its session was in, so
+/// its first program goes where `PWD` says.
+fn directory(named: Option<&str>) -> String {
+    use chronolog_proc_sdk as sdk;
+    let named = named.filter(|path| path.starts_with('/'));
+    if sdk::process_ids().is_none_or(|[_, parent]| parent == 0) && sdk::directory() == "/" {
+        let to = named.unwrap_or("/mnt");
+        if sdk::change_directory(to).is_ok() { return to.into(); }
+    }
+    let own = sdk::directory();
+    named.filter(|path| access::real_path(path).is_some_and(|real| real == own || real.is_empty() && own == "/")).map_or(own.clone(), String::from)
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let mut env_map: BTreeMap<String, String> = env::vars().collect();
     // `/mnt/tools/bash`, a copy of this program: another one started that file, so its name is this
     // program's. From the host, the same words ask for the file to be run.
     let this_file = env_map.remove(shell::STARTED_AS).is_some_and(|name| Some(&name) == args.first());
-    let cwd = env_map
-        .get("PWD")
-        .cloned()
-        .filter(|p| p.starts_with('/'))
-        .unwrap_or_else(|| "/mnt".to_string());
-    env_map.entry("PWD".to_string()).or_insert_with(|| cwd.clone());
+    let cwd = directory(env_map.get("PWD").map(String::as_str));
+    env_map.insert("PWD".to_string(), cwd.clone());
     env_map.entry("HOME".to_string()).or_insert_with(|| "/mnt".to_string());
     env_map.entry("CONFIG_SITE".to_string()).or_insert_with(|| coreutils::CONFIG_SITE.to_string());
     env_map.entry("PATH".to_string()).or_insert_with(|| "/pkg:/bin".to_string());
@@ -110,7 +118,8 @@ fn main() {
     };
 
     stdin.give_back();
-    let _ = fs::write("/tmp/.chronolog_cwd", sh.cwd.as_bytes());
+    // Where a run ends is where the session goes on
+    let _ = chronolog_proc_sdk::change_directory(&sh.cwd);
     let _ = io::stdout().write_all(&stdout_buf);
     let _ = io::stderr().write_all(&stderr_buf);
     std::process::exit(code);

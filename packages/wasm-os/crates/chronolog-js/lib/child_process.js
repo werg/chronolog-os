@@ -19,7 +19,7 @@ const block = list => list.map(s => String(s) + '\0').join('')
 
 function run(file, args, options, stdio) {
   const cwd = path.resolve(options.cwd ? load('url').toPath(options.cwd) : process.cwd())
-  const env = { ...(options.env ?? process.env), PWD: cwd }
+  const env = options.env ?? process.env
   const entries = Object.entries(env).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${v}`)
   const base = `/tmp/.node-child-${process.pid}-${Date.now().toString(36)}-${++made}`
   const temporary = []

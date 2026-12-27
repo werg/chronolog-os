@@ -32,7 +32,7 @@ async function batch() {
     packages: { child: program, sh }, maxMemoryBytes: 64 << 20, maxFuel: 2_000_000_000 }
   return async (name: string, { shell = true, processes = false } = {}) => {
     const result = await executeWasiProcV3({ cas, descriptor: { ...descriptor, ...(shell ? {} : { packages: { child: program } }), ...(processes ? { processes: 'posix-processes-v1' } : {}) },
-      partition: 'public', context: {}, inputs: { args: ['posix-test', name], env: { PATH: '/pkg' }, cwd: '/tmp' } })
+      partition: 'public', context: {}, inputs: { args: ['posix-test', name], env: { PATH: '/pkg', PWD: '/tmp' } } })
     const output = (result.output as import('./helpers.ts').WasiRunOutput)
     assert.equal(output.rejected, undefined, `${name} ran`)
     return output
@@ -75,19 +75,28 @@ const expected = {
   directories: "before main: /tmp\nback: '', openat: /a/b, opendir: /c, copy: /a\nchdir: /c, through a link: /a/b, to nothing: -1 ENOENT\nfile: -1 ENOTDIR, closed: -1 EBADF, still in /a/b\n" +
     "real: 'link/b/../../c/./far/file': /a/b/file, 'c//far/': /a/b, 'c/far/file/': ENOTDIR, 'c/far/file/.': ENOTDIR, 'c/far/file/..': ENOTDIR, " +
     "'nothing': ENOENT, 'a/nothing/..': ENOENT, 'loop': ELOOP, '': ENOENT, '../../..//.': /\n",
+  // As Linux has it: a directory keeps its processes when it is renamed; a new program has the umask, the blocked and the ignored signals
+  inherits: [
+    'renamed: /new, made 640',
+    '/tmp/state/new, umask 027, USR1 blocked, USR2 ignored, HUP default, 40 closed, 41 open',
+    '/tmp/state/new, umask 027, USR1 open, USR2 default, HUP default, 40 closed, 41 open',
+    'ppoll lets it through: -1 EINTR got=10',
+    '/tmp/state/new, umask 027, USR1 blocked and waits, USR2 ignored, HUP default, 40 closed, 41 open', '',
+  ].join('\n'),
   zone: '2025-06-15 15:06:40 = 2025-06-15 17:06:40 CEST +0200, back 1 1\n2025-10-26 00:59:59 = 2025-10-26 02:59:59 CEST +0200, back 1 1\n' +
     '2025-10-26 01:00:00 = 2025-10-26 02:00:00 CET +0100, back 1 1\n',
   control: "type 1 of 4\ntype 77 of 3\ndata 42 ab\nsent 3, received 3 'hi', with it nothing\n",
   semaphore: 'init 0, wait 0, trywait -1 EAGAIN, timedwait -1 ETIMEDOUT\nposted by a handler: 0, left 0\npost 0, then 1, destroy 0\n',
   suspend: 'blocked: got=0\nsigsuspend: -1 EINTR got=10\nsigwait: 0 signal 10, handler ran 0\nnothing to wait for: -1 EDEADLK\nposix-test: cannot open it: No such file or directory\n',
 }
+/** What needs neither links nor signals nor a umask, which a run without processes does not have. */
+const PLAIN = new Set(['pipe', 'dup2', 'spawn', 'big', 'popen', 'waits', 'system', 'cloexec', 'children', 'files', 'input', 'root', 'account', 'zone', 'control'])
 const exits: Record<string, number> = { signals: 128 + 15, suspend: 4 }
 
 test('pipes, dup2, posix_spawn with file actions, popen, system and signals give exact results', async () => {
   const run = await batch()
   for (const [name, stdout] of Object.entries(expected)) {
-    // Only a runtime with processes has links, and children that signal it
-    const output = await run(name, { processes: ['directories', 'semaphore', 'found'].includes(name) })
+    const output = await run(name, { processes: !PLAIN.has(name) })
     if (stdout instanceof RegExp) assert.match(present(output.stdout, `${name} has no stdout`), stdout, name)
     else assert.equal(output.stdout, stdout, name)
     assert.equal(output.exitCode, exits[name] ?? 0, `${name} exit status`)
@@ -121,7 +130,7 @@ test('modes and times are kept by a runtime that has them, and refused before th
   const program = casRef(await cas.put(artifact('modes-test.wasm'), [], 'public'))
   const run = async (profile: object) => {
     const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxMemoryBytes: 64 << 20, maxFuel: 2_000_000_000, ...profile }
-    const { output } = await executeWasiProcV3({ cas, descriptor, partition: 'public', context: {}, inputs: { args: ['modes-test'], cwd: '/tmp' } })
+    const { output } = await executeWasiProcV3({ cas, descriptor, partition: 'public', context: {}, inputs: { args: ['modes-test'] } })
     return (output as import('./helpers.ts').WasiRunOutput)
   }
   if (!('WASI_PROC_V3_PROCESSES_V1' in kernel)) {
@@ -141,7 +150,7 @@ test('bad descriptors, non-children, missing programs and non-terminals are reje
   assert.equal(output.stdout, [
     'read(99): -1 EBADF', 'dup2(99, 5): -1 EBADF', 'dup(99): -1 EBADF', 'pipe2(bad flags): -1 EINVAL',
     'waitpid(4242): -1 ECHILD', 'wait() no children: -1 ECHILD', 'spawn missing: ENOENT', 'spawn outside /pkg: ENOENT',
-    'spawn text file: ENOEXEC', 'spawn text file after chdir: ENOEXEC',
+    'spawn a file that is no program: EACCES', 'spawn text file: ENOEXEC', 'spawn text file after chdir: ENOEXEC',
     'spawn chdir missing: ENOENT', 'spawn chdir file: ENOTDIR', 'addchdir NULL: EINVAL',
     'waitpid reaped twice: -1 ECHILD', 'system missing shell-free: 127', 'execvp missing: -1 ENOENT',
     'tcgetattr(pipe): -1 ENOTTY', 'isatty(pipe)=0', 'kill(4242): -1 ESRCH', 'sigaction(SIGKILL): -1 EINVAL', '',

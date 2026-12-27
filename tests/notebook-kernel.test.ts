@@ -91,7 +91,6 @@ function stubTree() {
         descriptorRef: args.descriptorRef as string,
         argv: args.argv as string[],
         env: args.env as Record<string, string>,
-        cwd: args.cwd as string,
         // As the proc-tree reducer does for an administrator's root `tpl-*` spawn.
         ...(pid.startsWith('tpl-') ? { sharedTemplate: true } : {}),
         incarnation: 1, step: -1, stdout: '', stdoutDelta: '', vars: {}, count: 0, history: [],

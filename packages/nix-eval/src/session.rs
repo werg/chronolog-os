@@ -260,7 +260,7 @@ fn answer(command: &str, args: Args, body: impl FnOnce(&mut Session<'_>) -> Outc
 
 /// Runs `body` with an evaluator over the sandbox. With a `command`, its answer is kept.
 pub fn with(command: Option<&str>, args: Args, body: impl FnOnce(&mut Session<'_>) -> Outcome<Vec<u8>>) -> Outcome<Vec<u8>> {
-    let cwd = std::env::var("PWD").ok().filter(|p| p.starts_with('/')).unwrap_or_else(|| "/".to_owned());
+    let cwd = crate::process::directory();
     let mut sources: Vec<Source> = Vec::new();
     let by_expression = args.expr.is_some() || args.file.is_some();
     if !by_expression {

@@ -3,9 +3,7 @@
  * A descriptor opened for reading still describes the same inode as its path. */
 #include "internal.h"
 #include <fcntl.h>
-#include <limits.h>
 #include <unistd.h>
-#include <wasi/libc-find-relpath.h>
 #include <errno.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -80,13 +78,7 @@ int fstat(int fd, struct stat *st) {
 int fstatat(int fd, const char *path, struct stat *st, int flags) {
   if (flags & ~AT_SYMLINK_NOFOLLOW) { errno = EINVAL; return -1; }
   if (!*path) { errno = ENOENT; return -1; }
-  char buf[PATH_MAX], *relative = buf;
-  const char *prefix;
-  if (fd == AT_FDCWD || *path == '/') {
-    fd = __wasilibc_find_relpath(path, &prefix, &relative, sizeof buf);
-    if (fd < 0) return -1;
-    path = relative;
-  }
+  fd = __chronolog_from(fd, path);
   struct file_info info;
   int rc = __chronolog_path_stat(fd, !(flags & AT_SYMLINK_NOFOLLOW), path, strlen(path), &info);
   if (unpack(rc, &info, st)) return -1;

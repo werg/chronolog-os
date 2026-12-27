@@ -43,21 +43,20 @@ int __chronolog_thread_wakes(pthread_t t) {
   return ((struct chronolog_thread *)t)->tid ? __chronolog_ext_thread_interrupt(number_of(t)) : ESRCH;
 }
 
-struct begins { void *(*run)(void *); void *arg; unsigned long long blocked; char name[16]; };
+struct begins { void *(*run)(void *); void *arg; char name[16]; };
 
 static void *begin(void *p) {
   struct begins b = *(struct begins *)p;
   free(p);
   number = ((struct chronolog_thread *)pthread_self())->tid;
   memcpy(name, b.name, sizeof name);
-  __chronolog_signals_begin(b.blocked);
   return b.run(b.arg);
 }
 
 int pthread_create(pthread_t *restrict out, const pthread_attr_t *restrict attr, void *(*run)(void *), void *restrict arg) {
   struct begins *b = malloc(sizeof *b);
   if (!b) return EAGAIN;
-  *b = (struct begins){.run = run, .arg = arg, .blocked = __chronolog_signals_blocked()};
+  *b = (struct begins){.run = run, .arg = arg};
   memcpy(b->name, name, sizeof name);
   int rc = __pthread_create(out, attr, begin, b);
   if (rc) free(b);

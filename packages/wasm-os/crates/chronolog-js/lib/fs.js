@@ -431,8 +431,7 @@ callbacks.writev = (fd, buffers, position, done) => { if (typeof position === 'f
 Object.assign(exports, callbacks, sync, { promises, constants, createReadStream: (file, options) => { streams(); return ReadStream(file, options) }, createWriteStream: (file, options) => { streams(); return WriteStream(file, options) }, Stats, Dirent, Dir, watch, watchFile, unwatchFile() {}, F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1,
   openAsBlob: async file => new (load('buffer').Blob)([readFileSync(file)]),
   chdir(dir) {
-    const at = path.resolve(toPath(dir))
-    if (!statSync(at).isDirectory()) throw failure(54, 'chdir', toPath(dir))
-    process.env.PWD = at
+    const error = native.chdir(toPath(dir))
+    if (error) throw failure(error, 'chdir', toPath(dir))
   },
 })

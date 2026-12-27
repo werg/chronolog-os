@@ -26,7 +26,6 @@ int32_t __chronolog_real_fd_close(int32_t) PREVIEW1(fd_close);
 int32_t __chronolog_real_fd_seek(int32_t, int64_t, int32_t, int32_t) PREVIEW1(fd_seek);
 int32_t __chronolog_real_fd_tell(int32_t, int32_t) PREVIEW1(fd_tell);
 int32_t __chronolog_real_sched_yield(void) PREVIEW1(sched_yield);
-void __chronolog_cloexec_set(int fd, int on);
 
 int __chronolog_waits_on_terminal(int fd) {
   __wasi_fdstat_t st;
@@ -131,23 +130,15 @@ int32_t __imported_wasi_snapshot_preview1_fd_tell(int32_t fd, int32_t at) {
   return seek_error(fd, __chronolog_real_fd_tell(fd, at));
 }
 
-/* A closed descriptor forgets its close-on-exec mark, so a later spawn does not close it again. */
 int32_t __imported_wasi_snapshot_preview1_fd_close(int32_t fd) {
   if (__chronolog_locks_close) __chronolog_locks_close(fd);
-  int32_t rc = __chronolog_real_fd_close(fd);
-  if (rc == 0) __chronolog_cloexec_set(fd, 0);
-  return rc;
+  return __chronolog_real_fd_close(fd);
 }
 
 /* fd_renumber (freopen) moves a descriptor; the runtime implements it as wasi_ext.dup2 + close. */
 int32_t __imported_wasi_snapshot_preview1_fd_renumber(int32_t from, int32_t to) {
-  int32_t rc = __chronolog_ext_dup2(from, to);
-  if (rc) return rc;
-  if (from != to) {
-    __chronolog_cloexec_set(to, 0);
-    rc = __imported_wasi_snapshot_preview1_fd_close(from);
-  }
-  return rc;
+  int32_t rc = __chronolog_ext_dup2(from, to, 0);
+  return rc || from == to ? rc : __imported_wasi_snapshot_preview1_fd_close(from);
 }
 
 int32_t __imported_wasi_snapshot_preview1_sched_yield(void) {
@@ -183,14 +174,9 @@ int32_t __imported_wasi_snapshot_preview1_poll_oneoff(int32_t in, int32_t out, i
   return rc;
 }
 
-/* The runtime passes the working directory in PWD, already without links and `..`; wasi-libc otherwise starts at "/".
- * A program's own constructors, as those of C++ objects, may ask for it already: this library's come first. */
-int __chronolog_libc_chdir(const char *) __asm__("chdir");
-__attribute__((constructor(101))) static void chronolog_initial_cwd(void) {
-  const char *pwd = getenv("PWD");
-  if (pwd && pwd[0] == '/') __chronolog_libc_chdir(pwd);
-  errno = 0; /* as a program finds it */
-}
+/* wasi-libc asks for it only where it is there (directory.c), which brings nothing in. */
+int __wasilibc_find_relpath_alloc(const char *, const char **, char **, size_t *, int);
+__attribute__((used)) static int (*const paths_as_they_are)(const char *, const char **, char **, size_t *, int) = __wasilibc_find_relpath_alloc;
 
 /* wasi-libc never names the program: getprogname, error() and err() would print none. The strings
  * are weak references, present only in a program that uses one of those. */

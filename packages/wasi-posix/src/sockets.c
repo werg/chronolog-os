@@ -29,7 +29,6 @@ static int over_nofile(int fd) {
 }
 
 enum { UNIX = 1, INET = 2, STREAM = 1, DGRAM = 2, PEEK = 1, DONT_WAIT = 2, NAME = CHRONOLOG_SOCKET_NAME };
-void __chronolog_cloexec_set(int fd, int on);
 
 static int fail(int error) { errno = error; return -1; }
 static int result(int32_t rc) { return rc ? fail(rc) : 0; }
@@ -71,7 +70,6 @@ static int option_bit(int level, int option) {
 static int with_flags(int fd, int type) {
   if (fd < DESCRIPTORS) options[fd] = 0, timeouts[fd][0] = timeouts[fd][1] = 0;
   if (type & SOCK_NONBLOCK) fcntl(fd, F_SETFL, O_RDWR | O_NONBLOCK);
-  if (type & SOCK_CLOEXEC) __chronolog_cloexec_set(fd, 1);
   return fd;
 }
 static int type_of(int type) {
@@ -79,13 +77,15 @@ static int type_of(int type) {
   return type == SOCK_STREAM ? STREAM : type == SOCK_DGRAM ? DGRAM : 0;
 }
 
+static int closing(int type) { return type & SOCK_CLOEXEC ? CHRONOLOG_CLOEXEC : 0; }
+
 int socket(int domain, int type, int protocol) {
   int32_t fd;
   int t = type_of(type);
   if (domain != AF_UNIX && domain != AF_INET) return fail(EAFNOSUPPORT);
   if (!t) return fail(domain == AF_INET && (type & 0xff) == SOCK_RAW ? EPERM : EPROTONOSUPPORT);
   if (protocol && (domain == AF_UNIX || protocol != (t == STREAM ? IPPROTO_TCP : IPPROTO_UDP))) return fail(EPROTONOSUPPORT);
-  int32_t rc = __chronolog_ext_sock_open(domain == AF_UNIX ? UNIX : INET, t, &fd);
+  int32_t rc = __chronolog_ext_sock_open(domain == AF_UNIX ? UNIX : INET, t | closing(type), &fd);
   if (rc) return fail(rc);
   if (over_nofile(fd)) { close(fd); return fail(EMFILE); }
   return with_flags(fd, type);
@@ -95,7 +95,7 @@ int socketpair(int domain, int type, int protocol, int fds[2]) {
   int t = type_of(type);
   if (domain != AF_UNIX) return fail(domain == AF_INET ? EOPNOTSUPP : EAFNOSUPPORT);
   if (!t || protocol) return fail(EPROTONOSUPPORT);
-  int32_t rc = __chronolog_ext_sock_pair(t, fds);
+  int32_t rc = __chronolog_ext_sock_pair(t | closing(type), fds);
   if (rc) return fail(rc);
   if (over_nofile(fds[0]) || over_nofile(fds[1])) {
     close(fds[0]);
@@ -290,7 +290,7 @@ int accept4(int fd, struct sockaddr *restrict at, socklen_t *restrict len, int f
     CHRONOLOG_CANCELLATION_POINT();
     /* The runtime's call has no flag for it */
     if (wait.timed && (rc = __wasi_fd_fdstat_set_flags(fd, st.fs_flags | __WASI_FDFLAGS_NONBLOCK))) return fail(rc);
-    rc = __chronolog_ext_sock_accept(fd, &accepted);
+    rc = __chronolog_ext_sock_accept(fd, &accepted, closing(flags));
     if (wait.timed) (void)!__wasi_fd_fdstat_set_flags(fd, st.fs_flags);
   } while (rc && __chronolog_sock_again(&wait, rc));
   if (rc) return -1;
@@ -390,7 +390,7 @@ int32_t __chronolog_sock_transfer(int fd, int sending, const __wasi_ciovec_t *v,
 }
 
 /* A descriptor that somebody sent has a number of this process, which may have been another's. */
-void __chronolog_sock_came(int fd, int cloexec) { with_flags(fd, cloexec ? SOCK_CLOEXEC : 0); }
+void __chronolog_sock_came(int fd) { with_flags(fd, 0); }
 
 int setsockopt(int fd, int level, int option, const void *value, socklen_t len) {
   int bit = option_bit(level, option), on;

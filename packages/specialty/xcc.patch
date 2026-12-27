@@ -1,10 +1,3 @@
-diff --git a/libsrc/_wasm/unistd/getcwd.c b/libsrc/_wasm/unistd/getcwd.c
-index 08215ab..3583d93 100644
---- a/libsrc/_wasm/unistd/getcwd.c
-+++ b/libsrc/_wasm/unistd/getcwd.c
-@@ -7 +7 @@
--char __cwd[PATH_MAX] = ".";
-+char __cwd[PATH_MAX] = "/mnt";
 diff --git a/src/wcc/wcc.c b/src/wcc/wcc.c
 index 2efda48..474a2ce 100644
 --- a/src/wcc/wcc.c

@@ -32,7 +32,7 @@ async function openRecord(proc: ProcRecord, cas: ContentAddressedStore, partitio
     inputs: JSON.parse(JSON.stringify({
       quantum: {
         ...capabilities, entry: proc.entry, args: proc.args, fuelPolicy: halt.fuelPolicy, maxFuel: halt.maxFuel, quantumFuel: halt.maxFuel, checkpointRoot: proc.checkpointRoot,
-        ...(proc.wasi ? { wasi: true, argv: proc.argv, env: proc.env, cwd: proc.cwd, ...(proc.tty ? { tty: proc.tty } : {}) } : {}),
+        ...(proc.wasi ? { wasi: true, argv: proc.argv, env: proc.env, ...(proc.tty ? { tty: proc.tty } : {}) } : {}),
       },
       ...(proc.packages ? { packages: proc.packages } : {}),
       timeMs: 0, elapsedMs: 0, intentId: '0'.repeat(64),

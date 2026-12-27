@@ -332,7 +332,7 @@ impl Shell {
         let path = coreutils::resolve_path(&self.cwd, name);
         if let Some(fifo) = OpenFile::fifo(&path, true, true).map_err(|e| format!("{name}: {}", coreutils::reason(&e)))? { return Ok(fifo); }
         crate::files::set_umask(self.umask);
-        fs::open(fs::OpenOptions::new().read(true).write(true).create(true).truncate(false), &path).map_err(|e| format!("{name}: {}", coreutils::reason(&e)))?;
+        fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).map_err(|e| format!("{name}: {}", coreutils::reason(&e)))?;
         Ok(OpenFile::of(Source::File(path), true, true))
     }
 
@@ -352,7 +352,7 @@ impl Shell {
         // With `set -C` only one of several scripts gets the file, which is how they lock
         let first = self.noclobber && !append && !over && fs::metadata(&path).map_or(true, |meta| meta.is_file());
         crate::files::set_umask(self.umask);
-        fs::open(fs::OpenOptions::new().create(true).create_new(first).write(true).append(append).truncate(!append), &path).map_err(|e| match e.kind() {
+        fs::OpenOptions::new().create(true).create_new(first).write(true).append(append).truncate(!append).open(&path).map_err(|e| match e.kind() {
             std::io::ErrorKind::AlreadyExists if first => format!("{name}: cannot overwrite existing file"),
             _ => format!("{name}: {}", coreutils::reason(&e)),
         })?;

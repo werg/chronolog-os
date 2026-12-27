@@ -347,7 +347,6 @@ test('1. a run is named alike each time, and by a salt otherwise in every part',
   const b64Inputs = {
     args: ['base64'],
     env: {},
-    cwd: '/mnt',
     stdinBase64: Buffer.from('hello sp1\n').toString('base64'),
     timeMs: 0,
     intentId: '0'.repeat(64),
@@ -389,7 +388,6 @@ test('1b. a run that takes an SP1 proof is proved by SP1 only', async () => {
   const zkInputs = {
     args: ['zk', 'verify', '-'],
     env: {},
-    cwd: '/mnt',
     stdinBase64: Buffer.from(REFERENCE_BUNDLE_TEXT, 'utf8').toString('base64'),
     timeMs: 0,
     intentId: '0'.repeat(64),
@@ -506,7 +504,6 @@ test('4. SP1 HTTP prover client, single/batch/chain/compile proving, tampering &
     inputs: {
       args,
       env: {},
-      cwd: '/mnt',
       stdinBase64: Buffer.from(stdinText).toString('base64'),
       timeMs: 0,
       intentId: '0'.repeat(64),
@@ -761,7 +758,6 @@ test('6. security regressions: batch/chain/compile pinning, loadBundleBlobs hard
     inputs: {
       args: ['base64'],
       env: {},
-      cwd: '/mnt',
       stdinBase64: Buffer.from('sec-test\n').toString('base64'),
       timeMs: 0,
       intentId: '0'.repeat(64),
@@ -827,7 +823,7 @@ test('6. security regressions: batch/chain/compile pinning, loadBundleBlobs hard
   const otherRun = showWasiProcessRun(await runWasiProcessForProof({
     cas: preMatCas,
     descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program: b64Ref, maxFuel: 1_000_000_000, maxMemoryBytes: 16 * 1024 * 1024 },
-    inputs: { args: ['base64'], env: {}, cwd: '/mnt', stdinBase64: '', timeMs: 0, intentId: '0'.repeat(64) },
+    inputs: { args: ['base64'], env: {}, stdinBase64: '', timeMs: 0, intentId: '0'.repeat(64) },
     context: {}, partition: 'public',
   }))
   const otherRef = casRef((await putBlobDag(preCas, otherRun, 'public')).hash)

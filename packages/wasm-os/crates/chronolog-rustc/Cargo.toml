@@ -5,6 +5,7 @@ edition = "2021"
 description = "Self-contained Rust compiler and Cargo driver for Chronolog OS (wasm32-wasip1)"
 
 [dependencies]
+chronolog-proc-sdk = { path = "../chronolog-proc-sdk" }
 chronolog-heap = { path = "../chronolog-heap" }
 
 [[bin]]

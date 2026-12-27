@@ -31,10 +31,55 @@ extern int32_t chronolog_sha256(const uint8_t *in_ptr, uint32_t in_len, uint8_t 
 
 extern char **environ;
 
+__attribute__((import_module("wasi_ext"), import_name("proc_getcwd")))
+extern int32_t ext_getcwd(char *path, size_t cap, uint32_t *len);
+
+__attribute__((import_module("wasi_ext"), import_name("proc_chdir")))
+extern int32_t ext_chdir(int32_t dir, const char *path, size_t len);
+__attribute__((import_module("wasi_ext"), import_name("proc_umask")))
+extern int32_t ext_umask(int32_t mask, uint32_t *before);
+
+/* cwd() -> path | -errno */
+static JSValue js_cwd(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    (void)argc;
+    (void)argv;
+    char at[4096];
+    uint32_t len = 0;
+    int32_t rc = ext_getcwd(at, sizeof at, &len);
+    return rc ? JS_NewInt32(ctx, -rc) : JS_NewStringLen(ctx, at, len);
+}
+
+/* chdir(path) -> errno */
+static JSValue js_chdir(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    (void)argc;
+    size_t len = 0;
+    const char *path = JS_ToCStringLen(ctx, &len, argv[0]);
+    if (!path) return JS_EXCEPTION;
+    int32_t rc = len ? ext_chdir(-100, path, len) : ENOENT;
+    JS_FreeCString(ctx, path);
+    return JS_NewInt32(ctx, rc);
+}
+
+/* umask(mask | -1) -> the one before; 022 in a run that keeps none */
+static JSValue js_umask(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    (void)argc;
+    int32_t mask = -1;
+    uint32_t before = 022;
+    if (JS_ToInt32(ctx, &mask, argv[0])) return JS_EXCEPTION;
+    if (ext_umask(mask, &before)) before = 022;
+    return JS_NewInt32(ctx, (int32_t)before);
+}
+
 static char *resolve_path(const char *p) {
-    if (!p || p[0] == '/') return strdup(p ? p : "/mnt");
-    const char *cwd = getenv("PWD");
-    if (!cwd || cwd[0] != '/') cwd = "/mnt";
+    if (p && p[0] == '/') return strdup(p);
+    char cwd[4097];
+    uint32_t at = 0;
+    if (ext_getcwd(cwd, sizeof cwd - 1, &at)) return NULL;
+    cwd[at] = 0;
+    if (!p) return strdup(cwd);
     size_t clen = strlen(cwd);
     size_t plen = strlen(p);
     char *out = malloc(clen + plen + 2);
@@ -1180,7 +1225,7 @@ static void install_globals(JSContext *ctx, int script_argc, char **script_argv)
     JSValue host = JS_NewObject(ctx);
     static const struct { const char *name; JSCFunction *fn; int length; } natives[] = {
         {"read", js_read, 2}, {"write", js_write, 3}, {"stat", js_stat, 2}, {"op", js_op, 3}, {"readdir", js_readdir, 1},
-        {"spawn", js_spawn, 5}, {"sleep", js_sleep, 1}, {"encode", js_utf8_encode, 1}, {"decode", js_utf8_decode, 1},
+        {"spawn", js_spawn, 5}, {"cwd", js_cwd, 0}, {"chdir", js_chdir, 1}, {"umask", js_umask, 1}, {"sleep", js_sleep, 1}, {"encode", js_utf8_encode, 1}, {"decode", js_utf8_decode, 1},
         {"sha256", js_sha256_bytes, 1}, {"promise", js_promise_state, 1}, {"lib", js_lib, 1},
         {"compile", js_compile, 2}, {"evaluate", js_evaluate, 4}, {"signals", js_signals, 0}, {"watch", js_watch, 2}, {"ready", js_ready, 1}, {"isatty", js_isatty, 1}, {"tty", js_tty, 1}, {"isModule", js_is_module, 1}, {"requireEsm", js_require_esm, 1}, {"runModule", js_run_module, 2}, {"exit", js_process_exit, 1},
         {"checkScript", js_check_script, 2}, {"wasm", js_wasm, 2}, {"at", js_at, 3}, {"digest", js_digest, 3}, {"derive", js_derive, 5}, {"scrypt", js_scrypt, 6},

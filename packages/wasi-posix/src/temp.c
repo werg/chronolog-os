@@ -32,10 +32,7 @@ W int mkostemps(char *name, int suffix, int flags) {
   for (int i = 0; i < TRIES; i++) {
     if (randomize(at)) break;
     int fd = open(name, (flags & ~O_ACCMODE) | O_RDWR | O_CREAT | O_EXCL, 0600);
-    if (fd >= 0) {
-      if (flags & O_CLOEXEC) fcntl(fd, F_SETFD, FD_CLOEXEC);
-      return fd;
-    }
+    if (fd >= 0) return fd;
     if (errno != EEXIST) break;
   }
   memcpy(at, "XXXXXX", 6);

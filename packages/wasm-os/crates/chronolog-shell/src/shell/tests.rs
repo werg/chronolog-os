@@ -736,16 +736,13 @@ fn globstar_and_umask() {
 }
 
 #[test]
-fn a_program_begins_with_the_mask_of_the_one_that_starts_it() {
-    let mut sh = Shell::new("/".into(), BTreeMap::from([("CHRONOLOG_UMASK".into(), "027".into())]), Vec::new());
+fn a_shell_begins_with_the_mask_of_its_process_and_a_subshell_has_its_own() {
+    crate::files::set_umask(0o027);
+    let mut sh = Shell::new("/".into(), BTreeMap::new(), Vec::new());
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    assert_eq!(sh.eval("umask; echo ${CHRONOLOG_UMASK-unset}", &crate::input::Input::none(), &mut out, &mut err), 0);
-    assert_eq!(String::from_utf8_lossy(&out), "0027\nunset\n");
-    assert_eq!(sh.spawn_env().get("CHRONOLOG_UMASK").map(String::as_str), Some("027"));
-    let mut usual = Shell::new("/".into(), BTreeMap::new(), Vec::new());
-    assert_eq!(usual.spawn_env().get("CHRONOLOG_UMASK"), None);
-    usual.eval("umask 2", &crate::input::Input::none(), &mut out, &mut err);
-    assert_eq!(usual.spawn_env().get("CHRONOLOG_UMASK").map(String::as_str), Some("002"));
+    assert_eq!(sh.eval("umask; (umask 2; umask); umask; umask 077", &crate::input::Input::none(), &mut out, &mut err), 0);
+    assert_eq!(String::from_utf8_lossy(&out), "0027\n0002\n0027\n");
+    assert_eq!(crate::files::umask(), 0o077, "what it starts next has the last one");
 }
 
 #[test]

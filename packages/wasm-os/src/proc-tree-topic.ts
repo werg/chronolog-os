@@ -46,7 +46,7 @@ const own = <T>(map: Record<string, T> | null | undefined, key: string | null | 
 const procOf = (state: { procs?: Record<string, ProcRecord> } | null | undefined, pid: unknown) => typeof pid === 'string' ? own(state?.procs, pid) : null
 const liveProc = (proc: ProcRecord | null): proc is ProcRecord => proc !== null && proc.status !== 'killed' && proc.status !== 'exited'
 const refuse = (code: string): Refusal => ({ ok: false, code: 'proc:' + code })
-const SPAWN_FIELDS = ['pid', 'descriptorRef', 'lifecycle', 'entry', 'wasi', 'argv', 'env', 'cwd', 'tty', 'halt', 'permissions', 'runFirstQuantum', 'packages']
+const SPAWN_FIELDS = ['pid', 'descriptorRef', 'lifecycle', 'entry', 'wasi', 'argv', 'env', 'tty', 'halt', 'permissions', 'runFirstQuantum', 'packages']
 // An exec with `writes` also narrows the process's capabilities (topicWrites).
 const SPAWN_WITH_CAPABILITIES = [...SPAWN_FIELDS, 'capabilities']
 

@@ -79,7 +79,7 @@ fn run() -> Result<(), String> {
             _ => return Err(USAGE.into()),
         }
     }
-    let cwd = PathBuf::from(env::var("PWD").unwrap_or_else(|_| "/mnt".into()));
+    let cwd = PathBuf::from(chronolog_proc_sdk::directory());
     let data = match src.as_deref() {
         None | Some("-") => read_input(io::stdin().lock())?,
         Some(name) => {

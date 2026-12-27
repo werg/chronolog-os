@@ -155,7 +155,7 @@ fn main() {
     let mut stdout = io::stdout().lock();
     let mut json_entries = Vec::new();
 
-    let cwd = env::var("PWD").unwrap_or_else(|_| "/mnt".to_string());
+    let cwd = chronolog_proc_sdk::directory();
     let mut searched = false;
     for root in &roots {
         let abs = resolve_path(&cwd, root);

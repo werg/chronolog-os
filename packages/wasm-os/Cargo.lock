@@ -147,6 +147,7 @@ name = "chronolog-jq"
 version = "0.1.0"
 dependencies = [
  "chronolog-heap",
+ "chronolog-proc-sdk",
  "jaq-core",
  "jaq-json",
  "jaq-std",
@@ -177,6 +178,7 @@ name = "chronolog-rustc"
 version = "0.1.0"
 dependencies = [
  "chronolog-heap",
+ "chronolog-proc-sdk",
 ]
 
 [[package]]
@@ -184,6 +186,7 @@ name = "chronolog-search"
 version = "0.1.0"
 dependencies = [
  "chronolog-heap",
+ "chronolog-proc-sdk",
  "regex",
  "serde_json",
 ]
@@ -226,6 +229,7 @@ name = "chronolog-wat"
 version = "0.1.0"
 dependencies = [
  "chronolog-heap",
+ "chronolog-proc-sdk",
  "wasmparser",
  "wasmprinter",
  "wat",

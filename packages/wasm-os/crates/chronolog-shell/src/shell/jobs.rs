@@ -404,14 +404,15 @@ impl Shell {
     /// Say which signals this shell takes, where it is a process.
     pub(super) fn tell_signals(&self) {
         if !self.is_process { return; }
-        let (mut taken, mut ignored) = (0, 0);
+        // What a trap ignores, the programs that this shell starts ignore, too
+        let (mut taken, mut ignored, mut own) = (0, 0, 0);
         if self.ctl.interactive.get() {
-            (taken, ignored) = (1 << (super::control::SIGINT - 1), 1 << 2 | 1 << 14);
-            if self.ctl.terminal.get().is_some() { ignored |= 1 << 19 | 1 << 20 | 1 << 21; }
+            (taken, own) = (1 << (super::control::SIGINT - 1), 1 << 2 | 1 << 14);
+            if self.ctl.terminal.get().is_some() { own |= super::control::SHELL_IGNORES; }
             if self.ctl.editing.get() { taken |= 1 << 27; }
         }
         for (number, action) in self.traps.iter() { *(if action.is_empty() { &mut ignored } else { &mut taken }) |= 1u64 << (number - 1); }
-        sdk::take_signals(taken, ignored);
+        sdk::take_signals(taken & !ignored, ignored, own);
     }
 
     /// Do what the traps say for the signals that came: the last of them.

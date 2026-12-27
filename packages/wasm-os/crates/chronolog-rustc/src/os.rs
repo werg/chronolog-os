@@ -5,21 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub fn current_dir() -> PathBuf {
-    #[cfg(target_os = "wasi")]
-    {
-        if let Ok(p) = std::env::var("PWD") {
-            if !p.is_empty() {
-                return PathBuf::from(p);
-            }
-        }
-        PathBuf::from("/mnt")
-    }
-    #[cfg(not(target_os = "wasi"))]
-    {
-        std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-    }
-}
+pub fn current_dir() -> PathBuf { PathBuf::from(chronolog_proc_sdk::directory()) }
 
 pub fn resolve_path(p: &Path) -> PathBuf {
     if p.is_absolute() {

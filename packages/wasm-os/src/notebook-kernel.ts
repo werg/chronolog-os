@@ -218,13 +218,12 @@ export function isCleanKernelTemplate(proc: KernelProc | null | undefined, descr
   return !frames.some(frame => frame.type === 'execute_reply' || frame.type === 'refused')
 }
 
-/** The argv, env and cwd a kernel spawned by `kernelUpdates.spawn` with `env` starts with. */
+/** The argv and env a kernel spawned by `kernelUpdates.spawn` with `env` starts with. */
 export function kernelTemplateProfile(env: Record<string, string> = {}) {
   const first = kernelUpdates.spawn({ pid: KERNEL_TEMPLATE_PID, descriptorRef: 'cas:sha256-', env })[0]
   if (!first) throw new Error('KERNEL_TEMPLATE_UPDATE_MISSING')
-  const { argv, env: bootEnv, cwd } = (
-    first.input.arguments as { argv: string[], env: Record<string, string>, cwd: string })
-  return { argv, env: bootEnv, cwd }
+  const { argv, env: bootEnv } = first.input.arguments as { argv: string[], env: Record<string, string> }
+  return { argv, env: bootEnv }
 }
 
 /**
@@ -491,7 +490,7 @@ export const kernelUpdates = {
       throw refusal('no_program', 'This Desktop has no CPython kernel program.')
     return [procUpdate(topic, 'spawn', {
       pid, descriptorRef, lifecycle: 'resident', entry: '_start', wasi: true,
-      args: [...KERNEL_ARGS], argv: [...KERNEL_ARGS], env: { ...pythonEnv(), PYTHONUNBUFFERED: '1', ...env }, cwd,
+      args: [...KERNEL_ARGS], argv: [...KERNEL_ARGS], env: { PWD: cwd, ...pythonEnv(), PYTHONUNBUFFERED: '1', ...env },
       // A raw terminal: an empty read waits for the next request instead of ending input, and
       // requests are neither echoed nor edited.
       tty: { cols: 80, rows: 24, raw: true },
@@ -571,8 +570,7 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
         program: 'python-kernel',
         descriptorRef,
         argv: KERNEL_ARGS,
-        env: { ...pythonEnv(), PYTHONUNBUFFERED: '1', ...env },
-        cwd: '/mnt',
+        env: { PWD: '/mnt', ...pythonEnv(), PYTHONUNBUFFERED: '1', ...env },
         tty: { cols: 80, rows: 24, raw: true },
       })
     }

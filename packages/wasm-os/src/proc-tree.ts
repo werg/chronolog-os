@@ -229,7 +229,7 @@ export interface ProcLaunch {
   args?: readonly unknown[]
   argv?: readonly string[]
   env?: Record<string, string>
-  cwd?: string
+  cwd?: string // the directory it goes to: `PWD` in its environment
   tty?: Tty | null
   stdin?: string
   halt?: ProcHalt
@@ -273,8 +273,7 @@ export async function spawnProc(app: OsApp, {
         wasi,
         args,
         argv,
-        env,
-        cwd,
+        env: { ...(wasi ? { PWD: cwd } : {}), ...env },
         ...(tty !== null ? { tty } : {}),
         ...(stdin ? { stdin } : {}),
         halt,

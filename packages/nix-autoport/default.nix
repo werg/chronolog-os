@@ -27,7 +27,7 @@ let
     else null;
 
   # What a converted output's identity covers, besides nixpkgs and the attribute.
-  recipeFiles = [ ./default.nix ./postprocess.mjs ./compat-stubs.json ./cc-wrapper-hook.sh ./configure-hook.sh ./configure-answers.json ./rust/start.c ./rust/crates.sh ]
+  recipeFiles = [ ./default.nix ./postprocess.mjs ./compat-stubs.json ./cc-wrapper-hook.sh ./configure-hook.sh ./configure-answers.json ./start-directory.c ./rust/crates.sh ]
     ++ lib.filesystem.listFilesRecursive ./compat ++ lib.filesystem.listFilesRecursive ./patches ++ [ ./posix-overrides.nix ];
   overlaySha256 = builtins.hashString "sha256" (lib.concatMapStrings (f:
     "${lib.removePrefix (toString ./.) (toString f)}:${builtins.hashFile "sha256" f}\n") recipeFiles
@@ -59,6 +59,8 @@ let
     ++ [ "-lc-printscan-long-double" "-lwasi-emulated-signal" "-lwasi-emulated-process-clocks" ]
     ++ lib.optionals (!posix) [ "-lwasi-emulated-getpid" "-lwasi-emulated-mman" ] ++ [ "-lsetjmp" "-lunwind" ]
     ++ [ "--wrap=__wasi_proc_exit" "--wrap=__wasilibc_nocwd_openat_nomode" ]
+    # wasi-libc's own directory is text that it puts before every path; the kernel keeps the process's (wasi-posix/src/directory.c)
+    ++ lib.optionals posix [ "--wrap=chdir" "--wrap=getcwd" "--wrap=__wasilibc_find_relpath_alloc" ]
     # wasm-ld's default 64 KiB stack overflows silently into data for programs written for Linux's
     # 8 MiB (nixpkgs' tinyxxd traps on --version); match Linux.
     ++ [ "-z" "stack-size=8388608" ];
@@ -107,7 +109,8 @@ let
             $CC -O2 -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_DEFAULT_SOURCE \
               -isystem wrap -idirafter include -c compat.c -o compat.o
             $CC -O2 -DWASI_ALONE -c ${../wasi-posix/src/openat.c} -o openat.o
-            $AR rcs libchronolog-wasi-compat.a compat.o openat.o
+            $CC -O2 -c ${./start-directory.c} -o start-directory.o
+            $AR rcs libchronolog-wasi-compat.a compat.o openat.o start-directory.o
           '';
           installPhase = "install -Dm444 libchronolog-wasi-compat.a $out/lib/libchronolog-wasi-compat.a";
         };
@@ -162,7 +165,7 @@ let
             sed -i 's/-fno-exceptions//' $out/nix-support/cc-cflags
             echo -L${libcxx}/lib >> $out/nix-support/cc-ldflags
             echo ${lib.escapeShellArgs (wasiCflags posix)} -B${ldFilter}/bin >> $out/nix-support/cc-cflags
-            echo ${lib.escapeShellArgs (wasiLdflags posix)} ${lib.optionalString (!posix) "-L${compatLib}/lib -u chronolog_compat_start --wrap=chmod --wrap=fchmod -lchronolog-wasi-compat"} >> $out/nix-support/cc-ldflags
+            echo ${lib.escapeShellArgs (wasiLdflags posix)} ${lib.optionalString (!posix) "-L${compatLib}/lib -u chronolog_start_directory --wrap=chmod --wrap=fchmod -lchronolog-wasi-compat"} >> $out/nix-support/cc-ldflags
             printf %s ${lib.escapeShellArg (configureExports posix)} >> $out/nix-support/setup-hook
             cat ${./configure-hook.sh} >> $out/nix-support/setup-hook
           '';
@@ -322,7 +325,7 @@ let
       start = native.pkgsCross.wasi32.stdenv.mkDerivation {
         name = "chronolog-rust-start.o";
         dontUnpack = true;
-        buildPhase = "$CC -O2 -c ${./rust/start.c} -o $out";
+        buildPhase = "$CC -O2 -c ${./start-directory.c} -o $out";
         dontInstall = true;
         dontFixup = true;
       };

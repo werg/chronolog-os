@@ -8,7 +8,7 @@
  *
  * It has two names: a link with wasi-libc ahead of this library names it with --wrap
  * (packages/nix-autoport/default.nix), other links find the plain one here first. A program for WASI alone
- * has it without the rest of this library, and so without a mask (WASI_ALONE). */
+ * has it without the rest of this library (WASI_ALONE). */
 #include <errno.h>
 #include <string.h>
 #include <fcntl.h>
@@ -17,15 +17,15 @@
 #include <wasi/api.h>
 #ifndef WASI_ALONE
 #include <sys/resource.h>
-__attribute__((weak)) rlim_t __chronolog_rlimit_cur(int resource);
-#endif
-#ifndef WASI_ALONE
 #include "internal.h"
+__attribute__((weak)) rlim_t __chronolog_rlimit_cur(int resource);
+
+/* wasi-libc's declaration has 16 bits for the flags, and close-on-exec is above them. */
+int32_t __chronolog_path_open(int32_t, int32_t, const char *, size_t, int32_t, int64_t, int64_t, int32_t, __wasi_fd_t *)
+  __attribute__((import_module("wasi_snapshot_preview1"), import_name("path_open")));
 #endif
 
-__attribute__((weak)) void __chronolog_created_mode(int fd, mode_t mode);
-int __chronolog_umask(void);
-/* Linked in with fchdir and with what reads /proc/self/fd (fchdir.c). */
+/* Linked in with what reads /proc/self/fd (fdpath.c). */
 __attribute__((weak)) void __chronolog_opened(int fd, int at, const char *path);
 
 #define WRITES (__WASI_RIGHTS_FD_DATASYNC | __WASI_RIGHTS_FD_WRITE | __WASI_RIGHTS_FD_ALLOCATE | __WASI_RIGHTS_FD_FILESTAT_SET_SIZE)
@@ -40,15 +40,14 @@ int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int flags) {
   if (mode == O_WRONLY || mode == O_RDWR) rights |= WRITES;
   __wasi_fdstat_t st;
   if (!__wasi_fd_fdstat_get(fd, &st) && st.fs_filetype == __WASI_FILETYPE_DIRECTORY) given = st.fs_rights_inheriting;
-  /* fopen has no mode to give: a file it makes has what the mask leaves of 0666. The runtime makes 0644 (open.c). */
-#ifndef WASI_ALONE
-  __wasi_filestat_t there;
-  int masked = flags & O_CREAT && __chronolog_created_mode && __chronolog_umask() != 022 &&
-    __wasi_path_filestat_get(fd, __WASI_LOOKUPFLAGS_SYMLINK_FOLLOW, path, &there) == __WASI_ERRNO_NOENT;
-#endif
   __wasi_fd_t made;
-  __wasi_errno_t error = __wasi_path_open(fd, flags & O_NOFOLLOW ? 0 : __WASI_LOOKUPFLAGS_SYMLINK_FOLLOW, path,
-    (flags >> 12) & 0xfff, rights & given, given, flags & 0xfff, &made);
+  int follow = flags & O_NOFOLLOW ? 0 : __WASI_LOOKUPFLAGS_SYMLINK_FOLLOW;
+#ifdef WASI_ALONE
+  __wasi_errno_t error = __wasi_path_open(fd, follow, path, (flags >> 12) & 0xfff, rights & given, given, flags & 0xfff, &made);
+#else
+  int error = __chronolog_path_open(fd, follow, path, strlen(path), (flags >> 12) & 0xfff, rights & given, given,
+    (flags & 0xfff) | (flags & O_CLOEXEC ? CHRONOLOG_CLOEXEC : 0), &made);
+#endif
   if (error) { errno = error; return -1; }
 #ifndef WASI_ALONE
   if (__chronolog_rlimit_cur) {
@@ -71,7 +70,6 @@ int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int flags) {
   }
   /* The leader of a session without a terminal gets this one; for anyone else it is only open */
   if (!(flags & O_NOCTTY) && !strncmp(path + (*path == '/'), "dev/pts/", 8)) __chronolog_ext_tty_control((int)made, 1);
-  if (masked) __chronolog_created_mode((int)made, 0666 & ~(mode_t)__chronolog_umask());
 #endif
   if (__chronolog_opened) __chronolog_opened((int)made, fd, path);
   return (int)made;

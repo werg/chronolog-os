@@ -24,16 +24,15 @@ wasm32-unknown-wasip1-cc -isystem $POSIX/include ... -L$POSIX/lib -lchronolog-po
   wasi-libc's header with `#include_next`. Including `signal.h` defines `_WASI_EMULATED_SIGNAL`.
 - The library replaces wasi-libc's `fcntl` (adds `F_DUPFD`, close-on-exec), `fstat` (pipes), and `open`,
   `openat` and `creat` (creation modes, `O_CLOEXEC`), and what all of its opens come down to, so that a
-  program that closed descriptor 3 or has a file there still opens files (`openat.c`). `chdir` goes to the real path,
-  so `getcwd` has no links and `..` in it. It also calls a `main` with `envp`, for which
+  program that closed descriptor 3 or has a file there still opens files (`openat.c`). The runtime keeps the process's
+  directory, so `getcwd` has no links and `..` in it and follows a directory that is renamed. It also calls a `main` with `envp`, for which
   wasi-libc traps.
 - New declarations: `pwd.h`, `grp.h`, `netdb.h`, `net/if.h`, `sys/socket.h`, `syslog.h`, `sys/resource.h`,
   `sched.h`, `ftw.h`, `utmpx.h`, `wordexp.h`, `libintl.h`, `mntent.h`, `err.h`'s functions and others. A
   function here does what this system can do or fails with an errno ("What is missing").
-- `fchdir` finds a directory by the path it was opened by, or that another descriptor of it was opened by: WASI does not
-  tell a descriptor's path. `ENOENT` where that directory has another name now.
+- `fchdir` goes to the directory that a descriptor has open, whatever its name is now.
 - `readlink` of `/proc/self/fd/<n>` and `/dev/fd/<n>` answers the path of what descriptor `n` has open, where the program
-  links `__chronolog_fd_path` in (a reference to it is enough; `fchdir` brings it too) and the kernel has no such link.
+  links `__chronolog_fd_path` in (a reference to it is enough) and the kernel has no such link.
   `ENOENT` for a descriptor that is closed, a pipe or socket, a file removed or renamed since, and one inherited through
   `exec` or `posix_spawn`: the noted paths are the process's memory, which only `fork` passes on.
 - `malloc` keeps blocks of up to 512 bytes by their size, and the others are dlmalloc's. A program with a `malloc` of its own keeps it.
@@ -122,7 +121,7 @@ descriptor table, and the following is exact:
   descriptor the actions name, and moves it into the child's slot, so the actions apply in their
   order; `addchdir_np` sets the child's starting directory, which must exist and be a directory
   when the spawn runs (else `ENOENT` or `ENOTDIR`, as the child's chdir would fail). Close-on-exec descriptors
-  (`FD_CLOEXEC`, `F_DUPFD_CLOEXEC`, `pipe2` and `dup3` with `O_CLOEXEC`) are closed in the child.
+  (`FD_CLOEXEC`, `F_DUPFD_CLOEXEC`, `pipe2` and `dup3` with `O_CLOEXEC`) are closed in the child by the runtime, which keeps the flag.
   `O_CLOEXEC` is a flag of its own here (wasi-libc's is 0), and `open` honors it. A close action for a
   descriptor the child does not have (never open, or closed by an earlier action) succeeds, as in
   glibc and musl. Spawn attributes that need
@@ -134,13 +133,16 @@ descriptor table, and the following is exact:
 - `fork` copies the process and its calling thread; the child goes on first. `vfork` is `fork`. A one-shot run needs a descriptor with
   `processes: 'posix-processes-v1'` for them, and answers `ENOSYS` without it.
 - A file that starts with `#!` runs its interpreter with the line's one argument, the script's path
-  and the script's arguments, as the kernel does. Another file that is not Wasm is `ENOEXEC`.
+  and the script's arguments: the runtime does it. It must be executable (`EACCES`). Another file that is not Wasm is `ENOEXEC`,
+  and `execvp` and `posix_spawnp` give that one to the shell.
 - A child's arguments, and its environment, may take 2 MiB each. Other runs than the above refuse
   more than 64 KiB (`EINVAL`).
 
 ## Signals
 
-Dispositions, masks and pending sets are per process and live in its memory.
+Handlers live in the process's memory. The runtime keeps which signals it catches and ignores, what each thread blocks and what waits.
+A started program has the caller's blocked and ignored signals, and none of its handlers. A run without
+`processes: 'posix-processes-v1'` has no masks, and nothing to inherit.
 
 - Signals reach a process from its terminal (`ISIG`: `^C` SIGINT, `^\` SIGQUIT, `^Z` SIGTSTP) and
   from proc-tree `signal` and `resize` (SIGWINCH). The library takes them with `sig_next` when the
@@ -162,7 +164,7 @@ Dispositions, masks and pending sets are per process and live in its memory.
   the process survives. The default action ends the process (141 in a shell).
 - `sigaction` honors `sa_mask`, `SA_NODEFER`, `SA_RESETHAND`, `SA_RESTART` and `SA_SIGINFO`
   (`si_signo` and `si_code` are set). `sigprocmask`, `pthread_sigmask`, `sigpending` and
-  `siginterrupt` work on the process's own state. `sigsuspend`, `sigpause` and `pause` return once a
+  `siginterrupt` work as on Linux, the masks for each thread. `sigsuspend`, `sigpause` and `pause` return once a
   handler has run, and `sigwait` takes a signal without its handler; with no signal pending and no terminal to send one they fail with `EDEADLK` instead of
   waiting for ever. There are no real-time signal queues.
 - `alarm`, `ualarm`, `setitimer` (`ITIMER_REAL`, `ITIMER_VIRTUAL`, `ITIMER_PROF`) and POSIX per-process timers (`timer_create`, `timer_settime`, `timer_gettime`, `timer_delete`, `timer_getoverrun`) run on the library's detached timer thread (and check CPU timers synchronously on timer/signal queries). `ITIMER_REAL` uses `CLOCK_MONOTONIC`; `ITIMER_VIRTUAL` and `ITIMER_PROF` use `CLOCK_PROCESS_CPUTIME_ID`. `sigwaitinfo` and `sigtimedwait` wait for signals with optional nanosecond timeouts. `fork`'s child has no timers.
@@ -206,8 +208,9 @@ input and output from then on.
 `getpgrp`/`getpgid` equal the PID. `getlogin` returns `LOGNAME` or `USER` (the OS sets `USER` to
 the account running the command), else fails with `ENXIO`. `tmpnam` names a file in `P_tmpdir`
 (`/tmp`) from the PID and a counter in base 36, skipping names that exist; a name always fits
-wasi-libc's `L_tmpnam` (20). The working directory comes from `PWD` at startup, and
-`posix_spawn` passes the caller's directory to the child as both its starting directory and `PWD`.
+wasi-libc's `L_tmpnam` (20). A run begins in `/`, and its first program goes to the directory that `PWD`
+names, before `main`. A started program begins in the directory of the one that starts it. After that `PWD` is a variable like any
+other: shells set it, and `getcwd` does not read it.
 
 ## Accounts and network
 
@@ -311,7 +314,7 @@ has. The set-user-ID, set-group-ID and sticky bits are `ENOSYS`. `open` gives a 
 asked for less the `umask` in a program that also uses `chmod` or `fchmod`, and 0644 in
 any other, which therefore needs no runtime with modes; `-Wl,-u,fchmod` links it in. `mkdir` takes its mode in
 the same way, and makes 0755 without it. `fopen` makes a file with what the mask leaves of 0666. A program begins with the mask of the one that starts
-it, which `CHRONOLOG_UMASK` in its environment says where it is not 022.
+it, which the runtime keeps; a run begins with 022, and one without `processes: 'posix-processes-v1'` keeps that.
 
 The guest has one simulated identity. Access queries check the requested bits
 across the permission classes. They do not grant rights or change ownership.

@@ -182,7 +182,7 @@ test('a proof confirms the record of the run it proves, without running it, and 
   for (const { hash, links, base64 } of nodes) assert.equal(await cas.put(new Uint8Array(Buffer.from(base64, 'base64')), [...links], 'public'), hash)
   const context = { drive: { format: 'chronolog-vfs/v2', treeRoot } }
   const recordOf = (from: string): RunRecord => ({ format: 'chronolog-run-record/v1', fn, context, answers: [],
-    inputs: { args: ['notes', from, '/mnt/notes/upper.txt'], cwd: '/mnt', timeMs: 1_765_584_000_000, intentId: '5f'.repeat(32) } })
+    inputs: { args: ['notes', from, '/mnt/notes/upper.txt'], timeMs: 1_765_584_000_000, intentId: '5f'.repeat(32) } })
   const bundled = async (record: RunRecord) => exportRun({ runId: runIdOf(record), record, outputRoot: (await rerun(record, cas)).outputRoot }, cas)
   const proof = JSON.parse(readFileSync(fixture('notes.reference.bundle.json'), 'utf8'))
 

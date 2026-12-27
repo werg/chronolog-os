@@ -2,27 +2,18 @@
 /* FIFOs: the runtime has them, `open` waits for the other side (openat.c). */
 #include <errno.h>
 #include <fcntl.h>
-#include <limits.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <wasi/libc-find-relpath.h>
 #include "internal.h"
 
 #define W __attribute__((weak))
 
-int __chronolog_umask(void);
 static int fail(int error) { errno = error; return -1; }
 
 W int mkfifoat(int fd, const char *path, mode_t mode) {
-  char buf[PATH_MAX], *relative = buf;
-  const char *prefix;
   if (!*path) return fail(ENOENT);
-  if (fd == AT_FDCWD || *path == '/') {
-    if ((fd = __wasilibc_find_relpath(path, &prefix, &relative, sizeof buf)) < 0) return -1;
-    path = relative;
-  }
-  int rc = __chronolog_ext_path_mkfifo(fd, path, strlen(path), mode & 0777 & ~(mode_t)__chronolog_umask());
+  int rc = __chronolog_ext_path_mkfifo(__chronolog_from(fd, path), path, strlen(path), mode & 0777);
   return rc ? fail(rc) : 0;
 }
 W int mkfifo(const char *path, mode_t mode) { return mkfifoat(AT_FDCWD, path, mode); }

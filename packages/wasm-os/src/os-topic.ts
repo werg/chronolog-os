@@ -569,7 +569,7 @@ function execCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, 
   const maxFuel = job.maxFuel ?? fuelCeiling(state, ctx, tx)
   const spawn = {
     pid: input.pid, descriptorRef: job.descriptor, lifecycle: 'resident', entry: '_start', wasi: true,
-    argv, env, cwd, tty: { cols: tty.cols, rows: tty.rows },
+    argv, env, tty: { cols: tty.cols, rows: tty.rows },
     halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel, quantumFuel: Math.min(maxFuel, JOB_SLICE_FUEL) },
     permissions, runFirstQuantum: true,
     // Installed packages, mounted at /pkg over the image's, which the job's descriptor pins.
@@ -648,7 +648,6 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
     inputs: {
       args,
       env,
-      cwd,
       ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
       writes: [...writes, ...(self !== null && !pureMode && !needsVote.includes(EVERY_NAME) ? [self] : []), ...(pureMode ? [] : [SIGNALS_TOPIC]), ...(input.asks === true ? [SHOWN_TOPIC] : [])],
       ...(hasDynamicPkgs ? { packages: pkgRefs } : {}),
@@ -704,7 +703,7 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
     // A stream too large for the run's output is a blob it names (runOnOs reads it back).
     ...(typeof out.stdoutRef === 'string' ? { stdoutRef: out.stdoutRef } : {}),
     ...(typeof out.stderrRef === 'string' ? { stderrRef: out.stderrRef } : {}),
-    cwd: typeof out.cwd === 'string' && out.cwd.startsWith('/') ? out.cwd : cwd,
+    cwd: out.cwd ?? '/',
     user,
     usage: out.usage ?? null,
     ...runReads(answer.reads),

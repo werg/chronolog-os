@@ -9,10 +9,7 @@ static HEAP: chronolog_heap::Heap = chronolog_heap::Heap::new();
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let cwd = std::env::var("PWD")
-        .map(PathBuf::from)
-        .or_else(|_| std::env::current_dir())
-        .unwrap_or_else(|_| PathBuf::from("/mnt"));
+    let cwd = PathBuf::from(chronolog_proc_sdk::directory());
 
     let raw0 = args.first().map(String::as_str).unwrap_or("chronolog-tools");
     let prog = raw0.rsplit('/').next().unwrap_or(raw0).strip_suffix(".wasm").unwrap_or(raw0);

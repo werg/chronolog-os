@@ -246,7 +246,7 @@ impl Shell {
     /// `umask [-S] [mode]`
     pub(super) fn umask(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let symbolic = args.first().is_some_and(|a| a == "-S");
-        let mask = self.umask.unwrap_or(0o022);
+        let mask = self.umask;
         let Some(word) = args.get(usize::from(symbolic || args.first().is_some_and(|a| a == "-p" || a == "--"))) else {
             if symbolic {
                 let allowed = |shift: u32| ['r', 'w', 'x'].iter().enumerate()
@@ -266,8 +266,8 @@ impl Shell {
             let _ = writeln!(stderr, "sh: umask: {word}: invalid mode");
             return 1;
         };
-        self.umask = Some(new);
-        crate::files::set_umask(self.umask);
+        self.umask = new;
+        crate::files::set_umask(new);
         0
     }
 }

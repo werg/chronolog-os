@@ -12,7 +12,7 @@ import type { OsApp, ProcRecord } from '../packages/wasm-os/src/shapes.ts'
 import { present } from './present.ts'
 
 // What the proc-tree reducer records for an administrator's root `tpl-*` spawn with these arguments.
-const templateSpawned = (args: Record<string, unknown>) => ({ argv: args.argv, env: args.env, cwd: args.cwd, ...(String(args.pid).startsWith('tpl-') ? { sharedTemplate: true } : {}) })
+const templateSpawned = (args: Record<string, unknown>) => ({ argv: args.argv, env: args.env, ...(String(args.pid).startsWith('tpl-') ? { sharedTemplate: true } : {}) })
 const kernelTemplate = { ...kernelTemplateProfile(), sharedTemplate: true }
 
 test('interactions and saves guard process basis, file protection, and reject stale or unsafe inputs', async () => {
@@ -177,7 +177,7 @@ test('template warm-up never approves a process it did not boot, and a refused s
   const ref = 'cas:sha256-' + 'c'.repeat(64)
   const bindings = new Map([['os/desktop', { config: { jobs: { sqlite3: { descriptor: ref, argv: ['sqlite3'] } } } }]])
   const lookalike = { pid: 'x', status: 'waiting', waitReason: 'stdin', descriptorRef: ref, step: 1, stdout: 'sqlite> ',
-    argv: ['sqlite3'], env: {}, cwd: '/mnt/shared', permissions: { compute: 'writers', deliver: 'writers', signal: 'owner', fork: 'writers' } }
+    argv: ['sqlite3'], env: { PWD: '/mnt/shared' }, permissions: { compute: 'writers', deliver: 'writers', signal: 'owner', fork: 'writers' } }
   const submitted: unknown[] = []
   const app = {
     session: { authority: { latest: () => ({ registers: { bindings } }) } },

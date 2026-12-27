@@ -29,6 +29,9 @@ typedef struct {
 #define JS_QUERY "(function_declaration name: (_) @function) " \
     "(class_declaration name: (_) @class) (method_definition name: (_) @method) " \
     "(variable_declarator name: (identifier) @function value: (arrow_function)) "
+/* The kernel keeps the directory; wasi-libc's getcwd has one of its own. */
+__attribute__((import_module("wasi_ext"), import_name("proc_getcwd"))) extern int32_t ext_getcwd(char *path, size_t cap, uint32_t *len);
+
 static const Language languages[] = {
     {"python", "|py|pyi|", tree_sitter_python,
         "(function_definition name: (_) @function) (class_definition name: (_) @class)"},
@@ -223,9 +226,9 @@ int main(int argc, char **argv) {
     FILE *input = stdin;
     if (strcmp(file, "-")) {
         char path[4096];
-        const char *pwd = getenv("PWD");
         if (*file != '/') {
-            if (snprintf(path, sizeof path, "%s/%s", pwd ? pwd : "/mnt", file) >= (int)sizeof path)
+            uint32_t n = 0;
+            if (ext_getcwd(path, sizeof path, &n) || snprintf(path + n, sizeof path - n, "/%s", file) >= (int)(sizeof path - n))
                 return fail("path too long");
             file = path;
         }

@@ -253,7 +253,7 @@ async function runRecords(args: string[], openSession?: OpenSession) {
         ...(app === undefined ? {} : { known: app.cas }), ...(values.fuel === undefined ? {} : { maxFuel: parsePositiveSafeInt(values.fuel, 'fuel') }),
       }) }
       const { inputs, context } = bundle.record, { exitCode, rejected } = (output ?? {}) as { exitCode?: number, rejected?: string }
-      return { ...checked, program: bundle.record.fn, args: inputs.args, cwd: inputs.cwd, drive: context, exitCode, rejected }
+      return { ...checked, program: bundle.record.fn, args: inputs.args, cwd: (inputs.env as { PWD?: string } | undefined)?.PWD ?? '/', drive: context, exitCode, rejected }
     }
     if (!app) throw new Error(SESSION_REQUIRED)
     await app.caughtUp()

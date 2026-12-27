@@ -21,7 +21,7 @@ const SIGSTOP: i32 = 19;
 const SIGTTIN: i32 = 21;
 const SIGTTOU: i32 = 22;
 /// The stop signals that a shell with job control does nothing about: TSTP, TTIN and TTOU.
-const SHELL_IGNORES: u64 = 1 << 19 | 1 << 20 | 1 << 21;
+pub(super) const SHELL_IGNORES: u64 = 1 << 19 | 1 << 20 | 1 << 21;
 
 /// The shell's own commands that start others.
 const STARTS_OTHERS: [&str; 15] = ["env", "xargs", "time", "nice", "nohup", "setsid", "timeout", "command", "exec", "eval", "builtin", "find", "flock", ".", "source"];
@@ -439,7 +439,7 @@ impl Shell {
         let grouped = self.controls();
         let Some(running) = sdk::fork(shares)? else {
             // Until it is in its group and the terminal is that group's
-            sdk::take_signals(0, SHELL_IGNORES);
+            sdk::take_signals(0, 0, SHELL_IGNORES);
             if grouped { sdk::set_process_group(0, group); }
             if let (true, Some(tty), Some(own)) = (foreground, self.ctl.terminal.get(), sdk::process_group()) { sdk::tty_set_group(tty, own); }
             for &(from, to) in takes { sdk::dup2(from, to); }

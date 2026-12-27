@@ -4,11 +4,18 @@
 #ifndef CHRONOLOG_POSIX_INTERNAL_H
 #define CHRONOLOG_POSIX_INTERNAL_H
 
+#include <fcntl.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <wasi/api.h>
 
 #define CHRONOLOG_EXT(name) __attribute__((import_module("wasi_ext"), import_name(#name)))
+
+/* The process's directory, in place of a descriptor of one (wasi-libc's AT_FDCWD is another number), and where a path counts from. */
+#define CHRONOLOG_CWD (-100)
+static inline int __chronolog_from(int fd, const char *path) { return fd == AT_FDCWD || *path == '/' ? CHRONOLOG_CWD : fd; }
+/* With this flag a call makes descriptors that close with another program. */
+#define CHRONOLOG_CLOEXEC 0x80000
 
 struct chronolog_tty {
   uint32_t iflag, oflag, cflag, lflag;
@@ -19,11 +26,19 @@ _Static_assert(sizeof(struct chronolog_tty) == 52, "chronolog-tty/v1 record");
 
 /* posix_spawn file actions, little-endian (op, a, b) triples applied in order. */
 enum { CHRONOLOG_ACTION_DUP2 = 1, CHRONOLOG_ACTION_CLOSE = 2, CHRONOLOG_ACTION_ENV = 3, CHRONOLOG_ACTION_CHDIR = 4,
-       /* `a`: a process group that is there, 0 for one of its own, -1 for a session of its own */ CHRONOLOG_ACTION_GROUP = 6 };
+       /* `a`: a process group that is there, 0 for one of its own, -1 for a session of its own */ CHRONOLOG_ACTION_GROUP = 6,
+       /* `a`, `b`: signals 1 to 32 and 33 to 64, which are blocked, and which are no longer ignored */ CHRONOLOG_ACTION_BLOCK = 7, CHRONOLOG_ACTION_DEFAULT = 8 };
 struct chronolog_action { int32_t op, a, b; };
 
-int32_t __chronolog_ext_pipe(int32_t fds[2]) CHRONOLOG_EXT(pipe);
-int32_t __chronolog_ext_dup2(int32_t from, int32_t to) CHRONOLOG_EXT(dup2);
+/* What a process has of its own. A length of 0 is the directory that `dir` is open on; a mask of -1 and flags of -1 only ask. */
+int32_t __chronolog_ext_chdir(int32_t dir, const char *path, size_t len) CHRONOLOG_EXT(proc_chdir);
+int32_t __chronolog_ext_getcwd(char *path, size_t cap, uint32_t *len) CHRONOLOG_EXT(proc_getcwd);
+int32_t __chronolog_ext_umask(int32_t mask, int32_t *before) CHRONOLOG_EXT(proc_umask);
+int32_t __chronolog_ext_fd_flags(int32_t fd, int32_t flags, int32_t *before) CHRONOLOG_EXT(fd_flags);
+int __chronolog_umask(int next); /* directory.c; -1 only asks */
+/* Flags: 0 or CHRONOLOG_CLOEXEC. */
+int32_t __chronolog_ext_pipe(int32_t fds[2], int32_t flags) CHRONOLOG_EXT(pipe);
+int32_t __chronolog_ext_dup2(int32_t from, int32_t to, int32_t flags) CHRONOLOG_EXT(dup2);
 int32_t __chronolog_ext_spawn(const char *path, size_t path_len, const char *argv, size_t argv_len,
                               const struct chronolog_action *actions, size_t count, int32_t *pid) CHRONOLOG_EXT(posix_spawn);
 /* The calling process goes on as another program; it returns only when that could not start. */
@@ -31,8 +46,11 @@ int32_t __chronolog_ext_exec(const char *path, size_t path_len, const char *argv
                              const struct chronolog_action *actions, size_t count) CHRONOLOG_EXT(proc_exec);
 /* A signal for a process of this job, this one too, or for a group: its own (0), all others (-1), or that of -pid. 0 asks whether it lives. */
 int32_t __chronolog_ext_kill(int32_t pid, int32_t sig) CHRONOLOG_EXT(proc_kill);
-/* The signals that this process takes itself with sig_next: 1 to 32 and 33 to 64. The others end it. */
-int32_t __chronolog_ext_sig_catch(uint32_t low, uint32_t high) CHRONOLOG_EXT(sig_catch);
+/* The signals that this process takes itself with sig_next, and those that it ignores: 1 to 32 and 33 to 64. The others do what they do by themselves. */
+int32_t __chronolog_ext_sig_catch(uint32_t low, uint32_t high, uint32_t ignored_low, uint32_t ignored_high) CHRONOLOG_EXT(sig_catch);
+/* Which signals the calling thread blocks: these too (0), these no more (1), only these (2). */
+int32_t __chronolog_ext_sig_mask(int32_t how, uint32_t low, uint32_t high, uint64_t *before) CHRONOLOG_EXT(sig_mask);
+int32_t __chronolog_ext_sig_state(uint64_t waiting_and_ignored[2]) CHRONOLOG_EXT(sig_state);
 /* An advisory lock on the whole file: 1 shared, 2 exclusive, 8 none; 16 with 1 or 2 only asks. */
 int32_t __chronolog_ext_fd_lock(int32_t fd, int32_t operation) CHRONOLOG_EXT(fd_lock);
 /* `ended`: the status and, for any child (-1), its PID. */
@@ -73,7 +91,7 @@ int32_t __chronolog_ext_sock_pair(int32_t type, int32_t fds[2]) CHRONOLOG_EXT(so
 int32_t __chronolog_ext_sock_bind(int32_t fd, const char *address, size_t len) CHRONOLOG_EXT(sock_bind);
 int32_t __chronolog_ext_sock_connect(int32_t fd, const char *address, size_t len) CHRONOLOG_EXT(sock_connect);
 int32_t __chronolog_ext_sock_listen(int32_t fd, int32_t backlog) CHRONOLOG_EXT(sock_listen);
-int32_t __chronolog_ext_sock_accept(int32_t fd, int32_t *accepted) CHRONOLOG_EXT(sock_accept);
+int32_t __chronolog_ext_sock_accept(int32_t fd, int32_t *accepted, int32_t flags) CHRONOLOG_EXT(sock_accept);
 int32_t __chronolog_ext_sock_shutdown(int32_t fd, int32_t how) CHRONOLOG_EXT(sock_shutdown);
 /* `name`: how long the address is, and the domain. */
 int32_t __chronolog_ext_sock_name(int32_t fd, int32_t peer, char *address, size_t cap, uint32_t name[2]) CHRONOLOG_EXT(sock_name);
@@ -93,7 +111,7 @@ int __chronolog_sock_timed(int fd, int sending);
 int32_t __chronolog_sock_transfer(int fd, int sending, const __wasi_ciovec_t *v, int count, uint32_t *done);
 int __chronolog_sock_named(int fd, const struct sockaddr *at, unsigned at_len, char name[CHRONOLOG_SOCKET_NAME]);
 void __chronolog_sock_from(int fd, const char *name, size_t len, struct sockaddr *at, unsigned *at_len);
-void __chronolog_sock_came(int fd, int cloexec);
+void __chronolog_sock_came(int fd);
 /* Memory at `at` that this program shares with an open file, or for -1 with the processes it forks. */
 int32_t __chronolog_ext_map_shared(void *at, size_t len, int32_t prot, int32_t fd, int64_t offset) CHRONOLOG_EXT(map_shared);
 int32_t __chronolog_ext_map_move(void *at, void *to, size_t len) CHRONOLOG_EXT(map_move);

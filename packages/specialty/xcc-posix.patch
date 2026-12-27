@@ -184,12 +184,30 @@ index 46e7da8..1a34fb2 100644
 +pid_t fork(void);
 +long clone3(struct clone_args *cl_args, size_t size);
  #endif
+diff --git a/libsrc/_wasm/unistd/_canonicalize_path_cwd.c b/libsrc/_wasm/unistd/_canonicalize_path_cwd.c
+index fa34df6..304e14b 100644
+--- a/libsrc/_wasm/unistd/_canonicalize_path_cwd.c
++++ b/libsrc/_wasm/unistd/_canonicalize_path_cwd.c
+@@ -1,10 +1,10 @@
+ #include "string.h"
+-#include "sys/types.h"  // ssize_t
++#include "unistd.h"
+ 
+ ssize_t _canonicalize_path(char *buf, ssize_t size, const char *path);
+ 
+ ssize_t _canonicalize_path_cwd(char *buf, ssize_t size, const char *path) {
+-  extern char __cwd[];
+-  strncpy(buf, __cwd, size);
++  if (path[0] == '/' || getcwd(buf, size) == NULL)
++    strncpy(buf, "/", size);
+   return _canonicalize_path(buf, size, path);
+ }
 diff --git a/libsrc/_wasm/unistd/_chronolog.h b/libsrc/_wasm/unistd/_chronolog.h
 new file mode 100644
-index 0000000..541fc86
+index 0000000..7c3f8e0
 --- /dev/null
 +++ b/libsrc/_wasm/unistd/_chronolog.h
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,39 @@
 +// Chronolog OS process and terminal support for wcc: bindings to the wasi-proc-v3 `wasi_ext`
 +// imports. Each import returns 0 or a positive WASI errno; see libchronolog-posix's CONTRACT.md.
 +#pragma once
@@ -208,8 +226,10 @@ index 0000000..541fc86
 +enum { CHRONOLOG_ACTION_DUP2 = 1, CHRONOLOG_ACTION_CLOSE = 2, CHRONOLOG_ACTION_ENV = 3, CHRONOLOG_ACTION_CHDIR = 4 };
 +struct chronolog_action { int32_t op, a, b; };
 +
-+int32_t __chronolog_ext_pipe(int32_t *fds) CHRONOLOG_EXT(pipe);
-+int32_t __chronolog_ext_dup2(int32_t from, int32_t to) CHRONOLOG_EXT(dup2);
++int32_t __chronolog_ext_pipe(int32_t *fds, int32_t flags) CHRONOLOG_EXT(pipe);
++int32_t __chronolog_ext_dup2(int32_t from, int32_t to, int32_t flags) CHRONOLOG_EXT(dup2);
++int32_t __chronolog_ext_chdir(int32_t dir, const char *path, size_t len) CHRONOLOG_EXT(proc_chdir);
++int32_t __chronolog_ext_getcwd(char *path, size_t room, uint32_t *len) CHRONOLOG_EXT(proc_getcwd);
 +int32_t __chronolog_ext_spawn(const char *path, size_t path_len, const char *argv, size_t argv_len,
 +                              const struct chronolog_action *actions, size_t count, int32_t *pid) CHRONOLOG_EXT(posix_spawn);
 +int32_t __chronolog_ext_waitpid(int32_t pid, int32_t *status, int32_t options) CHRONOLOG_EXT(waitpid);
@@ -269,6 +289,50 @@ index 0000000..e14bfe3
 +  default: return EIO;
 +  }
 +}
+diff --git a/libsrc/_wasm/unistd/chdir.c b/libsrc/_wasm/unistd/chdir.c
+index 2b338d5..16435a9 100644
+--- a/libsrc/_wasm/unistd/chdir.c
++++ b/libsrc/_wasm/unistd/chdir.c
+@@ -1,32 +1,14 @@
+ #include "unistd.h"
+ 
+ #include "errno.h"
+-#include "limits.h"
+ #include "string.h"
+-#include "sys/stat.h"
+-
+-extern ssize_t _canonicalize_path_cwd(char *buf, ssize_t size, const char *path);
+-extern char __cwd[];
++#include "_chronolog.h"
+ 
+ int chdir(const char *path) {
+-  char buf[PATH_MAX];
+-  ssize_t p = _canonicalize_path_cwd(buf, PATH_MAX, path);
+-  if (p < 0) {
+-    errno = ENOENT;
+-    return -1;
+-  }
+-  if (p > 0 && buf[p - 1] == '/')  // Remove trailing slash.
+-    buf[--p] = '\0';
+-
+-  struct stat st;
+-  int r = stat(buf, &st);
+-  if (r != 0)
+-    return r;
+-  if (!S_ISDIR(st.st_mode)) {
+-    errno = ENOTDIR;
+-    return -1;
+-  }
+-
+-  strncpy(__cwd, buf, PATH_MAX);
+-  return 0;
++  size_t len = strlen(path);
++  int rc = len == 0 ? 44 /* ENOENT */ : __chronolog_ext_chdir(-100, path, len);
++  if (rc == 0)
++    return 0;
++  errno = __wasi_errno(rc);
++  return -1;
+ }
 diff --git a/libsrc/_wasm/unistd/cl_command.c b/libsrc/_wasm/unistd/cl_command.c
 new file mode 100644
 index 0000000..eb35463
@@ -340,7 +404,7 @@ index 0000000..8362f2d
 +}
 diff --git a/libsrc/_wasm/unistd/cl_pipe.c b/libsrc/_wasm/unistd/cl_pipe.c
 new file mode 100644
-index 0000000..a6ff2aa
+index 0000000..4f6e4d8
 --- /dev/null
 +++ b/libsrc/_wasm/unistd/cl_pipe.c
 @@ -0,0 +1,37 @@
@@ -359,7 +423,7 @@ index 0000000..a6ff2aa
 +
 +int pipe(int *fds) {
 +  int32_t out[2];
-+  int rc = __chronolog_ext_pipe(out);
++  int rc = __chronolog_ext_pipe(out, 0);
 +  if (rc != 0)
 +    return fail(rc);
 +  fds[0] = out[0];
@@ -368,7 +432,7 @@ index 0000000..a6ff2aa
 +}
 +
 +int dup2(int from, int to) {
-+  int rc = __chronolog_ext_dup2(from, to);
++  int rc = __chronolog_ext_dup2(from, to, 0);
 +  return rc != 0 ? fail(rc) : to;
 +}
 +
@@ -457,10 +521,10 @@ index 0000000..3e67596
 +}
 diff --git a/libsrc/_wasm/unistd/cl_spawn.c b/libsrc/_wasm/unistd/cl_spawn.c
 new file mode 100644
-index 0000000..7e04c81
+index 0000000..e5c29f8
 --- /dev/null
 +++ b/libsrc/_wasm/unistd/cl_spawn.c
-@@ -0,0 +1,301 @@
+@@ -0,0 +1,277 @@
 +// posix_spawn over wasi_ext.posix_spawn, and exec*, system and popen on top of it. The host runs
 +// the child to completion inside the call with a copy of this process's descriptors (edited by
 +// the file actions), the given environment and this process's working directory.
@@ -552,11 +616,8 @@ index 0000000..7e04c81
 +    return ENOENT;
 +  char *args = NULL, *env = NULL;
 +  size_t args_len = 0, args_cap = 0, env_len = 0, env_cap = 0;
-+  char dir[256];
-+  if (getcwd(dir, sizeof(dir)) == NULL)
-+    return errno;
 +  int count = fa != NULL ? fa->count : 0;
-+  struct chronolog_action *actions = malloc((count + 2) * sizeof(*actions));
++  struct chronolog_action *actions = malloc((count + 1) * sizeof(*actions));
 +  if (actions == NULL)
 +    return ENOMEM;
 +  int n = 0;
@@ -565,9 +626,7 @@ index 0000000..7e04c81
 +  }
 +  char *const *e = envp != NULL ? envp : environ;
 +  for (; e != NULL && *e != NULL && rc == 0; e++) {
-+    if (strncmp(*e, "PWD=", 4) != 0) {
-+      rc = append(&env, &env_len, &env_cap, *e, strlen(*e) + 1);
-+    }
++    rc = append(&env, &env_len, &env_cap, *e, strlen(*e) + 1);
 +  }
 +  for (int i = 0; i < count && rc == 0; i++) {
 +    const struct __spawn_action *a = &fa->actions[i];
@@ -581,36 +640,17 @@ index 0000000..7e04c81
 +      actions[n].a = a->fd;
 +      actions[n].b = a->newfd;
 +      n++;
-+    } else if (a->path[0] == '/') {
-+      if (strlen(a->path) >= sizeof(dir)) {
-+        rc = ENAMETOOLONG;
-+      } else {
-+        strcpy(dir, a->path);
-+      }
 +    } else {
-+      size_t len = strlen(dir);
-+      if (len + 1 + strlen(a->path) >= sizeof(dir)) {
-+        rc = ENAMETOOLONG;
-+      } else {
-+        dir[len] = '/';
-+        strcpy(dir + len + 1, a->path);
-+      }
++      actions[n].op = CHRONOLOG_ACTION_CHDIR;
++      actions[n].a = (int32_t)a->path;
++      actions[n].b = strlen(a->path);
++      n++;
 +    }
-+  }
-+  if (rc == 0) {
-+    char pwd[260];
-+    strcpy(pwd, "PWD=");
-+    strcpy(pwd + 4, dir);
-+    rc = append(&env, &env_len, &env_cap, pwd, strlen(pwd) + 1);
 +  }
 +  if (rc == 0) {
 +    actions[n].op = CHRONOLOG_ACTION_ENV;
 +    actions[n].a = (int32_t)env;
 +    actions[n].b = env_len;
-+    n++;
-+    actions[n].op = CHRONOLOG_ACTION_CHDIR;
-+    actions[n].a = (int32_t)dir;
-+    actions[n].b = strlen(dir);
 +    n++;
 +    int32_t child = 0;
 +    const char *packed = args != NULL ? args : "";
@@ -912,6 +952,47 @@ index 0000000..c84d4c0
 +}
 +
 +pid_t wait(int *status) { return waitpid(-1, status, 0); }
+diff --git a/libsrc/_wasm/unistd/getcwd.c b/libsrc/_wasm/unistd/getcwd.c
+index 08215ab..9be1bb9 100644
+--- a/libsrc/_wasm/unistd/getcwd.c
++++ b/libsrc/_wasm/unistd/getcwd.c
+@@ -2,24 +2,25 @@
+ #include "errno.h"
+ #include "limits.h"
+ #include "stdlib.h"  // malloc
+-#include "string.h"  // strlen
+-
+-char __cwd[PATH_MAX] = ".";
+-
+-#define MIN(a, b)  ((a) < (b) ? (a) : (b))
+-
+-static inline void GETCWD(char *dst, size_t siz) {
+-  strncpy(dst, __cwd, siz);
+-}
++#include "_chronolog.h"
+ 
++// The kernel keeps the process's directory.
+ char *getcwd(char *buffer, size_t size) {
++  char *made = NULL;
+   if (buffer == NULL) {
+     if (size == 0)
+       size = PATH_MAX;
+-    buffer = malloc(size);
++    made = buffer = malloc(size);
+     if (buffer == NULL)
+       return NULL;
+   }
+-  GETCWD(buffer, size);
++  uint32_t len = 0;
++  int rc = size == 0 ? 28 /* EINVAL */ : __chronolog_ext_getcwd(buffer, size - 1, &len);
++  if (rc != 0) {
++    free(made);
++    errno = __wasi_errno(rc);
++    return NULL;
++  }
++  buffer[len] = '\0';
+   return buffer;
+ }
 diff --git a/libsrc/_wasm/unistd/read.c b/libsrc/_wasm/unistd/read.c
 index 5c14f35..f062bc0 100644
 --- a/libsrc/_wasm/unistd/read.c

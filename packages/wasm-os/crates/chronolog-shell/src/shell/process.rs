@@ -133,7 +133,7 @@ impl Shell {
         }
         let path = resolve_path(&self.cwd, file);
         if !std::path::Path::new(&path).is_dir() {
-            if let Err(e) = fs::open(fs::OpenOptions::new().create(true).append(true), &path) {
+            if let Err(e) = fs::OpenOptions::new().create(true).append(true).open(&path) {
                 let _ = writeln!(stderr, "flock: cannot open lock file {file}: {}", crate::coreutils::reason(&e));
                 return 66;
             }

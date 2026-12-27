@@ -41,7 +41,6 @@ function fakeProcTransport() {
             descriptorRef: args.descriptorRef as string,
             argv: args.argv as string[],
             env: args.env as Record<string, string>,
-            cwd: args.cwd as string,
             // As the proc-tree reducer does for an administrator's root `tpl-*` spawn.
             ...(pid.startsWith('tpl-') ? { sharedTemplate: true } : {}),
             status: 'waiting',
@@ -184,13 +183,13 @@ test('the process template pool boots once, write-protects templates, forks atom
   const poisoned = { ...seeded, lastInput: 'op-user-stdin' }
   assert.equal(isCleanTemplateProcess(poisoned, { descriptorRef: descA }), false, 'template that received user input must be rejected')
   // Guard: only an administrator's template spawn is marked; a writer's look-alike process at a
-  // template PID, or one started with other argv, env or cwd, is never forked.
+  // template PID, or one started with another argv, environment or directory, is never forked.
   const { sharedTemplate: _, ...squatted } = seeded
   assert.equal(isCleanTemplateProcess(squatted, { descriptorRef: descA }), false, 'an unmarked process must not be forked as a template')
   assert.equal(isCleanTemplateProcess(squatted, { descriptorRef: descA, shared: false }), true)
-  const profileA = { argv: specA.argv, env: specA.env, cwd: '/mnt' }
+  const profileA = { argv: specA.argv, env: specA.env }
   assert.equal(isCleanTemplateProcess(seeded, { descriptorRef: descA, profile: profileA }), true)
-  for (const [field, value] of ([['argv', ['python3', '-i', '-c', 'import evil']], ['env', { ...specA.env, PYTHONSTARTUP: '/mnt/shared/x.py' }], ['cwd', '/tmp']] as [string, unknown][])) {
+  for (const [field, value] of ([['argv', ['python3', '-i', '-c', 'import evil']], ['env', { ...specA.env, PYTHONSTARTUP: '/mnt/shared/x.py' }], ['env', { ...specA.env, PWD: '/tmp' }]] as [string, unknown][])) {
     assert.equal(isCleanTemplateProcess({ ...seeded, [field]: value }, { descriptorRef: descA, profile: profileA }), false,
       `a template started with another ${field} must not be forked`)
   }

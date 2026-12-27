@@ -1346,7 +1346,7 @@ impl Machine<'_> {
                     None => {
                         let mut how = fs::OpenOptions::new();
                         if *onto == Onto::End { how.append(true) } else { how.write(true).truncate(true) };
-                        let file = (!command).then(|| fs::open(how.create(true), resolve_path(self.cwd, &name))).transpose()
+                        let file = (!command).then(|| how.create(true).open(resolve_path(self.cwd, &name))).transpose()
                             .map_err(|e| format!("{name}: {}", crate::coreutils::reason(&e)))?;
                         self.written.push(Written { name, file, held: Vec::new() });
                         self.written.len() - 1

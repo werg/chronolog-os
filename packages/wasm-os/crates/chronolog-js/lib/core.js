@@ -24,12 +24,20 @@
   const process = global.process
   const env = process.env
   const write = (fd, text) => { native.write(fd, text) }
-  process.cwd = () => env.PWD || '/mnt'
-  process.chdir = dir => { load('fs').chdir(dir) }
+  let directory = null
+  process.cwd = () => {
+    if (directory === null) {
+      const at = native.cwd()
+      if (typeof at === 'number') throw Object.assign(new Error('ENOENT: no such file or directory, uv_cwd'), { errno: at, code: 'ENOENT', syscall: 'uv_cwd' })
+      directory = at
+    }
+    return directory
+  }
+  process.chdir = dir => { load('fs').chdir(dir); directory = null }
   Object.assign(process, { platform: 'linux', arch: 'wasm32', pid: 2, ppid: 1, execPath: '/pkg/node', execArgv: [],
     version: 'v24.0.0', exitCode: undefined, title: 'node' })
   process.versions = { node: '24.0.0', quickjs: '0.18.0' }
-  process.umask = () => 0o22
+  process.umask = mask => native.umask(mask === undefined ? -1 : (typeof mask === 'string' ? parseInt(mask, 8) : mask) & 0o777)
   process.getuid = process.geteuid = () => (/^\d+$/.test(env.UID) ? Number(env.UID) : 65534)
   process.getgid = process.getegid = () => 1000
   process.hrtime = previous => {

@@ -4,7 +4,7 @@
 //
 // Heavy resident programs (CPython notebook kernels, Python/IPython REPLs, Pi coding agent,
 // interactive SQLite/QuickJS REPLs) boot once into a write-protected clean `waiting (stdin)`
-// template process keyed by `(program, descriptorRef, argv, canonicalEnv, cwd, tty.raw)`.
+// template process keyed by `(program, descriptorRef, argv, canonicalEnv, tty.raw)`.
 // Every subsequent launch O(1) copy-on-write forks that template in one atomic fact
 // (`fork` + `setPermissions` + `resize` with SIGWINCH) with zero boot fuel.
 
@@ -48,7 +48,7 @@ const CAS_REF_RE = /^cas:sha256-([0-9a-f]{64})$/u
 import type { CasRef, CommandUpdate, JobMap, JobSpec, LogSession, OsApp, OsConfig, PackageRefs, ProcPermissions, ProcRecord, ProcTreeState, ProcView, TopicReader, Tty } from './shapes.ts'
 /** whether a waiting program finished starting */
 export type ReadyCheck = (proc: ProcView) => boolean
-export type LaunchProfile = { argv?: readonly string[], env?: Readonly<Record<string, string>>, cwd?: string }
+export type LaunchProfile = { argv?: readonly string[], env?: Readonly<Record<string, string>> }
 export type TemplatePolicy = boolean | 'auto' | 'always' | 'never'
 export type TemplateError = Error & { code: string, reason?: string | null }
 /** What decides whether two launches can share a booted process. */
@@ -56,8 +56,7 @@ export interface TemplateProfile {
   program?: string
   descriptorRef?: string
   argv?: readonly string[]
-  env?: Readonly<Record<string, string>>
-  cwd?: string
+  env?: Readonly<Record<string, string>> // `PWD` is the directory it goes to
   tty?: Partial<Tty> | null
   packages?: Readonly<PackageRefs> | null
   maxFuel?: number | null
@@ -99,7 +98,7 @@ function fnv32Hex(text: string) {
 }
 
 /** Canonical profile string determining whether two launches can safely share one booted template. */
-export function templateProfileKey({ program = 'proc', descriptorRef = '', argv = [], env = {}, cwd = '/mnt', tty = DEFAULT_TEMPLATE_TTY, packages, maxFuel, quantumFuel }: TemplateProfile = {}) {
+export function templateProfileKey({ program = 'proc', descriptorRef = '', argv = [], env = {}, tty = DEFAULT_TEMPLATE_TTY, packages, maxFuel, quantumFuel }: TemplateProfile = {}) {
   const sortedEnv = Object.entries(record(env) ? env : {})
     .filter(([, v]) => v !== undefined && v !== null)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -113,7 +112,6 @@ export function templateProfileKey({ program = 'proc', descriptorRef = '', argv 
       packages: Object.keys(packages).sort().map(key => [key, packages[key]]),
     }),
     ...(Number.isSafeInteger(maxFuel) && { maxFuel, quantumFuel: quantumFuel ?? maxFuel }),
-    cwd: String(cwd ?? '/mnt'),
     raw: Boolean(tty?.raw),
   })
 }
@@ -158,18 +156,18 @@ function canonicalEnv(env: unknown) {
     .map(([k, v]) => [String(k), String(v)]))
 }
 
-/** Whether `proc` was started with exactly `argv`, `env` and `cwd`. */
-export function templateProfileMatches(proc: ProcView | null | undefined, { argv = [], env = {}, cwd = '/mnt' }: LaunchProfile = {}) {
+/** Whether `proc` was started with exactly `argv` and `env`. */
+export function templateProfileMatches(proc: ProcView | null | undefined, { argv = [], env = {} }: LaunchProfile = {}) {
   return record(proc) && Array.isArray(proc.argv) &&
     JSON.stringify(proc.argv.map(String)) === JSON.stringify((Array.isArray(argv) ? argv : []).map(String)) &&
-    canonicalEnv(proc.env) === canonicalEnv(env) && proc.cwd === String(cwd ?? '/mnt')
+    canonicalEnv(proc.env) === canonicalEnv(env)
 }
 
 /**
  * Whether `proc` is a clean shared template to fork: waiting for input, untouched since boot and,
  * unless `shared: false`, booted by an administrator through a template spawn (the proc-tree
  * reducer marks only those `sharedTemplate`, from the program's own start). With `profile`, it must
- * also have started with exactly that `argv`, `env` and `cwd`. Any writer can create other
+ * also have started with exactly that `argv` and `env`. Any writer can create other
  * processes, so a fork from an unmarked one could run someone else's startup code.
  */
 export function isCleanTemplateProcess<P extends ProcView>(proc: P | null | undefined, { descriptorRef = null, readyCheck = null, profile = null, shared = true }: { descriptorRef?: CasRef | null, readyCheck?: ReadyCheck | null, profile?: LaunchProfile | null, shared?: boolean } = {}): proc is P & { status: 'waiting' } {
@@ -202,11 +200,11 @@ export function sameTemplatePermissions(left: Partial<ProcPermissions> | null | 
     JSON.stringify(left[action] ?? null) === JSON.stringify(right[action] ?? null))
 }
 
-/** The argv and env of the interactive CPython REPL template for an OS's `python3` job. */
-export function pythonReplProfile(pyJob: Partial<JobSpec> | null = null): { argv: string[], env: Record<string, string> } {
+/** The argv and env of the interactive CPython REPL template for an OS's `python3` job, in the directory `cwd`. */
+export function pythonReplProfile(pyJob: Partial<JobSpec> | null = null, cwd = '/mnt/shared'): { argv: string[], env: Record<string, string> } {
   return {
     argv: Array.isArray(pyJob?.argv) && pyJob.argv.length > 0 ? [...pyJob.argv] : [PYTHON_EXECUTABLE],
-    env: { ...pythonEnv(), ...(record(pyJob?.env) ? pyJob?.env : {}) },
+    env: { PWD: cwd, ...pythonEnv(), ...(record(pyJob?.env) ? pyJob?.env : {}) },
   }
 }
 
@@ -223,7 +221,6 @@ export function templateSpawnUpdates({
   descriptorRef,
   argv = [],
   env = {},
-  cwd = '/mnt',
   tty = DEFAULT_TEMPLATE_TTY,
   maxFuel,
   quantumFuel = maxFuel,
@@ -249,7 +246,6 @@ export function templateSpawnUpdates({
     args: [...argv],
     argv: [...argv],
     env: { ...(record(env) ? env : {}) },
-    cwd: cwd ?? '/mnt',
     tty: normalizedTty,
     halt,
     permissions: normalizeTemplatePermissions(permissions),
@@ -385,7 +381,7 @@ export interface TemplateLookup {
   queryOnDemand?: boolean
   osTopic?: string
 }
-export type FindWarmProcessTemplateOptions = TemplateLookup & Pick<TemplateProfile, 'cwd' | 'tty' | 'maxFuel' | 'quantumFuel' | 'packages'>
+export type FindWarmProcessTemplateOptions = TemplateLookup & Pick<TemplateProfile, 'tty' | 'maxFuel' | 'quantumFuel' | 'packages'> & { cwd?: string }
 /**
  * Find a clean, fork-eligible warm template process for `program`, either from an already-read
  * `trees` map or lazily on demand via `session.query(processTreeTopic(pid), ...)` so cold boots
@@ -413,28 +409,27 @@ export async function findWarmProcessTemplate({
   const effectiveReady: ReadyCheck | null = readyCheck ?? (isPythonRepl
     ? p => typeof p?.stdout === 'string' && p.stdout.endsWith('>>> ')
     : null)
-  // Each candidate PID with the exact argv, env and cwd its template was booted with.
+  // Each candidate PID with the exact argv and env its template was booted with.
   const candidates: { pid: string, profile: LaunchProfile }[] = []
   if (typeof descriptorRef === 'string' && CAS_REF_RE.test(descriptorRef)) {
     if (isPythonRepl) {
       const pyPid = pythonReplTemplatePid(descriptorRef)
       const pyJob = boundJobs(session, osTopic)?.python3
-      if (pyPid) candidates.push({ pid: pyPid, profile: { ...pythonReplProfile(record(pyJob) ? pyJob : null), cwd } })
+      if (pyPid) candidates.push({ pid: pyPid, profile: pythonReplProfile(record(pyJob) ? pyJob : null, cwd) })
     }
     const resolvedArgv = Array.isArray(argv) && argv.length > 0 ? argv : [base || 'proc']
-    const resolvedEnv = record(env) ? env : {}
+    const resolvedEnv = { PWD: cwd, ...(record(env) ? env : {}) }
     const genericPid = templatePidFor({
       program: base || 'proc',
       descriptorRef,
       argv: resolvedArgv,
       env: resolvedEnv,
-      cwd,
       tty,
       packages: record(packages) ? packages : null,
       ...(Number.isSafeInteger(maxFuel) ? { maxFuel, quantumFuel: quantumFuel ?? maxFuel } : {}),
     })
     if (!candidates.some(c => c.pid === genericPid)) {
-      candidates.push({ pid: genericPid, profile: { argv: resolvedArgv, env: resolvedEnv, cwd } })
+      candidates.push({ pid: genericPid, profile: { argv: resolvedArgv, env: resolvedEnv } })
     }
   }
 
@@ -556,7 +551,7 @@ export function createProcessTemplatePool({
   }
 
   /** Ensure a clean booted template exists for `spec`, returning its PID and checkpoint basis. */
-  const profileOf = (spec: TemplateSpec) => ({ argv: spec.argv ?? [], env: spec.env ?? {}, cwd: spec.cwd ?? '/mnt' })
+  const profileOf = (spec: TemplateSpec) => ({ argv: spec.argv ?? [], env: spec.env ?? {} })
 
   async function warm(spec: TemplateSpec, { signal = null }: { signal?: AbortSignal | null } = {}): Promise<WarmedTemplate> {
     const pid = spec.templatePid ?? templatePidFor(spec)
@@ -583,7 +578,6 @@ export function createProcessTemplatePool({
       descriptorRef: spec.descriptorRef,
       argv: spec.argv ?? [],
       env: spec.env ?? {},
-      cwd: spec.cwd ?? '/mnt',
       tty: spec.tty ?? DEFAULT_TEMPLATE_TTY,
       maxFuel: spec.maxFuel,
       quantumFuel: spec.quantumFuel,
@@ -670,7 +664,6 @@ export function createProcessTemplatePool({
       args: [...(spec.argv ?? [])],
       argv: [...(spec.argv ?? [])],
       env: { ...(record(spec.env) ? spec.env : {}) },
-      cwd: spec.cwd ?? '/mnt',
       tty: {
         cols: tty?.cols ?? spec.tty?.cols ?? DEFAULT_TEMPLATE_TTY.cols,
         rows: tty?.rows ?? spec.tty?.rows ?? DEFAULT_TEMPLATE_TTY.rows,
@@ -814,7 +807,7 @@ export async function ensureWarmProcessTemplate(app: OsApp, {
   if (typeof resolved !== 'string' || !CAS_REF_RE.test(resolved)) {
     return { pid: null, skipped: jobName ? `no_${jobName}_job` : 'no_descriptor' }
   }
-  const resolvedEnv = { ...(record(jobSpec?.env) ? jobSpec.env : {}), ...(record(env) ? env : {}) }
+  const resolvedEnv = { PWD: cwd, ...(record(jobSpec?.env) ? jobSpec.env : {}), ...(record(env) ? env : {}) }
   const resolvedArgv = Array.isArray(argv) && argv.length > 0
     ? [...argv]
     : (Array.isArray(jobSpec?.argv) && jobSpec.argv.length > 0 ? [...jobSpec.argv] : [jobName ?? 'proc'])
@@ -831,17 +824,16 @@ export async function ensureWarmProcessTemplate(app: OsApp, {
         descriptorRef: resolved,
         argv: resolvedArgv,
         env: resolvedEnv,
-        cwd,
         tty: resolvedTty,
         packages: resolvedPackages,
         ...(Number.isSafeInteger(maxFuel) ? { maxFuel, quantumFuel: quantumFuel ?? maxFuel } : {}),
       })
   const topic = processTreeTopic(tplPid)
   const tplPerms = normalizeTemplatePermissions(permissions)
-  // Only a template booted by an administrator with exactly this argv, env and cwd is reused or has
+  // Only a template booted by an administrator with exactly this argv and env is reused or has
   // its permissions reconciled; any other process at this PID is reported, never approved.
   const isClean = (proc: ProcView | null | undefined): proc is ProcView & { status: 'waiting' } => isCleanTemplateProcess(proc, { descriptorRef: resolved, readyCheck,
-    profile: { argv: resolvedArgv, env: resolvedEnv, cwd } })
+    profile: { argv: resolvedArgv, env: resolvedEnv } })
   const request = { query: 'get', arguments: { pid: tplPid, ...(includeHistory ? {} : { history: 'refs' }) } }
   const apply = async (updates: CommandUpdate[]) => {
     const { op, accepted, rejectionCode } = await write(app, { operationId: `${operationPrefix}.${globalThis.crypto.randomUUID()}`, updates })
@@ -869,7 +861,6 @@ export async function ensureWarmProcessTemplate(app: OsApp, {
     descriptorRef: resolved,
     argv: resolvedArgv,
     env: resolvedEnv,
-    cwd,
     tty: resolvedTty,
     ...(Number.isSafeInteger(maxFuel) ? { maxFuel, quantumFuel: Number.isSafeInteger(quantumFuel) ? quantumFuel : maxFuel } : {}),
     permissions: tplPerms,
@@ -901,7 +892,7 @@ export async function ensureWarmPythonRepl(app: OsApp, {
   if (typeof resolved !== 'string' || !CAS_REF_RE.test(resolved)) {
     return { pid: null, skipped: 'no_python_job' }
   }
-  const { argv, env } = pythonReplProfile(record(pyJob) ? pyJob : null)
+  const { argv, env } = pythonReplProfile(record(pyJob) ? pyJob : null, cwd)
   return ensureWarmProcessTemplate(app, {
     parent,
     osTopic,
@@ -910,7 +901,6 @@ export async function ensureWarmPythonRepl(app: OsApp, {
     templatePid: pythonReplTemplatePid(resolved),
     argv,
     env,
-    cwd,
     maxFuel: PYTHON_FUEL,
     quantumFuel: PYTHON_FUEL,
     permissions,

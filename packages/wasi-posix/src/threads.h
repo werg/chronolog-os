@@ -38,9 +38,7 @@ int32_t __chronolog_ext_futex_wake(int *at, int32_t count) CHRONOLOG_EXT(futex_w
 /* A wait of `t` ends, for a signal or because it is cancelled. Weak: only a program that starts threads has it, or another thread. */
 __attribute__((weak)) int __chronolog_thread_wakes(pthread_t t);
 
-/* signal.c: the signals a thread blocks, which one that it starts blocks too, and a signal for one thread. */
-unsigned long long __chronolog_signals_blocked(void);
-void __chronolog_signals_begin(unsigned long long blocked);
+/* signal.c: a signal for one thread. */
 void __chronolog_signals_direct(pthread_t t, int sig);
 /* The timer's thread takes no signal, and gives the process a timer signal (SIGALRM, SIGVTALRM, SIGPROF, or custom). */
 void __chronolog_signals_apart(void);

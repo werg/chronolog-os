@@ -13,6 +13,16 @@ mod os {
     extern "C" {
         fn posix_spawn(path: *const u8, path_len: usize, argv: *const u8, argv_len: usize, actions: *const [i32; 3], count: usize, pid: *mut i32) -> i32;
         fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+        fn proc_getcwd(path: *mut u8, room: usize, len: *mut u32) -> i32;
+    }
+
+    /// The directory this program is in; `/` where that one is gone.
+    pub fn directory() -> String {
+        let (mut path, mut len) = (vec![0; 4096], 0);
+        // SAFETY: the host writes at most the room given, and four bytes to `len`
+        let error = unsafe { proc_getcwd(path.as_mut_ptr(), path.len(), &mut len) };
+        path.truncate(len as usize);
+        String::from_utf8(path).ok().filter(|_| error == 0).unwrap_or_else(|| "/".to_owned())
     }
 
     /// The child's wait status, or the WASI error number of the call that failed.
@@ -35,10 +45,16 @@ mod os {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod os {
+    pub fn directory() -> String {
+        std::env::current_dir().map_or_else(|_| "/".to_owned(), |dir| dir.to_string_lossy().into_owned())
+    }
+
     pub fn run(_path: &str, _argv: &str, _actions: &[[i32; 3]]) -> Result<i32, i32> {
         Err(52) // ENOSYS
     }
 }
+
+pub use os::directory;
 
 /// Where a child's standard output goes.
 pub enum Output {

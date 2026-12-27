@@ -17,7 +17,7 @@ test('the image\'s base64 runs for a proof as it is, with the same outcome', asy
   const run = await runWasiProcessForProof({
     cas, partition: 'public', context: {},
     descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxFuel: 100_000_000, maxMemoryBytes: 16 * 1024 * 1024 },
-    inputs: { args: ['base64'], stdin: 'proved in the full image', cwd: '/mnt', timeMs: 0, intentId: '0'.repeat(64) },
+    inputs: { args: ['base64'], stdin: 'proved in the full image', timeMs: 0, intentId: '0'.repeat(64) },
   })
   assert.equal(run.module, program)
   const output = run.output as { stdout?: string, exitCode?: number }

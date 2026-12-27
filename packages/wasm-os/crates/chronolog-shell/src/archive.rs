@@ -109,7 +109,7 @@ fn encode(mut source: Source, codec: Codec, sink: &mut dyn Write) -> io::Result<
 
 /// Have `fill` write the file at `path`. Where it fails there is none.
 fn written(path: &Path, fill: impl FnOnce(&mut dyn Write) -> Result<(), String>) -> Result<(), String> {
-    let mut file = BufWriter::with_capacity(PIECE, fs::create(path).map_err(|e| e.to_string())?);
+    let mut file = BufWriter::with_capacity(PIECE, fs::File::create(path).map_err(|e| e.to_string())?);
     let done = fill(&mut file).and_then(|()| file.flush().map_err(|e| e.to_string()));
     if done.is_err() { let _ = fs::remove_file(path); }
     done
@@ -522,7 +522,7 @@ fn append(t: &Tar, out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result<(), String> {
     let (end, mut there) = if path.exists() { end_of(&path)? } else { Default::default() };
     if t.action == 'r' { there.clear(); }
     let members = members(t, Some(&path), &there, out, err)?;
-    let mut file = fs::open(fs::OpenOptions::new().write(true).create(true).truncate(false), &path).map_err(|e| format!("{}: {e}", t.file))?;
+    let mut file = fs::OpenOptions::new().write(true).create(true).truncate(false).open(&path).map_err(|e| format!("{}: {e}", t.file))?;
     file.set_len(end).and_then(|()| io::Seek::seek(&mut file, io::SeekFrom::Start(end))).map_err(|e| format!("{}: {e}", t.file))?;
     let mut sink = BufWriter::with_capacity(PIECE, file);
     write_members(t, &members, &mut sink)?;
@@ -776,7 +776,7 @@ fn unpack(t: &Tar, source: Source, out: &mut Vec<u8>, err: &mut Vec<u8>, through
             crate::access::make_fifo(&path.to_string_lossy(), entry.header().mode().map_or(0o644, |mode| t.allowed(mode))).map_err(say)?;
             continue;
         } else {
-            let mut file = fs::create(&path).map_err(say)?;
+            let mut file = fs::File::create(&path).map_err(say)?;
             short(copy(&mut entry, &mut file, &mut piece).map_err(say)?)?;
             entry.header().mode().map_or(usual, |mode| t.allowed(mode))
         };

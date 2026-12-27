@@ -74,7 +74,7 @@ use host_stub::*;
 #[link(wasm_import_module = "wasi_ext")]
 extern "C" {
     #[link_name = "pipe"]
-    fn ext_pipe(fds: i32) -> i32;
+    fn ext_pipe(fds: i32, flags: i32) -> i32;
     #[link_name = "posix_spawn"]
     fn ext_posix_spawn(path: i32, path_len: i32, argv: i32, argv_len: i32, actions: i32, count: i32, pid_out: i32) -> i32;
     #[link_name = "proc_exec"]
@@ -86,13 +86,21 @@ extern "C" {
     #[link_name = "proc_ids"]
     fn ext_proc_ids(out: i32) -> i32;
     #[link_name = "dup2"]
-    fn ext_dup2(from: i32, to: i32) -> i32;
+    fn ext_dup2(from: i32, to: i32, flags: i32) -> i32;
+    #[link_name = "proc_chdir"]
+    fn ext_chdir(dir: i32, path: i32, len: i32) -> i32;
+    #[link_name = "proc_getcwd"]
+    fn ext_getcwd(out: i32, cap: i32, len: i32) -> i32;
+    #[link_name = "proc_umask"]
+    fn ext_umask(mask: i32, before: i32) -> i32;
     #[link_name = "fork"]
     fn ext_fork(flags: i32, pid_out: i32) -> i32;
     #[link_name = "fifo_opened"]
     fn ext_fifo_opened(fd: i32) -> i32;
     #[link_name = "sig_catch"]
-    fn ext_sig_catch(low: i32, high: i32) -> i32;
+    fn ext_sig_catch(low: i32, high: i32, ignored_low: i32, ignored_high: i32) -> i32;
+    #[link_name = "sig_state"]
+    fn ext_sig_state(out: i32) -> i32;
     #[link_name = "sig_next"]
     fn ext_sig_next(out: i32) -> i32;
     #[link_name = "tty_get"]
@@ -121,12 +129,12 @@ extern "C" {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-unsafe fn ext_dup2(_from: i32, _to: i32) -> i32 { 52 }
+unsafe fn ext_dup2(_from: i32, _to: i32, _flags: i32) -> i32 { 52 }
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn ext_fork(_flags: i32, _out: i32) -> i32 { 52 }
 
 #[cfg(not(target_arch = "wasm32"))]
-unsafe fn ext_pipe(_fds: i32) -> i32 { 52 }
+unsafe fn ext_pipe(_fds: i32, _flags: i32) -> i32 { 52 }
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn ext_posix_spawn(_p: i32, _pl: i32, _a: i32, _al: i32, _ac: i32, _c: i32, _o: i32) -> i32 { 52 }
 #[cfg(not(target_arch = "wasm32"))]
@@ -236,12 +244,12 @@ pub fn set_process_group(pid: i32, group: i32) -> bool {
     unsafe { ext_setpgid(pid, group) == 0 }
 }
 
-/// A pipe, each end closed when dropped.
+/// A pipe, each end closed when dropped. A program that starts gets an end only as one of its own descriptors.
 pub fn pipe() -> Result<(std::fs::File, std::fs::File), String> { pipe_pair() }
 
 /// Make `to` another descriptor for what `from` is.
 pub fn dup2(from: i32, to: i32) -> bool {
-    unsafe { ext_dup2(from, to) == 0 }
+    unsafe { ext_dup2(from, to, 0) == 0 }
 }
 
 /// Whether the signal `number` came and nothing has taken it yet.
@@ -559,7 +567,7 @@ pub fn spawn_package_answering(
     cwd: &str,
     stdin: &[u8],
 ) -> Result<SpawnResult, String> {
-    spawn_request(&json!({ "package": package, "args": args, "env": env, "cwd": cwd, "stdinBase64": b64_encode(stdin) }))
+    spawn_request(json!({ "package": package, "args": args, "env": env, "stdinBase64": b64_encode(stdin) }), cwd)
 }
 
 pub fn spawn_program(
@@ -569,14 +577,7 @@ pub fn spawn_program(
     cwd: &str,
     stdin: &[u8],
 ) -> Result<SpawnResult, String> {
-    let req = json!({
-        "program": program_ref,
-        "args": args,
-        "env": env,
-        "cwd": cwd,
-        "stdinBase64": b64_encode(stdin),
-    });
-    spawn_request(&req)
+    spawn_request(json!({ "program": program_ref, "args": args, "env": env, "stdinBase64": b64_encode(stdin) }), cwd)
 }
 
 /// WASI errno values `spawn_path` reports as `Err("errno:<n>")`.
@@ -584,12 +585,15 @@ pub const ERRNO_ACCES: i32 = 2;
 pub const ERRNO_AGAIN: i32 = 6;
 pub const ERRNO_NOENT: i32 = 44;
 pub const ERRNO_NOEXEC: i32 = 45;
+pub const ERRNO_RANGE: i32 = 68;
 pub const ERRNO_ROFS: i32 = 69;
 
-/// A pipe's read and write ends, each closed when dropped.
+/// The flag of what closes with another program.
+const CLOEXEC: i32 = 0x80000;
+
 fn pipe_pair() -> Result<(std::fs::File, std::fs::File), String> {
     let mut fds = [0i32; 2];
-    let rc = unsafe { ext_pipe(fds.as_mut_ptr() as i32) };
+    let rc = unsafe { ext_pipe(fds.as_mut_ptr() as i32, CLOEXEC) };
     if rc != 0 { return Err(format!("errno:{rc}")) }
     Ok((fd_file(fds[0]), fd_file(fds[1])))
 }
@@ -733,24 +737,85 @@ pub fn kill(pid: i32, signal: i32) -> bool {
     unsafe { ext_proc_kill(pid, signal) == 0 }
 }
 
-/// The signals this program takes, those of them it does nothing about, and those that came: bit n-1 for signal n.
+/// The signals this program takes, those that do nothing to it nor to a program it starts, those that do nothing to
+/// it alone, and those that came: bit n-1 for signal n.
 static TAKEN: AtomicU64 = AtomicU64::new(0);
 static IGNORED: AtomicU64 = AtomicU64::new(0);
+static OWN_IGNORED: AtomicU64 = AtomicU64::new(0);
 static CAME: AtomicU64 = AtomicU64::new(0);
 
-/// Take the signals `taken` from here on, and of these do nothing about `ignored`. Any other does what it does by itself.
-pub fn take_signals(taken: u64, ignored: u64) {
-    TAKEN.store(taken | ignored, Relaxed);
+/// What this program was started to ignore, which goes on to those that it starts.
+fn born_deaf_to() -> u64 {
+    static BORN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *BORN.get_or_init(|| {
+        #[allow(unused_mut)]
+        let mut state = [0u64; 2];
+        #[cfg(target_arch = "wasm32")]
+        unsafe { ext_sig_state(state.as_mut_ptr() as i32); }
+        state[1]
+    })
+}
+
+/// Take the signals `taken` from here on. `ignored` do nothing, also to the programs this one starts, and `own` do nothing
+/// to this one alone. Any other does what it does by itself.
+pub fn take_signals(taken: u64, ignored: u64, own: u64) {
+    let ignored = (ignored | born_deaf_to()) & !taken;
+    TAKEN.store(taken, Relaxed);
     IGNORED.store(ignored, Relaxed);
+    OWN_IGNORED.store(own & !ignored, Relaxed);
+    catch(taken, ignored | own);
+}
+
+fn catch(taken: u64, ignored: u64) {
     #[cfg(target_arch = "wasm32")]
-    unsafe { ext_sig_catch((taken | ignored) as i32, ((taken | ignored) >> 32) as i32); }
+    unsafe { ext_sig_catch(taken as i32, (taken >> 32) as i32, ignored as i32, (ignored >> 32) as i32); }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (taken, ignored);
+}
+
+/// The directory this program is in.
+pub fn directory() -> String {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let (mut room, mut len) = (vec![0u8; 1024], 0u32);
+        loop {
+            let rc = unsafe { ext_getcwd(room.as_mut_ptr() as i32, room.len() as i32, &mut len as *mut u32 as i32) };
+            if rc == 0 {
+                room.truncate(len as usize);
+                return String::from_utf8_lossy(&room).into_owned();
+            }
+            // One that was removed has no name
+            if rc != ERRNO_RANGE { return "/".into(); }
+            room.resize(len as usize, 0);
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    std::env::current_dir().map_or_else(|_| "/".into(), |dir| dir.to_string_lossy().into_owned())
+}
+
+/// Go to a directory: the errno where there is none.
+pub fn change_directory(path: &str) -> Result<(), i32> {
+    #[cfg(target_arch = "wasm32")]
+    match unsafe { ext_chdir(-100, path.as_ptr() as i32, path.len() as i32) } {
+        0 if !path.is_empty() => Ok(()),
+        0 => Err(ERRNO_NOENT),
+        errno => Err(errno),
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    std::env::set_current_dir(path).map_err(|_| ERRNO_NOENT)
+}
+
+/// The bits that what this program makes, and what it starts, does not get, and other ones from here on. 022 where a run keeps none.
+#[cfg(target_arch = "wasm32")]
+pub fn umask(next: Option<u32>) -> u32 {
+    let mut before = 0u32;
+    if unsafe { ext_umask(next.map_or(-1, |mask| mask as i32), &mut before as *mut u32 as i32) } == 0 { before } else { 0o022 }
 }
 
 /// The signal `number` came. It is called wherever the program may just be, so it only notes it.
 pub fn signal_came(number: i32) {
     if !(1..=64).contains(&number) { return; }
     let bit = 1u64 << (number - 1);
-    if IGNORED.load(Relaxed) & bit != 0 { return; }
     if TAKEN.load(Relaxed) & bit != 0 { CAME.fetch_or(bit, Relaxed); }
     // SIGSTOP stops it as the terminal's signal would
     else if stops(number) { if let Some([own, _]) = process_ids() { kill(own, 19); } }
@@ -825,6 +890,8 @@ pub fn sleep(seconds: f64, ends: bool) -> bool {
 
 /// End this program by a signal, as one that does not take it.
 pub fn die(signal: i32) -> ! {
+    let (bit, ignored) = (1u64 << (signal - 1), IGNORED.load(Relaxed) | OWN_IGNORED.load(Relaxed));
+    catch(TAKEN.load(Relaxed) & !bit, ignored & !bit);
     if let Some([own, _]) = process_ids() { kill(own, signal); }
     std::process::exit(128 + signal)
 }
@@ -1001,17 +1068,19 @@ pub fn start_with(
     ]);
     for fd in [io.out, io.err].into_iter().flatten().filter(|fd| *fd > 2) { actions.extend([2, fd, 0]); }
     if io.out.is_some() && io.out == io.err && io.out.is_some_and(|fd| fd > 2) { actions.truncate(actions.len() - 3); }
+    let deaf = OWN_IGNORED.load(Relaxed);
+    if deaf != 0 { actions.extend([8, deaf as i32, (deaf >> 32) as i32]); }
     let mut pid = 0i32;
     if io.behind && unsafe { ext_fork(0, &mut pid as *mut i32 as i32) } == 0 {
         if pid != 0 { return Ok(Running { pid, status: None, out, err, given }) }
         // What comes for it meanwhile is not this program's to take
-        take_signals(0, 0);
+        take_signals(0, IGNORED.load(Relaxed), 0);
         if let Some(group) = io.group { set_process_group(0, group); }
         std::thread::yield_now();
         let rc = unsafe {
             ext_proc_exec(path.as_ptr() as i32, path.len() as i32, argv.as_ptr() as i32, argv.len() as i32, actions.as_ptr() as i32, (actions.len() / 3) as i32)
         };
-        unsafe { ext_dup2(io.err.unwrap_or_else(|| raw(&err.file)), 2) };
+        unsafe { ext_dup2(io.err.unwrap_or_else(|| raw(&err.file)), 2, 0) };
         let (why, status) = match rc {
             ERRNO_NOENT => ("No such file or directory".into(), 127),
             ERRNO_NOEXEC | ERRNO_ACCES => ("cannot execute: not a Wasm program".into(), 126),
@@ -1042,7 +1111,7 @@ pub fn fork(shares: [Option<i32>; 2]) -> Result<Option<Running>, String> {
     let mut leads = [(shares[0].unwrap_or(raw(&out.file)), 1), (shares[1].unwrap_or(raw(&err.file)), 2)];
     // What is 1 now goes to 2 before 1 is another
     if leads[1].0 == 1 { leads.swap(0, 1); }
-    for (from, to) in leads { if from != to { unsafe { ext_dup2(from, to) }; } }
+    for (from, to) in leads { if from != to { unsafe { ext_dup2(from, to, 0) }; } }
     for spool in [out, err] {
         drop(fd_file(raw(&spool.file)));
         // Its path is the other process's to remove
@@ -1062,8 +1131,10 @@ pub fn fifo_opened(file: &std::fs::File) {
 /// The most of a stream that an answer to `spawn` holds.
 const SPAWN_ANSWER_BYTES: usize = 4 << 20;
 
-fn spawn_request(req: &Value) -> Result<SpawnResult, String> {
-    let body = serde_json::to_vec(req).map_err(|e| e.to_string())?;
+/// Run a job of its own, which begins in `/`: a shell, as others may, goes to its `PWD`.
+fn spawn_request(mut req: Value, cwd: &str) -> Result<SpawnResult, String> {
+    req["env"]["PWD"] = cwd.into();
+    let body = serde_json::to_vec(&req).map_err(|e| e.to_string())?;
     let mut buf = vec![0u8; INITIAL_BUF];
     let n = unsafe {
         spawn(

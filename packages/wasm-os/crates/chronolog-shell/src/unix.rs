@@ -812,7 +812,7 @@ fn truncate(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
     for name in &given.names {
         let path = resolve_path(cwd, name);
         if given.has('c') && !Path::new(&path).exists() { continue; }
-        let done = fs::open(fs::OpenOptions::new().write(true).create(true).truncate(false), &path).and_then(|file| {
+        let done = fs::OpenOptions::new().write(true).create(true).truncate(false).open(&path).and_then(|file| {
             let old = file.metadata()?.len();
             file.set_len(match sign {
                 Some('+') => old.saturating_add(bytes),

@@ -3,11 +3,9 @@
  * changes modes imports them (open.c). */
 #include <errno.h>
 #include <fcntl.h>
-#include <limits.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <wasi/libc-find-relpath.h>
 #include "internal.h"
 
 #define W __attribute__((weak))
@@ -23,16 +21,10 @@ static int settled(int rc, const struct stat *st, mode_t mode) {
 W int fchmodat(int fd, const char *path, mode_t mode, int flags) {
   struct stat st;
   mode &= 07777; /* callers pass st_mode whole */
-  char buf[PATH_MAX], *relative = buf;
-  const char *prefix;
   if (fstatat(fd, path, &st, flags & AT_SYMLINK_NOFOLLOW)) return -1;
   if (S_ISLNK(st.st_mode)) return fail(ENOTSUP);
   if (mode & 07000) return settled(ENOSYS, &st, mode);
-  if (fd == AT_FDCWD || *path == '/') {
-    if ((fd = __wasilibc_find_relpath(path, &prefix, &relative, sizeof buf)) < 0) return -1;
-    path = relative;
-  }
-  return settled(__chronolog_ext_path_chmod(fd, path, strlen(path), mode), &st, mode);
+  return settled(__chronolog_ext_path_chmod(__chronolog_from(fd, path), path, strlen(path), mode), &st, mode);
 }
 W int chmod(const char *path, mode_t mode) { return fchmodat(AT_FDCWD, path, mode, 0); }
 W int lchmod(const char *path, mode_t mode) { return fchmodat(AT_FDCWD, path, mode, AT_SYMLINK_NOFOLLOW); }

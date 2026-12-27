@@ -44,8 +44,6 @@ use std::rc::Rc;
 /// The name a program file was started by, in that program's environment. Such a program may be a
 /// copy of this shell, which would otherwise take its own name for the command to run.
 pub const STARTED_AS: &str = "CHRONOLOG_STARTED_AS";
-/// The mask of modes (octal) that a program begins with where a script has set one (`umask`; packages/wasi-posix/src/open.c).
-const UMASK: &str = "CHRONOLOG_UMASK";
 
 #[derive(Clone, Debug)]
 pub struct ProcessIdentity {
@@ -170,7 +168,7 @@ pub struct Shell {
     descriptors: Rc<fds::Descriptors>,
     dir_stack: Rc<Vec<String>>,
     aliases: Rc<BTreeMap<String, String>>,
-    umask: Option<u32>,
+    umask: u32,
     /// `${PIPESTATUS[@]}`: the statuses of the last pipeline's commands.
     pipe_status: Vec<i32>,
     dynamic_packages: Rc<BTreeMap<String, String>>,
@@ -214,8 +212,7 @@ pub fn quoted(word: &str) -> Cow<'_, str> {
 }
 
 impl Shell {
-    pub fn new(cwd: String, mut env: BTreeMap<String, String>, pos_args: Vec<String>) -> Self {
-        let umask = env.remove(UMASK).and_then(|mask| u32::from_str_radix(&mask, 8).ok()).filter(|mask| *mask <= 0o777);
+    pub fn new(cwd: String, env: BTreeMap<String, String>, pos_args: Vec<String>) -> Self {
         let identity = Rc::new(ProcessIdentity::from_env(&env));
         let dynamic_packages_raw: Option<Rc<str>> = env
             .get("CHRONOLOG_PACKAGES")
@@ -295,7 +292,7 @@ impl Shell {
             descriptors: Rc::default(),
             dir_stack: Rc::default(),
             aliases: Rc::default(),
-            umask,
+            umask: crate::files::umask(),
             pipe_status: Vec::new(),
             dynamic_packages,
             dynamic_packages_raw,
@@ -419,10 +416,6 @@ impl Shell {
         match self.dynamic_packages_raw.as_deref() {
             Some(p) => { child.insert("CHRONOLOG_PACKAGES".into(), p.into()); }
             None => { child.remove("CHRONOLOG_PACKAGES"); }
-        }
-        match self.umask {
-            Some(mask) => { child.insert(UMASK.into(), format!("{mask:03o}")); }
-            None => { child.remove(UMASK); }
         }
         child
     }

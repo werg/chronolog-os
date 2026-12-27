@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <poll.h>
 #include <semaphore.h>
 #include <sys/uio.h>
 #include <sys/socket.h>
@@ -46,6 +47,21 @@ static int child(int argc, char **argv) {
   if (!strcmp(mode, "ids")) { printf("child pid=%d ppid=%d\n", getpid(), getppid()); return 0; }
   if (!strcmp(mode, "env")) { const char *v = getenv(argv[2]); printf("%s=%s\n", argv[2], v ? v : "(unset)"); return 0; }
   if (!strcmp(mode, "cwd")) { char buf[256]; printf("cwd=%s\n", getcwd(buf, sizeof buf)); return 0; }
+  if (!strcmp(mode, "state")) {
+    /* What a program was started with */
+    char at[256];
+    sigset_t blocked, waits;
+    struct sigaction usr2, hup;
+    sigprocmask(SIG_BLOCK, NULL, &blocked);
+    sigpending(&waits);
+    sigaction(SIGUSR2, NULL, &usr2);
+    sigaction(SIGHUP, NULL, &hup);
+    mode_t mask = umask(0);
+    printf("%s, umask %03o, USR1 %s%s, USR2 %s, HUP %s, 40 %s, 41 %s\n", getcwd(at, sizeof at), mask, sigismember(&blocked, SIGUSR1) ? "blocked" : "open",
+      sigismember(&waits, SIGUSR1) ? " and waits" : "", usr2.sa_handler == SIG_IGN ? "ignored" : "default", hup.sa_handler == SIG_DFL ? "default" : "not default",
+      fcntl(40, F_GETFD) < 0 ? "closed" : "open", fcntl(41, F_GETFD) < 0 ? "closed" : "open");
+    return 0;
+  }
   if (!strcmp(mode, "fd")) {
     int fd = atoi(argv[2]);
     printf("fd %d %s\n", fd, fcntl(fd, F_GETFD) < 0 && errno == EBADF ? "closed" : "open");
@@ -113,9 +129,12 @@ static void check(int ok, const char *what) {
   if (!ok) { printf("FAIL %s errno=%d\n", what, errno); exit(1); }
 }
 
+#ifndef CHILD
+#define CHILD "/pkg/child"
+#endif
 static int run(char *const argv[], const posix_spawn_file_actions_t *fa, int *status) {
   pid_t pid;
-  int rc = posix_spawn(&pid, "/pkg/child", fa, NULL, argv, environ);
+  int rc = posix_spawn(&pid, CHILD, fa, NULL, argv, environ);
   if (rc) return rc;
   return waitpid(pid, status, 0) == pid ? 0 : errno;
 }
@@ -154,7 +173,8 @@ static int calloc_clears(void) {
 
 int main(int argc, char **argv, char **envp) {
   if (envp != environ) return 3;
-  const char *name = strrchr(argv[0], '/') ? strrchr(argv[0], '/') + 1 : argv[0];
+  /* Every run begins in the root directory */
+    const char *name = strrchr(argv[0], '/') ? strrchr(argv[0], '/') + 1 : argv[0];
   if (!strcmp(name, "child")) return child(argc, argv);
   const char *c = argc > 1 ? argv[1] : "";
 
@@ -371,6 +391,9 @@ int main(int argc, char **argv, char **envp) {
     /* A path with a slash is a program file, relative to the child's directory: this one is text. */
     int text = open("/tmp/script", O_CREAT | O_WRONLY | O_TRUNC, 0644);
     check(text >= 0 && write(text, "echo text\n", 10) == 10 && close(text) == 0, "script");
+    rc = posix_spawn(&pid, "./script", NULL, NULL, argv0, environ);
+    printf("spawn a file that is no program: %s\n", rc == EACCES ? "EACCES" : strerror(rc));
+    check(chmod("/tmp/script", 0755) == 0, "chmod");
     rc = posix_spawn(&pid, "./script", NULL, NULL, argv0, environ);
     printf("spawn text file: %s\n", rc == ENOEXEC ? "ENOEXEC" : strerror(rc));
     posix_spawn_file_actions_t root;
@@ -748,6 +771,47 @@ int main(int argc, char **argv, char **envp) {
     check(read(0, rest, sizeof rest) == 4 && !memcmp(rest, "two\n", 4), "the second line");
     puts("two is left");
     return 0;
+  }
+  if (!strcmp(c, "inherits")) {
+    /* The kernel has a process's directory, umask and signal masks, and hands them on */
+    char base[] = "/tmp/state", at[256];
+    check(!mkdir(base, 0755) && !chdir(base) && !mkdir("old", 0755) && !chdir("old") && !rename("../old", "../new") && getcwd(at, sizeof at), "rename");
+    printf("renamed: %s", at + strlen(base));
+    umask(027);
+    int made = open("file", O_CREAT | O_WRONLY | O_CLOEXEC, 0666);
+    struct stat st;
+    check(made >= 0 && !stat("../new/file", &st) && dup3(made, 40, O_CLOEXEC) == 40 && dup2(made, 41) == 41, "file");
+    printf(", made %03o\n", st.st_mode & 0777);
+    sigset_t one, none;
+    sigemptyset(&none);
+    sigemptyset(&one);
+    sigaddset(&one, SIGUSR1);
+    signal(SIGUSR1, on_signal);
+    signal(SIGHUP, on_signal);
+    signal(SIGUSR2, SIG_IGN);
+    sigprocmask(SIG_BLOCK, &one, NULL);
+    raise(SIGUSR1);
+    char *state[] = {"child", "state", NULL};
+    int status;
+    fflush(stdout);
+    check(run(state, NULL, &status) == 0, "spawn");
+    posix_spawnattr_t attr;
+    sigset_t usr2;
+    sigemptyset(&usr2);
+    sigaddset(&usr2, SIGUSR2);
+    posix_spawnattr_init(&attr);
+    posix_spawnattr_setsigmask(&attr, &none);
+    posix_spawnattr_setsigdefault(&attr, &usr2);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
+    pid_t pid;
+    check(!posix_spawn(&pid, CHILD, NULL, &attr, state, environ) && waitpid(pid, &status, 0) == pid, "spawn with attributes");
+    struct timespec soon = {.tv_nsec = 1000000};
+    int rc = ppoll(NULL, 0, &soon, &none);
+    printf("ppoll lets it through: %d %s got=%d\n", rc, errno == EINTR ? "EINTR" : strerror(errno), got);
+    raise(SIGUSR1);
+    fflush(stdout);
+    execv(CHILD, state);
+    return 1;
   }
   if (!strcmp(c, "directories")) {
     printf("before main: %s\n", first_directory);

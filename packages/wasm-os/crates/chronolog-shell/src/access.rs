@@ -53,9 +53,10 @@ pub fn open_fifo(path: &str, reads: bool, writes: bool) -> io::Result<Option<fs:
     Ok(Some(file))
 }
 
-/// Make a FIFO at the absolute `path`, which no file has yet.
+/// Make a FIFO at the absolute `path`, which no file has yet, with this mode whatever the mask is.
 pub fn make_fifo(path: &str, mode: u32) -> io::Result<()> {
-    system::make_fifo(path, mode)
+    system::make_fifo(path, mode)?;
+    if crate::files::masked(mode) == mode { Ok(()) } else { system::set_mode(path, mode).map_err(io::Error::other) }
 }
 
 /// A copy whose mode may not be the right one yet.
@@ -181,7 +182,7 @@ mod system {
         let name = std::ffi::CString::new(path)?;
         // SAFETY: the call reads the path
         if unsafe { mkfifo(name.as_ptr(), mode) } != 0 { return Err(std::io::Error::last_os_error()); }
-        fs::set_permissions(path, fs::Permissions::from_mode(mode))
+        Ok(())
     }
 
     pub fn set_mode(path: &str, mode: u32) -> Result<(), String> {

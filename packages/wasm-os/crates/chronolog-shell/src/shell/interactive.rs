@@ -166,7 +166,7 @@ impl Shell {
         let mut before = None;
         if let Some(tty) = tty {
             // Started in the background, it waits to be brought to the front
-            sdk::take_signals(0, 0);
+            sdk::take_signals(0, 0, 0);
             while let (Some(front), Some(own)) = (sdk::tty_group(tty), sdk::process_group()) {
                 if front == own || front == 0 { break; }
                 sdk::kill(0, SIGTTIN);

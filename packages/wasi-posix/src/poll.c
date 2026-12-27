@@ -60,9 +60,12 @@ int ppoll(struct pollfd *fds, nfds_t n, const struct timespec *timeout, const si
     asks[count++] = (__wasi_subscription_t){.u = {.tag = __WASI_EVENTTYPE_CLOCK, .u.clock = {.id = __WASI_CLOCKID_MONOTONIC, .timeout = ns}}};
   }
   sigset_t saved;
+  unsigned long before = __chronolog_signals_handled();
   if (mask) sigprocmask(SIG_SETMASK, mask, &saved);
   int error = 0;
-  if (count) error = __wasi_poll_oneoff(asks, events, count, &got);
+  /* What the mask let through has come */
+  if (mask && __chronolog_signals_handled() != before) error = EINTR;
+  else if (count) error = __wasi_poll_oneoff(asks, events, count, &got);
   else { pause(); error = errno; }
   if (mask) sigprocmask(SIG_SETMASK, &saved, NULL);
   if (error) rc = -1;

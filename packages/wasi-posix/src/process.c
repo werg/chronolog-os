@@ -20,19 +20,8 @@ static int max_open_fds(void) {
 /* As many as a `posix-processes-v1` run allows; another run's posix_spawn answers EAGAIN past 128. */
 #define MAX_CHILDREN 4096
 
-static unsigned char cloexec[MAX_FDS / 8];
 static int children[MAX_CHILDREN];
 static int child_count;
-
-void __chronolog_cloexec_set(int fd, int on) {
-  if (fd < 0 || fd >= MAX_FDS) return;
-  if (on) cloexec[fd / 8] |= 1u << (fd % 8);
-  else cloexec[fd / 8] &= ~(1u << (fd % 8));
-}
-
-int __chronolog_cloexec_get(int fd) {
-  return fd >= 0 && fd < MAX_FDS && (cloexec[fd / 8] >> (fd % 8)) & 1;
-}
 
 /* posix_spawn refuses a child with EAGAIN when the table is full, before the child runs, so a
  * child's status is never lost: every spawned child stays waitable. */
@@ -74,7 +63,7 @@ static int is_open(int fd) {
 int pipe2(int fds[2], int flags) {
   if (flags & ~(O_NONBLOCK | O_CLOEXEC)) return fail(EINVAL);
   int32_t out[2];
-  int rc = __chronolog_ext_pipe(out);
+  int rc = __chronolog_ext_pipe(out, flags & O_CLOEXEC ? CHRONOLOG_CLOEXEC : 0);
   if (rc) return fail(rc);
   int lim = max_open_fds();
   if (out[0] >= lim || out[1] >= lim) {
@@ -84,8 +73,6 @@ int pipe2(int fds[2], int flags) {
   }
   fds[0] = out[0];
   fds[1] = out[1];
-  __chronolog_cloexec_set(fds[0], (flags & O_CLOEXEC) != 0);
-  __chronolog_cloexec_set(fds[1], (flags & O_CLOEXEC) != 0);
   /* The ends wait in a one-shot run, unless asked not to; in a resident process they never do. */
   if (flags & O_NONBLOCK) for (int i = 0; i < 2; i++) fcntl(fds[i], F_SETFL, O_NONBLOCK);
   return 0;
@@ -100,32 +87,27 @@ static int dup_at(int fd, int min, int close_on_exec) {
   if (min >= lim) return fail(EMFILE);
   for (int to = min; to < lim; to++) {
     if (is_open(to)) continue;
-    int rc = __chronolog_ext_dup2(fd, to);
-    if (rc) return fail(rc);
-    __chronolog_cloexec_set(to, close_on_exec);
-    return to;
+    int rc = __chronolog_ext_dup2(fd, to, close_on_exec ? CHRONOLOG_CLOEXEC : 0);
+    return rc ? fail(rc) : to;
   }
   return fail(EMFILE);
 }
 
 int dup(int fd) { return dup_at(fd, 0, 0); }
 
-int dup2(int from, int to) {
+static int dup_to(int from, int to, int flags) {
   if (to < 0 || to >= max_open_fds()) return fail(EBADF);
-  int rc = __chronolog_ext_dup2(from, to);
-  if (rc) return fail(rc);
-  if (from != to) __chronolog_cloexec_set(to, 0);
-  return to;
+  int rc = __chronolog_ext_dup2(from, to, flags);
+  return rc ? fail(rc) : to;
 }
+int dup2(int from, int to) { return dup_to(from, to, 0); }
 
 int dup3(int from, int to, int flags) {
   if (from == to || (flags & ~O_CLOEXEC)) return fail(EINVAL);
-  if (dup2(from, to) < 0) return -1;
-  __chronolog_cloexec_set(to, (flags & O_CLOEXEC) != 0);
-  return to;
+  return dup_to(from, to, flags & O_CLOEXEC ? CHRONOLOG_CLOEXEC : 0);
 }
 
-/* wasi-libc's fcntl plus F_DUPFD, F_DUPFD_CLOEXEC, record locks and a tracked close-on-exec bit. */
+/* wasi-libc's fcntl plus F_DUPFD, F_DUPFD_CLOEXEC, record locks and the kernel's close-on-exec bit. */
 int fcntl(int fd, int cmd, ...) {
   va_list ap;
   va_start(ap, cmd);
@@ -138,12 +120,11 @@ int fcntl(int fd, int cmd, ...) {
   case F_DUPFD_CLOEXEC:
     return dup_at(fd, arg, cmd == F_DUPFD_CLOEXEC);
   case F_GETFD:
-    if (!is_open(fd)) return fail(EBADF);
-    return __chronolog_cloexec_get(fd) ? FD_CLOEXEC : 0;
-  case F_SETFD:
-    if (!is_open(fd)) return fail(EBADF);
-    __chronolog_cloexec_set(fd, arg & FD_CLOEXEC);
-    return 0;
+  case F_SETFD: {
+    int32_t before;
+    int rc = __chronolog_ext_fd_flags(fd, cmd == F_GETFD ? -1 : arg & FD_CLOEXEC, &before);
+    return rc ? fail(rc) : cmd == F_GETFD ? before : 0;
+  }
   case F_GETFL: {
     __wasi_fdstat_t st;
     int rc = __wasi_fd_fdstat_get(fd, &st);

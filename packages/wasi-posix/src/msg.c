@@ -82,7 +82,7 @@ ssize_t recvmsg(int fd, struct msghdr *m, int flags) {
   for (;;) {
     do {
       CHRONOLOG_CANCELLATION_POINT();
-      rc = __chronolog_ext_sock_recv_fds(fd, data + done, len - done, (flags & MSG_PEEK ? PEEK : 0) | (wait.no_wait || wait.timed ? DONT_WAIT : 0), name, sizeof name, fds, MAX_RIGHTS, got);
+      rc = __chronolog_ext_sock_recv_fds(fd, data + done, len - done, (flags & MSG_PEEK ? PEEK : 0) | (wait.no_wait || wait.timed ? DONT_WAIT : 0) | (flags & MSG_CMSG_CLOEXEC ? CHRONOLOG_CLOEXEC : 0), name, sizeof name, fds, MAX_RIGHTS, got);
     } while (rc && __chronolog_sock_again(&wait, rc));
     if (rc) break;
     done += got[0];
@@ -109,7 +109,7 @@ ssize_t recvmsg(int fd, struct msghdr *m, int flags) {
   size_t room = m->msg_control && m->msg_controllen >= CMSG_LEN(0) ? (m->msg_controllen - CMSG_LEN(0)) / sizeof(int) : 0, keep = nfds < room ? nfds : room;
   if (keep < nfds || got[3] & LOST) m->msg_flags |= MSG_CTRUNC;
   for (size_t i = keep; i < nfds; i++) close(fds[i]);
-  for (size_t i = 0; i < keep; i++) __chronolog_sock_came(fds[i], flags & MSG_CMSG_CLOEXEC);
+  for (size_t i = 0; i < keep; i++) __chronolog_sock_came(fds[i]);
   if (keep) {
     struct cmsghdr *c = CMSG_FIRSTHDR(m);
     *c = (struct cmsghdr){.cmsg_len = CMSG_LEN(keep * sizeof(int)), .cmsg_level = SOL_SOCKET, .cmsg_type = SCM_RIGHTS};

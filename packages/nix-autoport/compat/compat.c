@@ -114,14 +114,6 @@ W int sigaction(int n, const struct sigaction *a, struct sigaction *o) {
   return 0;
 }
 
-/* The runtime passes the working directory in PWD; wasi-libc otherwise starts at "/". The linker takes
- * this from the archive for every program (-u in default.nix). */
-__attribute__((constructor)) void chronolog_compat_start(void) {
-  const char *pwd = getenv("PWD");
-  if (pwd && pwd[0] == '/') (void)!chdir(pwd);
-  errno = 0; /* as a program finds it */
-}
-
 #include <fcntl.h>
 #include <wasi/api.h>
 /* The linker sends every exit here (--wrap in packages/nix-autoport/default.nix). */

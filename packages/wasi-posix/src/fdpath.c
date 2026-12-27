@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* What a descriptor's path is, which WASI does not tell. A program that asks, by fchdir or by the link /proc/self/fd/<n>
+/* What a descriptor's path is, which WASI does not tell. A program that asks, by the link /proc/self/fd/<n>
  * (readlink.c), notes the path of all that it opens (openat.c), and an answer is a noted path that still leads to what the
  * descriptor has open. The notes are the process's memory: a child of fork has them, a program that exec or spawn starts
  * has none for what it inherited. */
@@ -12,8 +12,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
-enum { ROOT = 3 }; /* where wasi-libc begins every path */
+#include "internal.h"
 
 static char **names;
 static int count;
@@ -22,7 +21,8 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 void __chronolog_opened(int fd, int at, const char *path) {
   int saved = errno;
   pthread_mutex_lock(&lock);
-  const char *above = at == ROOT ? "" : at >= 0 && at < count ? names[at] : NULL;
+  char *directory = at == CHRONOLOG_CWD && *path != '/' ? getcwd(NULL, 0) : NULL;
+  const char *above = *path == '/' ? "" : at == CHRONOLOG_CWD ? directory : at >= 0 && at < count ? names[at] : NULL;
   if (fd >= count) {
     int more = fd < 32 ? 64 : 2 * fd;
     char **grown = realloc(names, more * sizeof *names);
@@ -43,6 +43,7 @@ void __chronolog_opened(int fd, int at, const char *path) {
     free(names[fd]);
     names[fd] = name;
   }
+  free(directory);
   pthread_mutex_unlock(&lock);
   errno = saved;
 }
@@ -71,24 +72,4 @@ int __chronolog_fd_path(int fd, char *buf, size_t size) {
   memcpy(buf, full, length + 1);
   errno = saved;
   return 0;
-}
-
-static int goes(const char *name, const struct stat *to) {
-  struct stat st;
-  return name && !stat(name, &st) && st.st_dev == to->st_dev && st.st_ino == to->st_ino && !chdir(name);
-}
-
-int fchdir(int fd) {
-  int saved = errno;
-  struct stat to;
-  if (fstat(fd, &to)) return -1;
-  if (!S_ISDIR(to.st_mode)) { errno = ENOTDIR; return -1; }
-  /* The path it was opened by comes first; a duplicate has that of the first */
-  int found = goes(".", &to);
-  pthread_mutex_lock(&lock);
-  if (!found && fd < count) found = goes(names[fd], &to);
-  for (int i = 0; !found && i < count; i++) found = goes(names[i], &to);
-  pthread_mutex_unlock(&lock);
-  errno = found ? saved : ENOENT;
-  return found ? 0 : -1;
 }

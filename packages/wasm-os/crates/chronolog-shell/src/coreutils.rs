@@ -1172,7 +1172,7 @@ fn cmd_tee(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stde
         let abs = resolve_path(cwd, f);
         (f, access::open_fifo(&abs, false, true).and_then(|fifo| match fifo {
             Some(file) => Ok(file),
-            None => fs::open(fs::OpenOptions::new().create(true).write(true).append(given.has('a')).truncate(!given.has('a')), &abs),
+            None => fs::OpenOptions::new().create(true).write(true).append(given.has('a')).truncate(!given.has('a')).open(&abs),
         }))
     }).collect();
     let mut rc = 0;
@@ -2114,7 +2114,7 @@ fn dd(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>) -> Result
         None => None,
         Some(p) => {
             let failed = |e: std::io::Error| format!("failed to open '{p}': {e}");
-            let mut file = fs::open(fs::OpenOptions::new().write(true).create(true).truncate(seek == 0 && !notrunc), resolve_path(cwd, p)).map_err(failed)?;
+            let mut file = fs::OpenOptions::new().write(true).create(true).truncate(seek == 0 && !notrunc).open(resolve_path(cwd, p)).map_err(failed)?;
             // As dd: what was there up to the first block written stays, and with conv=notrunc the rest too
             if seek > 0 {
                 if !notrunc { file.set_len(seek).map_err(failed)?; }

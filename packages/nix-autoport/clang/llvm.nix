@@ -92,7 +92,7 @@ in native.stdenv.mkDerivation {
     ninja -C $NIX_BUILD_TOP/native -j$jobs llvm-min-tblgen llvm-tblgen clang-tblgen
 
     # 2. Clang and LLD for wasm32-wasip1.
-    ${sdk}/bin/clang -O2 -c ${./pwd.c} -o $NIX_BUILD_TOP/pwd.o
+    ${sdk}/bin/clang -O2 -c ${../start-directory.c} -o $NIX_BUILD_TOP/pwd.o
     cmake -G Ninja -S llvm -B $NIX_BUILD_TOP/wasm \
       -DCMAKE_TOOLCHAIN_FILE=${sdk}/share/cmake/wasi-sdk-p1.cmake -DWASI_SDK_PREFIX=${sdk} \
       -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS_RELEASE="${optimize}" -DCMAKE_CXX_FLAGS_RELEASE="${optimize}" \
