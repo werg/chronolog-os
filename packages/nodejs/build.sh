@@ -10,6 +10,7 @@
 #   headers  what addons are compiled with, data/include/node
 #   npm      npm, data/npm
 #   library  the library's compiled form, data/node-lib.qjsb, made by the program itself (RUN: a command that runs it on the kernel)
+#   compiled npm's modules compiled, data/npm/.compiled, likewise
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); X=${NODE_BUILD:?a folder for sources and objects}; J=${J:-4}; SDK=$X/sdk
 EDGE=5957e7b37fc8a84e3df4eca8d7f6f91a0c53fe5d; NODE=refs/tags/v24.13.0 WASI_SDK=34 NPM=11.21.3 NPM_SHA=ee5fc68e724c4bdba38db9d96d9c661d4e736e4be7001ae44d2fbbaa52159514
@@ -86,5 +87,10 @@ library() {
   rm -f data/node-lib.qjsb*; cp "$HERE/library.js" data/library.js
   $RUN /pkg/node/lib/library.js > library.out 2> library.err || { tail -5 library.err; return 1; }
   node -e 'const z=require("zlib"),fs=require("fs");fs.writeFileSync("data/node-lib.qjsb",z.brotliDecompressSync(fs.readFileSync("library.out")))' && node "$HERE/index.ts" data/node-lib.qjsb; rm -f data/library.js; ls -la data/node-lib.qjsb
+}
+compiled() {
+  rm -f data/npm/.compiled; cp "$HERE/programs/compiled.cjs" data/compiled.cjs
+  $RUN /pkg/node/lib/compiled.cjs > compiled.out 2> compiled.err; local e=$?; rm -f data/compiled.cjs; tail -5 compiled.err; [ $e = 0 ] || return 1
+  node -e 'const z=require("zlib"),fs=require("fs");fs.writeFileSync("data/npm/.compiled",z.brotliDecompressSync(fs.readFileSync("compiled.out")))'; ls -la data/npm/.compiled
 }
 for s in "$@"; do echo "== $s $(date +%T)"; $s || { echo "$s failed"; exit 1; }; done; echo "done $(date +%T)"

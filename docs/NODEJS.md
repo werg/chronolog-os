@@ -20,6 +20,7 @@ In `packages/nodejs/`:
 - `programs/npmrc`: npm's own defaults here.
 - [`webassembly/`](../packages/nodejs/webassembly/README.md): the `WebAssembly` object.
 - `library.js`, `index.ts`: the compiled form of Node's library, read one module at a time.
+- `programs/compiled.cjs`: the same for npm (`npm/.compiled`), as entries of Node's compile cache.
 - `names.ts`: the symbols the program gives to native addons.
 - `addons/common.gypi`: node-gyp's settings for addons.
 - `test/`: programs that check themselves.
@@ -34,11 +35,11 @@ On Linux, x64 or arm64, with Node 24, git, curl, CMake, Python 3, make and rsync
 ```sh
 export NODE_BUILD=/path/to/build J=4
 RUN="node $PWD/packages/nodejs/run.mts $NODE_BUILD/build/edge -p node=$NODE_BUILD/data --" \
-  packages/nodejs/build.sh src posix ssl patch cfg mk data npm headers library
+  packages/nodejs/build.sh src posix ssl patch cfg mk data npm headers library compiled
 ```
 
-`build.sh` says at its top what each step does. Run `patch mk` after changing a patch. The `library` step runs the new program on the
-kernel (`RUN`) to compile Node's library ahead of time.
+`build.sh` says at its top what each step does. Run `patch mk` after changing a patch. The `library` and `compiled` steps run the new
+program on the kernel (`RUN`) to compile Node's library and npm's modules ahead of time.
 
 ## The package
 
