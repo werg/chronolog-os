@@ -1,0 +1,17 @@
+name: Set up Nix
+description: Nix with the cache of what this repository built before, https://chronolog-os.cachix.org. Runs on main add to it, others only read.
+inputs:
+  cachix-token:
+    description: secrets.CACHIX_AUTH_TOKEN
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+    - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+      with:
+        name: chronolog-os
+        authToken: ${{ github.ref == 'refs/heads/main' && inputs.cachix-token || '' }}
+        skipPush: ${{ github.ref != 'refs/heads/main' || inputs.cachix-token == '' }}
+        # Sources are fetched again as fast as they'd come from here
+        pushFilter: '(-source$|\.tar\.[a-z0-9]+$|\.tgz$|\.crate$|\.drv$)'

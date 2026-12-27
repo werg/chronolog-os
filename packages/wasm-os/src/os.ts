@@ -71,7 +71,7 @@ import { openSandbox } from './sandbox.ts'
 import { REDUCERS } from './reducers.generated.ts'
 import { applyEnv, ENV_PRESETS } from './env.ts'
 import { checkNixCatalogue, NIX_CATALOGUE_MOUNT, putNixCatalogueMount } from './nix-catalogue.ts'
-import { computeImageCacheKey, defaultImageCacheDir, loadImageCasPack, saveImageCasPack } from './image-cache.ts'
+import { computeImageCacheKey, defaultImageCacheDir, IMAGE_SOURCES, loadImageCasPack, saveImageCasPack } from './image-cache.ts'
 export { computeImageCacheKey, defaultImageCacheDir, loadImageCasPack, saveImageCasPack } from './image-cache.ts'
 
 import type { Cas, CasRef, JobMap, JobSpec, JsonObject, OsApp, OsConfig, OsDescription, PackageRefs, Session } from './shapes.ts'
@@ -107,21 +107,9 @@ function imageDir() {
 }
 export const PREINSTALLED_DIR = imageDir()
 
-// In a checkout the image's files are fetched, not committed: image-files.json indexes them and
-// scripts/fetch-os-image.ts puts them in place (the npm package carries the files, not the index).
-// Refuse to read an image whose files are not all there, rather than read part of one.
-const fetchedImageDirs = new Set<string>()
+/** Refuses to read an image that is not there. A checkout has none until scripts/image.ts fetches it; that puts the indexes in place last. */
 export function requireImageFiles(dir = PREINSTALLED_DIR) {
-  if (fetchedImageDirs.has(dir)) return
-  const indexPath = resolve(dir, 'image-files.json')
-  if (existsSync(indexPath)) {
-    let files
-    try { files = JSON.parse(readFileSync(indexPath, 'utf8')).files } catch { files = null }
-    if (!files || typeof files !== 'object') throw new Error(`OS_IMAGE_INDEX_INVALID:${indexPath}`)
-    const missing = Object.keys(files).find(path => !existsSync(resolve(dir, path)))
-    if (missing !== undefined) throw new Error(`OS_IMAGE_NOT_FETCHED:${missing}: run node scripts/fetch-os-image.ts, or node scripts/pack-os-image.ts after building the image here`)
-  }
-  fetchedImageDirs.add(dir)
+  if (!existsSync(resolve(dir, 'preinstalled.json'))) throw new Error('PREINSTALLED_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs, or createOs({ image }); in a checkout, node scripts/image.ts')
 }
 const imageCache: WeakMap<Cas, Map<string, Promise<unknown>>> = new WeakMap()
 const cached = <T>(cas: Cas, key: string, load: () => Promise<T>): Promise<T> => {
@@ -130,33 +118,17 @@ const cached = <T>(cas: Cas, key: string, load: () => Promise<T>): Promise<T> =>
   if (!perCas.has(key)) perCas.set(key, load())
   return (perCas.get(key) as Promise<T>)
 }
-/**
- * The image's C/C++ toolchain index (clang.json) when the toolchain is installed beside it, else
- * null. clang.json is committed, its files are not (scripts/fetch-clang-image.ts puts them in
- * artifacts/<dir>/): without them the image has no compilers, and its digest says so. A toolchain
- * directory that is there but incomplete is an error (clangImagePackages).
- */
-function installedClangIndex(dir: string): ClangImageIndex | null {
-  const path = resolve(dir, 'clang.json')
-  if (!existsSync(path)) return null
-  const index = JSON.parse(readFileSync(path, 'utf8'))
-  return typeof index?.dir === 'string' && existsSync(resolve(dir, 'artifacts', index.dir)) ? index : null
+/** An index of the image, or null where the image has not that part. */
+function installedIndex<T>(dir: string, name: string): T | null {
+  const path = resolve(dir, `${name}.json`)
+  return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) as T : null
 }
-
-/** The image's Rust 1.90.0 toolchain index (rust.json) when installed beside it, else null. */
-function installedRustIndex(dir: string): RustImageIndex | null {
-  const path = resolve(dir, 'rust.json')
-  if (!existsSync(path)) return null
-  const index = JSON.parse(readFileSync(path, 'utf8'))
-  return typeof index?.dir === 'string' && existsSync(resolve(dir, 'artifacts', index.dir)) ? index : null
-}
-
-/** The image's Node.js index (node.json) when installed beside it, else null: `node` is chronolog-js then. */
+const installedClangIndex = (dir: string) => installedIndex<ClangImageIndex>(dir, 'clang')
+const installedRustIndex = (dir: string) => installedIndex<RustImageIndex>(dir, 'rust')
+/** Without it `node` is chronolog-js. */
 function installedNodeIndex(dir: string): NodeImageIndex | null {
-  const path = resolve(dir, 'node.json')
-  if (!existsSync(path)) return null
-  const index = nodeImageIndex(JSON.parse(readFileSync(path, 'utf8')))
-  return existsSync(resolve(dir, 'artifacts', index.dir)) ? index : null
+  const index = installedIndex<NodeImageIndex>(dir, 'node')
+  return index && nodeImageIndex(index)
 }
 
 /**
@@ -206,8 +178,8 @@ function extractZipEntries(zipBytes: Uint8Array) {
 }
 
 // The one-shot builds (lowered and metered, `wasiProcV3Build`) of the shell and the image's large coding tools
-// are made once, when the image is packed (scripts/build-tool-builds.ts), never at image
-// preparation. tool-builds.json (committed) names each by its build key with its root; its
+// are made once, with the image (packages/image), never at image
+// preparation. tool-builds.json names each by its build key with its root; its
 // files (artifacts/tool-builds/<root>.wasm) travel with the image's other files. Preparation only pins them
 // (`tool.builds`), so it neither lowers nor stores a build, but for the shell's, which every OS runs. A host stores them
 // (`storeOsImageBuilds`) and serves them as roots of their own (`osImageRoot` `builds`), and a
@@ -229,7 +201,7 @@ function installedToolBuilds(dir: string) {
 export const PREBUILT_NIX_TOOLS = Object.freeze(['nano', 'sqlite3', 'bc', 'jq', 'lua'])
 
 /**
- * The programs whose builds the image pins, as the pack step builds them: `{ name, bytes,
+ * The programs whose builds the image has (packages/image/default.nix, `tools`): `{ name, bytes,
  * maxMemoryBytes }` for the shell, every coding tool of TOOL_BUILD_MIN_BYTES or more, and the top
  * interactive nixpkgs tools present in `preinstalled.json`.
  */
@@ -331,26 +303,23 @@ async function defaultCodingPackages(cas: Cas, { toolBuilds = null }: { toolBuil
 
 const shippedNixCatalogue = () => checkNixCatalogue(JSON.parse(readFileSync(resolve(import.meta.dirname, 'nix-catalogue.json'), 'utf8')))
 
-export function preinstalledPackages(cas: Cas, { dir = PREINSTALLED_DIR, includeCodingTools = dir === PREINSTALLED_DIR }: ImageDir & { includeCodingTools?: boolean } = {}): Promise<PackageRefs> {
-  return cached(cas, `packages:${includeCodingTools ? 'coding' : 'plain'}:${dir}`, async () => {
-    const indexPath = resolve(dir, 'preinstalled.json')
-    if (!existsSync(indexPath)) throw new Error('PREINSTALLED_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs, or createOs({ image })')
+export function preinstalledPackages(cas: Cas, { dir = PREINSTALLED_DIR }: ImageDir = {}): Promise<PackageRefs> {
+  return cached(cas, `packages:${dir}`, async () => {
     requireImageFiles(dir)
+    const indexPath = resolve(dir, 'preinstalled.json')
     const readFile = async (path: string) => new Uint8Array(readFileSync(resolve(dir, 'artifacts', path)))
     const clang = installedClangIndex(dir)
     const rust = installedRustIndex(dir)
-    const node = installedNodeIndex(dir)
     const toolBuilds = installedToolBuilds(dir)
     const [codingPkgs, clangPkgs, rustPkgs, nodePkgs, pythonPkgs, commands] = await Promise.all([
-      includeCodingTools ? defaultCodingPackages(cas, { toolBuilds }) : Promise.resolve({}),
+      defaultCodingPackages(cas, { toolBuilds }),
       clang ? clangImagePackages(cas, { index: clang, readFile }) : Promise.resolve({}),
       rust ? rustImagePackages(cas, { index: rust, readFile }) : Promise.resolve({}),
-      node ? nodeContinuation(cas, dir, node).then(continuation => nodeImagePackages(cas, { index: node, readFile, toolBuilds, continuation })) : Promise.resolve({}),
+      installedNodeIndex(dir) ? preinstalledNode(cas, { dir }).then(node => node.packages) : Promise.resolve({}),
       existsSync(resolve(dir, 'python.json')) ? preinstalledPython(cas, { dir }).then(python => python.packages) : Promise.resolve({}),
       imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), readFile, toolBuilds }),
     ])
     const image = { ...codingPkgs, ...clangPkgs, ...rustPkgs, ...nodePkgs, ...pythonPkgs, ...commands }
-    if (!includeCodingTools) return image
     const shellBytes = new Uint8Array(readFileSync(SHELL_WASM_PATH))
     const [shellBlob, shellBuilds] = await Promise.all([
       putBlobDag(cas, shellBytes, 'public'),
@@ -375,8 +344,7 @@ export function preinstalledPackages(cas: Cas, { dir = PREINSTALLED_DIR, include
 export function preinstalledPython(cas: Cas, { dir = PREINSTALLED_DIR } = {}) {
   return cached(cas, `python:${dir}`, async () => {
     const indexPath = resolve(dir, 'python.json')
-    if (!existsSync(indexPath)) throw new Error('PYTHON_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs, or build it (scripts/build-python-image.ts)')
-    requireImageFiles(dir)
+    if (!existsSync(indexPath)) throw new Error('PYTHON_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs; in a checkout, node scripts/image.ts')
     const index = (JSON.parse(readFileSync(indexPath, 'utf8')) as PythonImageIndex)
     if (index.format !== PYTHON_IMAGE_FORMAT) throw new Error('PYTHON_IMAGE_INDEX_INVALID')
     const readFile = async (path: string) => new Uint8Array(readFileSync(resolve(dir, 'artifacts', path)))
@@ -396,8 +364,7 @@ export function preinstalledPython(cas: Cas, { dir = PREINSTALLED_DIR } = {}) {
 }
 
 /**
- * The image's Python job program (jobs.json), stored, or null where it is not of this interpreter and its memory: while
- * an image is built, before scripts/build-job-programs.ts.
+ * The image's Python job program (jobs.json), stored, or null where it is not of this interpreter and its memory.
  */
 const pythonContinuation = (cas: Cas, dir: string, { python }: PythonImageIndex) =>
   imageContinuation(cas, dir, 'python3', python.files['bin/python3.wasm'], (python.limits ?? PYTHON_LIMITS).maxMemoryBytes)
@@ -425,13 +392,23 @@ export async function preinstalledPythonRelease(cas: Cas, { name = 'cpython', di
   return { ref: await pythonInterpreterPackage(cas, { index, readFile, name, version, continuation }), version }
 }
 
+/** The image's Node.js (node.json): its index and its packages (`node`, `npm`, `npx`) in `cas`, the same refs as in an OS. NODE_IMAGE_MISSING without it. */
+export function preinstalledNode(cas: Cas, { dir = PREINSTALLED_DIR }: ImageDir = {}) {
+  return cached(cas, `node:${dir}`, async () => {
+    const index = installedNodeIndex(dir)
+    if (!index) throw new Error('NODE_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs; in a checkout, node scripts/image.ts')
+    const readFile = async (path: string) => new Uint8Array(readFileSync(resolve(dir, 'artifacts', path)))
+    return { index, packages: await nodeImagePackages(cas, { index, readFile, toolBuilds: installedToolBuilds(dir), continuation: await nodeContinuation(cas, dir, index) }) }
+  })
+}
+
 /** The image's packages as one node (Chronolog's `putWasiImage`): what its descriptors name. */
 export function preinstalledImage(cas: Cas, { dir = PREINSTALLED_DIR }: ImageDir = {}): Promise<CasRef> {
   return cached(cas, `image:${dir}`, async () => putWasiImage(cas, await preinstalledPackages(cas, { dir })))
 }
 
 /**
- * The job builds of the image's terminal programs (jobs.json, `scripts/build-job-programs.ts`),
+ * The job builds of the image's terminal programs (jobs.json, packages/image),
  * stored in `cas`, as `{ command: descriptorRef }`. Each descriptor names the image
  * (`preinstalledImage`) that the OS's one-shot runs mount. Empty until they are built.
  */
@@ -668,13 +645,6 @@ const IMAGE_KEYS = Object.freeze(['derive', 'programs', 'jobs', 'image', 'osImag
 const sha256 = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 // The OS sources that turn an image into packages, descriptors and a reducer (a reducer's as stored,
 // so a comment in it changes no digest).
-const IMAGE_SOURCES = Object.freeze([
-  'os.mjs', 'os-browser.mjs', 'os-topic.mjs', 'accounts.mjs', 'preinstalled.mjs',
-  'clang-image.mjs', 'rust-image.mjs', 'node-image.mjs', 'jobs.mjs', 'nix-catalogue.mjs', 'wasi-package.mjs',
-  'cpython.mjs', 'starter-packages.mjs', 'effect-jobs.mjs',
-  'chronolog.py', 'chronolog_ipython.py', 'chronolog_kernel.py', 'chronolog_pip.py',
-  'sitecustomize.py', 'chronolog_pytest.py', 'chronolog_hot.py', 'chronolog_jit.py', 'chronolog_kernels.py', 'chronolog_adapt.py',
-])
 let kernelVersion: string | undefined
 const chronologVersion = () => kernelVersion ??= JSON.parse(readFileSync(resolve(dirname(fileURLToPath(
   import.meta.resolve('@chronolog/peer-session/kernel'))), 'package.json'), 'utf8')).version

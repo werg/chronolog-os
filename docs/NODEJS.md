@@ -4,7 +4,8 @@
 OpenSSL over the QuickJS engine, from [Edge.js](https://github.com/wasmerio/edgejs) (MIT), built with wasi-sdk and the OS's C
 library (`packages/wasi-posix`) into one WebAssembly program. To programs the system is Linux.
 
-The OS image does not include it yet. `chronolog-js` is still the OS's `node`.
+It is the `node`, `npm` and `npx` of an OS with the image. An OS without the image has `chronolog-js` (`starter:js`), a small QuickJS with
+Node's everyday modules, which starts sooner and cannot run most of npm.
 
 ## Parts
 
@@ -12,11 +13,16 @@ In `packages/nodejs/`:
 
 - `build.sh`, `toolchain.cmake`, `compat.h`: fetch the sources and build.
 - `patches/`: changes to Edge.js, applied by `patch.py` to the files as fetched. Each names its reason. `src/` holds C++ that they include.
+- `quickjs-napi.patch`: the engine is QuickJS (quickjs-ng) as upstream has it, in place of the older copy that comes with Edge.js. This patch is
+  what that copy adds for native addons. The commit is `QUICKJS` in `build.sh`. The `src` step puts it there.
+- `patches/engine-*.py`: faults of the engine where it does something else than the language says, found with `test/random-programs.cjs`.
 - `lib/outside.js`: connections to other hosts.
 - `programs/esbuild`: stands in for esbuild's program, which exists for processors only. The program sets `ESBUILD_BINARY_PATH` to it, and an
   unchanged `esbuild` package then runs the WebAssembly build of its version.
 - `programs/twins.cjs`: part of npm. Rollup and Lightning CSS have native parts for processors only, and WebAssembly under another package's name.
   npm unpacks that one in their place; `package.json` and the lock file say what they say on any machine.
+- `programs/prebuilds.cjs`: part of npm. Some packages bring native parts for several processors and tell npm not to build them. When none is for
+  WebAssembly, npm builds the package all the same.
 - `programs/npmrc`: npm's own defaults here.
 - [`webassembly/`](../packages/nodejs/webassembly/README.md): the `WebAssembly` object.
 - `library.js`, `index.ts`: the compiled form of Node's library, read one module at a time.
@@ -53,9 +59,9 @@ It is started as `node`, `npm` and `npx`: the program looks at the name (`patche
 `process.execPath` is `/usr/bin/node`. `npm i -g` puts programs into `~/.local/bin`, because `/usr` cannot be written, and npm's cache is
 in `/tmp` (`programs/npmrc`). node-gyp finds the headers through `process.config`.
 
-`run.mts -p node=$NODE_BUILD/data` makes such a package for one run. For the image, `node scripts/build-node-image.ts --from $NODE_BUILD`
-packs the build, and `packages/wasm-os/src/node-image.ts` makes the package of it. `.github/workflows/node-image.yml` builds it from
-its sources and compares.
+`run.mts -p node=$NODE_BUILD/data` makes such a package for one run. For the image, `nix build .#nodejs` runs the same steps
+(`packages/nodejs/default.nix`), `packages/image` packs the result, and `packages/wasm-os/src/node-image.ts` makes the package of it.
+The workflow "OS image" runs `test/check.sh` on each build.
 
 ## What works
 
@@ -104,7 +110,6 @@ loads the finished library.
 
 ## Missing
 
-- A package in the OS image, and replacing `chronolog-js` with it.
 - Anything but HTTP to other hosts: other protocols are refused, and so are upgrades such as WebSocket.
 - A Desktop that serves the requests, and lets a person add a key there.
 - npm choosing a package's `wasm32-wasi` build over its Linux binaries.

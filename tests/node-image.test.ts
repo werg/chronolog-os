@@ -4,9 +4,11 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
+import { ENV_PRESETS, lockEnv } from '../packages/wasm-os/src/env.ts'
 import { NODE_IMAGE_REQUIRED, nodeImageIndex, nodeImagePackages } from '../packages/wasm-os/src/node-image.ts'
-import { buildNodeImage, firstNodeDifference } from '../scripts/build-node-image.ts'
-import { nodeJobs, shellJobs } from '../scripts/build-job-programs.ts'
+import { preinstalledNode } from '../packages/wasm-os/src/os.ts'
+import { nodeJobs, shellJobs } from '../packages/image/commands.ts'
+import { nodeImage } from '../packages/image/toolchains.ts'
 import { ownedTempDir } from '../scripts/owned-temp-dir.ts'
 
 /** A build folder as packages/nodejs/build.sh leaves it, with small files. */
@@ -23,7 +25,7 @@ function built() {
 }
 
 test('the package is what the build made, as node, npm and npx', async () => {
-  const { from } = built(), { index, files } = buildNodeImage(from)
+  const { from } = built(), { index, files } = nodeImage(from)
   assert.equal(index.node, '24.13.2')
   assert.equal(index.npm, '11.21.3')
   assert.equal(Object.hasOwn(index.files, 'lib/library.js'), false)
@@ -37,13 +39,12 @@ test('the package is what the build made, as node, npm and npx', async () => {
 })
 
 test('a build that lacks a part, or names the machine that made it, is not packed', () => {
-  const { from, put } = built(), { index } = buildNodeImage(from)
+  const { from, put } = built(), { index } = nodeImage(from)
   const { 'lib/npm/npmrc': _, ...files } = index.files
   assert.throws(() => nodeImageIndex({ ...index, files }), /NODE_IMAGE_FILE_MISSING:lib\/npm\/npmrc/u)
   assert.throws(() => nodeImageIndex({ ...index, format: 'other' }), /NODE_IMAGE_INDEX_INVALID/u)
-  assert.equal(firstNodeDifference({ ...index, files }, index), `lib/npm/npmrc committed=absent rebuilt=${index.files['lib/npm/npmrc']}`)
   put('build/edge', `assertion failed at ${from}/edgejs/src/edge_main.cc`)
-  assert.throws(() => buildNodeImage(from), /NODE_IMAGE_BUILD_PATH/u)
+  assert.throws(() => nodeImage(from), /NODE_IMAGE_BUILD_PATH/u)
 })
 
 test('npm and npx are jobs of Node.js under their own names, as bash is of the shell', () => {
@@ -52,4 +53,15 @@ test('npm and npx are jobs of Node.js under their own names, as bash is of the s
   assert.deepEqual([jobs.npm.aliasOf, jobs.npx.aliasOf], ['node', 'node'])
   const shell = shellJobs('jobs/sh.continuation.wasm', 'cd')
   assert.deepEqual([shell.sh.argv, shell.bash.argv, shell.bash.aliasOf], [['sh'], ['bash'], 'sh'])
+})
+
+test("an environment's node, npm and npx are the image's, and no other name is", { timeout: 120_000 }, async () => {
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const { index, packages } = await preinstalledNode(cas)
+  const lock = await lockEnv({ format: 'chronolog-env/v1', packages: { node: 'image:node', npx: 'image:node' } }, { cas })
+  assert.deepEqual(lock.packages, {
+    node: { ref: packages.node, source: 'image:node', version: index.node }, npx: { ref: packages.npx, source: 'image:node', version: index.npm },
+  })
+  assert.equal(ENV_PRESETS.coding.packages.npm, 'image:node')
+  await assert.rejects(lockEnv({ format: 'chronolog-env/v1', packages: { js: 'image:node' } }, { cas }), /ENV_IMAGE_SPEC_INVALID:image:node/u)
 })

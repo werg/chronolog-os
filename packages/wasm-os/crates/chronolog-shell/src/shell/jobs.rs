@@ -4,6 +4,7 @@
 //! slept or waited past it. A signal reaches the shell itself and the programs beside it.
 use crate::input::Input;
 use crate::coreutils::{access_names, resolve_path};
+use crate::processes::{self, Process};
 use crate::support::unsupported;
 use std::time::{Duration, Instant};
 use chronolog_proc_sdk as sdk;
@@ -53,6 +54,13 @@ fn duration(word: &str) -> Option<f64> {
         _ => (word, 1.0),
     };
     number.parse::<f64>().ok().filter(|n| *n >= 0.0).map(|n| n * unit)
+}
+
+/// The name of the program in a command line.
+fn program(line: &str) -> &str {
+    let path = line.split(' ').next().unwrap_or(line);
+    let name = path.rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or(path);
+    name.strip_suffix(".wasm").unwrap_or(name)
 }
 
 /// No process has this number or one above it (Linux's PID_MAX_LIMIT).
@@ -336,8 +344,20 @@ impl Shell {
                     // One that ended and was not waited for takes a signal, but is not there
                     number != 0 && !job.waited
                 }
+            } else if pid.is_some_and(|pid| processes::NUMBERS.contains(&pid)) {
+                // One of another job, or of somebody else
+                match processes::signal(&self.env, target, number) {
+                    Ok(()) => {
+                        if number == 9 { self.ctl.killed.borrow_mut().extend(pid); }
+                    }
+                    Err(why) => {
+                        let _ = writeln!(stderr, "sh: kill: ({target}) - {why}");
+                        rc = 1;
+                    }
+                }
+                continue;
             } else {
-                // Any other process there is
+                // Any other process of this job
                 pid.is_some_and(|pid| pid > 0 && sdk::kill(pid, number))
             };
             if !found {
@@ -531,8 +551,22 @@ impl Shell {
         0
     }
 
+    /// The processes of the OS outside this job. Those this shell killed are gone, though the log hears of it only when the run ends.
+    fn elsewhere(&self, cmd: &str, stderr: &mut Vec<u8>) -> Vec<Process> {
+        match processes::others(&self.env) {
+            Ok(mut found) => {
+                found.retain(|process| !self.ctl.killed.borrow().contains(&process.number));
+                found
+            }
+            Err(why) => {
+                let _ = writeln!(stderr, "{cmd}: the processes of the OS: {why}");
+                Vec::new()
+            }
+        }
+    }
+
     /// `pgrep [-flxc] pattern` and `pkill [-signal] [-fx] pattern`, among the shell's jobs that
-    /// still run and the shell itself.
+    /// still run and the other processes of the OS.
     pub(super) fn pgrep(&mut self, cmd: &str, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let (mut full, mut names, mut exact, mut count, mut sends, mut pattern) = (false, false, false, false, 15, None);
         for arg in args {
@@ -569,13 +603,15 @@ impl Shell {
             .filter(|(index, _)| self.runs(*index))
             .map(|(_, job)| (job.pid, job.text.clone()))
             .chain(self.listed_processes().into_iter().map(|(pid, _, text)| (pid, text)))
-            .filter(|(_, text)| regex.is_match(if full { text } else { text.split(' ').next().unwrap_or(text) }))
+            // One in brackets is a copy that programs are started from, and nobody's to end by name
+            .chain(self.elsewhere(cmd, stderr).into_iter().filter(|process| !process.args.starts_with('[')).map(|process| (process.number, process.args)))
+            .filter(|(_, text)| regex.is_match(if full { text } else { program(text) }))
             .collect();
         for (pid, text) in &found {
             if cmd == "pkill" {
                 self.kill(&["-s".into(), sends.to_string(), pid.to_string()], stdin, stdout, stderr);
             } else if !count {
-                let name = if names { format!(" {}", text.split(' ').next().unwrap_or(text)) } else { String::new() };
+                let name = if names { format!(" {}", program(text)) } else { String::new() };
                 let _ = writeln!(stdout, "{pid}{name}");
             }
         }
@@ -583,8 +619,8 @@ impl Shell {
         i32::from(found.is_empty())
     }
 
-    /// `ps [-e|-A|-f|-ef|ax|aux] [-p pid,...] [-o pid,ppid,stat,comm,args]`: the shell, its jobs
-    /// that still run and `ps` itself. The usual columns that
+    /// `ps [-e|-A|-f|-ef|ax|aux] [-p pid,...] [-o pid,ppid,user,stat,comm,args]`: the shell, its jobs
+    /// that still run, `ps` itself and the other processes of the OS. The usual columns that
     /// the shell has no figure for hold `-`.
     pub(super) fn ps(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let (mut columns, mut pids): (Vec<(String, String)>, Option<Vec<i32>>) = (Vec::new(), None);
@@ -617,6 +653,7 @@ impl Shell {
                         let usual = match name {
                             "pid" => "PID",
                             "ppid" => "PPID",
+                            "user" => "USER",
                             "stat" => "STAT",
                             "comm" => "COMMAND",
                             "args" | "cmd" => if name == "cmd" { "CMD" } else { "COMMAND" },
@@ -653,22 +690,26 @@ impl Shell {
         let user = access_names(&self.identity).0;
         // `ps`, which the shell does itself, comes after every job
         let [own, parent] = own_ids();
-        let mut processes = vec![(own, parent, "S", "sh".to_string())];
+        let mut processes = vec![(own, parent, "S".to_string(), "sh".to_string(), user.clone())];
         processes.extend(self.background.iter().enumerate()
             .filter(|(index, _)| self.runs(*index))
-            .map(|(_, job)| (job.pid, own, if job.beside.is_some() { "R" } else { "S" }, job.text.clone())));
+            .map(|(_, job)| (job.pid, own, if job.beside.is_some() { "R" } else { "S" }.to_string(), job.text.clone(), user.clone())));
         self.poll_jobs();
-        processes.extend(self.listed_processes().into_iter().map(|(pid, state, text)| (pid, own, state, text)));
+        processes.extend(self.listed_processes().into_iter().map(|(pid, state, text)| (pid, own, state.to_string(), text, user.clone())));
         let last = if sdk::process_ids().is_some() { PAST_PROCESSES } else { 2 } + self.background.len() as i32;
-        processes.push((last, own, "R", std::iter::once("ps").chain(args.iter().map(String::as_str)).collect::<Vec<_>>().join(" ")));
+        processes.push((last, own, "R".to_string(), std::iter::once("ps").chain(args.iter().map(String::as_str)).collect::<Vec<_>>().join(" "), user));
+        // Whoever asks for processes of this job alone reads nothing of the others
+        if pids.as_ref().is_none_or(|pids| pids.iter().any(|pid| processes::NUMBERS.contains(pid))) {
+            processes.extend(self.elsewhere("ps", stderr).into_iter().map(|p| (p.number, p.parent, p.state, p.args, p.user)));
+        }
         if let Some(pids) = &pids { processes.retain(|p| pids.contains(&p.0)); }
-        let rows: Vec<Vec<String>> = processes.iter().map(|(pid, parent, state, line)| columns.iter().map(|(name, _)| match name.as_str() {
+        let rows: Vec<Vec<String>> = processes.iter().map(|(pid, parent, state, line, user)| columns.iter().map(|(name, _)| match name.as_str() {
             "" => "-".to_string(),
             "user" => user.to_string(),
             "pid" => pid.to_string(),
             "ppid" => parent.to_string(),
-            "stat" => (*state).to_string(),
-            "comm" => line.split(' ').next().unwrap_or_default().to_string(),
+            "stat" => state.clone(),
+            "comm" => program(line).to_string(),
             _ => line.clone(),
         }).collect()).collect();
         let headed = columns.iter().any(|(_, heading)| !heading.is_empty());

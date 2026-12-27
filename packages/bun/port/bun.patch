@@ -2795,6 +2795,18 @@ index 028b8a676..544692025 100644
      let event = file_poll.on_epoll_event(&ev);
  
      // SAFETY: the contract of `OwnedFilePoll::new` and `FilePoll::set_owner`.
+diff --git a/src/js/builtins/BunBuiltinNames.h b/src/js/builtins/BunBuiltinNames.h
+index cb1b92bfc..c72c35fbc 100644
+--- a/src/js/builtins/BunBuiltinNames.h
++++ b/src/js/builtins/BunBuiltinNames.h
+@@ -113,6 +113,7 @@ using namespace JSC;
+     macro(isOpen) \
+     macro(isPrepared) \
+     macro(isUncloneable) \
++    macro(isWebAssemblyPrototype) \
+     macro(isUntransferable) \
+     macro(join) \
+     macro(json) \
 diff --git a/src/js_parser/p.rs b/src/js_parser/p.rs
 index d8d2dd8b9..bef163547 100644
 --- a/src/js_parser/p.rs
@@ -4014,7 +4026,7 @@ index d3ff2a4a9..87c4c3cf5 100644
      pub fn bytes_per_element(&self) -> Option<u8> {
          match self.typed_array_type {
 diff --git a/src/jsc/bindgen/cells.rs b/src/jsc/bindgen/cells.rs
-index 5972fa2af..fe81ecb6f 100644
+index 5972fa2af..de92cb60e 100644
 --- a/src/jsc/bindgen/cells.rs
 +++ b/src/jsc/bindgen/cells.rs
 @@ -102,7 +102,8 @@ impl<'a, T> JsLocal<'a, T> {
@@ -4043,6 +4055,23 @@ index 5972fa2af..fe81ecb6f 100644
 +    #[cfg_attr(target_pointer_width = "32", link_name = "JSC__JSCellButterfly__set__words")]
      fn JSC__JSCellButterfly__set(slots: JSValue, heap: &JsHeap<'_>, index: u32, value: JSValue);
  }
+ 
+@@ -451,7 +456,15 @@ unsafe impl<T> JsHandle for JsLocal<'_, T> {}
+ // SAFETY: as above.
+ unsafe impl<T> JsHandle for JsHidden<'_, T> {}
+ // SAFETY: as above. A cell value is its pointer.
+-unsafe impl<T> JsHandle for JsWrapper<'_, T> {}
++unsafe impl<T> JsHandle for JsWrapper<'_, T> {
++    // With 32 bits the pointer is half of the value: the trait's copy of 8 bytes read past it, and what came after was
++    // taken to be unreachable.
++    #[cfg(target_pointer_width = "32")]
++    #[inline]
++    unsafe fn into_raw(self) -> JSValue {
++        self.to_js()
++    }
++}
+ // SAFETY: as above.
+ unsafe impl JsHandle for DirectValue<'_> {}
  
 diff --git a/src/jsc/bindgen/extern_types.rs b/src/jsc/bindgen/extern_types.rs
 index 056f6c1ad..c70cbb07f 100644
@@ -4110,10 +4139,10 @@ index c8951f7e1..2e9699a06 100644
          pattern: JsLocal<'a, JSString>,
 diff --git a/src/jsc/bindings/AOTAbsent.cpp b/src/jsc/bindings/AOTAbsent.cpp
 new file mode 100644
-index 000000000..c83c7e788
+index 000000000..038cf3680
 --- /dev/null
 +++ b/src/jsc/bindings/AOTAbsent.cpp
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,67 @@
 +// Built in place of what runs compiled code and the debugger (BunCompiledModules.cpp, BunAOTRuntime.cpp,
 +// BunDebugger.cpp), for the functions that a program run from its source calls: each answers as it does when nothing is
 +// compiled and nothing debugs. What is not here or in an answer of `AOTAbsent.h` fails and says its name.
@@ -4155,6 +4184,7 @@ index 000000000..c83c7e788
 +bool appendNewChildrenOfCompiledModule(JSC::JSGlobalObject*, JSCommonJSModule*) { return false; }
 +JSC::JSValue parentSeenBy(Zig::GlobalObject*, JSC::JSString*, JSC::JSValue parent) { return parent; }
 +bool resumeDelegatedRequire(Zig::GlobalObject*, JSCommonJSModule*, const WTF::String&) { return false; }
++JSC::JSValue loadCompiledModuleNamespace(Zig::GlobalObject*, const WTF::String&) { return {}; }
 +JSC::JSValue errorIfBuildSawNoPlugin(JSC::JSGlobalObject*) { return {}; }
 +JSC::JSValue errorIfUnseenCodeIsRefused(JSC::JSGlobalObject*, ASCIILiteral) { return {}; }
 +JSC::JSValue errorIfDebuggerIsRefused(JSC::JSGlobalObject*, ASCIILiteral) { return {}; }
@@ -4168,6 +4198,11 @@ index 000000000..c83c7e788
 +extern "C" void Bun__AOT__willRunPreloads(JSC::JSGlobalObject*) { }
 +extern "C" void Bun__AOT__didRunPreloads(JSC::JSGlobalObject*) { }
 +extern "C" void Bun__AOT__didStartThread() { }
++// A thread needs no address space of its own for tables of compiled code
++extern "C" bool Bun__AOT__tryReservePagesForNewThread(void**, bool) { return true; }
++extern "C" void Bun__AOT__releasePagesForNewThread(void*) { }
++extern "C" void Bun__AOT__adoptPagesForNewThread(void*) { }
++extern "C" void Bun__AOT__releaseUnusedPagesOfThread() { }
 +extern "C" bool Bun__AOT__tryThrowWithoutError(JSC::JSGlobalObject*) { return false; }
 +// JavaScript cannot listen for a signal of a child that no call here starts
 +extern "C" void Bun__registerSignalsForForwarding() { }
@@ -5396,7 +5431,7 @@ index 8c69351ee..dfe650885 100644
          RETURN_IF_EXCEPTION(scope, {});
          if (hasRun)
 diff --git a/src/jsc/bindings/NodeHTTP.cpp b/src/jsc/bindings/NodeHTTP.cpp
-index 6b5451fe5..313472477 100644
+index 6b5451fe5..9b5d47d76 100644
 --- a/src/jsc/bindings/NodeHTTP.cpp
 +++ b/src/jsc/bindings/NodeHTTP.cpp
 @@ -65,11 +65,11 @@ extern "C" void NodeHTTP_setUsingCustomExpectHandler(const uws_any_app_t* app, b
@@ -5413,7 +5448,32 @@ index 6b5451fe5..313472477 100644
      Zig::GlobalObject* globalObject,
      JSValue callback,
      JSValue methodString,
-@@ -527,7 +527,7 @@ extern "C" void NodeHTTPServer__writeHead_https(
+@@ -506,28 +506,28 @@ extern "C" void NodeHTTPServer__writeHead_http(
+     JSC::JSGlobalObject* globalObject,
+     const char* statusMessage,
+     size_t statusMessageLength,
+-    JSValue headersObjectValue,
++    EncodedJSValue headers,
+     uint32_t autoHeaderBits,
+     uint32_t keepAliveTimeoutSecs,
+     uWS::HttpResponse<false>* response)
+ {
+-    NodeHTTPServer__writeHead<false>(globalObject, statusMessage, statusMessageLength, headersObjectValue, autoHeaderBits, keepAliveTimeoutSecs, response);
++    NodeHTTPServer__writeHead<false>(globalObject, statusMessage, statusMessageLength, JSValue::decode(headers), autoHeaderBits, keepAliveTimeoutSecs, response);
+ }
+ 
+ extern "C" void NodeHTTPServer__writeHead_https(
+     JSC::JSGlobalObject* globalObject,
+     const char* statusMessage,
+     size_t statusMessageLength,
+-    JSValue headersObjectValue,
++    EncodedJSValue headers,
+     uint32_t autoHeaderBits,
+     uint32_t keepAliveTimeoutSecs,
+     uWS::HttpResponse<true>* response)
+ {
+-    NodeHTTPServer__writeHead<true>(globalObject, statusMessage, statusMessageLength, headersObjectValue, autoHeaderBits, keepAliveTimeoutSecs, response);
++    NodeHTTPServer__writeHead<true>(globalObject, statusMessage, statusMessageLength, JSValue::decode(headers), autoHeaderBits, keepAliveTimeoutSecs, response);
  }
  
  extern "C" EncodedJSValue NodeHTTPServer__onRequest_http(
@@ -5486,10 +5546,23 @@ index b3515f59e..6aa313da5 100644
 +#endif
  }
 diff --git a/src/jsc/bindings/ObjectBindings.cpp b/src/jsc/bindings/ObjectBindings.cpp
-index d7de0b1ad..d17b7fc88 100644
+index d7de0b1ad..cb60b405d 100644
 --- a/src/jsc/bindings/ObjectBindings.cpp
 +++ b/src/jsc/bindings/ObjectBindings.cpp
-@@ -574,3 +574,55 @@ extern "C" bool JSC__JSWrapperObject__isInstance(EncodedJSValue encodedValue)
+@@ -131,6 +131,12 @@ extern "C" void JSC__JSObject__markAsUntransferable(JSObject* object, JSGlobalOb
+ extern "C" bool JSC__JSObject__isMarkedAsUncloneable(JSObject* object, JSGlobalObject* globalObject)
+ {
+     VM& vm = globalObject->vm();
++#if OS(WASI)
++    // A WebAssembly.Module or Memory keeps what it is in private fields, which a clone leaves behind: it is an error until
++    // they can be sent (the prototypes are marked by port/wasm/webassembly-jsc.cpp)
++    if (auto* prototype = object->getPrototypeDirect().getObject(); prototype && prototype->getDirect(vm, WebCore::builtinNames(vm).isWebAssemblyPrototypePrivateName()))
++        return true;
++#endif
+     return object->structure()->hasNonEnumerableProperties() && object->getDirect(vm, WebCore::builtinNames(vm).isUncloneablePrivateName());
+ }
+ 
+@@ -574,3 +580,55 @@ extern "C" bool JSC__JSWrapperObject__isInstance(EncodedJSValue encodedValue)
  extern "C" EncodedJSValue JSC__JSWrapperObject__internalValue(JSWrapperObject* object) { return JSValue::encode(object->internalValue()); }
  
  }
@@ -5749,7 +5822,7 @@ index 5caedee6f..fcfc3ba41 100644
 +extern "C" uint32_t JSC__JSWebAssemblyModule__module__words(uint64_t a0) { return Bun::CellWords::call<uint32_t>(Bun::JSC__JSWebAssemblyModule__module, a0); }
 +#endif
 diff --git a/src/jsc/bindings/ZigGlobalObject.cpp b/src/jsc/bindings/ZigGlobalObject.cpp
-index cedbd9ee5..58250a568 100644
+index cedbd9ee5..6f267fc32 100644
 --- a/src/jsc/bindings/ZigGlobalObject.cpp
 +++ b/src/jsc/bindings/ZigGlobalObject.cpp
 @@ -344,8 +344,12 @@ extern "C" void JSCInitialize(const char* envp[], size_t envc, void (*onCrash)(F
@@ -5901,7 +5974,54 @@ index cedbd9ee5..58250a568 100644
  }
  
  // `console.Console` or `import { Console } from 'console';`
-@@ -4236,7 +4268,7 @@ extern "C" void JSC__JSGlobalObject__queueMicrotaskCallback(Zig::GlobalObject* g
+@@ -3703,6 +3735,36 @@ JSC_DEFINE_CUSTOM_GETTER(getPrivateRequireMap, (JSC::JSGlobalObject * globalObje
+     return materializePrivateGlobal(globalObject, name, uncheckedDowncast<Zig::GlobalObject>(globalObject)->requireMap());
+ }
+ 
++#if OS(WASI)
++// `WebAssembly` is Chronolog OS's (port/wasm/webassembly-jsc.cpp), made when a program first names it
++extern "C" bool Bun__installWebAssembly(Zig::GlobalObject*, std::string*);
++
++JSC_DEFINE_CUSTOM_GETTER(globalWebAssembly, (JSGlobalObject * lexicalGlobalObject, EncodedJSValue, PropertyName name))
++{
++    auto* globalObject = defaultGlobalObject(lexicalGlobalObject);
++    auto& vm = JSC::getVM(globalObject);
++    auto scope = DECLARE_THROW_SCOPE(vm);
++    DeletePropertySlot slot;
++    JSObject::deleteProperty(globalObject, globalObject, name, slot);
++    RETURN_IF_EXCEPTION(scope, {});
++    std::string error;
++    const bool made = Bun__installWebAssembly(globalObject, &error);
++    RETURN_IF_EXCEPTION(scope, {});
++    if (!made)
++        return JSValue::encode(throwTypeError(globalObject, scope, WTF::String::fromUTF8(error.c_str())));
++    RELEASE_AND_RETURN(scope, JSValue::encode(globalObject->get(globalObject, name)));
++}
++
++JSC_DEFINE_CUSTOM_SETTER(setGlobalWebAssembly, (JSGlobalObject * globalObject, EncodedJSValue thisValue, EncodedJSValue value, PropertyName name))
++{
++    auto* object = JSValue::decode(thisValue).getObject();
++    if (!object)
++        return false;
++    object->putDirect(JSC::getVM(globalObject), name, JSValue::decode(value), static_cast<unsigned>(PropertyAttribute::DontEnum));
++    return true;
++}
++#endif
++
+ void GlobalObject::addBuiltinGlobals(JSC::VM& vm)
+ {
+     auto scope = DECLARE_TOP_EXCEPTION_SCOPE(vm);
+@@ -3784,6 +3846,9 @@ void GlobalObject::addBuiltinGlobals(JSC::VM& vm)
+         PropertyAttribute::Accessor | 0);
+ 
+     // TODO: this should be usable on the lookup table. it crashed las time i tried it
++#if OS(WASI)
++    putDirectCustomAccessor(vm, JSC::Identifier::fromString(vm, "WebAssembly"_s), JSC::CustomGetterSetter::create(vm, globalWebAssembly, setGlobalWebAssembly), static_cast<unsigned>(PropertyAttribute::DontEnum));
++#endif
+     putDirectCustomAccessor(vm, JSC::Identifier::fromString(vm, "onmessage"_s), JSC::CustomGetterSetter::create(vm, globalOnMessage, setGlobalOnMessage), 0);
+     putDirectCustomAccessor(vm, JSC::Identifier::fromString(vm, "onerror"_s), JSC::CustomGetterSetter::create(vm, globalOnError, setGlobalOnError), 0);
+ 
+@@ -4236,7 +4301,7 @@ extern "C" void JSC__JSGlobalObject__queueMicrotaskCallback(Zig::GlobalObject* g
  
      // Do not use JSCell* here because the GC will try to visit it.
      // Use BunInvokeJobWithArguments to pass the two arguments (ptr and callback) to the trampoline function
@@ -5910,7 +6030,7 @@ index cedbd9ee5..58250a568 100644
      globalObject->vm().queueMicrotask(WTF::move(task));
  }
  
-@@ -5376,6 +5408,9 @@ JSFunction* GlobalObject::thenable(Zig::FFIFunction handler)
+@@ -5376,6 +5441,9 @@ JSFunction* GlobalObject::thenable(Zig::FFIFunction handler)
  
  Ref<NapiEnv> GlobalObject::makeNapiEnv(const napi_module& mod)
  {
@@ -5920,7 +6040,7 @@ index cedbd9ee5..58250a568 100644
      m_napiEnvs.append(NapiEnv::create(this, mod));
      return m_napiEnvs.last();
  }
-@@ -5667,3 +5702,9 @@ JSC::Structure* structureForNewTarget(JSC::JSGlobalObject* lexicalGlobalObject,
+@@ -5667,3 +5735,9 @@ JSC::Structure* structureForNewTarget(JSC::JSGlobalObject* lexicalGlobalObject,
      RETURN_IF_EXCEPTION(scope, nullptr);
      RELEASE_AND_RETURN(scope, JSC::InternalFunction::createSubclassStructure(lexicalGlobalObject, newTarget.getObject(), (newTargetGlobalObject->*classStructure).get(newTargetGlobalObject)));
  }
@@ -7151,15 +7271,17 @@ index 88a0e2cee..9b7671e89 100644
 +pub use system::patient;
 diff --git a/src/malloc/system.rs b/src/malloc/system.rs
 new file mode 100644
-index 000000000..17115c40a
+index 000000000..026ff0b0b
 --- /dev/null
 +++ b/src/malloc/system.rs
-@@ -0,0 +1,454 @@
+@@ -0,0 +1,510 @@
 +//! `bun_malloc` for WebAssembly: its interface (mimalloc's) over the C library's allocator. Bun's own allocator reserves
 +//! terabytes of address space and lays it out by 64-bit arithmetic; a linear memory has neither.
 +//!
-+//! Every block has a header just below it. A block of a heap (`mi_heap_new`) is in the heap's list, so that
-+//! `mi_heap_destroy` frees what is left. The main heap keeps no list.
++//! A block of the main heap is the C library's own block. As on Linux, where Bun's allocator is also the C library's,
++//! memory passes freely between the two sides: C++ frees what Rust allocated and Rust what C++ did (a `WTF::Vector`
++//! handed over is one such). Only a block of another heap (`mi_heap_new`) has a header just below it, is in the heap's
++//! list, so that `mi_heap_destroy` frees what is left, and is marked in a table by which `mi_free` knows it.
 +#![allow(unsafe_code)]
 +
 +use core::cell::UnsafeCell;
@@ -7167,7 +7289,7 @@ index 000000000..17115c40a
 +use core::fmt;
 +use core::mem::MaybeUninit;
 +use core::ptr;
-+use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
++use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 +
 +unsafe extern "C" {
 +    fn malloc(size: usize) -> *mut c_void;
@@ -7183,20 +7305,19 @@ index 000000000..17115c40a
 +
 +pub const MI_MAX_ALIGN_SIZE: usize = 16;
 +const HEAD: usize = 16;
-+const MARK: u32 = 0x6d69_0000;
 +
 +#[repr(C, align(16))]
 +struct Head {
 +    prev: *mut Head,
 +    next: *mut Head,
 +    heap: *const Heap,
-+    /// `MARK` in the upper half; below it the logarithm of the distance from the C block to the user's.
++    /// The logarithm of the distance from the C block to the user's.
 +    mark: u32,
 +}
 +
 +impl Head {
 +    fn distance(&self) -> usize {
-+        1usize << (self.mark & 0xffff)
++        1usize << self.mark
 +    }
 +}
 +
@@ -7248,11 +7369,68 @@ index 000000000..17115c40a
 +    }
 +}
 +
++/// One bit for each 16 bytes of the address space, in a part for each 64 KiB that has held a block of a heap.
++static MARKED: [AtomicPtr<AtomicU32>; 1 << 16] = [const { AtomicPtr::new(ptr::null_mut()) }; 1 << 16];
++const WORDS: usize = (1 << 16) / HEAD / 32;
++
++/// The word of `p`'s bit and the bit, or null where no block of a heap has been.
++fn bit_of(p: *const c_void) -> (*const AtomicU32, u32) {
++    let at = p as usize;
++    let part = MARKED[(at >> 16) & 0xffff].load(Ordering::Acquire);
++    let n = (at & 0xffff) / HEAD;
++    let word = if part.is_null() { part.cast_const() } else { unsafe { part.add(n / 32).cast_const() } };
++    (word, 1 << (n % 32))
++}
++fn of_a_heap(p: *const c_void) -> bool {
++    let (word, bit) = bit_of(p);
++    p as usize % HEAD == 0 && !word.is_null() && unsafe { (*word).load(Ordering::Relaxed) } & bit != 0
++}
++/// False when there is no memory for the part of the table that `p` needs.
++fn mark(p: *const c_void) -> bool {
++    let slot = &MARKED[(p as usize >> 16) & 0xffff];
++    if slot.load(Ordering::Acquire).is_null() {
++        let part = unsafe { calloc(WORDS, size_of::<AtomicU32>()) }.cast::<AtomicU32>();
++        if part.is_null() {
++            return false;
++        }
++        if slot.compare_exchange(ptr::null_mut(), part, Ordering::AcqRel, Ordering::Acquire).is_err() {
++            unsafe { free(part.cast()) };
++        }
++    }
++    let (word, bit) = bit_of(p);
++    unsafe { (*word).fetch_or(bit, Ordering::Relaxed) };
++    true
++}
++/// # Safety
++/// `head` is the header of a block of a heap, which is not used after this.
++unsafe fn release(head: *mut Head) {
++    unsafe {
++        let (word, bit) = bit_of(head.cast::<u8>().add(HEAD).cast());
++        (*word).fetch_and(!bit, Ordering::Relaxed);
++        free(base_of(head));
++    }
++}
++
 +fn head_of(p: *const c_void) -> *mut Head {
 +    unsafe { p.cast::<u8>().sub(HEAD) as *mut Head }
 +}
 +
 +fn allocate(heap: Option<&'static Heap>, size: usize, align: usize, zero: bool) -> *mut c_void {
++    let heap = heap.filter(|h| !ptr::eq(*h, &MAIN));
++    let Some(heap) = heap else {
++        return unsafe {
++            if align <= HEAD {
++                if zero { calloc(1, size) } else { malloc(size) }
++            } else {
++                let Some(rounded) = size.max(1).checked_next_multiple_of(align) else { return ptr::null_mut() };
++                let p = aligned_alloc(align, rounded);
++                if zero && !p.is_null() {
++                    ptr::write_bytes(p.cast::<u8>(), 0, size);
++                }
++                p
++            }
++        };
++    };
 +    let distance = if align <= HEAD { HEAD } else { align };
 +    let Some(total) = size.checked_add(distance) else { return ptr::null_mut() };
 +    let base = unsafe {
@@ -7271,19 +7449,20 @@ index 000000000..17115c40a
 +        return base;
 +    }
 +    let user = unsafe { base.cast::<u8>().add(distance) };
++    if !mark(user.cast()) {
++        unsafe { free(base) };
++        return ptr::null_mut();
++    }
 +    let head = head_of(user.cast());
-+    let heap = heap.filter(|h| !ptr::eq(*h, &MAIN));
 +    unsafe {
 +        head.write(Head {
 +            prev: ptr::null_mut(),
 +            next: ptr::null_mut(),
-+            heap: heap.map_or(ptr::null(), |h| h as *const Heap),
-+            mark: MARK | distance.trailing_zeros(),
++            heap: heap as *const Heap,
++            mark: distance.trailing_zeros(),
 +        });
-+        if let Some(heap) = heap {
-+            heap.bytes.fetch_add(size, Ordering::Relaxed);
-+            heap.link(head);
-+        }
++        heap.bytes.fetch_add(size, Ordering::Relaxed);
++        heap.link(head);
 +    }
 +    user.cast()
 +}
@@ -7295,26 +7474,23 @@ index 000000000..17115c40a
 +/// # Safety
 +/// `p` is null or a block of this allocator.
 +pub unsafe extern "C" fn mi_free(p: *mut c_void) {
-+    if p.is_null() {
-+        return;
++    if !of_a_heap(p) {
++        return unsafe { free(p) };
 +    }
 +    let head = head_of(p);
 +    unsafe {
-+        if let Some(heap) = (*head).heap.as_ref() {
-+            heap.bytes.fetch_sub(mi_usable_size(p).min(heap.bytes.load(Ordering::Relaxed)), Ordering::Relaxed);
-+            heap.unlink(head);
-+        }
-+        let base = base_of(head);
-+        (*head).mark = 0;
-+        free(base);
++        let heap = &*(*head).heap;
++        heap.bytes.fetch_sub(mi_usable_size(p).min(heap.bytes.load(Ordering::Relaxed)), Ordering::Relaxed);
++        heap.unlink(head);
++        release(head);
 +    }
 +}
 +
 +/// # Safety
 +/// `p` is null or a block of this allocator.
 +pub unsafe extern "C" fn mi_usable_size(p: *const c_void) -> usize {
-+    if p.is_null() {
-+        return 0;
++    if !of_a_heap(p) {
++        return if p.is_null() { 0 } else { unsafe { malloc_usable_size(p.cast_mut()) } };
 +    }
 +    let head = head_of(p);
 +    unsafe { malloc_usable_size(base_of(head)) - (*head).distance() }
@@ -7328,7 +7504,10 @@ index 000000000..17115c40a
 +    if size <= had && size >= had / 2 && (p as usize) % align.max(1) == 0 {
 +        return p;
 +    }
-+    let owner = unsafe { (*head_of(p)).heap.as_ref() };
++    let owner = if of_a_heap(p) { unsafe { (*head_of(p)).heap.as_ref() } } else { None };
++    if owner.is_none() && heap.is_none_or(|h| ptr::eq(h, &MAIN)) && align <= HEAD {
++        return unsafe { realloc(p, size.max(1)) };
++    }
 +    let new = allocate(heap.or(owner), size, align, false);
 +    if !new.is_null() {
 +        unsafe {
@@ -7412,10 +7591,7 @@ index 000000000..17115c40a
 +pub extern "C" fn mi_is_in_heap_region(p: *const c_void) -> bool {
 +    let at = p as usize;
 +    let base = unsafe { &__heap_base as *const u8 as usize };
-+    at >= base + HEAD
-+        && at % HEAD == 0
-+        && at <= core::arch::wasm32::memory_size(0) * 65536
-+        && unsafe { (*head_of(p)).mark & 0xffff_0000 == MARK }
++    at >= base && at < core::arch::wasm32::memory_size(0).saturating_mul(65536)
 +}
 +/// # Safety
 +/// `text` is a C string or null.
@@ -7468,9 +7644,7 @@ index 000000000..17115c40a
 +    while !head.is_null() {
 +        unsafe {
 +            let next = (*head).next;
-+            let base = base_of(head);
-+            (*head).mark = 0;
-+            free(base);
++            release(head);
 +            head = next;
 +        }
 +    }
@@ -7534,9 +7708,11 @@ index 000000000..17115c40a
 +        *out = 0;
 +    }
 +}
++#[unsafe(no_mangle)]
 +pub extern "C" fn mi_stats_json() -> *mut c_char {
 +    unsafe { mi_strdup(c"{}".as_ptr()) }
 +}
++#[unsafe(no_mangle)]
 +pub extern "C" fn mi_heap_dump_json(_with_blocks: bool, _hide_addresses: bool) -> *mut c_char {
 +    unsafe { mi_strdup(c"{}".as_ptr()) }
 +}
@@ -7583,7 +7759,7 @@ index 000000000..17115c40a
 +        unsafe { mi_free(p) }
 +    }
 +    /// # Safety
-+    /// `p` is readable 16 bytes below itself if it lies in the heap.
++    /// `p` is a block of this allocator, or lies outside the heap.
 +    #[inline]
 +    pub unsafe fn free_unless_foreign(p: *mut c_void) {
 +        if mi_is_in_heap_region(p) {
@@ -8256,7 +8432,7 @@ index 6025c5e97..4d900ba5e 100644
  
                  // Platform field types vary (u32/i64/u64); `as i64` is lossless
 diff --git a/src/runtime/node/node_fs.rs b/src/runtime/node/node_fs.rs
-index 1f12d392a..ff6b5b56a 100644
+index 1f12d392a..faf7dcb66 100644
 --- a/src/runtime/node/node_fs.rs
 +++ b/src/runtime/node/node_fs.rs
 @@ -4889,7 +4889,7 @@ impl NodeFS {
@@ -8284,6 +8460,66 @@ index 1f12d392a..ff6b5b56a 100644
              windows
          )))]
          compile_error!("unsupported platform for copy_file_inner");
+@@ -7423,7 +7425,7 @@ impl NodeFS {
+         result
+     }
+ 
+-    #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd", target_os = "wasi"))]
+     fn cp_symlink(&mut self, src: &ZStr, dest: &ZStr) -> Maybe<ret::CopyFile> {
+         let mut target_buf = bun_paths::path_buffer_pool::get();
+         let link_len = match sys::readlink(src, &mut target_buf[..]) {
+@@ -7729,7 +7731,7 @@ impl NodeFS {
+             return Ok(());
+         }
+ 
+-        #[cfg(target_os = "freebsd")]
++        #[cfg(any(target_os = "freebsd", target_os = "wasi"))]
+         {
+             let _ = reuse_stat;
+             if mode.is_force_clone() {
+@@ -7794,6 +7796,7 @@ impl NodeFS {
+             // FreeBSD 13+ has copy_file_range(2).
+             let mut off_in: i64 = 0;
+             let mut off_out: i64 = 0;
++            #[cfg(target_os = "freebsd")]
+             'cfr: loop {
+                 let want = if size == 0 {
+                     (i32::MAX - 1) as usize
+@@ -7918,6 +7921,7 @@ impl NodeFS {
+             target_os = "linux",
+             target_os = "android",
+             target_os = "freebsd",
++            target_os = "wasi",
+             windows
+         )))]
+         {
+@@ -8427,14 +8431,14 @@ fn dt_delete_dir(parent: &sys::Dir, name: &ZStr) -> Result<(), E> {
+ }
+ 
+ /// A copy's destination, opened without `O_TRUNC`: cut to what was written however the copy ends.
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "wasi"))]
+ struct CopyDest {
+     file: sys::File,
+     mode: Mode,
+     wrote: u64,
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "wasi"))]
+ impl CopyDest {
+     fn new(file: sys::File, mode: Mode) -> Self {
+         Self {
+@@ -8445,7 +8449,7 @@ impl CopyDest {
+     }
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "wasi"))]
+ impl Drop for CopyDest {
+     fn drop(&mut self) {
+         let _ = sys::ftruncate(self.file.fd(), (self.wrote & ((1u64 << 63) - 1)) as i64);
 diff --git a/src/runtime/node/node_os.rs b/src/runtime/node/node_os.rs
 index 9fb1662c7..9859cf9f3 100644
 --- a/src/runtime/node/node_os.rs

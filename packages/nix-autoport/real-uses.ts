@@ -519,3 +519,11 @@ gzip -c t/a > a.gz; /bin/bsdcat a.gz; printf 't/a\nt/u/b\n' | /bin/bsdcpio -o --
       sh: sh`/bin/yash -c 'a=(x y z); echo ${'$'}{a[#]} ${'$'}{a[2]}; echo b | while read l; do echo "[$l]"; done; (exit 4); echo rc=$?; echo $((7 * 6))'` },
   ],
 }
+
+const COMMAND = /\/bin\/([\w.+-]*\w)/gu
+
+/** The commands a use needs: those it names, and those they start. */
+export function commandsOf(use: RealUse): string[] {
+  const scripts = 'sh' in use ? [use.sh] : [use.before ?? '', '/bin/' + use.argv[0], use.after ?? '']
+  return [...new Set([...scripts.flatMap(script => [...script.matchAll(COMMAND)].map(m => m[1]).filter((s): s is string => s !== undefined)), ...'needs' in use ? use.needs ?? [] : []])]
+}

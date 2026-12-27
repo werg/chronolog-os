@@ -1,5 +1,10 @@
 {
   description = "Locked WASI commands for the Chronolog sandbox";
+  # What this repository's workflows built: compilers, Python, Node and the image
+  nixConfig = {
+    extra-substituters = [ "https://chronolog-os.cachix.org" ];
+    extra-trusted-public-keys = [ "chronolog-os.cachix.org-1:WTOJ3XbMaqNxHTROlbI0FSBIDf/E4b/aGiW/JW9TjwY=" ];
+  };
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     rust-overlay = {
@@ -71,11 +76,8 @@
             (cd packages/wasm-os && cargo build --locked --offline --release --target wasm32-wasip1 -p chronolog-interactive)
             runHook postBuild
           '';
-          doCheck = true;
-          checkPhase = ''
-            cargo test --locked --offline --manifest-path packages/wasm-os/Cargo.toml \
-              -p chronolog-proc-sdk -p chronolog-shell -p chronolog-wat -p chronolog-jq -p chronolog-tools -p chronolog-pkg-build -p chronolog-rustc
-          '';
+          # `npm run test:rust` tests these crates, in the checks of each change
+          doCheck = false;
           installPhase = ''
             mkdir -p "$out/share/chronolog" "$out/interactive"
             cp packages/wasm-os/target/wasm32-wasip1/release/pi.wasm "$out/interactive/"
@@ -100,11 +102,17 @@
           inherit nixpkgs system rustWasi;
           nixpkgsRev = nixpkgs.rev;
         };
+        # The list of programs that proofs are checked by: packages/program-files/default.nix.
+        programFiles = lib.makeOverridable (import ./packages/program-files) { pkgs = forSystem system; };
+        # The OS image and the steps it is made in: packages/image/default.nix.
+        image = import ./packages/image { pkgs = forSystem system; inherit (self.legacyPackages.${system}) autoport; commands = self.packages.${system}.default; inherit (self.packages.${system}) c-tools nodejs; };
       });
       packages = forEach (system: {
         default = build system;
+        image = self.legacyPackages.${system}.image.archive;
         specialty = import ./packages/specialty { pkgs = forSystem system; };
         c-tools = import ./packages/wasm-os/zig.nix { pkgs = forSystem system; };
+        nodejs = import ./packages/nodejs { pkgs = forSystem system; inherit (self.legacyPackages.${system}.image) compiler; };
         duckdb = import ./packages/specialty/duckdb { pkgs = forSystem system; };
         wcc = import ./packages/specialty/wcc.nix { pkgs = forSystem system; };
         wasi-posix = import ./packages/wasi-posix { pkgs = forSystem system; };

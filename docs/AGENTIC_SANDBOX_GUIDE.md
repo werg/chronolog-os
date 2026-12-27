@@ -163,7 +163,7 @@ hand, for seeds, SQL and policy:
 
 ```sh
 npm ci --ignore-scripts
-node scripts/fetch-os-image.ts
+node scripts/image.ts
 npm run chronolog:check
 npm run chronolog -- env init --preset web
 npm run chronolog -- env lock
@@ -171,7 +171,7 @@ npm run chronolog -- env lock
 
 `init` refuses to overwrite `chronolog.env.json`. Choose `minimal`, `web`,
 `python`, `coding`, `data`, `systems` or `full`. `coding` combines CPython 3.13
-and its pinned libraries with QuickJS (`js`/`node`), `rg`, `fd`, `jq`, `sqlite3`,
+and its pinned libraries with Node.js 24 (`node`, `npm`, `npx`), QuickJS (`js`), `rg`, `fd`, `jq`, `sqlite3`,
 `tree-sitter`, `oxc`/`ast`, and `wasm-tools`. Review the manifest before resolving
 remote sources. The lock pins exact package references and available
 provenance. Keep the corresponding bytes in `.chronolog/packages.sqlite`
@@ -246,7 +246,8 @@ console.log(result.stdout)
 
 | Source or command | What to expect |
 | --- | --- |
-| `starter:js`, `starter:node` | QuickJS-NG with CommonJS and ES modules, `node_modules`, every module of Node's by name, its event loop order, streams, `crypto` digests and key derivation, `zlib`, `util.inspect` output and `WebAssembly` 2.0 without SIMD, run by an interpreter. webpack builds with it. Calls nest thousands deep, then comes a `RangeError`, as in Node. A child process runs to its end inside the spawn; `http` is a loopback inside the process; there are no sockets and no worker threads. |
+| `image:node`, as `node`, `npm` or `npx` | Node.js 24 itself with npm 11: `npm install`, native addons built with `cc`, worker threads, `fetch`, `fs.watch`, TypeScript files. [What works](NODEJS.md#what-works). |
+| `starter:js`, `starter:node` | For an OS without the image: QuickJS-NG with CommonJS and ES modules, `node_modules`, every module of Node's by name, its event loop order, streams, `crypto` digests and key derivation, `zlib`, `util.inspect` output and `WebAssembly` 2.0 without SIMD, run by an interpreter. webpack builds with it. Calls nest thousands deep, then comes a `RangeError`, as in Node. A child process runs to its end inside the spawn; `http` is a loopback inside the process; there are no sockets and no worker threads. |
 | `starter:jq` | JSON filters via jaq. |
 | `starter:tendril-build`, `starter:oxc`, `starter:ast` | Oxc page builds, transforms, diagnostics and outlines. Aliases reuse the binary. |
 | `starter:tree-sitter` | Syntax checks, outlines, queries and capture replacements for Python, Rust, Go, C, JavaScript, TypeScript and JSON. |
@@ -678,6 +679,25 @@ when spawning a PID. A guest can yield through
 `read_last_out`. Delivery checks the incarnation, checkpoint and consumed
 step before resuming. The host's next deadline drives scheduled wakeups.
 
+### See and end processes
+
+`ps`, `pgrep`, `kill` and `pkill` in a shell know every process of the OS: those of the
+shell's own job, which count from 1, and the ones in all other trees, a game in a
+window among them, with seven digits. A process keeps its number, and no other has it.
+There is one source for them, the trees themselves
+([processes.ts](../packages/wasm-os/src/processes.ts)): `cat /proc/procs`, `chronolog proc ps`
+and `listProcesses(app, { name })` for a page answer from the same. A run sees the
+trees as they were when it began. Two questions to the log make the list, and only a
+command that wants it asks them.
+
+Everybody sees all processes. A signal needs the process's `signal` permission: its owner
+has it, whomever the process names, and an administrator of the log, who is root here.
+Anybody else reads `Operation not permitted`. The signal leaves with the command's other
+writes, and the process's tree judges it as the command's author's. So a root run after a
+`sudo` vote ends no more than its author could. A live process (`openLive`) ends by any
+signal at once; its open windows close their run and hear `onEnd(exitCode)`. Another
+process takes one in its next step, as from a terminal, and `SIGKILL` at once.
+
 ## Rebuild the checked-in tools
 
 Run `npm run test:portable` to exercise the shipped tools. For local rebuilds
@@ -710,7 +730,7 @@ Run from the repository root with Node 24 and the PR base commit available local
 
 ```sh
 npm ci --ignore-scripts
-node scripts/fetch-os-image.ts
+node scripts/image.ts
 npm run chronolog:check
 baseline=$(mktemp)
 git show 2157aec73302697a6decddc449bbbbf9161657fa:packages/wasm-os/artifacts/chronolog-shell.wasm > "$baseline"

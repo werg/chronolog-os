@@ -32,7 +32,7 @@ import { librariesPth, PYTHON_LIBRARIES_PTH } from '../packages/wasm-os/src/cpyt
 import { PYTHON_EXECUTABLE, PYTHON_FUEL, PYTHON_USER_BASE, pythonEnv } from '../packages/wasm-os/src/jobs.ts'
 import { PREINSTALLED_DIR, requireImageFiles } from '../packages/wasm-os/src/os.ts'
 import { PYTHON_IMAGE_FORMAT, pythonImagePackages } from '../packages/wasm-os/src/preinstalled.ts'
-import { imageSlot, readWheelhouse } from '../scripts/build-python-image.ts'
+import { imageSlot, readWheelhouse } from '../packages/image/python.ts'
 
 const imageDir = process.env.PYTHON_DYNAMIC_IMAGE
 const wheelhouseDir = process.env.PYTHON_WHEELHOUSE

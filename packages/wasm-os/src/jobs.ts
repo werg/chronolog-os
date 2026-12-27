@@ -6,8 +6,11 @@
 // deliveries, the terminal size is `resize`, and it may be forked while it waits.
 // One small static import: a terminal page loads `foregroundArgv` alone.
 import { readContinuationFile } from './continuation-file.ts'
+import { PYTHON_FUEL, PYTHON_LIMITS } from './program-forms.ts'
 import { OS_PATH } from './accounts.ts'
+import { isTree, type Asker, type OsProcess } from './processes.ts'
 const kernel = () => import('@chronolog/peer-session/kernel')
+export { PYTHON_FUEL, PYTHON_LIMITS }
 
 // A tree address is stable across retries and independent of window ownership.
 // A fork stays on its parent's topic, even though its own PID differs.
@@ -49,6 +52,15 @@ export function isProcessTreeTopic(topic: unknown): topic is string {
 
 export function processTreeRoot(topic: unknown): string | null {
   return isProcessTreeTopic(topic) ? topic.slice(PROCESS_TREE_PREFIX.length) : null
+}
+
+/**
+ * The processes of the OS `os/<name>`, as `ps` in a shell of it lists them: one source, read from the trees now. `as` is who asks, for `may`.
+ * A signal to one is its tree's own command (`signal { pid, signal }` to its `topic`).
+ */
+export async function listProcesses(app: Pick<import('./shapes.ts').Session, 'query' | 'session'>, { name = 'dev', as = {} }: { name?: string, as?: Asker } = {}): Promise<OsProcess[]> {
+  const trees = app.session.topicNames().filter(isTree).sort()
+  return trees.length === 0 ? [] : app.query<OsProcess[]>(`os/${name}`, { query: 'processes', trees, as: { ...as } })
 }
 
 /**
@@ -228,21 +240,6 @@ export function describeOsProgram(name: unknown): Readonly<ProgramInteractionPro
 export const JOBS_FORMAT = 'chronolog-os-jobs/v1'
 /** The ceiling of one job input: what `exec` budgets when neither the OS nor the job sets one. */
 export const JOB_MAX_FUEL = 256_000_000_000
-
-/**
- * The budget of one input to a CPython process: a job's line, the kernel's cell, and in either the
- * start before it. CPython needs about 3 billion to start and run a cell, and
- * importing IPython 4 to 5.6 billion (DX9). pip is heavier: `pip list` takes 3.2
- * billion and installing two small wheels from the wheelhouse, with list, uninstall and freeze,
- * 6.3 billion (DX8e), more with the IPython start before it. Installing numpy and pandas takes 25 billion,
- * and one product of two 2000 by 2000 matrices 43 billion: vector code uses some 30 billion a second.
- */
-export const PYTHON_FUEL = 256_000_000_000
-/**
- * The limits of the image's CPython package (`tool.limits`), for every run of python3, pip and
- * their children: room for pip's builds, which start the C compiler within this fuel budget.
- */
-export const PYTHON_LIMITS = Object.freeze({ maxMemoryBytes: 2 * 1024 ** 3, maxFuel: PYTHON_FUEL })
 
 /** The pinned IPython libraries (python-libs.json), each mounted at /pkg/<name>/lib. */
 export const IPYTHON_LIBS = Object.freeze(['asttokens', 'decorator', 'executing', 'ipython', 'ipython-pygments-lexers',

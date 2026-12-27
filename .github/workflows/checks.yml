@@ -1,0 +1,128 @@
+name: Checks
+
+# What every change has to pass, each check in one place and in a job of its own, so that one that fails hides no other.
+# `npm run check` is the first job; `node scripts/test-strict.ts --group <name>` runs a group of tests anywhere.
+# The images' own workflows run when what they are made of changes, upstream.yml each week.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+concurrency:
+  group: checks-${{ github.event_name }}-${{ github.ref }}
+  # On main a run that has begun ends, or none ever would where many push
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Types, pins and indexes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: actions/cache@v4
+        with:
+          path: .cache/typecheck
+          key: tsc-os-v1-${{ runner.os }}-${{ hashFiles('tsconfig*.json', 'package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            tsc-os-v1-${{ runner.os }}-${{ hashFiles('tsconfig*.json', 'package-lock.json') }}-
+            tsc-os-v1-${{ runner.os }}-
+      - run: npm run check
+
+  rust:
+    name: Rust programs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            packages/wasm-os/target
+          key: cargo-wasm-os-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'packages/wasm-os/Cargo.lock') }}
+          restore-keys: |
+            cargo-wasm-os-${{ runner.os }}-
+      - run: npm run test:rust
+
+  packages:
+    name: npm packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: node scripts/check-wasm-os-package.ts
+
+  tests:
+    name: Tests ${{ matrix.part }} of 4
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: node scripts/test-strict.ts --group portable --part ${{ matrix.part }}/4
+
+  toolchains:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { group: clang, name: C and C++ in the OS }
+          - { group: python, name: Python in the OS }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: node scripts/test-strict.ts --group ${{ matrix.group }}
+
+  models:
+    name: Models, faults and the chess engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: npm run test:models
+      - name: Recover the VFS ledger after faults and compare cold replicas
+        if: ${{ !cancelled() }}
+        env:
+          CHAOS_SEEDS: ${{ github.event_name == 'schedule' && '7,31,13,23,91' || '7,31' }}
+          CHAOS_STEPS: ${{ github.event_name == 'schedule' && '100' || '45' }}
+        run: node scripts/test-strict.ts --group chaos
+      - name: Re-run engine moves with the pinned Stockfish build the Desktop Chess app ships
+        if: ${{ !cancelled() }}
+        env:
+          CHESS_UPSTREAM_DIR: ${{ runner.temp }}/chess-upstream
+        run: |
+          node scripts/desktop-apps/chess.ts fetch
+          node scripts/test-strict.ts --group chess-engine
+
+  budgets:
+    name: Work per operation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: npm run bench:os:check

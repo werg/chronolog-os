@@ -58,4 +58,4 @@ Whoever starts an interactive shell gives it a terminal and this much:
 
 `bash` reads `~/.bashrc`, and `sh` the file that `$ENV` names; a login shell reads `/etc/profile` and then `~/.bash_profile` or `~/.profile` instead. History is kept in `~/.bash_history` or `~/.sh_history`. Leave `PS1` to the user (`\w $ ` is the default), and do not set `CHRONOLOG_TERMINAL`, which is for one-shot runs.
 
-The OS's `exec` starts a program's job build. An image made with this shell has one for `sh`, which `bash` uses too (`scripts/build-job-programs.ts`); for an older image a host gives one as `jobs.sh` or `jobs.bash`.
+The OS's `exec` starts a program's job build. An image made with this shell has one for `sh`, which `bash` uses too; for an older image a host gives one as `jobs.sh` or `jobs.bash`.

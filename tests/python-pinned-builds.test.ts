@@ -17,7 +17,7 @@ import { openJobOs, plain, PYTHON_IMAGE_INDEX, sharedImageContent } from './job-
 import { present } from './present.ts'
 
 const index = JSON.parse(readFileSync(PYTHON_IMAGE_INDEX, 'utf8'))
-assert.ok(index.builds, 'build the Python image with its one-shot builds: node scripts/build-python-image.ts --from <image> --wheelhouse <wheelhouse>')
+assert.ok(index.builds, 'the image has no builds of Python: run node scripts/image.ts')
 const gate = { timeout: 600_000 }
 
 /** What a host holds for every page: the image whole, and the builds it pins (of a job's, SQLite's and numpy's: there are 300 MB). */

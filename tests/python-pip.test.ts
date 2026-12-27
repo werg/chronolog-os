@@ -20,7 +20,7 @@ import { PYTHON_FUEL, PYTHON_USER_BASE, pythonEnv, putJobProgram } from '../pack
 import { createEgressGateway } from '../packages/wasm-os/src/http.ts'
 import { createKernelSession, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.ts'
 import { openSandbox } from '../packages/wasm-os/src/sandbox.ts'
-import { pythonJobs } from '../scripts/build-job-programs.ts'
+import { pythonJobs } from '../packages/image/commands.ts'
 import { continuationProgram, imagePythonPackages, openJobOs, osDevConfig } from './job-helpers.ts'
 import type { WasiRunOutput } from './helpers.ts'
 import type { ProcView } from '../packages/wasm-os/src/shapes.ts'

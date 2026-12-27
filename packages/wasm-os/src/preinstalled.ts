@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
-// Browser-safe: the OS image's preinstalled commands. `scripts/nix-autoport.ts preinstall` converts
+// Browser-safe: the OS image's preinstalled commands. packages/image converts
 // a curated list of nixpkgs packages, keeps those that build, validate and pass a smoke run, and
 // writes them to packages/nix-autoport/artifacts/<attr>/ with an index (preinstalled.json). Every
 // new OS pins them as `/pkg/<command>` unless its creator passes its own `packages` map. Node reads
 // the files from the repository (os.ts); a page serves the same files and passes its own reader.
 import { casRef, encodeTreeNode, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { withCasBatch } from './internal/util.ts'
-import { PYTHON_LIMITS, pythonEnv } from './jobs.ts'
+import { pythonEnv } from './jobs.ts'
+import { COMMAND_MEMORY_BYTES, LEAF_COMMAND_FUEL, PYTHON_LIMITS } from './program-forms.ts'
 import { pinnedWasiToolBuilds, putWasiToolPackage, toolLimits, wasmImportNames } from './wasi-package.ts'
 
 import type { ContentAddressedStore } from '@chronolog/peer-session/kernel'
@@ -34,12 +35,7 @@ export interface PythonImageIndex {
 export const PREINSTALLED_FORMAT = 'chronolog-autoport-preinstalled/v1'
 const HEX64 = /^[0-9a-f]{64}$/u
 
-// The limits of an image command, in its package (`tool.limits`), unless its index entry sets its
-// own: memory, of which a program takes what it uses, and, for a program that cannot start others, a fuel budget well above what the image's tools use on ordinary
-// inputs. A program that can start others (it imports posix_spawn: awk's system(), sed's `e`, less's
-// shell escape) gets no fuel budget, because its children run within its budget: they keep their own.
-export const COMMAND_MEMORY_BYTES = 1024 ** 3
-export const LEAF_COMMAND_FUEL = 100_000_000_000
+export { COMMAND_MEMORY_BYTES, LEAF_COMMAND_FUEL }
 const SPAWN_IMPORTS = new Set(['wasi_ext.posix_spawn', 'chronolog_proc.spawn'])
 
 /** The limits the image gives a command whose program is `bytes` (see COMMAND_MEMORY_BYTES). */
@@ -123,7 +119,7 @@ export async function imagePackages(cas: ContentAddressedStore, { index, readFil
 }
 
 // The image's Python: one interpreter at /pkg/python3 (also run as `python` and `py`) and the pinned
-// pure libraries at /pkg/<name>/lib. `scripts/build-python-image.ts` writes it to
+// pure libraries at /pkg/<name>/lib. packages/image writes it to
 // packages/nix-autoport/artifacts/python3/ (the slot: bin/python3.wasm, lib/python3.13/, LICENSE)
 // and artifacts/python-libs/<name>/lib/, and the wheelhouse to artifacts/python-wheels/ (mounted
 // at /pkg/wheels, pip's offline source), with this index (python.json) naming every file and its

@@ -234,7 +234,7 @@ To add packages, run `node scripts/build-nix-catalogue.ts <attribute>...`. It co
 
 Each package in `preinstalled.json` records its own `overlaySha256` from its converted `autoport.json`. All packages share the indexed `nixpkgsRev`. The top-level `overlaySha256` appears only when all included packages used that overlay. A target rebuilt separately can therefore retain its own recipe alongside earlier outputs.
 
-`packages/nix-autoport/preinstall.json` lists curated attributes per target: `wasi`, and `wasi-posix` for programs that need processes, pipes or terminals. `preinstall` converts them, keeps those that validate and pass the smoke run and their real uses, and writes the outputs to `packages/nix-autoport/artifacts/<attr>/` with an index, `preinstalled.json`. The outputs are not in Git: `node scripts/pack-os-image.ts` packs them into an archive and lists them in `image-files.json`, and `node scripts/fetch-os-image.ts` brings them ([verification guide](VERIFICATION.md)). `createOs` pins every indexed command as `/pkg/<command>` in the OS descriptor unless the caller passes `packages` (`{}` is a bare image). The shell's built-in coreutils keep their short names (`which`, `gzip`, `jq`, ...); the converted programs are always reachable as `/pkg/<name>`. A page serves the same files and calls `imagePackages(cas, { index, readFile })` from `@chronolog/wasm-os/preinstalled`, then passes the map to `createOsFromBytes`.
+`packages/nix-autoport/preinstall.json` lists curated attributes per target: `wasi`, and `wasi-posix` for programs that need processes, pipes or terminals. `packages/image/default.nix` converts them, runs the real uses of each (`nix build .#image.tested`), and puts the outputs at `artifacts/<attr>/` with an index, `preinstalled.json`, into the image's archive ([Build and release](BUILD_AND_RELEASE.md)). `createOs` pins every indexed command as `/pkg/<command>` in the OS descriptor unless the caller passes `packages` (`{}` is a bare image). The shell's built-in coreutils keep their short names (`which`, `gzip`, `jq`, ...); the converted programs are always reachable as `/pkg/<name>`. A page serves the same files and calls `imagePackages(cas, { index, readFile })` from `@chronolog/wasm-os/preinstalled`, then passes the map to `createOsFromBytes`.
 
 | Package | Version | Commands | Size |
 |---|---|---|---|
@@ -294,6 +294,26 @@ Each package in `preinstalled.json` records its own `overlaySha256` from its con
 | perl | 5.42.3 | `perl`* | 43247 KiB |
 
 54 packages, 104 commands, 70.1 MiB. `*` uses Wasm exceptions (setjmp/longjmp). An OS names its image by one root, and a run fetches the program it starts, so a larger image costs a page nothing; it does cost the npm package and the archive a checkout fetches.
+
+### The programs that proofs are checked by
+
+A device that checks a Wasm-native proof of a run with files has to know the hash of each program, as Chronolog's lowering makes it (Chronolog's `docs/WASM_NATIVE_PROOFS.md`, "Runs with files"). `packages/program-files/default.nix` makes the list. It takes any programs, each as the path of its file in what holds it:
+
+```nix
+programFiles.list [ "${bc}/bin/bc" "${node}/bin/node.wasm" ]
+```
+
+What puts an image together gives it the same programs that it puts in, so none can be left out. Each program's line is a derivation of its own (`programFiles.line`) and is made again only when that program or the lowering changes. The list has the same bytes for the same programs in any order. A file that is no program ends the build with the reason. LLVM is too large to be proved: it has a line, so that a run which may start it can have a proof, and the build's log names it.
+Prepared forms (`*.continuation.wasm`) and libraries don't belong in it, since no proof is about those.
+
+The lowering is built from the source of the pinned Chronolog: `package-lock.json` names the npm package, and that says which commit it was built from. For a checkout:
+
+```sh
+nix build --impure --expr 'let f = builtins.getFlake "git+file://'$PWD'"; in
+  (f.legacyPackages.x86_64-linux.programFiles.override { chronolog = /path/to/chronolog; }).line "${./packages/wasm-os-tools/artifacts/jq.wasm}"'
+```
+
+LLVM takes 8 GB, Python 1 GB, and the other commands of the image less than that.
 
 ### Measured coverage
 

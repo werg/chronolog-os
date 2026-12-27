@@ -540,7 +540,6 @@ export async function proveCompileSp1({
     module: `base64:${Buffer.from(proofModuleBytes).toString('base64')}`,
     args: [],
     env: {},
-    cwd: '/mnt',
     stdinBase64: '',
     timeMs: 0,
     intentId: '0'.repeat(64),

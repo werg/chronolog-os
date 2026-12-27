@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Content-keyed local CAS image pack cache & warm-shell fast-path guards.
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
@@ -83,6 +83,16 @@ test('local CAS image pack round-trips multi-node DAGs and rejects tampering and
     osTopicPath: join(srcCopy, 'os-topic.mjs'), accountsPath: join(srcCopy, 'accounts.mjs'),
   })
   assert.notEqual(kSrc1, kSrc2, 'os-browser.mjs changes must invalidate the image cache key')
+
+  // Whatever index the image has, another one is another image; so is a toolchain that is fetched later
+  const dir = join(base, 'image'), of = () => computeImageCacheKey({ dir, shellWasmPath: SHELL_WASM_PATH, osTopicPath: join(srcCopy, 'os-topic.mjs'), accountsPath: join(srcCopy, 'accounts.mjs') })
+  mkdirSync(dir)
+  const keys = [of()]
+  for (const text of ['{"dir":"node","files":{}}', '{"dir":"node","files":{"bin/node.wasm":"ab"}}']) { writeFileSync(join(dir, 'node.json'), text); keys.push(of()) }
+  mkdirSync(join(dir, 'artifacts/node'), { recursive: true })
+  keys.push(of())
+  assert.equal(new Set(keys).size, 4)
+  assert.equal(of(), keys[3])
 })
 
 test('saving a pack reads each node of the image once, with its links, and no second walk', async t => {

@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { putJobProgram } from '../packages/wasm-os/src/jobs.ts'
 import { forkProc } from '../packages/wasm-os/src/proc-tree.ts'
-import { buildJobProgram } from '../scripts/build-job-programs.ts'
+import { jobProgram } from '../packages/image/program.ts'
 import { openJobOs, plain } from './job-helpers.ts'
 import { present } from './present.ts'
 
@@ -17,7 +17,7 @@ const permissions = { compute: 'writers', deliver: 'writers', signal: 'writers',
  * both. Returns the OS and the two exited processes.
  */
 export async function runPromptJob(t: { after(run: () => unknown): void }, { main, lib }: { main: Uint8Array, lib: Uint8Array }) {
-  const g = await openJobOs(t, async cas => ({ dl: await putJobProgram(cas, await buildJobProgram(main)) }))
+  const g = await openJobOs(t, async cas => ({ dl: await putJobProgram(cas, await jobProgram(main)) }))
   const started = present(await g.exec(['dl'], 'dl', { permissions }))
   assert.equal(started.status, 'waiting', JSON.stringify(started).slice(-1500))
   assert.match(plain(started.stdout), /library\? $/u)

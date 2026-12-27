@@ -33,10 +33,16 @@ const tar = (files) => {
 const manifests = {
   dep: { name: 'dep', version: '1.2.0', main: 'i.js' },
   tool: { name: 'tool', version: '2.0.0', bin: { tool: 'c.js' }, dependencies: { dep: '^1.0.0' }, scripts: { postinstall: "node -e \"require('fs').writeFileSync('post','ran')\"" } },
+  // Native parts for other machines, or also for this one: only the first is to be built here
+  foreign: { name: 'foreign', version: '1.0.0', gypfile: false },
+  ready: { name: 'ready', version: '1.0.0', gypfile: false },
 };
+const native = (name, ...machines) => tar([['package.json', JSON.stringify(manifests[name])], ['binding.gyp', '{}'], ...machines.map(machine => [`prebuilds/${machine}/x.node`, 'x'])]);
 const tarballs = {
   dep: tar([['package.json', JSON.stringify(manifests.dep)], ['i.js', "module.exports=n=>'dep '+n"]]),
   tool: tar([['package.json', JSON.stringify(manifests.tool)], ['c.js', "#!/usr/bin/env node\nconsole.log(require('dep')(process.argv.slice(2)),require('fs').readFileSync(__dirname+'/post','utf8'))\n", 0o755]]),
+  foreign: native('foreign', 'linux-x64', 'darwin-arm64'),
+  ready: native('ready', 'linux-x64', 'linux-wasm32'),
 };
 let base;
 const registry = http.createServer((q, r) => {
@@ -73,6 +79,11 @@ registry.listen(0, '127.0.0.1', async () => {
     assert.deepStrictEqual(fs.readdirSync(path.join(prefix, 'bin')), ['tool']);
     const said = await run('-e', "process.stdout.write(require('child_process').execSync('tool global; which tool'))");
     assert.strictEqual(said, `dep global ran\n${prefix}/bin/tool\n`);
+    // A stand-in for node-gyp, which says where it was started: npm looks for programs here first
+    fs.writeFileSync(path.join(work, 'node_modules/.bin/node-gyp'), '#!/bin/sh\necho "$*" > built\n', { mode: 0o755 });
+    await run(npm, 'install', 'foreign', 'ready', '--no-audit', '--no-fund');
+    const built = ['foreign', 'ready'].filter((name) => fs.existsSync(path.join(work, 'node_modules', name, 'built')));
+    assert.deepStrictEqual(built, process.arch === 'wasm32' ? ['foreign'] : []);
     fs.rmSync(top, { recursive: true });
     process.exitCode = 0;
     console.log('ok');

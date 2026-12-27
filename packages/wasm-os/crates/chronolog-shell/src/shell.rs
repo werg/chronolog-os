@@ -1550,8 +1550,9 @@ impl Shell {
             }
             "caller" => return self.caller(args, stdout),
             "compgen" => return self.compgen(args, stdout, stderr),
-            "test" | "[" if args.iter().any(|a| a == "-v") => {
+            "test" | "[" if args.iter().any(|a| a == "-v" || a == "-t") => {
                 let args = self.without_set_tests(args);
+                let args = self.without_terminal_tests(&args, stdin);
                 return coreutils::dispatch_test(cmd, &args, &self.cwd, stderr);
             }
             "printf" if args.first().is_some_and(|a| a == "-v") && args.len() > 2 => {
@@ -1721,6 +1722,40 @@ impl Shell {
     fn output_columns(&self) -> Option<usize> {
         if self.to[0].id != self.ctl.ids.get()[0] || !std::io::IsTerminal::is_terminal(&std::io::stdout()) { return None; }
         sdk::tty_get(1).map(|mode| usize::from(mode.cols))
+    }
+
+    /// Whether the command that runs now has a terminal at descriptor `fd`: not where it reads from or writes to a file, a
+    /// pipe or a substitution. Above 2 the answer is no.
+    pub(crate) fn is_terminal_fd(&self, fd: &str, stdin: &Input) -> bool {
+        use std::io::IsTerminal;
+        match fd.trim().parse::<u32>() {
+            Ok(0) => stdin.is_own() && std::io::stdin().is_terminal(),
+            Ok(1) => self.to[0].id == self.ctl.ids.get()[0] && std::io::stdout().is_terminal(),
+            Ok(2) => self.to[1].id == self.ctl.ids.get()[1] && std::io::stderr().is_terminal(),
+            _ => false,
+        }
+    }
+
+    /// `test`'s arguments with each `-t n` answered, as words that are true or false: `test` itself knows no descriptors.
+    /// `-t` is the operator only where one may stand, before a number.
+    fn without_terminal_tests(&self, args: &[String], stdin: &Input) -> Vec<String> {
+        let mut answered: Vec<String> = Vec::with_capacity(args.len());
+        let mut at = 0;
+        while at < args.len() {
+            let begins = answered.last().is_none_or(|word| matches!(word.as_str(), "!" | "(" | "-a" | "-o"));
+            match args.get(at + 1) {
+                Some(fd) if args[at] == "-t" && begins && fd.parse::<u32>().is_ok() => {
+                    answered.push(if self.is_terminal_fd(fd, stdin) { "-n" } else { "-z" }.into());
+                    answered.push("answered".into());
+                    at += 2;
+                }
+                _ => {
+                    answered.push(args[at].clone());
+                    at += 1;
+                }
+            }
+        }
+        answered
     }
 
     /// Whether `cmd` names a shell that this program stands in for. A package of that name comes

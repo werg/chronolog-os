@@ -99,14 +99,18 @@ test('a program nests as deep at the prompt as in a run, and too deep is a Range
 })
 
 test('a script runs at once until it turns to its input, and only then starts again as a job', { timeout: 240_000 }, async t => {
-  // The image, with its /pkg/node and the job the OS makes of it
+  // The image: `js` is the small engine, and `node` Node.js itself
   const g = await openJobOs(t, async () => ({}), { os: {} })
   const jobs = Object.keys(present(osDevConfig(g.app).jobs))
-  assert.equal(classifyEffectCommand('node', jobs).mode, 'job')
-  assert.equal(classifyEffectCommand('node -i', jobs).mode, 'job')
-  const { mode, terminal, argv } = classifyEffectCommand('node ask.js -i', jobs)
-  assert.deepEqual([mode, terminal, argv], ['oneshot', true, ['node', 'ask.js', '-i']])
-  assert.equal(classifyEffectCommand('node --version', jobs).terminal, undefined)
+  for (const program of ['js', 'node']) {
+    assert.equal(classifyEffectCommand(program, jobs).mode, 'job')
+    assert.equal(classifyEffectCommand(program + ' -i', jobs).mode, 'job')
+    assert.equal(classifyEffectCommand(program + ' --version', jobs).terminal, undefined)
+  }
+  const { mode, terminal, argv } = classifyEffectCommand('js ask.js -i', jobs)
+  assert.deepEqual([mode, terminal, argv], ['oneshot', true, ['js', 'ask.js', '-i']])
+  // A script for Node.js may ask for the network, so it is a job from the start
+  assert.equal(classifyEffectCommand('node ask.js -i', jobs).mode, 'job')
 
   await g.writeFile('/ask.js', `require('fs').appendFileSync('/mnt/runs.txt', 'run\\n')
     const rl = require('readline').createInterface({ input: process.stdin, output: process.stdout })
@@ -122,7 +126,7 @@ test('a script runs at once until it turns to its input, and only then starts ag
       if (key.name === 'return') { console.log(' ' + ['red', 'blue'][at]); process.exit(at) }
     })`)
   await g.writeFile('/plain.js', "require('fs').writeFileSync('/mnt/plain.txt', String(process.stdout.isTTY)); console.log('done')")
-  const run = (script: string, extra = {}) => runOnOs(g.app, { name: 'dev', argv: ['node', script], cwd: '/mnt', terminal: true, ...extra })
+  const run = (script: string, extra = {}) => runOnOs(g.app, { name: 'dev', argv: ['js', script], cwd: '/mnt', terminal: true, ...extra })
 
   const plainRun = await run('plain.js')
   assert.deepEqual([plainRun.result?.exitCode, plainRun.result?.stdout, (await g.file('/plain.txt')).text], [0, 'done\n', 'false'])
@@ -130,20 +134,27 @@ test('a script runs at once until it turns to its input, and only then starts ag
   const asked = await run('ask.js')
   assert.deepEqual([asked.result, asked.code], [null, 'os:needs_terminal'])
   assert.equal(await g.file('/runs.txt').then(f => f?.text ?? null, () => null), null, 'nothing of the refused run applies')
-  const waiting = present(await g.settle('ask', await g.exec(['node', 'ask.js'], 'ask') as Awaited<ReturnType<typeof g.proc>> | null)) as unknown as import('../packages/wasm-os/src/shapes.ts').ProcRecord
+  const waiting = present(await g.settle('ask', await g.exec(['js', 'ask.js'], 'ask') as Awaited<ReturnType<typeof g.proc>> | null)) as unknown as import('../packages/wasm-os/src/shapes.ts').ProcRecord
   assert.deepEqual([waiting.status, plain(waiting.stdoutDelta)], ['waiting', 'Name? '])
   const answered = present(await g.settle('ask', await g.send('ask', 'Ada\r'))) as unknown as import('../packages/wasm-os/src/shapes.ts').ProcRecord
   assert.deepEqual([answered.exitCode, plain(answered.stdoutDelta)], [0, 'Ada \nHello Ada \n'])
   assert.equal((await g.file('/runs.txt')).text, 'run\n')
 
   assert.equal((await run('pick.mjs')).code, 'os:needs_terminal')
-  await g.settle('pick', await g.exec(['node', 'pick.mjs'], 'pick') as Awaited<ReturnType<typeof g.proc>> | null)
+  await g.settle('pick', await g.exec(['js', 'pick.mjs'], 'pick') as Awaited<ReturnType<typeof g.proc>> | null)
   await g.settle('pick', await g.send('pick', '\x1b[B'))
   const picked = present(await g.settle('pick', await g.send('pick', '\r'))) as unknown as import('../packages/wasm-os/src/shapes.ts').ProcRecord
   assert.deepEqual([picked.exitCode, plain(picked.stdoutDelta)], [1, ' blue \n'])
 
+  // Node.js writes and hears the person as it runs
+  const said = present(await g.settle('real', await g.exec(['node', 'ask.js'], 'real') as Awaited<ReturnType<typeof g.proc>> | null)) as unknown as import('../packages/wasm-os/src/shapes.ts').ProcRecord
+  assert.deepEqual([said.status, plain(said.stdout).trim()], ['waiting', 'Name?'])
+  const heard = present(await g.settle('real', await g.send('real', 'Ada\r'))) as unknown as import('../packages/wasm-os/src/shapes.ts').ProcRecord
+  assert.equal(heard.exitCode, 0)
+  assert.match(plain(heard.stdout), /Hello Ada/u)
+
   // Without a person at it, a run reads to the end of the input it has; a line for the shell cannot be a job
   const unattended = await run('ask.js', { terminal: false })
   assert.deepEqual([unattended.result?.exitCode, unattended.result?.stdout], [0, 'Name? '])
-  assert.equal((await runOnOs(g.app, { name: 'dev', cmd: 'node ask.js', terminal: true })).code, 'os:invalid_command')
+  assert.equal((await runOnOs(g.app, { name: 'dev', cmd: 'js ask.js', terminal: true })).code, 'os:invalid_command')
 })

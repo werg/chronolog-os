@@ -1,14 +1,12 @@
 # node:sqlite: SQLite's amalgamation, a small binding (patches/sqlite/binding_sqlite.cc) and Node's API over it
-import hashlib, io, shutil, urllib.request, zipfile
+import json, zipfile
 D='deps/sqlite'
-SQLITE=('https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip','3540100')
 if not os.path.isfile(D+'/sqlite3.c'):
     os.makedirs(D,exist_ok=True)
-    data=urllib.request.urlopen(SQLITE[0],timeout=60).read()
-    assert hashlib.sha256(data).hexdigest()=='0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9', 'not the SQLite that this is built with'
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
+    version=json.load(open(os.path.join(HERE,'sources.json')))['archives']['sqlite']['version']
+    with zipfile.ZipFile('../sqlite-'+version+'.zip') as z:
         for n in ('sqlite3.c','sqlite3.h'):
-            open(D+'/'+n,'wb').write(z.read('sqlite-amalgamation-%s/%s'%(SQLITE[1],n)))
+            open(D+'/'+n,'wb').write(z.read('sqlite-amalgamation-%s/%s'%(version,n)))
 def put(source, to):
     a=open(os.path.join(HERE,'patches','sqlite',source),'rb').read()
     if not os.path.isfile(to) or open(to,'rb').read()!=a: open(to,'wb').write(a)

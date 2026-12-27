@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { PREINSTALLED_DIR, preinstalledPackages } from '../packages/wasm-os/src/os.ts'
 import { foregroundArgv, putJobProgram } from '../packages/wasm-os/src/jobs.ts'
 import { forkProc, signalProc } from '../packages/wasm-os/src/proc-tree.ts'
-import { buildJobProgram } from '../scripts/build-job-programs.ts'
+import { jobProgram } from '../packages/image/program.ts'
 import { continuationProgram, openJobOs as openOs, plain, TTY } from './job-helpers.ts'
 import { present } from './present.ts'
 
@@ -198,7 +198,7 @@ const signalProgram = async ({ raise }: { raise?: boolean }) => {
       (br $next))))`)
   try {
     module.setFeatures(binaryen.Features.All)
-    return await buildJobProgram(module.emitBinary())
+    return await jobProgram(module.emitBinary())
   } finally {
     module.dispose()
   }

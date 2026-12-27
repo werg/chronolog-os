@@ -16,10 +16,10 @@ import { wasiProcV3Build, wasiProcV3BuildKey, wasiProcV3BuildSource } from '@chr
 import { PREINSTALLED_DIR, preinstalledJobs, preinstalledPackages, requireImageFiles } from '../packages/wasm-os/src/os.ts'
 import { PYTHON_COMMANDS, PYTHON_IMAGE_FORMAT, pythonImagePackages, wheelFilesTree } from '../packages/wasm-os/src/preinstalled.ts'
 import { PYTHON_IMAGE_LIBS, PYTHON_LIMITS, pythonEnv } from '../packages/wasm-os/src/jobs.ts'
-import { buildPythonImage, imageSlot, readWheelhouse } from '../scripts/build-python-image.ts'
+import { forms } from '../packages/image/prepare.ts'
+import { buildPythonImage, imageSlot, pythonForms, readWheelhouse } from '../packages/image/python.ts'
 import { PYTHON_DRIVERS } from '../packages/wasm-os/src/cpython.ts'
 import { extractZipEntries } from '../packages/wasm-os/src/env.ts'
-import { checkPythonImage } from '../scripts/check-wasm-os-package.ts'
 import { tempDir } from './temp-dir.ts'
 import { present } from './present.ts'
 
@@ -27,10 +27,10 @@ const sha256 = (bytes: string | Uint8Array) => createHash('sha256').update(bytes
 const newCas = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
 const pkgNode = async (cas: ContentAddressedStore, ref: string) => decodePackageNode(present(await cas.get(parseCasRef(ref))).bytes)
 
-/** A stand-in interpreter: `raise` named in the name section (`names`) or exported (`exported`). */
-async function interpreter({ names = false, exported = false } = {}) {
+/** A stand-in interpreter: `raise` named in the name section (`names`) or exported (`exported`). With `dlopen` it loads libraries. */
+async function interpreter({ names = false, exported = false, dlopen = false } = {}) {
   const { default: binaryen } = await import('binaryen')
-  const module = binaryen.parseText(`(module (memory (export "memory") 1)
+  const module = binaryen.parseText(`(module ${dlopen ? '(import "env" "dlopen" (func (param i32 i32) (result i32)))' : ''} (memory (export "memory") 1)
     (func $raise ${exported ? '(export "raise")' : ''} (param i32) (result i32) (i32.const 0))
     (func (export "_start") (drop (call $raise (i32.const 2)))))`)
   const debug = binaryen.getDebugInfo()
@@ -178,15 +178,19 @@ function zip(entries: [string, string, boolean?][]) {
 }
 
 test('the index names each one-shot build next to its source\'s digest, and the interpreter package pins it lazily', async t => {
-  const { index, files } = await buildPythonImage({ from: imageDir(t, await interpreter({ exported: true })), libraryNames: [], builds: true })
-  const source = new Uint8Array(present(files.get('python3/bin/python3.wasm')))
+  const { index: plain, files } = await buildPythonImage({ from: imageDir(t, await interpreter({ exported: true, dlopen: true })), libraryNames: [] })
+  const source = new Uint8Array(present(files.get('python3/bin/python3.wasm'))), dir = tempDir(t, 'python-forms-'), made = tempDir(t, 'python-made-')
+  writeFileSync(join(dir, 'python3.wasm'), source)
+  await forms.tool(join(dir, 'python3.wasm'), 'python', join(dir, 'build'))
+  const { builds } = pythonForms({ build: join(dir, 'build'), modules: [] }, made), index = { ...plain, builds }
+  for (const name of Object.keys(builds.files)) files.set(`python-builds/${name}`, new Uint8Array(readFileSync(join(made, 'artifacts/python-builds', name))))
   const maxMemoryBytes = PYTHON_LIMITS.maxMemoryBytes
-  const key = wasiProcV3BuildKey(wasiProcV3BuildSource(source, 'static'), { maxMemoryBytes, lowering: 'static' })
-  const build = wasiProcV3Build(source, { maxMemoryBytes, lowering: 'static' })
+  const key = wasiProcV3BuildKey(wasiProcV3BuildSource(source, 'main'), { maxMemoryBytes, lowering: 'main' })
+  const build = wasiProcV3Build(source, { maxMemoryBytes, lowering: 'main' })
   const root = computeBlobDagHash(build)
   // A build is what a run makes of the source, named by its key, next to the source's digest
   assert.equal(present(index.builds).maxMemoryBytes, maxMemoryBytes)
-  assert.deepEqual(present(index.builds).programs, { [key]: { lowering: 'static', source: 'python3/bin/python3.wasm', sourceSha256: sha256(source), root } },
+  assert.deepEqual(present(index.builds).programs, { [key]: { lowering: 'main', source: 'python3/bin/python3.wasm', sourceSha256: sha256(source), root } },
     'the build is lowered as a run lowers it')
   assert.deepEqual(new Uint8Array(present(files.get(`python-builds/${key}.wasm`))), build)
   assert.equal(present(index.builds).files[`${key}.wasm`], sha256(build))
@@ -208,19 +212,6 @@ test('the index names each one-shot build next to its source\'s digest, and the 
   changed.set(`python-builds/${key}.wasm`, Buffer.concat([Buffer.from(build), Buffer.of(0)]))
   await assert.rejects(pythonImagePackages(newCas(), { index, readFile: reader(changed) }), /PYTHON_IMAGE_BUILD_MISMATCH/u,
     'a build file that is not the named build is refused')
-})
-
-test('packing refuses a Python image with a file that is not the one python.json lists', async t => {
-  const { index, files } = await buildPythonImage({ from: imageDir(t, await interpreter({ exported: true })), libraryNames: [] })
-  const image = tempDir(t, 'python-package-')
-  writeFileSync(join(image, 'python.json'), JSON.stringify(index))
-  for (const [path, bytes] of files) {
-    mkdirSync(join(image, 'artifacts', path, '..'), { recursive: true })
-    writeFileSync(join(image, 'artifacts', path), bytes)
-  }
-  checkPythonImage(image)
-  writeFileSync(join(image, 'artifacts', 'python3', 'bin', 'python3.wasm'), 'tampered')
-  assert.throws(() => checkPythonImage(image), /Python image file drift/u)
 })
 
 test('a wheel is read whatever its size beyond what is inflated: the ceiling counts the selected entries', () => {

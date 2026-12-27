@@ -6,7 +6,7 @@
 // replicas that execute or trust the steps reach the same processes. The program is
 // tests/fixtures/cxx-exceptions; the image's Lua uses setjmp/longjmp as Wasm exceptions.
 // Needs the Chronolog pin with demo-flagship eb5a0549 (the shipped compiler with exception lowering)
-// and the job builder ported to it (scripts/build-job-programs.ts).
+// and the job builder ported to it (packages/image/program.ts).
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -15,7 +15,7 @@ import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
 import { putJobProgram } from '../packages/wasm-os/src/jobs.ts'
 import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.ts'
 import { forkProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.ts'
-import { buildJobProgram } from '../scripts/build-job-programs.ts'
+import { jobProgram } from '../packages/image/program.ts'
 import { openJobOs, osDevConfig, plain } from './job-helpers.ts'
 import { present } from './present.ts'
 
@@ -23,7 +23,7 @@ const source = new Uint8Array(readFileSync(new URL('./fixtures/cxx-exceptions/ma
 const permissions = ({ compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' } as import('../packages/wasm-os/src/shapes.ts').ProcPermissions)
 
 test('a C++ job throws and catches across terminal waits, forks mid-unwind, and replays', { timeout: 240_000 }, async t => {
-  const g = await openJobOs(t, async cas => ({ cxx: await putJobProgram(cas, await buildJobProgram(source)) }))
+  const g = await openJobOs(t, async cas => ({ cxx: await putJobProgram(cas, await jobProgram(source)) }))
   const started = present(await g.exec(['cxx'], 'cxx', { permissions }))
   assert.equal(started.status, 'waiting')
   assert.match(plain(started.stdout), /start\? $/u)
@@ -101,7 +101,7 @@ test('stopped every few hundred instructions, a C++ program resumes mid-unwind w
 
 test("the image's Lua, built with setjmp/longjmp as Wasm exceptions, runs as a job and recovers from errors", { timeout: 240_000 }, async t => {
   const lua = new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', 'lua5_4', 'bin', 'lua')))
-  const g = await openJobOs(t, async cas => ({ lua: await putJobProgram(cas, await buildJobProgram(lua)) }))
+  const g = await openJobOs(t, async cas => ({ lua: await putJobProgram(cas, await jobProgram(lua)) }))
   const started = present(await g.exec(['lua'], 'lua', { permissions }))
   assert.equal(started.status, 'waiting')
   assert.match(plain(started.stdout), /Lua 5\.4/u)

@@ -264,11 +264,8 @@ pub fn read_virtual_file(abs: &str, cwd: &str, env: &BTreeMap<String, String>, i
             Some(format!("{}\n", serde_json::json!(users)).into_bytes())
         }
         "/proc/procs" => {
-            let q = serde_json::json!({ "query": "tree", "arguments": {} });
-            let body = chronolog_proc_sdk::query_topic("procs", &q)
-                .map(|v| serde_json::to_string_pretty(&v).unwrap_or_else(|_| "[]".into()))
-                .unwrap_or_else(|_| "[]".into());
-            Some(format!("{body}\n").into_bytes())
+            let listed = env.get("CHRONOLOG_OS_TOPIC").and_then(|os| crate::processes::list(os, env).ok()).unwrap_or_else(|| serde_json::json!([]));
+            Some(format!("{}\n", serde_json::to_string_pretty(&listed).unwrap_or_default()).into_bytes())
         }
         _ if abs.starts_with("/srv/") => {
             let rest = &abs[5..];
@@ -1427,7 +1424,8 @@ fn cmd_hashsum(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mu
     let mut rc = 0;
     if !given.has('c') {
         for f in &given.names {
-            let found = match streamed().filter(|_| f == "-" && stdin.live()) {
+            // Only a sum of the input may read it: what comes after in the script reads the same one
+            let found = match if f == "-" && stdin.live() { streamed() } else { None } {
                 Some(sum) => Ok(sum),
                 None => read(f).map(|bytes| hash(&bytes)),
             };

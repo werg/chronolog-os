@@ -17,7 +17,7 @@ import { createOs, jobDescriptors } from '../packages/wasm-os/src/os.ts'
 import { execOnOs, putJobProgram } from '../packages/wasm-os/src/jobs.ts'
 import { bindProcTree } from '../packages/wasm-os/src/proc-tree.ts'
 import { createKernelSession, kernelOutputs, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.ts'
-import { buildJobProgram } from '../scripts/build-job-programs.ts'
+import { jobProgram } from '../packages/image/program.ts'
 import { quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
 
@@ -164,7 +164,7 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   const a = await opened(alice, { store: aliceStore })
   assert.ok(a.session.authority)
   await bindOsTopic(a, 'vfs', { accountsTopic: 'os/dev' })
-  const kernelRef = await putJobProgram(a.cas, await buildJobProgram(stubKernelWasm()))
+  const kernelRef = await putJobProgram(a.cas, await jobProgram(stubKernelWasm()))
   await createOs(a, { name: 'dev', packages: {}, jobs: { kern: kernelRef } })
   // A binding's config is JSON
   const osConfig = present(a.session.authority.latest().registers.bindings.get('os/dev')).config as import('../packages/wasm-os/src/shapes.ts').OsConfig

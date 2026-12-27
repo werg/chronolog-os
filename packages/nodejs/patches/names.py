@@ -188,10 +188,10 @@ static int find_var_in_scope('''),
 ('''        for (idx = fd->scopes[scope_level].first; idx >= 0;) {
             vd = &fd->vars[idx];
             if (vd->var_name == var_name) {
-                if (op == OP_scope_put_var''','''        for (idx = scope_vars_from(fd, scope_level, var_name); idx >= 0;) {
+                var_idx = idx;''','''        for (idx = scope_vars_from(fd, scope_level, var_name); idx >= 0;) {
             vd = &fd->vars[idx];
             if (vd->var_name == var_name) {
-                if (op == OP_scope_put_var'''),
+                var_idx = idx;'''),
 ('''        int idx1;
         for (idx1 = 0; idx1 < fd->closure_var_count; idx1++) {
             JSClosureVar *cv = &fd->closure_var[idx1];

@@ -65,13 +65,19 @@ A terminal child is a copy of the program's memory, which costs more than a spaw
 `[ -t 1 ]` in the OS's shell needs `chronolog-shell` from this change on.
 
     bash port/port.sh <work dir> src deps codegen libc check staticlib     # BUN_SRC WEBKIT SDK POSIX_INCLUDE
-    python3 port/build-c.py <work dir> boringssl highway sqlite bun       # also JSC_BUILD ICU
+    python3 port/build-c.py <work dir> boringssl highway sqlite bun wasm  # also JSC_BUILD ICU
     bash port/link.sh <work dir>                                          # SDK POSIX JSC_BUILD ICU RUST_LIB → bun.wasm
 
 JavaScriptCore is the CMake build of `build-jsc.sh` with `USE_BUN_EVENT_LOOP`.
 
 `port/test/imports*.ts` check that a module's second and later static imports read their own modules: with
 JavaScriptCore's 4-byte import slots they read the first one's (`webkit.patch`, `JSModuleEnvironment`).
+
+### The C library's names
+
+The headers of `packages/wasi-posix` give some functions other symbols (`chmod` is `chronolog_chmod`), where
+wasi-libc's own do less or nothing. Rust declares the C library's functions itself, so `link/renames.py`, which reads
+the names from the headers, renames what the Rust library imports before the link.
 
 ### What is missing fails when it is reached
 
@@ -113,7 +119,7 @@ Linux-only arms of Bun need `wasi` added one by one.
 - `gen-aot.ts`: the AOT compiler's generated tables without configuring a native build (which wants clang 23).
 - `bun.patch`:
   - `malloc/system.rs`: mimalloc's interface over the system allocator (no page purging, no memory domains; settings
-    do nothing).
+    do nothing). It is one allocator with the C library's, as on Linux: C++ and Rust free each other's memory.
   - 32-bit layouts: each size assertion has a 32-bit twin with the measured value. Strings carry their tag bits in a
     word of their own, as a 32-bit pointer has none to spare. `sockaddr_in6` gets the padding wasi-libc's alignment adds.
   - `errno`, `sys`, `io`, `watcher`, `analytics`, `install_types`: `wasi` arms (to `bun install` the os is `linux`, the cpu `wasm32`).
@@ -143,6 +149,21 @@ all, apart from the slot that holds a JavaScript `null`. A side module's frames 
 `test/addon.c` and `test/addon.ts` check values, calls, classes, exceptions, handles across scopes and collections,
 references, a load that fails, and work on another thread. Build the addon in the OS
 (`cc -shared -O2 -I<the folder of node_api.h> addon.c -o addon.node`) and run `addon.ts` beside it.
+
+### `WebAssembly` (`port/wasm/`)
+
+The object Node has in the OS, on [`packages/nodejs/webassembly`](../nodejs/webassembly/): a module is translated into a
+library that the kernel loads (that README says how, and what is refused). `port/wasm/webassembly-jsc.cpp` is what its
+`engine.h` asks of an engine; JavaScriptCore's own WebAssembly stays off. The global is made when a program first names
+it. A call of numbers goes between the two without Node-API. A shared memory's bytes are counted, so that its
+`SharedArrayBuffer` keeps them.
+
+**Not there:** `postMessage` of a `WebAssembly.Module` or `Memory` is a `DataCloneError`.
+
+`test/wrappers.ts` checks it, three objects that Bun's Rust hands to JavaScript, and a list that C++ hands to Rust to
+free (each trapped before). `link/abi.py` fails the link where an object declares a function with another signature
+than its definition; `wasm-ld` itself says so for direct calls only. `JSC::JSValue` by value is a pointer in C++ and
+an `i64` in Rust: an `extern "C"` function takes `EncodedJSValue`.
 
 ### The path of a descriptor
 
@@ -178,7 +199,7 @@ Known differences from Linux (also at the top of `epoll.c`):
 
 ### Still to do
 
-1. WebAssembly.
+1. Messages between threads with a `Module` or a `Memory`.
 2. Bun's own tests; the functions of `absent.txt` that ordinary programs can reach.
 3. `epoll`: stays a shim over `poll`; a registration that needs an edge on top of unread bytes becomes level-triggered
    (none found yet).

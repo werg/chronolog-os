@@ -13,6 +13,10 @@ DEFINES="-D_GNU_SOURCE -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_MMAN -D_WASI_EMU
 
 # `ar` keeps one member for each name, and two directories have files of the same name
 mkdir -p "$W/link"
+# Rust declares the C library's functions itself, so it would miss the names that the library's headers give some of them
+python3 "$HERE/link/renames.py" "$POSIX/include" "$RUST_LIB" "$W/link/rust.a"
+"$SDK/bin/llvm-ranlib" "$W/link/rust.a"
+RUST_LIB=$W/link/rust.a
 "$SDK/bin/clang" $TARGET $DEFINES -O2 -I"$HERE/epoll/include" -isystem "$POSIX/include" -c "$HERE/epoll/epoll.c" -o "$W/link/epoll.o"
 C="$SDK/bin/clang $TARGET $DEFINES -O2 -isystem $POSIX/include"
 $C -c "$HERE/link/absent.c" -o "$W/link/absent.o"
@@ -34,7 +38,7 @@ link() {
   "$SDK/bin/clang++" $TARGET $EH \
     -Wl,--import-memory,--export-memory,--max-memory=4294967296,--export=__stack_pointer,-z,stack-size=8388608,--stack-first$WRAP \
     -Wl,--error-limit=0,--allow-undefined-file="$W/link/dl.txt",@"$W/link/names.txt" \
-    "$W"/obj/bun/*.o "$W"/link/epoll.o "$W"/link/absent.o "$W"/link/spawn.o "$W"/link/data.o \
+    "$W"/obj/bun/*.o "$W"/obj/wasm/*.o "$W"/link/epoll.o "$W"/link/absent.o "$W"/link/spawn.o "$W"/link/data.o \
     "$RUST_LIB" "$W"/obj/boringssl/*.o "$W"/obj/highway/*.o "$W"/obj/sqlite/*.o \
     "$JSC_BUILD"/lib/libJavaScriptCore.a "$JSC_BUILD"/lib/libWTF.a "$JSC_BUILD"/lib/libbmalloc.a \
     "$ICU"/lib/libicui18n.a "$ICU"/lib/libicuuc.a "$ICU"/lib/libicudata.a \
@@ -47,4 +51,6 @@ python3 "$HERE/link/absent.py" "$W/link/probe.wasm" "$W/link/stubs.s" "$W/link/a
 "$SDK/bin/clang" $TARGET -c "$W/link/stubs.s" -o "$W/link/stubs.o"
 link "$W/link/stubs.o" -Wl,-Map="$W/link/bun.map" -o "$W/link/bun.linked.wasm"
 python3 "$HERE/../spill.py" "$W/link/bun.linked.wasm" "$W/bun.names.wasm"
+python3 "$HERE/link/abi.py" "$W/bun.names.wasm" "$W"/obj/bun/*.o "$W"/obj/wasm/*.o "$W"/obj/boringssl/*.o "$W"/obj/highway/*.o \
+  "$W"/obj/sqlite/*.o "$W"/link/*.o "$RUST_LIB" "$JSC_BUILD"/lib/libJavaScriptCore.a "$JSC_BUILD"/lib/libWTF.a
 "$SDK/bin/llvm-strip" "$W/bun.names.wasm" -o "$W/bun.wasm"

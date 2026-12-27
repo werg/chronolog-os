@@ -106,12 +106,12 @@ You need Node 24, npm and Git. WASI builds need Nix with flakes; Rust packages n
 
 ```sh
 npm ci --ignore-scripts
-node scripts/fetch-os-image.ts   # the OS image's files, about 110 MB, kept in ~/.cache
-npm test                          # same as npm run verify
-npm run test:rust                 # for Rust changes
+npm run check       # types, the Chronolog pin and the OS image against this source, under a minute
+npm test            # everything a change has to pass
+npm run test:rust   # for Rust changes
 ```
 
-`npm test` type-checks every JavaScript file (`npm run typecheck`), fetches the OS image, checks the Chronolog packages, then runs the models, portable tests and VFS chaos suite. The test runner treats a skipped test as a failure. For a focused rerun, use `node scripts/test-strict.ts <test file>` or `--group <name>`.
+`npm test` runs `npm run check`, fetches what the tests read (`npm run fetch`, kept in `~/.cache`), then checks the npm packages and runs the models, the portable tests and the VFS chaos suite. A skipped test counts as a failure. For one test file use `node scripts/test-strict.ts <test file>`, for one group `--group <name>`. [checks.yml](.github/workflows/checks.yml) runs the same on GitHub, each check in a job of its own.
 
 Before you change behavior, read [AGENTS.md](AGENTS.md) and the [verification guide](docs/VERIFICATION.md). They list what must stay identical across execution paths and which checks each kind of change needs.
 
@@ -130,7 +130,7 @@ node scripts/nix-autoport.ts check gawk          # verdict and reasons, eval onl
 node scripts/nix-autoport.ts convert figlet      # build, validate, smoke-run, package
 ```
 
-The [curated base image](docs/NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpkgs) lists its packages and measured coverage. The full `@chronolog/wasm-os-nixpkgs` package also carries the image's CPython, its C toolchain and the job builds of terminal programs such as `nano`, `sqlite3` and `bc` (`scripts/build-job-programs.ts`). See [Python wheels](docs/PYTHON_WHEELS.md) for numpy, pandas, scipy and matplotlib.
+The [curated base image](docs/NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpkgs) lists its packages and measured coverage. The full `@chronolog/wasm-os-nixpkgs` package also carries the image's CPython, its C toolchain and the job builds of terminal programs such as `nano`, `sqlite3` and `bc` ([Build and release](docs/BUILD_AND_RELEASE.md)). See [Python wheels](docs/PYTHON_WHEELS.md) for numpy, pandas, scipy and matplotlib.
 
 ## Repository layout
 
@@ -158,7 +158,7 @@ The [curated base image](docs/NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpk
 
 **Building and packaging**
 - [Content-addressed builds](docs/NIX_DERIVATION_ARCHITECTURE.md), [POSIX programs](docs/POSIX_ON_WASM.md), [Python wheels](docs/PYTHON_WHEELS.md) and [Node.js](docs/NODEJS.md).
-- [Wasm sandbox guide](docs/AGENTIC_SANDBOX_GUIDE.md), [verification guide](docs/VERIFICATION.md) and [performance harness](docs/PERFORMANCE.md).
+- [Wasm sandbox guide](docs/AGENTIC_SANDBOX_GUIDE.md), [verification guide](docs/VERIFICATION.md), [build and release](docs/BUILD_AND_RELEASE.md) and [performance harness](docs/PERFORMANCE.md).
 
 Project icon: [`docs/images/chronolog-icon.png`](docs/images/chronolog-icon.png).
 

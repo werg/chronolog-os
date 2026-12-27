@@ -2,10 +2,12 @@
 import subprocess,sys,os,shutil
 R=sys.argv[1]; os.chdir(R)
 def git(d,*a): subprocess.run(['git','-C',d,*a],check=True)
+# Sources without a history (packages/nodejs/default.nix) are fresh
+REPOSITORIES=[d for d in ('.','napi','deps/libuv-wasix','napi/quickjs/deps/quickjs') if os.path.exists(os.path.join(d,'.git'))]
 # A file that ends as it was keeps its time, so that only what changed is compiled again
-names=set(os.path.join(d,n) for d in ('.','napi','deps/libuv-wasix','napi/quickjs/deps/quickjs') for n in subprocess.run(['git','-C',d,'diff','--name-only','--relative'],check=True,capture_output=True,text=True).stdout.split('\n') if n and os.path.isfile(os.path.join(d,n)))
+names=set(os.path.join(d,n) for d in REPOSITORIES for n in subprocess.run(['git','-C',d,'diff','--name-only','--relative'],check=True,capture_output=True,text=True).stdout.split('\n') if n and os.path.isfile(os.path.join(d,n)))
 was={n:(open(n,'rb').read(),os.stat(n)) for n in names}
-for d in ('.','napi','deps/libuv-wasix','napi/quickjs/deps/quickjs'): git(d,'checkout','-q','--','.')
+for d in REPOSITORIES: git(d,'checkout','-q','--','.')
 def sub(path,*pairs):
     s=open(path).read()
     for a,b in pairs:

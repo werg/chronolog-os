@@ -19,14 +19,19 @@ packages/wasm-os-apps/artifacts/*.zip
 
 docs/data/*.rows.jsonl
 packages/wasi-posix/build/
-# The preinstalled image's files (packages/nix-autoport/artifacts/, under the artifacts/ rule above,
-# and jobs/) and its C/C++ toolchain: image-files.json and clang.json are committed, their files are
-# fetched (scripts/fetch-os-image.ts, scripts/fetch-clang-image.ts) or built and packed
-# (scripts/pack-os-image.ts, scripts/build-clang-image.ts), never committed.
+# The OS image (artifacts/, under the rule above, jobs/ and the indexes). Git has its name and digest,
+# packages/image/image.json; `node scripts/image.ts` fetches it, or makes it with Nix.
 packages/nix-autoport/jobs/
-packages/nix-autoport/jobs.fetch-*/
-packages/nix-autoport/.image-fetched
-clang-image-*.tar.zst
+packages/nix-autoport/preinstalled.json
+packages/nix-autoport/jobs.json
+packages/nix-autoport/python.json
+packages/nix-autoport/clang.json
+packages/nix-autoport/rust.json
+packages/nix-autoport/node.json
+packages/nix-autoport/tool-builds.json
+packages/nix-autoport/.image*
+/image
+/result*
 /dist/
 /tests/fixtures/python-extension/hello.cpython-313-wasm32-wasi-threads.so
 

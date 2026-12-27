@@ -55,6 +55,8 @@ pub(super) struct Control {
     /// `$!`
     pub last: Cell<Option<i32>>,
     pub jobs: Rc<RefCell<Jobs>>,
+    /// The processes of other jobs that it sent SIGKILL.
+    pub killed: Rc<RefCell<std::collections::BTreeSet<i32>>>,
     /// The terminal's mode as the shell has it.
     pub mode: Cell<Option<sdk::TtyMode>>,
     pub history: RefCell<Vec<String>>,
@@ -418,6 +420,7 @@ impl Shell {
             forked: Cell::new(true),
             ids: Cell::new(child.streams),
             jobs: Rc::clone(&self.ctl.jobs),
+            killed: Rc::clone(&self.ctl.killed),
             ..Control::default()
         });
         child.monitor = false;

@@ -130,6 +130,7 @@ impl<'a> Test<'a> {
             if !run { return Ok(false); }
             let operand = self.text(operand, stderr);
             if first == "-v" { return Ok(self.shell.is_set(&operand)); }
+            if first == "-t" { return Ok(self.shell.is_terminal_fd(&operand, self.stdin)); }
             if first == "-o" { return Ok(self.shell.set_slot(&operand).is_some_and(|on| *on)); }
             return coreutils::test_unary(first, &operand, &self.shell.cwd);
         }

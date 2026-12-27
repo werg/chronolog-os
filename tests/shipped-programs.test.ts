@@ -16,7 +16,7 @@ test('every shipped program that can be stopped is made by the compiler that run
   const manifests = globSync(['*/artifacts/*.continuation.json', 'nix-autoport/jobs/*.continuation.json'], { cwd })
   for (const place of ['nix-autoport/jobs', 'wasm-os-tools', 'wasm-os-apps']) assert.ok(manifests.some(file => file.startsWith(place)), place)
   const others = manifests.filter(file => JSON.parse(readFileSync(join(cwd, file), 'utf8')).profile.compiler !== WASM_CONTINUATION_COMPILER)
-  assert.deepEqual(others, [], `made for another Chronolog than ${WASM_CONTINUATION_COMPILER}: run scripts/build-job-programs.ts, build-tools-job.ts, build-interactive-apps.ts or build-live-apps.ts`)
+  assert.deepEqual(others, [], `made for another Chronolog than ${WASM_CONTINUATION_COMPILER}: the image needs making anew (node scripts/image.ts build), or run scripts/build-tools-job.ts, build-interactive-apps.ts or build-live-apps.ts`)
 })
 
 test('the pin check names each committed program and example proof that another Chronolog made', () => {
@@ -32,7 +32,7 @@ test('the pin check names each committed program and example proof that another 
 test('a Python module that changed since the image was made is named', async () => {
   const { checkPythonDrivers } = await import('../scripts/check-image-consistency.ts')
   const path = 'python3.13/chronolog_hot.py', bytes = new TextEncoder().encode('# another')
-  assert.throws(() => checkPythonDrivers({ [path]: bytes }), /the image has another python3\.13\/chronolog_hot\.py: run scripts\/build-python-image\.ts --drivers/u)
+  assert.throws(() => checkPythonDrivers({ [path]: bytes }), /the image has another python3\.13\/chronolog_hot\.py: the workflow "OS image" makes one/u)
 })
 
 test('a package that the catalogue has in another build than the image is named', async () => {

@@ -4,7 +4,7 @@ name: Nix in the sandbox
 on:
   workflow_dispatch:
   pull_request:
-    paths:
+    paths: &made-of
       - 'flake.lock'
       - 'rust-toolchain.toml'
       - 'packages/nix-eval/**'
@@ -14,14 +14,7 @@ on:
       - '.github/workflows/nix-eval.yml'
   push:
     branches: [main]
-    paths:
-      - 'flake.lock'
-      - 'rust-toolchain.toml'
-      - 'packages/nix-eval/**'
-      - 'scripts/build-nix-eval.ts'
-      - 'scripts/nix-trace-reads.ts'
-      - 'tests/nix-eval.test.ts'
-      - '.github/workflows/nix-eval.yml'
+    paths: *made-of
 
 concurrency:
   group: nix-eval-${{ github.event_name }}-${{ github.ref }}
@@ -38,7 +31,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - uses: ./.github/actions/nix
+        with:
+          cachix-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
       - uses: actions/setup-node@v7
         with:
           node-version: 24

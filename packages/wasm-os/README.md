@@ -9,7 +9,7 @@ Standalone Chronolog-native Wasm OS reducer (`os/<name>` on `wasi-proc-v3`). Tur
 | `@chronolog/wasm-os` | Reducers, Node/browser host APIs, `chronolog` CLI, and `chronolog-shell.wasm` (about 3 MiB) |
 | `@chronolog/wasm-os-tools` | Optional `/pkg` starter tools (below) |
 | `@chronolog/wasm-os-apps` | Optional compiled continuation app: pi (coding agent) |
-| `@chronolog/wasm-os-nixpkgs` | The preinstalled `/pkg` commands converted from nixpkgs, the image's Python (`/pkg/python3`, also `python` and `py`, the IPython libraries and pip at `/pkg/<name>/lib`, and the wheelhouse at `/pkg/wheels`; `scripts/build-python-image.ts`), and the job builds of its terminal programs. `createOs` needs it unless you pass `packages` or an image root (below) |
+| `@chronolog/wasm-os-nixpkgs` | The preinstalled `/pkg` commands converted from nixpkgs, the image's Python (`/pkg/python3`, also `python` and `py`, the IPython libraries and pip at `/pkg/<name>/lib`, and the wheelhouse at `/pkg/wheels`), and the job builds of its terminal programs. `createOs` needs it unless you pass `packages` or an image root (below) |
 
 ### One image root, shared
 
@@ -30,8 +30,27 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
-### From 0.17.0 to the next
+### From 0.17.0 to 0.18.0
 
+0.18.0 goes with `@chronolog/wasm-os-tools` 0.13.1, `@chronolog/wasm-os-apps` 0.10.0 and `@chronolog/wasm-os-nixpkgs` 0.9.0, on
+Chronolog 0.9.0.
+
+- `node`, `npm` and `npx` of the image are Node.js 24 itself with npm 11 ([Node.js](../../docs/NODEJS.md)): native addons, worker threads,
+  child processes that stream, `fs.watch` that hears of other people's changes. **A page must serve what they ask of the
+  network**: `createOutside` (`@chronolog/wasm-os/outside`), beside `createEgressGateway` for the other programs, and
+  `createDriveWatch` for `fs.watch`. Without them `npm install` waits for good.
+- The programs of the image that a terminal job runs read only the pages of their memory that they touch, so a job of a large
+  program moves less of its state at every step.
+- `sha256sum FILE` and the other sums leave the input of the script around them alone. They read all of it, so a `cat > FILE` after
+  one wrote an empty file.
+- `ps`, `kill`, `pgrep` and `pkill` know every process of the OS, also a game in another window. `listProcesses`
+  (`@chronolog/wasm-os/jobs`) gives a page the same list, and `openLiveSession` takes `onEnd`. `chronolog proc ps` and `signal` without
+  `--topic` are about the whole OS, no longer about `procs`.
+- `test -t` says whether a descriptor is a terminal.
+- `npm --version` and `npx --version` are commands that only read.
+- `lockEnv` takes `image:node` for `node`, `npm` and `npx`, and the preset `coding` has them. An environment of its own that names the
+  small `node` of `@chronolog/wasm-os-tools` hides the image's.
+- A host that kept a prepared image makes a new one when any index of the image changes. It looked at some of them only.
 - `@chronolog/wasm-os/jets` is gone, with `createDefaultJetRegistry`, `ensureDefaultJets` and `jetStatus`: no
   native engine is left. Programs run on the engine of the browser or of Node.
 - Nothing converts to or installs a static RISC-V program any more (`linux-rv64-static`): no OS could run one.
@@ -524,14 +543,14 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/fork` | O(1) `forkComputer` (VFS + SQL + Git + suspended `proc-tree`) |
 | `@chronolog/wasm-os/timeline` | The machine's moments (`machineMoments`), the machine at one of them (`openPast`), restoring a file or folder from it (`restoreFromPast`) and the difference between two machines (`diffMachines`) |
 | `@chronolog/wasm-os/procs` | Cohesive process-tree entrypoint re-exporting `proc-tree`, `proc-templates`, `proc-coprocessor`, `slice-fuel`, `proc-interactions`, `jobs`, `effect-jobs`, `typed-input`, `continuation-file`, `run-output`, `stopped`, `step-refusals`, `http`, `interaction`, `control-surface`, and `persistent-surface` |
-| `@chronolog/wasm-os/live-session` | A page's side of a process that runs live: `openLiveSession`, seats (`takeSeat`, `leaveSeat`), `openLiveProcessIn`, `liveTree` |
+| `@chronolog/wasm-os/live-session` | A page's side of a process that runs live: `openLiveSession` (`onEnd`: the process ended, by a signal say), seats (`takeSeat`, `leaveSeat`), `openLiveProcessIn`, `liveTree` |
 | `@chronolog/wasm-os/live-lines` | The lines by which a game or a simulation is told its ticks and answers with pictures, events and digests: `liveLines` and what reads the answers |
 | `@chronolog/wasm-os/live-process` | The worker's side: `serveLiveProcesses()` runs the process between two commands of the log, with nothing signed or stored |
 | `@chronolog/wasm-os/proc-tree` | Sleep-at-zero-cost resident daemons and process-tree driver (`createProcTreeDriver`). It sizes the steps of a job that runs on by this device's clock, at most about 4 s each ([`slice-fuel.ts`](src/slice-fuel.ts)) |
 | `@chronolog/wasm-os/proc-templates` | Browser-safe zygote / fork template pool helpers for fast interactive launches |
 | `@chronolog/wasm-os/proc-coprocessor` | Browser-safe cross-peer coprocessor & live process activity tracking (`createProcessCoprocessor`) |
 | `@chronolog/wasm-os/proc-interactions` | Browser-safe process interaction protocol: basis guards, checked multi-step `interact`, file guards (`fileGuard`, `guardSave`) |
-| `@chronolog/wasm-os/jobs` | Browser-safe foreground jobs: `foregroundArgv`, `execOnOs`, `imageJobs`, `putJobProgram` |
+| `@chronolog/wasm-os/jobs` | Browser-safe foreground jobs: `foregroundArgv`, `execOnOs`, `imageJobs`, `putJobProgram`; and `listProcesses`, the processes of the whole OS |
 | `@chronolog/wasm-os/effect-jobs` | Browser-safe external-effect job classification (`classifyEffectCommand`, `effectsForJob`, `TOOL_JOBS`) |
 | `@chronolog/wasm-os/typed-input` | Browser-safe chunked terminal input / paste delivery (`createTypedInput`) |
 | `@chronolog/wasm-os/continuation-file` | A job program as the packages ship it: `readContinuationFile(manifest, wasm)` for `<name>.continuation.{json,wasm}`, and the writer |

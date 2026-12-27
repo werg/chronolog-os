@@ -13,7 +13,7 @@ import { putJobProgram } from '../wasm-os/src/jobs.ts'
 import { privateImageCacheDir } from '../wasm-os/src/image-cache.ts'
 import { nixCatalogueCacheDir } from '../wasm-os/src/nix-catalogue-node.ts'
 import { runOnOs } from '../wasm-os/src/os.ts'
-import { FILES, REAL_USES } from './real-uses.ts'
+import { commandsOf, FILES, REAL_USES } from './real-uses.ts'
 
 import type { Cas, CasRef } from '../wasm-os/src/shapes.ts'
 import type { RealUse } from './real-uses.ts'
@@ -23,13 +23,6 @@ export type UseResult = { attr: string, does: string, ok: boolean, missing: stri
 /** Where packages are mounted. */
 const BIN = '/bin/'
 const CHRONOLOG_BUILD = resolve(import.meta.dirname, '../../node_modules/@chronolog/peer-session/provenance.json')
-const COMMAND = /\/bin\/([\w.+-]*\w)/gu
-
-/** The commands a use needs: those it names, and those they start. */
-export function commandsOf(use: RealUse): string[] {
-  const scripts = 'sh' in use ? [use.sh] : [use.before ?? '', '/bin/' + use.argv[0], use.after ?? '']
-  return [...new Set([...scripts.flatMap(script => [...script.matchAll(COMMAND)].map(m => m[1]).filter((s): s is string => s !== undefined)), ...'needs' in use ? use.needs ?? [] : []])]
-}
 
 /** A script with its commands under `bin` and the files it names beside it. */
 export function scriptFor(script: string, bin: string) {

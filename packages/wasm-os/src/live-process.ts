@@ -35,7 +35,7 @@ async function openRecord(proc: ProcRecord, cas: ContentAddressedStore, partitio
         ...(proc.wasi ? { wasi: true, argv: proc.argv, env: proc.env, cwd: proc.cwd, ...(proc.tty ? { tty: proc.tty } : {}) } : {}),
       },
       ...(proc.packages ? { packages: proc.packages } : {}),
-      timeMs: 0, intentId: '0'.repeat(64),
+      timeMs: 0, elapsedMs: 0, intentId: '0'.repeat(64),
     })),
   })
 }
@@ -44,6 +44,7 @@ export function processProgram({ self, partition }: LiveProcessArgs, cas: Conten
   let process: LiveProcess | null = null, tick = 0, seats: readonly (string | null)[] = [], frame: ProcFrame | null = null
   const treeOf = (logged: unknown) => {
     const tree = logged as TreeState | null | undefined, live = tree?.live, proc = live === undefined ? undefined : tree!.procs[live.pid]
+    if (proc?.status === 'killed' || proc?.status === 'exited') refuse(`ENDED:${proc.exitCode ?? ''}`)
     return live === undefined || proc === undefined ? refuse('NOT_OPEN') : { live, proc }
   }
   const running = (): LiveProcess => process ?? refuse('NOT_OPEN')

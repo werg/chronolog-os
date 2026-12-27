@@ -1,11 +1,9 @@
 //! The starter `/pkg/<name>` Wasm tools and where their modules live in `@chronolog/wasm-os-tools`.
 
 import { optionalArtifactPath } from './optional-artifacts.ts'
+import { NODE_LIMITS } from './program-forms.ts'
 
 const toolArtifact = (file: string) => optionalArtifactPath('wasm-os-tools', file)
-
-/** TypeScript needs over 100 MiB for the smallest program. What a program does not use costs nothing. */
-const NODE_LIMITS = Object.freeze({ maxMemoryBytes: 2 * 1024 ** 3 })
 
 // `job`: the program of `@chronolog/wasm-os-tools` (`<job>.continuation.wasm`) that stops where it waits. A process
 // of a job that starts the command runs that one.

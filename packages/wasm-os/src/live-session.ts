@@ -10,13 +10,26 @@ import { observeOperation } from './operation.ts'
 import { submissionError } from './proc-tree.ts'
 
 export type { LivePicture, LiveTopic, LiveTree }
-export type LiveSessionOptions = Omit<LiveTopicOptions, 'neutral' | 'command' | 'named' | 'program'>
+export type LiveSessionOptions = Omit<LiveTopicOptions, 'neutral' | 'command' | 'named' | 'program'> & {
+  /** The process ended in the log, by itself or by a signal (128 and its number). The run is closed. */
+  readonly onEnd?: (exitCode: number) => void
+}
+
+const ENDED = /^LIVE_PROCESS_ENDED:(\d*)$/u
 
 /** Open a run of the live process of the tree `topic`. An input is a short word of the program's own (live-lines.ts). Without a `worker` it runs in this thread. */
-export function openLiveSession(app: LogApplicationSession, options: LiveSessionOptions): Promise<LiveTopic<LivePicture>> {
-  const { topic, worker } = options
+export function openLiveSession(app: LogApplicationSession, given: LiveSessionOptions): Promise<LiveTopic<LivePicture>> {
+  const { onEnd, ...options } = given, { topic, worker, signal, onFault } = options
   const args: LiveProcessArgs = { self: app.id, partition: app.content.visibilityFor(topic) }
-  return openLiveTopic<LivePicture>(app, { ...options, neutral: LIVE_NONE, named: true, program: worker === undefined ? processProgram(args, app.cas) : { name: LIVE_PROCESS, args } })
+  const over = new AbortController()
+  const fault = (error: Error): void => {
+    const ended = ENDED.exec(error.message)
+    if (ended === null) { onFault?.(error); return }
+    if (over.signal.aborted) return
+    over.abort()
+    onEnd?.(Number(ended[1]))
+  }
+  return openLiveTopic<LivePicture>(app, { ...options, onFault: fault, signal: signal === undefined ? over.signal : AbortSignal.any([signal, over.signal]), neutral: LIVE_NONE, named: true, program: worker === undefined ? processProgram(args, app.cas) : { name: LIVE_PROCESS, args } })
 }
 
 /** The tree's live process: its tick, digest and seats, or null while none runs live. */

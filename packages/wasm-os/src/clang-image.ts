@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Browser-safe: the image's C/C++ toolchain as /pkg commands. scripts/build-clang-image.ts packs
+// Browser-safe: the image's C/C++ toolchain as /pkg commands. packages/image packs
 // it (packages/nix-autoport/clang) into packages/nix-autoport/artifacts/clang/ with an index
 // (clang.json). Two programs serve every command:
 //   bin/cc.wasm    the gcc-style driver: cc, gcc, clang, c++, g++, clang++ and ld. Each mounts the toolchain's lib
@@ -33,14 +33,6 @@ export const LLVM_COMMANDS = Object.freeze(['llvm', 'wasm-ld', 'ar', 'ranlib', '
 // and both packages carry them (`tool.limits`), so every run of cc, of the llvm tools it starts and
 // of cc started by make or pip gets them, within the OS descriptor's caps.
 export const CLANG_LIMITS = Object.freeze({ maxFuel: 1_000_000_000_000, maxMemoryBytes: 2 * 1024 ** 3 })
-
-// The packed toolchain (artifacts/clang/) is not committed: it is over 150 MB. It ships as one
-// reproducible archive (a tar.zst of artifacts/clang/), fetched and checked by
-// scripts/fetch-clang-image.ts: the archive by its sha256, then every file against clang.json.
-export const CLANG_IMAGE_ARCHIVE = Object.freeze({
-  url: 'https://github.com/werg/chronolog-os/releases/download/clang-wasi-23.1.0-dc8e0c7af9c3/clang-image-23.1.0-dc8e0c7af9c3.tar.zst',
-  sha256: 'dc8e0c7af9c368516b2f0fa49e125273636b0f17e8cd3ac68b6bde819beb2fa9',
-})
 
 /**
  * Store the toolchain in `cas` and return `{ command: pkgRef }` for CC_COMMANDS and LLVM_COMMANDS.

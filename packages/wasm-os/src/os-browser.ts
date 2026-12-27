@@ -24,6 +24,7 @@ import { COMMAND_SENDERS, RUN_CLOCK } from './jobs.ts'
 import { binaryOutputNote, isSealed, readRunOutput } from './run-output.ts'
 import { bringing, lackingPackages, preparePackages, submitRun, type ProvidePackages } from './run-write.ts'
 import { notRecorded } from './stopped.ts'
+import { SHELL_LIMITS } from './program-forms.ts'
 import { putWasiToolPackage } from './wasi-package.ts'
 import { admitWasmProgram } from './wasm-admit.ts'
 import { canonicalJson } from './internal/util.ts'
@@ -126,10 +127,7 @@ const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/u
 // the cap unless the run or the OS's policy asks for less; a program's package may give it less
 // (Chronolog's docs/WASI_PROCESSES.md, "Program limits").
 const DEFAULT_MAX_MEMORY = 2 * 1024 ** 3
-// The shell's own memory, of which it takes what it uses: `tar`, `sort` and others are part of it. It has no fuel budget of its own: every command it starts runs within it.
-// With it every OS run has a limited program, which Chronolog proves once its process proofs
-// commit packages' limits (upstream DX20).
-export const SHELL_LIMITS = Object.freeze({ maxMemoryBytes: 1024 ** 3 })
+export { SHELL_LIMITS }
 
 /** The shell's package, /pkg/sh, of a stored shell module. */
 export const putShellPackage = async (cas: Cas, wasmRef: CasRef, { builds = null }: { builds?: Record<string, string> | null } = {}): Promise<CasRef> =>
@@ -260,7 +258,7 @@ export async function installOsHostFromBytes(cas: Cas, { shellWasmBytes = null, 
       name: 'chronolog-os/os-topic',
       version: '1.0.0',
       runtime: 'esm-quickjs',
-      files: { 'index.mjs': REDUCERS['os-topic.mjs'], 'accounts.mjs': REDUCERS['accounts.mjs'] },
+      files: { 'index.mjs': REDUCERS['os-topic.mjs'], 'accounts.mjs': REDUCERS['accounts.mjs'], 'processes.mjs': REDUCERS['processes.mjs'] },
       exports: { '.': 'index.mjs' },
       builtins: ['chronolog:derive', 'chronolog:crypto'],
     }, 'public')),

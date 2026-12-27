@@ -35,8 +35,7 @@ export type ImageIndex = { nixpkgsRev: string, packages: ImageIndexPackage[] }
 async function fromImage(cas: Cas, attr: string, catalogue: NixCatalogue): Promise<ResolvedNixPackage | null> {
   const image = await installedImage()
   const pkg = image?.index.packages.find(p => p.attr === attr)
-  // (a checkout has the index before scripts/fetch-os-image.ts brings its files)
-  if (!image || !pkg || !existsSync(join(image.dir, attr, 'autoport.json'))) return null
+  if (!image || !pkg) return null
   const { commands } = await putConvertedPackage(cas, pkg, path => new Uint8Array(readFileSync(join(image.dir, attr, path))))
   const listed = findNixPackage(catalogue, attr)
   const same = listed !== null && listed.commands.every(c => commands[c.name] === c.ref) && listed.commands.length === Object.keys(commands).length

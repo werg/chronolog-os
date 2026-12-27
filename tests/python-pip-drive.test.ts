@@ -30,7 +30,7 @@ import { createKernelSession, procTreeKernelTransport, type KernelReply } from '
 import type { JobSpec, OsApp } from '../packages/wasm-os/src/shapes.ts'
 import { PREINSTALLED_DIR, storeImageBuilds } from '../packages/wasm-os/src/os.ts'
 import { PYTHON_IMAGE_FORMAT, pythonImagePackages } from '../packages/wasm-os/src/preinstalled.ts'
-import { imageSlot, readWheelhouse } from '../scripts/build-python-image.ts'
+import { imageSlot, readWheelhouse } from '../packages/image/python.ts'
 import { interpreterJobProgram, openJobOs, sharedImageContent, osDevConfig } from './job-helpers.ts'
 
 const imageDir = process.env.PYTHON_DYNAMIC_IMAGE
@@ -46,7 +46,7 @@ const CELL_FUEL = 8 * PYTHON_FUEL
 const timeout = 3_600_000
 
 /**
- * The packages a kernel mounts, as build-python-image.ts --from lays them out: the dynamic
+ * The packages a kernel mounts, as packages/image/python.ts lays them out: the dynamic
  * interpreter as /pkg/python3, the committed libraries (pip, IPython) and the wheelhouse at
  * /pkg/wheels. Returns them and the interpreter's bytes as shipped there.
  */

@@ -7,7 +7,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync,
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { admitWasmProgram } from '../packages/wasm-os/src/wasm-admit.ts'
-import { isImageFile } from './fetch-os-image.ts'
+import { changedHere, fetchedImage, imageFiles, readImagePin } from './image.ts'
 import { ownedTempDir } from './owned-temp-dir.ts'
 import { buildTypes } from './build-types.ts'
 import { staleReducers } from './build-reducers.ts'
@@ -45,117 +45,11 @@ function checkArtifactSources() {
   }
 }
 
-// The preinstalled image: every converted package's files, the Python image (python.json lists
-// its files under artifacts/), and the job builds jobs.json lists.
 const imageRoot = join(root, 'packages/nix-autoport')
-/**
- * The package ships the C/C++ toolchain whole or not at all: with clang.json (committed), every
- * file it lists must be in artifacts/<dir>/ with its sha256 (scripts/fetch-clang-image.ts puts
- * them there; they are not committed) and nothing else, so a Desktop built from the package has
- * the compilers its image digest names.
- */
-export function checkClangImage(dir = imageRoot) {
-  const indexPath = join(dir, 'clang.json')
-  if (!existsSync(indexPath)) return
-  const index = JSON.parse(readFileSync(indexPath, 'utf8'))
-  const out = join(dir, 'artifacts', index.dir)
-  assert.ok(existsSync(out), `clang.json without its toolchain: run scripts/fetch-clang-image.ts before packing (${out})`)
-  const present = readdirSync(out, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
-    .map(entry => join(entry.parentPath, entry.name).slice(out.length + 1)).sort()
-  assert.deepEqual(present, Object.keys(index.files).sort(), 'the toolchain in artifacts/ is not the one clang.json lists: fetch it again')
-  for (const [path, digest] of Object.entries(index.files)) {
-    assert.equal(createHash('sha256').update(readFileSync(join(out, path))).digest('hex'), digest, `toolchain file drift: ${path}`)
-  }
-}
-
-/**
- * The package ships the image's fetched files whole: every file that image-files.json (committed)
- * lists must be below the image with its sha256 (scripts/fetch-os-image.ts puts them there; they
- * are not committed), and no other file may sit where they go, so the package is the indexed image.
- */
-export function checkFetchedImage(dir = imageRoot) {
-  const indexPath = join(dir, 'image-files.json')
-  const index = JSON.parse(readFileSync(indexPath, 'utf8'))
-  const present = ['artifacts', 'jobs'].flatMap(top => existsSync(join(dir, top))
-    ? readdirSync(join(dir, top), { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
-      .map(entry => join(entry.parentPath, entry.name).slice(dir.length + 1))
-    : []).filter(isImageFile).sort()
-  assert.deepEqual(present, Object.keys(index.files).sort(), 'the image files are not the ones image-files.json lists: run scripts/fetch-os-image.ts before packing')
-  for (const [path, digest] of Object.entries(index.files)) {
-    assert.equal(createHash('sha256').update(readFileSync(join(dir, path))).digest('hex'), digest, `image file drift: ${path}`)
-  }
-}
-
-/**
- * The package ships the prebuilt tool builds whole: with tool-builds.json (committed), every build
- * it names must be below artifacts/<dir>/ as the bytes it counts (scripts/build-tool-builds.ts makes
- * them), and no other file may sit there, so a pin the image makes names a build hosts can serve.
- */
-export function checkToolBuilds(dir = imageRoot) {
-  const indexPath = join(dir, 'tool-builds.json')
-  if (!existsSync(indexPath)) return
-  const index: { dir: string, programs: Record<string, { root: string, bytes: number }> } = JSON.parse(readFileSync(indexPath, 'utf8'))
-  const out = join(dir, 'artifacts', index.dir)
-  const present = existsSync(out) ? readdirSync(out).sort() : []
-  assert.deepEqual(present, [...new Set(Object.values(index.programs).map(program => `${program.root}.wasm`))].sort(),
-    'the tool builds in artifacts/ are not the ones tool-builds.json lists: run scripts/build-tool-builds.ts (or fetch the image) before packing')
-  for (const [key, program] of Object.entries(index.programs)) {
-    assert.equal(readFileSync(join(out, `${program.root}.wasm`)).byteLength, program.bytes, `tool build drift: ${key}`)
-  }
-}
-
-/** The package ships the Rust toolchain (rust.json) and Node.js (node.json) whole: the files in artifacts/ are those that the index lists. */
-export function checkListedImage(name: string, dir = imageRoot) {
-  const indexPath = join(dir, `${name}.json`)
-  if (!existsSync(indexPath)) return
-  const index: { dir: string, files: Record<string, string> } = JSON.parse(readFileSync(indexPath, 'utf8'))
-  const out = join(dir, 'artifacts', index.dir)
-  assert.ok(existsSync(out), `${name}.json without its files: run scripts/build-${name}-image.ts or scripts/fetch-os-image.ts before packing (${out})`)
-  const present = readdirSync(out, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
-    .map(entry => join(entry.parentPath, entry.name).slice(out.length + 1)).sort()
-  assert.deepEqual(present, Object.keys(index.files).sort(), `the files in artifacts/${index.dir}/ are not the ones ${name}.json lists: fetch or rebuild them`)
-  for (const [path, digest] of Object.entries(index.files)) {
-    assert.equal(createHash('sha256').update(readFileSync(join(out, path))).digest('hex'), digest, `${name} file drift: ${path}`)
-  }
-}
-
-/**
- * The package ships the Python image whole: with python.json (committed), every file it lists (the
- * interpreter's, each library's, the wheelhouse's and the builds', which the interpreter package
- * pins by ref) must be in artifacts/<dir>/ with its sha256 (scripts/build-python-image.ts
- * writes these shipping files), so no pinned ref names a file the package lacks.
- */
-export function checkPythonImage(dir = imageRoot) {
-  const indexPath = join(dir, 'python.json')
-  if (!existsSync(indexPath)) return
-  const index = JSON.parse(readFileSync(indexPath, 'utf8'))
-  const parts = [index.python, ...(index.libraries ?? []), index.wheelhouse, index.builds, index.jobBuilds].filter(part => part !== undefined)
-  for (const part of parts) {
-    const out = join(dir, 'artifacts', part.dir)
-    for (const [path, digest] of Object.entries(part.files)) {
-      const file = join(out, path)
-      assert.ok(existsSync(file), `python.json lists ${part.dir}/${path}, which artifacts/ lacks: run scripts/build-python-image.ts before packing`)
-      assert.equal(createHash('sha256').update(readFileSync(file)).digest('hex'), digest, `Python image file drift: ${part.dir}/${path}`)
-    }
-  }
-  if (index.builds !== undefined) {
-    for (const key of Object.keys(index.builds.programs)) assert.ok(Object.hasOwn(index.builds.files, `${key}.wasm`), `python.json names build ${key} without its file`)
-  }
-}
-
-function imageFiles() {
-  JSON.parse(readFileSync(join(imageRoot, 'python.json'), 'utf8'))
-  // The C/C++ toolchain's index once scripts/build-clang-image.ts has packed it.
-  const clang = existsSync(join(imageRoot, 'clang.json')) ? ['clang.json'] : []
-  const rust = existsSync(join(imageRoot, 'rust.json')) ? ['rust.json'] : []
-  const node = existsSync(join(imageRoot, 'node.json')) ? ['node.json'] : []
-  const toolBuilds = existsSync(join(imageRoot, 'tool-builds.json')) ? ['tool-builds.json'] : []
-  const files = ['package.json', 'preinstalled.json', 'python.json', ...clang, ...rust, ...node, ...toolBuilds, ...readdirSync(join(imageRoot, 'artifacts'), { recursive: true, withFileTypes: true })
-    .filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name).slice(imageRoot.length + 1))]
-  const jobs: { programs: Record<string, { file: string, aliasOf?: string }> } = JSON.parse(readFileSync(join(imageRoot, 'jobs.json'), 'utf8'))
-  files.push('jobs.json')
-  for (const file of new Set(Object.values(jobs.programs).filter(entry => entry.aliasOf === undefined).map(entry => entry.file))) files.push(file, file.replace(/\.wasm$/u, '.json'))
-  return files.sort()
+/** The package ships the image that packages/image/image.json names, each file as it was fetched, so no pin in it names what the package lacks. */
+export function checkImage(dir = imageRoot, pin = readImagePin()) {
+  assert.equal(fetchedImage(dir), pin.sha256, 'another image is here than packages/image/image.json names: run node scripts/image.ts before packing')
+  assert.equal(changedHere(dir), null, 'a file of the image is not as it was fetched: run node scripts/image.ts --force before packing')
 }
 
 // Release jobs retain exactly the archives exercised by the external consumer.
@@ -236,7 +130,7 @@ function checkPackages(destination?: string) {
     assert.equal(packs.length, 4)
     const image = packs.pop()!
     assert.equal(image.name, '@chronolog/wasm-os-nixpkgs')
-    assert.deepEqual(image.files.map(f => f.path).filter(path => !/^(LICENSE|README)[^/]*$/u.test(path)).sort(), imageFiles(), 'image drift')
+    assert.deepEqual(image.files.map(f => f.path).filter(path => !/^(LICENSE|README)[^/]*$/u.test(path)).sort(), ['package.json', ...imageFiles(imageRoot)].sort(), 'image drift')
     for (const pack of packs) {
       const files = packageArtifacts[pack.name.replace('@chronolog/', '') as keyof typeof packageArtifacts]
       assert.deepEqual(pack.files.filter(f => f.path.startsWith('artifacts/')).map(f => f.path).sort(),
@@ -288,12 +182,7 @@ function checkPackages(destination?: string) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   assert.deepEqual(staleReducers(), [], 'the reducers a page stores are not the ones in src/: run npm run build:reducers')
   checkArtifactSources()
-  checkFetchedImage()
-  checkToolBuilds()
-  checkClangImage()
-  checkListedImage('rust')
-  checkListedImage('node')
-  checkPythonImage()
+  checkImage()
   const release = process.argv.indexOf('--release-dir')
   if (release !== -1) {
     const releaseDir = process.argv[release + 1]

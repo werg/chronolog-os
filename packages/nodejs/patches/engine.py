@@ -126,4 +126,6 @@ namespace
 '''),('''  auto *interrupts = static_cast<napi_runtime_interrupts__ *>(opaque);
   for (napi_env env''','''  auto *interrupts = static_cast<napi_runtime_interrupts__ *>(opaque);
   __chronolog_signals_poll();
-  for (napi_env env'''))
+  for (napi_env env'''),
+# QuickJS 0.19 hands the handler the context that is running
+('int runtime_interrupt_handler(JSRuntime *rt, void *opaque)','int runtime_interrupt_handler(JSContext *ctx, void *opaque)'),('previous_handler(rt, interrupts->previous_opaque)','previous_handler(ctx, interrupts->previous_opaque)'))

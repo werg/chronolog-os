@@ -9,11 +9,11 @@ const argv = process.argv.slice(2), sites = new Set(['https://registry.npmjs.org
 let limit = 100, steps = false, counts = false
 while (argv.length && argv[0] !== '--') { const option = argv.shift(), value = argv.shift() ?? ''; if (option === '-a') sites.add(value); else if (option === '-t') limit = Number(value); else if (option === '-v') { counts = value === 'counts'; steps = counts || value === 'steps' } else throw new Error(`no option ${option}`) }
 argv.shift()
-if (!existsSync(new URL('../nix-autoport/node.json', import.meta.url))) throw new Error('no Node.js in the image here: scripts/build-node-image.ts --from <the folder of build.sh>, then scripts/build-job-programs.ts --changed')
+if (!existsSync(new URL('../nix-autoport/node.json', import.meta.url))) throw new Error('no Node.js in the image here: node scripts/image.ts, or node scripts/image.ts build after a change')
 const ended: (() => unknown)[] = [], from = Date.now(), seconds = () => `${((Date.now() - from) / 1000).toFixed(1)} s`
 const os = await openJobOs({ after: run => { ended.push(run) } }, () => ({}), { os: {} })
 let sent = 0, bytes = 0
-const outside = createOutside(os.app, { owner: 'alice', submitOptions: { attest: true },
+const outside = createOutside(os.app, { owner: 'alice',
   approve: ({ origin }) => { if (sites.has(origin)) return 'origin'; console.error(`refused: ${origin} (-a ${origin})`); return 'denied' },
   onDone: done => { sent++; bytes += done.bytes; if (done.error !== null) console.error(`request ${done.url}: ${done.error}`) }, onError: error => console.error('request:', error) })
 outside.start()

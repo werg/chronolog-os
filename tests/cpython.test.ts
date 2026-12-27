@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The image's CPython (python.json) is the OS's one Python, built from source (scripts/build-python-image.ts
+// The image's CPython (python.json) is the OS's one Python, built from source (packages/image/python.ts
 // copies it from the nix image): an environment locks it as `image:python3`, and every
 // mounted library (/pkg/<name>/lib) is on its path. IPython runs one-shot from the same image.
 import assert from 'node:assert/strict'
@@ -99,7 +99,7 @@ test('the image\'s Python starts from bytecode alone, and ours is of the source 
 for name in ${JSON.stringify(Object.keys(PYTHON_DRIVERS).map(path => '/pkg/python3/lib/' + path))}:
     with open(name, 'rb') as source, open(util.cache_from_source(name), 'rb') as made:
         if made.read(16)[8:] != util.source_hash(source.read()): print(name)`])
-  assert.deepEqual([stale.exitCode, stale.stdout, stale.stderr], [0, '', ''], 'stale: node scripts/build-python-image.ts --drivers')
+  assert.deepEqual([stale.exitCode, stale.stdout, stale.stderr], [0, '', ''], 'stale: the image needs making anew, node scripts/image.ts build')
 })
 
 test('an environment locks the image\'s Python, and its command reads CSV and commits JSON to the signed drive', { timeout: 300_000 }, async t => {

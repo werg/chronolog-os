@@ -2,6 +2,7 @@ import { procTreeComponent as component } from 'chronolog/proc-tree'
 import { componentProgram } from 'chronolog/reducer'
 import { applySent, fieldsMatch } from './staged-topic.ts'
 import { noteKernelRuns } from './kernel-runs.ts'
+import { sendSignals, SIGNALS_TOPIC, TREE_SIGNALS } from './processes.ts'
 import { LIVE_ACTIONS, liveAction, type LiveTree } from './live-tree.ts'
 import { get as prollyGet } from 'chronolog:prolly'
 import { canonicalJson, sha256 } from 'chronolog:crypto'
@@ -39,7 +40,6 @@ export type ProcTreeComponent = { reduce(state: TreeState | null, tx: ProcTx, ct
 const procTreeComponent = ((component as unknown) as ProcTreeComponent)
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object'
 const denied = (action: string): Refusal => ({ ok: false, code: `proc:${action}_denied` })
-const signalNames = new Set(['SIGHUP', 'SIGINT', 'SIGQUIT', 'SIGKILL', 'SIGUSR1', 'SIGUSR2', 'SIGTERM', 'SIGWINCH'])
 const hex = /^[a-f0-9]{64}$/u
 const anyObj = { type: 'object', properties: {}, additionalProperties: true }
 const own = <T>(map: Record<string, T> | null | undefined, key: string | null | undefined): T | null => map && key != null && Object.hasOwn(map, key) ? map[key] ?? null : null
@@ -146,7 +146,12 @@ const TEMPLATE_SEEDS = ['initialCheckpointRoot', 'initialRamRoot', 'initialStdou
 function reduceProc(state: TreeState, tx: ProcTx, ctx: ProcContext, virtualReceipt: boolean = false, tick: boolean = false): ProcDone | Refusal {
   const { action, pid, parentPid, step, signal, immediate } = tx.payload
   // What a live process reads is its ticks (live-tree.ts). Anything else would end the game, or make it another one than the players have
-  if (action === 'deliver' && !tick && state?.live !== undefined && state.live.pid === pid) return refuse('live_input')
+  const live = state?.live !== undefined && state.live.pid === pid
+  if (action === 'deliver' && !tick && live) return refuse('live_input')
+  // So it has no signals to take either: it ends by one at once. A signal that waited for it would refuse every stretch played since
+  if (action === 'signal' && live && immediate !== true) {
+    return signal === 'SIGWINCH' ? { ok: true, state, events: [] } : reduceProc(state, { ...tx, payload: { ...tx.payload, immediate: true } }, ctx)
+  }
   const rootSpawn = action === 'spawn' && !(typeof parentPid === 'string' && parentPid.length > 0)
   // Use the signed target on both direct and staged spawns. Descendants
   // are admitted by the component only when their parent is in this tree.
@@ -430,6 +435,14 @@ function start(state: TreeState, tx: ProcTx, ctx: ProcContext): ProcOutcome {
   return protectLaunch(applyJob(next, tx, ctx, launch.source, launch.spawn), launch.spawn, tx.payload.protectFile, ctx)
 }
 
+/** A shell may send signals to the processes of the OS, unless this tree's ceiling says otherwise. */
+function withSignals(spawn: JobSpawn, state: TreeState | null, ctx: ProcContext): JobSpawn {
+  const ceiling = (ctx.config?.capabilities as import('./shapes.ts').ProcCapabilities | undefined)?.topicWrites
+  if (spawn.env.CHRONOLOG_PROCESS === undefined || (ceiling !== undefined && !ceiling.includes(SIGNALS_TOPIC))) return spawn
+  const writes = spawn.capabilities?.topicWrites ?? ceiling ?? [state?.drive ?? 'vfs']
+  return { ...spawn, capabilities: { ...spawn.capabilities, topicWrites: [...new Set([...writes, SIGNALS_TOPIC])].sort() } }
+}
+
 /** What other topics sent this tree. */
 function applyFrom(state: TreeState, tx: ProcTx, ctx: ProcContext): ProcOutcome {
   const source = (tx.from as { topic: string }).topic
@@ -437,14 +450,17 @@ function applyFrom(state: TreeState, tx: ProcTx, ctx: ProcContext): ProcOutcome 
     // An OS topic's exec: its reducer chose the job build, account environment and budget, and checked that a `start` follows.
     if (command === 'spawn' && source.startsWith('os/') &&
         (fieldsMatch(input, SPAWN_FIELDS) || fieldsMatch(input, SPAWN_WITH_CAPABILITIES))) {
-      const spawn = ((input as unknown) as JobSpawn) // the OS reducer wrote these fields
+      const spawn = withSignals((input as unknown) as JobSpawn, next, ctx) // the OS reducer wrote these fields
       if (own(next?.launches, spawn.pid) !== null) return refuse('pid_exists')
       return { ok: true, state: { ...next, launches: { ...next?.launches, [spawn.pid]: { source, spawn } } }, events: [] }
     }
     if (command === 'deliver' && fieldsMatch(input, ['pid', 'data']) && typeof input.data === 'string') {
       return reduceProc(next, { ...tx, payload: { ...input, action: 'deliver', kind: 'message' } }, ctx)
     }
-    if (command === 'signal' && fieldsMatch(input, ['pid', 'signal']) && signalNames.has((input.signal as string))) {
+    if (command === 'signal' && fieldsMatch(input, ['pid', 'signal']) && TREE_SIGNALS.includes(input.signal as string)) {
+      // It ended since whoever sent this looked, or by an earlier one of the same write
+      const proc = procOf(next, input.pid)
+      if (proc !== null && !liveProc(proc)) return { ok: true, state: next, events: [] }
       return reduceProc(next, { ...tx, payload: { ...input, action: 'signal' } }, ctx)
     }
     return { ok: false, code: 'proc:invalid_staged_write' }
@@ -463,6 +479,23 @@ function act(state: TreeState, tx: ProcTx, ctx: ProcContext): ProcOutcome {
   return tx.payload.action === 'applyFrom' ? applyFrom(state, tx, ctx) : reduceProc(state, tx, ctx)
 }
 
+/** The signals that a program sent to processes of the OS go to their trees; one for this tree arrives here. */
+function passSignals(result: ProcOutcome, tx: ProcTx, ctx: ProcContext): ProcOutcome {
+  if (!result.ok || result.applies === undefined) return result
+  const sent = sendSignals(result.applies)
+  if (sent === null) return refuse('invalid_signal')
+  const here = tx.updates[tx.updateIndex]?.topic, own = sent.filter(({ topic }) => topic === here).flatMap(({ commands }) => commands)
+  let { state } = result
+  for (const { arguments: args } of own) {
+    if (!liveProc(procOf(state, args.pid))) continue
+    const signalled = reduceProc(state, { ...tx, payload: { ...args, action: 'signal' } }, ctx)
+    if (!signalled.ok) return signalled
+    ;({ state } = signalled)
+  }
+  const { applies: _, ...rest } = result, applies = sent.filter(({ topic }) => topic !== here)
+  return { ...rest, state, ...(applies.length > 0 ? { applies } : {}) }
+}
+
 /** The processes that ran in this part, which wrote files, name the step (`savedStep`). */
 function noteSaved(before: TreeState | null, state: TreeState): TreeState {
   const procs = { ...state.procs }
@@ -479,7 +512,7 @@ export default componentProgram({
     // They go to the drive right after this part, as its author (`applies`, Chronolog
     // docs/PARALLEL_FOLDS.md). A drive that refuses one refuses the operation, so no program goes on as
     // if its file were there.
-    const result = act(state, tx, ctx)
+    const result = passSignals(act(state, tx, ctx), tx, ctx)
     if (!result.ok || !result.applies?.some(({ topic }) => topic === (result.state.drive ?? 'vfs'))) return result
     return { ...result, state: noteSaved(state, result.state) }
   },
