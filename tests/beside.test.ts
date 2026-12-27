@@ -29,6 +29,11 @@ while True: time.sleep(1)' & while [ ! -e up ]; do :; done; kill $!; wait %1; ec
   ['timeout ends a program that computes for ever', `timeout 1 python3 -c 'print("on", flush=True)
 while True: pass'; echo $?; timeout 5 python3 -c 'print("in time"); exit(3)'; echo $?`, 'on\n124\nin time\n3\n', 0, 'Terminated'],
   ['a script that is ended has written what it printed', `timeout 1 sh -c 'echo on; while :; do :; done'; echo $?`, 'on\n124\n', 0, 'Terminated'],
+  ['a program with a redirection writes after what came before it', `echo one; python3 -c 'print("two")' 2>/dev/null; echo three`, 'one\ntwo\nthree\n', 0],
+  ['so do its errors, where its output goes to a file', `sh -c 'echo one; python3 -c "import sys; print(2, file=sys.stderr)" >/dev/null; echo three' 2>&1`, 'one\n2\nthree\n', 0],
+  ['and a program after exec has put errors elsewhere', `exec 2>/dev/null; echo one; python3 -c 'print("two")'; echo three`, 'one\ntwo\nthree\n', 0],
+  ['also in a block', `exec 2>/dev/null; { echo one; python3 -c 'print("two")'; echo three; }`, 'one\ntwo\nthree\n', 0],
+  ['and in a block that has the redirection', `{ echo one; python3 -c 'print("two")'; nosuchprogram; } 2>/dev/null; echo three`, 'one\ntwo\nthree\n', 0],
   ['what is not there is refused', `nosuchprogram & wait $!; echo $?`, '127\n', 0, 'nosuchprogram'],
   ['xargs -P keeps the order', `seq 1 12 | xargs -P 4 -n 1 sh -c 'echo n$0'`, Array.from({ length: 12 }, (_, i) => `n${i + 1}\n`).join(''), 0],
   ['xargs -P tells that one failed', `seq 1 3 | xargs -P 0 -I N python3 -c 'print(N); exit(N == 2)'; echo $?`, '1\n2\n3\n123\n', 0],
