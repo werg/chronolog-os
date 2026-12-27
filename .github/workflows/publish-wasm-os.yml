@@ -353,6 +353,8 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
+      - name: Fetch what the live processes read and what must go with them
+        run: npm run build:wasm-os:live -- --data
       - run: npm run chronolog:check -- --allow-canary
       - run: npm run check:consistency
       - name: Stamp canary versions, pack, and publish via GitHub OIDC (--tag canary)

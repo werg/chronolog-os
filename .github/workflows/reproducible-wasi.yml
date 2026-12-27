@@ -148,6 +148,8 @@ jobs:
       - name: Require a byte-identical and complete command set
         run: |
           node scripts/verify-wasi-builds.ts first second verified
+      - name: Fetch what the live processes read and what must go with them
+        run: npm run build:wasm-os:live -- --data
       - name: Exercise the verified builds in the log
         run: |
           mkdir -p packages/specialty/artifacts
