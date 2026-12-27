@@ -17,7 +17,9 @@ for (const [name, dir] of pkgs) {
   const walk = (at: string) => { for (const n of readdirSync(join(dir, at))) { const p = at ? `${at}/${n}` : n; if (statSync(join(dir, p)).isDirectory()) walk(p); else files[p] = new Uint8Array(readFileSync(join(dir, p))) } }
   walk('')
   const { ref: libRoot } = await putTreeDag(cas, files, 'public')
-  packages[name] = (await putPackageDag(cas, { runtime: 'wasi-proc-v3', files: { [`bin/${name}.wasm`]: bytes }, tool: { bin: { [name]: `bin/${name}.wasm` }, libRoot, limits: { maxMemoryBytes: mem * 1048576 } } } as never, 'public')).ref
+  const names = name === 'node' ? ['node', 'npm', 'npx'] : [name]
+  const { ref } = await putPackageDag(cas, { runtime: 'wasi-proc-v3', files: { [`bin/${name}.wasm`]: bytes }, tool: { bin: Object.fromEntries(names.map(command => [command, `bin/${name}.wasm`])), libRoot, limits: { maxMemoryBytes: mem * 1048576 } } } as never, 'public')
+  for (const command of names) packages[command] = ref
 }
 for (const [file, names] of commands) for (const name of names.split(',')) {
   packages[name] = (await putPackageDag(cas, { runtime: 'wasi-proc-v3', files: { 'bin/sh.wasm': new Uint8Array(readFileSync(file)) }, tool: { bin: { [name]: 'bin/sh.wasm' }, limits: { maxMemoryBytes: 64 << 20 } } } as never, 'public')).ref
