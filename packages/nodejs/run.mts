@@ -4,7 +4,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { executeWasiProcV3 } from '@chronolog/materializer'
-import { casRef, ContentAddressedStore, MemoryBytesStore, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/records'
+import { casRef, ContentAddressedStore, MemoryBytesStore, putBlobDag, putPackageDag, putTreeDag, readBlobDag } from '@chronolog/peer-session/kernel'
 const argv = process.argv.slice(2), file = argv.shift()!, pkgs: [string, string][] = [], commands: [string, string][] = [], env: Record<string, string> = { UID: '0', HOME: '/tmp', USER: 'me', PATH: '/usr/bin' }
 let mem = 1024, fuel = 20_000_000_000, stdin = '', times = 1
 while (argv.length && argv[0] !== '--') { const o = argv.shift(), v = argv.shift()!; if (o === '-p') pkgs.push(v.split('=') as [string, string]); if (o === '-e') { const i = v.indexOf('='); env[v.slice(0, i)] = v.slice(i + 1) } if (o === '-m') mem = +v; if (o === '-f') fuel = +v; if (o === '-P') commands.push(v.split('=') as [string, string]); if (o === '-n') times = +v; if (o === '-i') stdin = readFileSync(v, 'utf8') }
@@ -31,7 +31,7 @@ const run = () => executeWasiProcV3({ cas: cas as unknown as Parameters<typeof e
 for (; times > 1; times--) { const t = performance.now(); await run(); console.error(`run ${(performance.now() - t).toFixed(0)} ms`) }
 const t1 = performance.now(), { output } = await run()
 const o = output as Record<string, unknown>
-if (o.stdoutRef) { const { readBlobDag } = await import('@chronolog/records'); process.stdout.write(Buffer.from(await readBlobDag(cas, String(o.stdoutRef).replace('cas:sha256-', '') as never, 'public' as never) as Uint8Array)) } else process.stdout.write(String(o.stdout ?? '')); process.stderr.write(String(o.stderr ?? ''))
+if (o.stdoutRef) { process.stdout.write(Buffer.from(await readBlobDag(cas, String(o.stdoutRef).replace('cas:sha256-', '') as never, 'public' as never) as Uint8Array)) } else process.stdout.write(String(o.stdout ?? '')); process.stderr.write(String(o.stderr ?? ''))
 const { stdout, stderr, commands: _, ...rest } = o
 process.exitCode = o.rejected ? 1 : Number(o.exitCode ?? 1)
 console.error(`[${o.exitCode ?? o.rejected}] put ${(t1 - t0).toFixed(0)} ms, run ${(performance.now() - t1).toFixed(0)} ms`, JSON.stringify(rest).slice(0, 600))

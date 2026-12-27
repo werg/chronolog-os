@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # build.sh <step>…: Node.js for Chronolog OS (docs/NODEJS.md), in the folder NODE_BUILD (Linux; x64 or arm64; 3 GB).
-#   src      Edge.js (Node 24's own library, libuv and OpenSSL over QuickJS), quickjs-ng 0.19.0, a few files of Node's that it lacks, and wasi-sdk at the versions below
+#   src      what sources.json names: Edge.js (Node 24's own library, libuv and OpenSSL over QuickJS), quickjs-ng 0.19.0, a few files of Node's that it lacks, npm; and wasi-sdk
 #   posix    our C library, packages/wasi-posix
 #   ssl      OpenSSL
 #   patch    our changes to Edge.js; a file that stays as it is keeps its time, so only what changed is compiled again
@@ -13,7 +13,7 @@
 #   compiled npm's modules compiled, data/npm/.compiled, likewise
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); X=${NODE_BUILD:?a folder for sources and objects}; J=${J:-4}; SDK=$X/sdk
-EDGE=5957e7b37fc8a84e3df4eca8d7f6f91a0c53fe5d QUICKJS=1be9d97be830a174ac53ff64fa3d819d264c62df; NODE=refs/tags/v24.13.0 WASI_SDK=34 NPM=11.21.3 NPM_SHA=ee5fc68e724c4bdba38db9d96d9c661d4e736e4be7001ae44d2fbbaa52159514
+WASI_SDK=34 NPM=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["archives"]["npm"]["version"])' "$HERE/sources.json")
 mkdir -p "$X"; cd "$X"; export PATH=$SDK/bin:$PATH NODE_PORT=$HERE
 # Nothing in the program says where or when it was built
 # File names are sorted alike everywhere: their order is that of the program's parts
@@ -22,11 +22,7 @@ F="$MAP --target=wasm32-wasip1-threads --sysroot=$SDK/share/wasi-sysroot -pthrea
 src() {
   local arch; arch=$(uname -m); [ "$arch" = aarch64 ] && arch=arm64
   [ -d sdk ] || { mkdir sdk; curl -fsSL "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$WASI_SDK/wasi-sdk-$WASI_SDK.0-$arch-linux.tar.gz" | tar xz -C sdk --strip-components 1; }
-  [ -d edgejs ] || { git init -q edgejs; git -C edgejs fetch -q --depth 1 https://github.com/wasmerio/edgejs "$EDGE"; git -C edgejs checkout -q FETCH_HEAD; git -C edgejs submodule update -q --init --depth 1 deps/libuv-wasix napi ssl-certs test; git -C edgejs/napi submodule update -q --init --depth 1; }
-  # Upstream's QuickJS in place of Edge's older copy, with what that one adds to it
-  local q=edgejs/napi/quickjs/deps/quickjs
-  [ "$(git -C $q log -1 --format=%s)" = "$QUICKJS" ] || { git -C $q fetch -q --depth 1 https://github.com/quickjs-ng/quickjs "$QUICKJS" && git -C $q checkout -q -f FETCH_HEAD && git -C $q apply "$HERE/quickjs-napi.patch" && git -C $q -c user.name=build -c user.email=build commit -qam "$QUICKJS"; } || exit 1
-  [ -d node ] || { git init -q node; git -C node sparse-checkout set --no-cone /deps/uvwasi /src/node_wasi.cc /src/node_options.cc /src/node_options.h /deps/histogram /deps/amaro/dist/index.js /deps/amaro/package.json; git -C node fetch -q --depth 1 --filter=blob:none https://github.com/nodejs/node "$NODE"; git -C node checkout -q FETCH_HEAD; }
+  python3 "$HERE/sources.py" "$X"
 }
 posix() {
   mkdir -p posix/build; rsync -a --delete "$HERE/../wasi-posix/src" "$HERE/../wasi-posix/include" posix/; rm -f posix/build/*
@@ -38,7 +34,7 @@ posix() {
 ssl() {
   rm -rf ssl; cp -r edgejs/deps/openssl/openssl ssl; cd ssl
   CC="$SDK/bin/clang $F -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_PROCESS_CLOCKS" AR=llvm-ar RANLIB=llvm-ranlib \
-    ./Configure linux-generic32 -static no-shared no-pic no-asm no-dso no-tests no-apps no-afalgeng no-async no-secure-memory no-docs threads -DUSE_TIMEGM > conf.log 2>&1 || tail -5 conf.log
+    perl ./Configure linux-generic32 -static no-shared no-pic no-asm no-dso no-tests no-apps no-afalgeng no-async no-secure-memory no-docs threads -DUSE_TIMEGM > conf.log 2>&1 || tail -5 conf.log
   make -j$J build_generated > gen.log 2>&1; perl util/mkbuildinf.pl clang wasm32-wasi > crypto/buildinf.h; make -j$J libcrypto.a libssl.a > make.log 2>&1; grep -m12 "error:" make.log; ls -la libcrypto.a libssl.a; cd ..
 }
 patch() { python3 "$HERE/patch.py" edgejs; }
@@ -69,7 +65,6 @@ headers() {
   cp "$HERE/addons/common.gypi" $to/; echo '{"variables":{"napi_build_version":"10","node_prefix":"/pkg/node/lib"},"target_defaults":{}}' > $to/config.gypi
 }
 npm() {
-  [ -f npm-$NPM.tgz ] || curl -fsSL "https://registry.npmjs.org/npm/-/npm-$NPM.tgz" -o npm-$NPM.tgz; echo "$NPM_SHA  npm-$NPM.tgz" | sha256sum -c --quiet || return 1
   rm -rf data/npm; mkdir -p data/npm; tar xzf npm-$NPM.tgz -C data/npm --strip-components 1; rm -rf data/npm/{docs,man}; cp "$HERE/programs/npmrc" data/npm/npmrc; cp "$HERE"/programs/{twins,prebuilds}.cjs data/npm/lib/
   python3 - data/npm/node_modules/@npmcli/arborist/lib/arborist/reify.js <<'E'
 import sys

@@ -1,0 +1,18 @@
+{
+  "folders": {
+    "edgejs": { "url": "https://github.com/wasmerio/edgejs", "rev": "5957e7b37fc8a84e3df4eca8d7f6f91a0c53fe5d", "hash": "sha256-/6jVacE8PS11P5l9HTtR1qm4Kobu1xkxNEZqHKM8fxY=" },
+    "edgejs/deps/libuv-wasix": { "url": "https://github.com/wasix-org/libuv", "rev": "6fe6259894375cef3a7289d7dcc0a35e539191b3", "hash": "sha256-hUTUxep8XJu3DGF8do+/fUNnovao6bS+XgZX5CpmxEI=" },
+    "edgejs/napi": { "url": "https://github.com/wasmerio/napi", "rev": "f33cd8afc9f2628d5379d8fbd84074794d5827bd", "hash": "sha256-mVCg/cDl84paLhCYoqKhjSV8VVZ9qyjbCmQ+A5aEb+k=" },
+    "edgejs/napi/quickjs/deps/quickjs": { "url": "https://github.com/quickjs-ng/quickjs", "rev": "1be9d97be830a174ac53ff64fa3d819d264c62df", "patch": "quickjs-napi.patch", "hash": "sha256-3zmao8nNGdaW0NOoVS8LzKQgxd0bth9B+6L0vPoKkEU=" },
+    "node": {
+      "url": "https://github.com/nodejs/node", "rev": "def0bdf8abee441cfcbf793a8dc24a6f3b899573",
+      "only": ["/deps/uvwasi", "/src/node_wasi.cc", "/src/node_options.cc", "/src/node_options.h", "/deps/histogram", "/deps/amaro/dist/index.js", "/deps/amaro/package.json"],
+      "hash": "sha256-CHkmzjhoMS4NPpUhgR6wLo1HfX5wsxmurFvJ+V8npc0="
+    }
+  },
+  "tests": { "edgejs/test": { "url": "https://github.com/Arshia001/node-test", "rev": "cb10bbef8926cd3c6f961394fa81eeda2b689541" } },
+  "archives": {
+    "npm": { "version": "11.21.3", "url": "https://registry.npmjs.org/npm/-/npm-11.21.3.tgz", "hash": "sha256-7l/GjnJMS9ujjbnZbZxmHU5zbkvnABrkTS+7qlIVlRQ=" },
+    "sqlite": { "version": "3540100", "url": "https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip", "hash": "sha256-CpyONDUtrUYAaqgoNtU4O/+dxryc5aYFU8Baow5q0fk=" }
+  }
+}
