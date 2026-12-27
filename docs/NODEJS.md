@@ -57,6 +57,12 @@ Gemini CLI with its full-screen interface.
 
 `suite.mts` runs Node's own tests. `WebAssembly` has its [own tests](../packages/nodejs/webassembly/README.md#tests).
 
+## Start time
+
+A script's text is kept once, and a function in a compiled form is read when a program first makes it (`patches/zz-code.py`). So a start
+pays for the functions it uses. Node's own library is always read this way. For a program's files, set Node's `NODE_COMPILE_CACHE` to a
+folder: the first run writes their compiled forms there. Gemini CLI then starts for 5.2 billion operations instead of 24.
+
 ## Requests to other hosts
 
 A program has no network of its own. `lib/outside.js` ends a socket to an outside host inside the process, at an HTTP server of
