@@ -61,9 +61,9 @@ async function worker(fuel: number, mem: number): Promise<void> {
   // Laid out as Node's repository is (test/…), which is also where a test is run from
   for (const dir of MOUNTED) if (existsSync(join(SUITE_TESTS, dir))) read(join(SUITE_TESTS, '..'), tests, `${basename(SUITE_TESTS)}/${dir}`)
   const packages: Record<string, string> = { node: await pack('node', data), nodetest: await pack('nodetest', tests) }
-  // The OS has a shell and its commands: tests start them
+  // The OS has a shell and its commands: tests start them. By the file bin/sh.wasm it knows its own packages
   const shell = process.env.SUITE_SHELL ? new Uint8Array(readFileSync(process.env.SUITE_SHELL)) : null
-  if (shell) for (const name of ['sh', 'bash', 'cat', 'echo', 'ls', 'pwd', 'sleep', 'printf', 'grep', 'head', 'true', 'false', 'env', 'wc', 'sort', 'mkdir', 'rm', 'cp', 'mv', 'ln', 'chmod', 'touch', 'tail', 'tr', 'sed', 'kill', 'test', 'seq', 'od', 'cut', 'uname', 'tee', 'yes', 'cmp', 'find', 'xargs', 'awk', 'dirname', 'basename']) packages[name] = (await putPackageDag(cas, { runtime: 'wasi-proc-v3', files: { [`bin/${name}.wasm`]: shell }, tool: { bin: { [name]: `bin/${name}.wasm` }, limits: { maxMemoryBytes: mem * 1048576 } } } as never, 'public')).ref
+  if (shell) for (const name of ['sh', 'bash', 'cat', 'echo', 'ls', 'pwd', 'sleep', 'printf', 'grep', 'head', 'true', 'false', 'env', 'wc', 'sort', 'mkdir', 'rm', 'cp', 'mv', 'ln', 'chmod', 'touch', 'tail', 'tr', 'sed', 'kill', 'test', 'seq', 'od', 'cut', 'uname', 'tee', 'yes', 'cmp', 'find', 'xargs', 'awk', 'dirname', 'basename']) packages[name] = (await putPackageDag(cas, { runtime: 'wasi-proc-v3', files: { 'bin/sh.wasm': shell }, tool: { bin: { [name]: 'bin/sh.wasm' }, limits: { maxMemoryBytes: mem * 1048576 } } } as never, 'public')).ref
   process.on('message', async (job: Job) => {
     const t0 = performance.now()
     let result: Result

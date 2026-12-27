@@ -336,6 +336,17 @@ impl Shell {
 
     fn foreground_jobs(&self) -> bool { self.controls() && self.ctl.terminal.get().is_some() }
 
+    /// The command that the word `word` calls, with its variables (`$EDITOR`, `"$NODE"`) read. None where only running
+    /// another command can tell.
+    fn called<'a>(&self, word: &'a str) -> Option<std::borrow::Cow<'a, str>> {
+        if !word.contains(['$', '`']) { return Some(word.into()); }
+        if word.contains(['(', '`']) { return None; }
+        let text = self.child().expand_single(word, &Input::none(), &mut Vec::new());
+        // Without quotes its first word is the command (`EDITOR='vi -u none'`)
+        let name = if word.starts_with('"') { Some(text.as_str()) } else { text.split_whitespace().next() };
+        name.filter(|name| !name.is_empty()).map(|name| name.to_string().into())
+    }
+
     /// Whether the command `stage`, in the foreground, is one for a process of its own.
     pub(super) fn forks(&self, stage: &[Token]) -> bool {
         if !self.foreground_jobs() { return false; }
@@ -345,8 +356,10 @@ impl Shell {
             Token::Word(w) if super::assignment(w).is_none() => Some(w.as_str()),
             _ => None,
         }) else { return false };
-        if name.contains(['$', '\'', '"', '`', '*', '?']) || self.functions.contains_key(name) || lookup::is_builtin(name) { return false; }
-        if self.is_own_shell(name) || LONG.contains(&name) { return true; }
+        let Some(name) = self.called(name) else { return false };
+        let name = name.as_ref();
+        if name.contains(['\'', '"', '*', '?']) || self.functions.contains_key(name) || lookup::is_builtin(name) { return false; }
+        if self.is_own_shell(name) || LONG.contains(&super::system_command(name).unwrap_or(name)) { return true; }
         // A script runs in a copy of the shell, so that it is one job
         let file = if name.contains('/') { Some(crate::coreutils::resolve_path(&self.cwd, name)) } else { self.on_path(name).map(|(file, _)| file) };
         file.is_some_and(|file| {
@@ -368,15 +381,28 @@ impl Shell {
     fn starts_program(&self, stage: &[Token]) -> bool {
         let first = stage.iter().find_map(|t| if let Token::Word(w) = t { super::assignment(w).is_none().then_some(w.as_str()) } else { None });
         if syntax::compound_len(stage) == 0 && !matches!(stage.first(), Some(Token::Group(_))) {
-            let Some(name) = first else { return false };
+            let Some(name) = first.and_then(|word| self.called(word)) else { return false };
+            let name = name.as_ref();
             if self.functions.contains_key(name) || self.is_own_shell(name) { return true; }
-            if (lookup::is_builtin(name) || crate::support::is_shell_name(name)) && !STARTS_OTHERS.contains(&name) { return false; }
+            if self.is_program(name) { return true; }
+            // One of this shell's own starts nothing, whatever its arguments are called (`grep node log`)
+            let own = || lookup::is_builtin(name) || crate::support::is_shell_name(name) || self.find_program(name).is_some_and(|at| at.starts_with("builtin:"));
+            if !STARTS_OTHERS.contains(&name) && own() { return false; }
         }
         stage.iter().any(|token| matches!(token, Token::Word(text) | Token::Group(text) if text
             .split(|c: char| !c.is_alphanumeric() && !"_-./+@$".contains(c))
             // A shell is a program too where a command starts it (`timeout 5 sh -c ...`)
-            .any(|word| self.functions.contains_key(word) || self.is_own_shell(word) || word.contains(char::is_alphabetic) && !word.contains('$') && !lookup::is_builtin(word)
-                && !crate::support::is_shell_name(word) && self.find_program(word).is_some_and(|at| !at.starts_with("builtin:")))))
+            .any(|word| self.functions.contains_key(word) || self.is_own_shell(word) || word.contains(char::is_alphabetic) && !word.contains('$') && self.is_program(word))))
+    }
+
+    /// Whether `name`, on PATH or a path, is a program and none of this shell's own commands.
+    fn is_program(&self, name: &str) -> bool {
+        let path = name.contains('/').then(|| crate::coreutils::resolve_path(&self.cwd, name));
+        let named = path.as_deref().map_or(Some(name), |path| super::system_command(path).or_else(|| super::package_command(path)));
+        match (named, &path) {
+            (Some(name), _) => !lookup::is_builtin(name) && !crate::support::is_shell_name(name) && self.find_program(name).is_some_and(|at| !at.starts_with("builtin:")),
+            (None, path) => path.as_ref().is_some_and(|path| fs::metadata(path).is_ok_and(|meta| meta.is_file()) && crate::access::access(path) & crate::access::EXECUTE != 0),
+        }
     }
 
     /// A copy of this shell for a process of a job.
@@ -977,6 +1003,24 @@ mod tests {
         assert!(!["grep x log", "seq 9", "sort"].iter().any(|line| may_not_end(&words(line), true, &named)));
         assert!(["head -1", "grep -m1 x", "rg -q x", "sed 3q"].iter().all(|line| ends_early(&words(line))));
         assert!(!["grep x", "sort -u", "sed s/a/b/"].iter().any(|line| ends_early(&words(line))));
+    }
+
+    #[test]
+    fn a_program_is_one_by_name_by_path_and_through_a_variable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("chronolog-shell-program-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for (name, mode) in [("tool", 0o755), ("notes", 0o644)] {
+            fs::write(dir.join(name), "x").unwrap();
+            fs::set_permissions(dir.join(name), fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let at = dir.to_str().unwrap();
+        let env = [("PATH", at.to_string()), ("TOOL", format!("{at}/tool")), ("WITH", format!("{at}/tool -q")), ("NOTES", format!("{at}/notes"))];
+        let shell = Shell::new(at.into(), env.map(|(name, value)| (name.to_string(), value)).into(), vec![]);
+        let starts = |line: &str| shell.starts_program(&line.split(' ').map(|w| Token::Word(w.into())).collect::<Vec<_>>());
+        for line in ["tool a", "./tool a", "$TOOL a", "\"$TOOL\" a", "$WITH a", "A=1 $TOOL a", "env ./tool"] { assert!(starts(line), "{line}"); }
+        for line in ["cat tool", "$NOTES", "$NONE a", "\"$WITH\" a", "/bin/cat a", "echo $TOOL"] { assert!(!starts(line), "{line}"); }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     fn job(members: &[State], text: &str) -> Job {
