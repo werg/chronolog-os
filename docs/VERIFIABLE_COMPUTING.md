@@ -18,7 +18,7 @@ The hash of the record is the **run id**. It leaves nothing open, so there is on
 | Way | What it takes | Whom one trusts |
 |---|---|---|
 | **Run it again** | the record with the content it reads, and the OS image | nobody |
-| **A proof** | the record without the content, and a proof of the run ([ZK_PROCESSES.md](ZK_PROCESSES.md)) | the proof system |
+| **A proof** | the record without the content, and a proof of the run ([ZK_PROCESSES.md](ZK_PROCESSES.md); only for some runs yet) | the proof system |
 | **Checkers** | their signatures in a ledger that says how many are needed | that many of them |
 
 All three speak about the same run id. A contract that pays for a result, a release that needs its build repeated and a person who looks into a run ask the same question, and any of the three can answer it.
@@ -26,7 +26,7 @@ All three speak about the same run id. A contract that pays for a result, a rele
 ```
 chronolog run export <operation id> --session host.mjs --out run.json   # the record of a command, with what it read
 chronolog run check run.json                                            # runs it again: confirmed, refuted or incomplete
-chronolog zk prove-sp1 --run run.json --prover-url … --out proof.json   # proves that same run
+chronolog zk prove --run run.json --out proof.json                      # proves that same run
 chronolog zk verify proof.json --run run.json                           # whether the proof confirms the record
 ```
 
@@ -116,8 +116,8 @@ Two things can't be run again: what a web server answered, and what an enclave c
 
 | | State |
 |---|---|
-| Proofs of runs, of several together, of long runs' steps and of compilations | built ([ZK_PROCESSES.md](ZK_PROCESSES.md)) |
-| Run records: export, running one again, proving one and checking it by a proof | built (§1) |
+| Proofs of runs | built for programs that use only arguments, input and outputs ([ZK_PROCESSES.md](ZK_PROCESSES.md)); not for runs with files, so not for shell commands |
+| Run records: export, running one again, proving one and checking it by a proof | built (§1); proving only where the run can be proved |
 | Rows of a ledger, or of any other domain or log, for a command | built (§2); the helpers `chronolog.shown` and `chronolog shown` come with the next OS image |
 | Requests of programs, with one id for "once"; a checker's evaluation of a run | built (§2) |
 | The page's side with the ledger's client, its review and limits, and a package with the ledger's helpers for programs | §2: not built |

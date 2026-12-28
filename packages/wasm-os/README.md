@@ -30,6 +30,14 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### Unreleased
+
+- Proofs of runs are Chronolog's own (`wasm-native`). Proofs by RISC Zero and SP1 are refused: prove again what was proved.
+  `chronolog zk prove` needs no prover to be installed, and takes only programs that use their arguments, standard input
+  and outputs ([what can be proved](../../docs/ZK_PROCESSES.md#what-can-be-proved)): no shell command of an OS yet.
+  Gone: `zk prove-sp1`, `zk health`, `--jet`, `--prover`, `--work`, `--po2`, `--sp1`, `--jet-image` (`--trust`), proofs of
+  several runs, of long runs' steps and of compilations, and `zk image` and `zk verify --vk` in the OS.
+
 ### From 0.17.0 to 0.18.0
 
 0.18.0 goes with `@chronolog/wasm-os-tools` 0.13.1, `@chronolog/wasm-os-apps` 0.10.0 and `@chronolog/wasm-os-nixpkgs` 0.9.0, on
@@ -319,7 +327,7 @@ filename as a subpath, for example `@chronolog/wasm-os-tools/js.wasm`.
 - **`wasm-tools.wasm`** (1.1 MiB): Bytecode Alliance WAT/Wasm compiler & validator.
 - **`wcc.wasm`** (341 KiB + `wcc.lib.zip` 142 KiB): Self-hosted XCC C compiler and bundled libc for small Wasm builds.
 - **`rustc.wasm`**: `rustc` and `cargo` of Rust 1.90.0. It checks ownership and borrowing itself, has mrustc (in the image, `/pkg/mrustc`) translate the crate and `/pkg/cc` compile it, and links the real standard library and test harness of 1.90.0. `cargo` resolves features, workspaces and `crates.io` packages, and runs `build.rs` and tests.
-- **`zk.wasm`** (1.5 MiB): In-OS zero-knowledge process proof verifier (`zk verify`, `zk image`).
+- **`zk.wasm`** (200 KiB): checks proofs of runs in the OS (`zk verify`).
 - **`chronolog-tools.wasm`** (441 KiB, continuation 1.3 MiB) & **`pkg-build.wasm`** (315 KiB): External-effect CLI tools (`curl`, `wget`, `npm`, `git-https`) and Nix recipe builder (`pkg build`).
 - **Python**: not a starter tool. The image ships CPython 3.13, built from source (`packages/nix-autoport/python`, [Python wheels](../../docs/PYTHON_WHEELS.md#the-interpreter)), at `/pkg/python3` (`python3`, `python`, `py`) with the IPython libraries, a compiler for hot functions ([below](#compiled-python)), and pip; its `chronolog` module reaches SQL, log queries and the owner's HTTP egress through `/dev/chronolog`.
 - **pip**: the real pip (`pip`, `pip3`, `python -m pip`, `%pip` in IPython and notebooks) installs into the shared drive's user site, `/mnt/shared/.venv` (`PYTHONUSERBASE`), which every run, job and kernel imports from. It installs wheels only: first from the image's wheelhouse at `/pkg/wheels` (offline, wasm32-wasi builds tagged `cp313-cp313-wasi_0_0_0_wasm32`), then pure-Python wheels from PyPI, fetched through the owner's HTTP approval and replayed from the receipts (8 MiB per response). Binary wheels for other platforms and source-only projects are refused with a message naming what the image has. A fetch needs a job (the terminal's `pip`, a notebook cell); a one-shot `python -m pip` installs from the wheelhouse only.
