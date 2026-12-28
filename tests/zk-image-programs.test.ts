@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// A program of the image runs for a proof as it is, though the prover has none for it yet: it asks for its
-// environment. What a proof says of a run is in zk-processes.test.ts and run-record.test.ts.
+// A program of the image runs for a proof as it is, though the prover has none for it yet: its start code
+// asks for the directory it is in (wasi_ext.proc_getcwd), and it asks for its environment. What a proof says of a run is in zk-processes.test.ts and run-record.test.ts.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -29,5 +29,5 @@ test('the image\'s base64 runs for a proof as it is, with the same outcome', asy
 test('the image\'s base64 has no proof yet', async () => {
   requireImageFiles()
   const wasmBytes = new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts/basez/bin/basez')))
-  await assert.rejects(checkProvable({ wasmBytes, args: ['base64'] }), /WASM_NATIVE_NO_PROOF: .*environ_sizes_get/u)
+  await assert.rejects(checkProvable({ wasmBytes, args: ['base64'] }), /WASM_NATIVE_NO_PROOF: .*wasi_ext\.proc_getcwd/u)
 })

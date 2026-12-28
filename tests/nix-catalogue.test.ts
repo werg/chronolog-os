@@ -374,7 +374,8 @@ test('a package that needs a newer runtime is refused where it is locked, applie
   const { source } = await catalogueFiles(t, ['figlet', 'gnused'])
   const sed = source.catalogue.packages.find(p => p.attr === 'test-gnused')
   assert.ok(sed?.imports?.includes('wasi_ext.sig_next'), 'an entry records what its commands need')
-  assert.equal(source.catalogue.packages.find(p => p.attr === 'test-figlet')?.imports, undefined)
+  // A program that does no more than start in a directory records what that takes
+  assert.deepEqual(source.catalogue.packages.find(p => p.attr === 'test-figlet')?.imports, ['wasi_ext.proc_chdir', 'wasi_ext.proc_getcwd', 'wasi_ext.proc_ids'])
   const packages = source.catalogue.packages.map(p => p === sed ? { ...p, imports: [...p.imports ?? [], 'wasi_ext.from_the_future'] } : p)
   const newer = { dir: source.dir, catalogue: { ...source.catalogue, packages } }
   const lacks = /RUNTIME_TOO_OLD:.*sed.*needs wasi_ext\.from_the_future.*update @chronolog\/wasm-os/u

@@ -55,11 +55,12 @@ test('a job\'s files are saved at its start, by its steps and by the driver, on 
 })
 
 test('each part of an operation brings its own files once, and a drive that refuses one refuses the step', { timeout: 300_000 }, async t => {
-  const { app, open, exec, proc, file } = await openJobOs(t, jobs)
+  // Only the drive knows how large a file of it may be
+  const { app, open, exec, proc, file } = await openJobOs(t, jobs, { drivePolicy: { maxFileBytes: 65_536 } })
   const deliver = (data: string) => ({ topic: 'procs', command: 'deliver', input: { command: 'deliver', arguments: { pid: 'lines', kind: 'stdin', data, step: true } } })
   const submit = async (...updates: LogSubmissionUpdate[]) => (await app.submit({ updates })).materialized()
-  // Each line names a file, which awk writes at once
-  assert.equal(present(await exec(['awk', '{ print "hi" > $1; close($1) }'], 'lines')).status, 'waiting')
+  // Each line names a file, which awk writes at once: "hi", or as many bytes as the line also says
+  assert.equal(present(await exec(['awk', '{ printf "%*s", $2, "hi\\n" > $1; close($1) }'], 'lines')).status, 'waiting')
   const versions = async (...paths: string[]) => Promise.all(paths.map(async path => (await file(path)).version))
 
   assert.equal((await submit(deliver('/mnt/a\n'), deliver('/mnt/b\n'))).outcome, 'accepted')
@@ -73,10 +74,10 @@ test('each part of an operation brings its own files once, and a drive that refu
   }
   assert.equal(await file('/d'), null)
 
-  // The program is told that its file was written. The drive finds that /a is a file
+  // The program is told that its file was written. The drive refuses the second: it is too large for it
   const before = present(await proc('lines'))
-  const refused = await submit(deliver('/mnt/f\n'), deliver('/mnt/a/inside\n'))
-  assert.equal(refused.outcome, 'rejected')
+  const refused = await submit(deliver('/mnt/f\n'), deliver('/mnt/big 100000\n'))
+  assert.equal(refused.outcome, 'rejected', refused.rejectionCode ?? undefined)
   assert.equal(await file('/f'), null, 'nothing of a refused operation is kept')
   assert.equal(present(await proc('lines')).stateRoot, before.stateRoot, 'the program stands where it was')
   await app.sync()
@@ -87,6 +88,12 @@ test('each part of an operation brings its own files once, and a drive that refu
     for (const path of ['/a', '/b', '/c']) assert.equal((await file(path, replica)).text, 'hi\n')
     assert.equal(present(await proc('lines', replica)).stateRoot, before.stateRoot)
   }
+
+  // What the program can see for itself it is told at once: /a is a file, which it wrote itself
+  assert.equal((await submit(deliver('/mnt/a/inside\n'))).outcome, 'accepted')
+  const ended = present(await proc('lines'))
+  assert.equal(ended.exitCode, 2)
+  assert.match(ended.stdout ?? '', /`\/mnt\/a\/inside': Not a directory/u)
 })
 
 test('what a job writes to a topic arrives with the step that wrote it, its start included, or the step is refused', { timeout: 300_000 }, async t => {

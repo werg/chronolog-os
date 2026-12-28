@@ -10,7 +10,7 @@ import { connectLogService, contentInStore } from '@chronolog/peer-session/log-s
 import { MemoryBytesStore } from '@chronolog/records'
 import { ContentAddressedStore, parseCasRef, readWasiProcV3Descriptor } from '@chronolog/peer-session/kernel'
 import { osBuiltins } from '../packages/wasm-os/src/sql.ts'
-import { bindOsTopic } from '../packages/wasm-os/src/os-browser.ts'
+import { bindOsVfs } from '../packages/wasm-os/src/os-browser.ts'
 import { createOs, jobDescriptors, PREINSTALLED_DIR, preinstalledPython } from '../packages/wasm-os/src/os.ts'
 import { execOnOs } from '../packages/wasm-os/src/jobs.ts'
 import { bindProcTree, stepFence } from '../packages/wasm-os/src/proc-tree.ts'
@@ -132,6 +132,7 @@ export async function openJobOs(
     factFuel,
     shared,
     apart = false,
+    drivePolicy,
   }: {
     os?: Partial<Parameters<typeof createOs>[1]>
     /** The most fuel that one write may use. */
@@ -139,6 +140,8 @@ export async function openJobOs(
     shared?: import('@chronolog/peer-session/log-service').ContentHost
     /** The log's service in a process of its own, and a store that packs what it sends, as a page has them: for measuring. */
     apart?: boolean
+    /** The rules of the drive `vfs`, which is bound before the OS. */
+    drivePolicy?: import('../packages/wasm-os/src/os.ts').OsVfsPolicyOptions
   } = {},
 ) {
   const far = apart ? await logServer(t) : null
@@ -153,7 +156,7 @@ export async function openJobOs(
   assert.ok(app.session.authority)
   t.after(() => app.close())
   await app.sync()
-  await bindOsTopic(app, 'vfs', { accountsTopic: 'os/dev' })
+  await bindOsVfs(app, { accountsTopic: 'os/dev', ...(drivePolicy === undefined ? {} : { policy: drivePolicy }) })
   const os = await createOs(app, { name: 'dev', ...osOptions, jobs: await jobs(app.cas) })
   const config = present(app.session.authority.latest().registers.bindings.get('os/dev')).config
   const descriptors = jobDescriptors((config as import('../packages/wasm-os/src/shapes.ts').OsConfig))

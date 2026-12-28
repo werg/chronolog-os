@@ -140,11 +140,11 @@ test('OCI command with a library rejects a modified or duplicate sysroot', async
   await assert.rejects(request(), /OCI_DIGEST_MISMATCH/)
 })
 
-test('CLI help lists zk prove --po2 and invalid session modules throw ENV_SESSION_INVALID consistently', async t => {
+test('CLI help lists zk prove and invalid session modules throw ENV_SESSION_INVALID consistently', async t => {
   const dir = ownedTempDir('chronolog-cli-session-')
   t.after(() => rm(dir, { force: true, recursive: true }))
   const helpText = await runCli(['--help'])
-  assert.match(String(helpText), /chronolog zk prove[\s\S]*\[--po2 N\]/u)
+  assert.match(String(helpText), /chronolog zk prove \[--stdin file\]/u)
   const badSession = join(dir, 'bad-session.mjs')
   await writeFile(badSession, 'export const openSession = null\n')
   await assert.rejects(runCli(['env', 'diff', '--session', badSession]), /ENV_SESSION_INVALID/u)
