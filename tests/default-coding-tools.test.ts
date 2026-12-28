@@ -279,6 +279,8 @@ test('native Chronolog/Tendril Git supports switch, restore, reset, rm, mv, stas
   const mergeLog = await submitter.query<{ commits?: { parents?: string[] }[] }>('source', { kind: 'log', ref: mergeSha, limit: 1 })
   assert.equal(mergeLog?.commits?.[0]?.parents?.length, 2, 'merge commit preserves both parents in chronolog/source')
 
+  // The truster has what the author claims: a run's claim goes out with the author's sync, or once it was quiet for 15 s
+  await submitter.sync()
   await truster.sync()
   assert.equal((await truster.query('source', { kind: 'resolve', ref: 'main' })).sha, mergeSha)
   assert.equal((await truster.query('source', { kind: 'resolve', ref: 'refs/tags/v1.0' })).sha, tagResolved.sha)
