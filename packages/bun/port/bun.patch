@@ -3924,6 +3924,123 @@ index cb1b92bfc..c72c35fbc 100644
      macro(isUntransferable) \
      macro(join) \
      macro(json) \
+diff --git a/src/js/internal/fs/watchfile.ts b/src/js/internal/fs/watchfile.ts
+index b4ae6ccf4..8790b4ec7 100644
+--- a/src/js/internal/fs/watchfile.ts
++++ b/src/js/internal/fs/watchfile.ts
+@@ -10,16 +10,103 @@ const fs = require("internal/fs/binding");
+ type AnyStats = $Node.Stats | $Node.BigIntStats;
+ type StatListener = (current: AnyStats, previous: AnyStats) => void;
+ 
++// A program in Chronolog OS hears of a change to its files. So no clock wakes it to look: each time would be a step that
++// somebody makes and signs, for as long as the program waits. The native watcher looks when it is asked to (`check`).
++const NEVER = 0x7fffffff;
++class Changes {
++  #path: string;
++  #every: number;
++  #heard: () => void;
++  #folders = new Map<string, $Bindgen.FSWatcher>();
++  #timer: ReturnType<typeof setTimeout> | undefined;
++  #last = 0;
++
++  constructor(path: string, every: number, heard: () => void) {
++    this.#path = path;
++    this.#every = every;
++    this.#heard = heard;
++    if (!this.#watch()) this.#soon();
++  }
++
++  // Where a change to the file shows: the folder of its name and that of what the name points to, or the nearest that is
++  // there. Whether all of them are watched.
++  #watch(): boolean {
++    const { existsSync, realpathSync, statSync } = require("node:fs");
++    const { basename, dirname } = require("node:path");
++    const wanted = new Map<string, Set<string> | null>();
++    const paths = new Set([this.#path]);
++    try {
++      paths.add(realpathSync(this.#path));
++    } catch {}
++    for (const path of paths) {
++      let folder = dirname(path);
++      let name = basename(path);
++      while (!existsSync(folder) && folder !== "/") {
++        name = basename(folder);
++        folder = dirname(folder);
++      }
++      const names = wanted.get(folder) ?? new Set([basename(folder)]);
++      wanted.set(folder, names.add(name));
++    }
++    if (statSync(this.#path, { throwIfNoEntry: false })?.isDirectory()) wanted.set(this.#path, null);
++    this.close();
++    try {
++      for (const [folder, names] of wanted) {
++        const watcher = fs.watch(folder, { persistent: false }, (event, name) => {
++          if (event === "error" || !name || names === null || names.has(String(name))) this.#soon();
++        });
++        this.#folders.set(folder, watcher);
++      }
++      return true;
++    } catch {
++      this.close();
++      return false;
++    }
++  }
++
++  // At most once in the time that its caller gave
++  #soon() {
++    if (this.#timer !== undefined) return;
++    this.#timer = setTimeout(
++      () => {
++        this.#timer = undefined;
++        this.#last = performance.now();
++        // Nobody tells of changes there: then by the clock
++        if (!this.#watch()) this.#soon();
++        this.#heard();
++      },
++      Math.max(0, this.#last + this.#every - performance.now()),
++    );
++    this.#timer.unref();
++  }
++
++  close() {
++    for (const watcher of this.#folders.values()) watcher.close();
++    this.#folders.clear();
++    clearTimeout(this.#timer);
++    this.#timer = undefined;
++  }
++}
++
+ function emitStop(self: StatWatcher) {
+   self.emit("stop");
+ }
+ 
+ class StatWatcher extends EventEmitter {
+   _handle: $Bindgen.StatWatcher | null;
++  #changes: Changes | undefined;
+ 
+   constructor(path: string, options: $Node.WatchFileOptions | undefined) {
+     super();
+-    this._handle = fs.watchFile(path, options, this.#onChange.bind(this));
++    const every = options?.interval ?? 5007;
++    const onChange = this.#onChange.bind(this);
++    if (typeof every !== "number" || !(every >= 0)) {
++      this._handle = fs.watchFile(path, options, onChange);
++      return;
++    }
++    const handle = fs.watchFile(path, { ...options, interval: NEVER }, onChange);
++    this._handle = handle;
++    this.#changes = new Changes(require("node:path").resolve(path), every, () => handle.check());
+   }
+ 
+   #onChange(curr: AnyStats, prev: AnyStats) {
+@@ -34,6 +121,7 @@ class StatWatcher extends EventEmitter {
+ 
+     process.nextTick(emitStop, this);
+ 
++    this.#changes?.close();
+     this._handle.close();
+     this._handle = null;
+   }
 diff --git a/src/js/internal/outside.ts b/src/js/internal/outside.ts
 new file mode 100644
 index 000000000..94f746e78
@@ -4093,6 +4210,18 @@ index 388288e72..9200a8485 100644
    const tlssock = new TLSSocket(connectOptions);
    // A client socket is the caller's from the start, so its errors are theirs
    // to handle: node releases control before the connection is even started.
+diff --git a/src/js/private.d.ts b/src/js/private.d.ts
+index 5bea42a2f..f5d845824 100644
+--- a/src/js/private.d.ts
++++ b/src/js/private.d.ts
+@@ -2092,6 +2092,7 @@ declare namespace $Bindgen {
+   interface StatWatcher {
+     ref(): void;
+     unref(): void;
++    check(): void;
+     close(): void;
+   }
+ }
 diff --git a/src/js_parser/p.rs b/src/js_parser/p.rs
 index d8d2dd8b9..bef163547 100644
 --- a/src/js_parser/p.rs
@@ -4254,6 +4383,22 @@ index dbb654cca..22edda769 100644
  
  impl<T> Drop for Errorable<T> {
      fn drop(&mut self) {
+diff --git a/src/jsc/GarbageCollectionController.rs b/src/jsc/GarbageCollectionController.rs
+index fd7af8137..d15aa9ffc 100644
+--- a/src/jsc/GarbageCollectionController.rs
++++ b/src/jsc/GarbageCollectionController.rs
+@@ -74,8 +74,10 @@ impl GarbageCollectionController {
+             );
+         }
+ 
++        // In Chronolog OS no other thread collects beside the program: each fire costs a TUI more than its frames do, and
++        // wakes a program that waits, for good. JSC's own timers go by what was allocated, and stay.
+         self.disabled
+-            .set(env_var::BUN_GC_TIMER_DISABLE::get().unwrap_or(false));
++            .set(env_var::BUN_GC_TIMER_DISABLE::get().unwrap_or(cfg!(target_os = "wasi")));
+ 
+         // "a,b,c": seconds of quiet before the first idle full collection, then between consecutive ones (at least a
+         // CodeBlock-aging lease apart so each can expire what has not run since the previous); "0"/"" = off. Every JS
 diff --git a/src/jsc/JSArray.rs b/src/jsc/JSArray.rs
 index 05e14e4db..bfd96ed18 100644
 --- a/src/jsc/JSArray.rs
@@ -10007,6 +10152,124 @@ index 1f12d392a..faf7dcb66 100644
  impl Drop for CopyDest {
      fn drop(&mut self) {
          let _ = sys::ftruncate(self.file.fd(), (self.wrote & ((1u64 << 63) - 1)) as i64);
+diff --git a/src/runtime/node/node_fs_stat_watcher.bind.ts b/src/runtime/node/node_fs_stat_watcher.bind.ts
+index b974fc402..bd5594162 100644
+--- a/src/runtime/node/node_fs_stat_watcher.bind.ts
++++ b/src/runtime/node/node_fs_stat_watcher.bind.ts
+@@ -10,5 +10,6 @@ export const StatWatcher = b.class({
+     close: {},
+     ref: { rustName: "do_ref" },
+     unref: { rustName: "do_unref" },
++    check: { rustName: "do_check" },
+   },
+ });
+diff --git a/src/runtime/node/node_fs_stat_watcher.rs b/src/runtime/node/node_fs_stat_watcher.rs
+index 8fecaca35..204e7828f 100644
+--- a/src/runtime/node/node_fs_stat_watcher.rs
++++ b/src/runtime/node/node_fs_stat_watcher.rs
+@@ -66,6 +66,8 @@ pub(crate) struct StatWatcherScheduler {
+     scheduled: Guarded<Vec<Scheduled>>,
+     /// A watcher was closed since the last pass began.
+     any_closed: AtomicBool,
++    /// A watcher was asked to look (`StatWatcher::do_check`) since the last pass was scheduled. JS thread only.
++    asked: Cell<bool>,
+ 
+     pub(crate) event_loop_timer: EventLoopTimer,
+ 
+@@ -139,6 +141,7 @@ impl StatWatcherScheduler {
+             watchers: UnboundedQueue::default(),
+             scheduled: Guarded::init(Vec::new()),
+             any_closed: AtomicBool::new(false),
++            asked: Cell::new(false),
+             event_loop_timer: EventLoopTimer::init_paused(EventLoopTimerTag::StatWatcherScheduler),
+             ref_count: ThreadSafeRefCount::init(),
+         })
+@@ -154,6 +157,7 @@ impl StatWatcherScheduler {
+ 
+         let this = watcher.scheduler.clone();
+         let interval = watcher.interval;
++        let asked = watcher.asked.load(Ordering::Relaxed);
+         debug_assert_eq!(this.main_thread, thread::current().id());
+         this.watchers.push(Appended(watcher));
+         this.appended_interval
+@@ -166,6 +170,10 @@ impl StatWatcherScheduler {
+             this.current_interval.store(interval, Ordering::Relaxed);
+             this.set_timer(interval);
+         }
++        if asked {
++            this.asked.set(true);
++            this.set_timer(1);
++        }
+     }
+ 
+     fn get_interval(&self) -> i32 {
+@@ -216,10 +224,12 @@ impl StatWatcherScheduler {
+         // `append()` lands before it clears the flag. `.max(5)` matches the
+         // clamp applied to every watcher interval in `StatWatcher::init`.
+         if self.work_pool_in_flight.swap(true, Ordering::AcqRel) {
+-            self.set_timer(self.get_interval().max(5));
++            self.set_timer(if self.asked.get() { 5 } else { self.get_interval().max(5) });
+             return;
+         }
+ 
++        self.asked.set(false);
++
+         self.appended_interval.set(None);
+         self.ticket.set(Some(self.vm().ticket()));
+         // SAFETY: not in flight, and `work_pool_callback` adopts the ref.
+@@ -257,7 +267,8 @@ impl StatWatcherScheduler {
+             let time_since =
+                 u64::try_from(now.duration_since(it.last_check).as_nanos()).expect("int cast");
+             let interval = u64::try_from(it.interval).expect("int cast") * 1_000_000;
+-            let is_due = time_since >= interval.saturating_sub(500);
++            let asked = it.watcher.asked.swap(false, Ordering::AcqRel);
++            let is_due = asked || time_since >= interval.saturating_sub(500);
+ 
+             if (any_closed || is_due) && it.watcher.closed.load(Ordering::Relaxed) {
+                 return false;
+@@ -360,6 +371,8 @@ pub(crate) struct StatWatcher {
+ 
+     /// Set by `mark_closed`, which tells the scheduler to drop its ref.
+     closed: AtomicBool,
++    /// Set by `do_check`: the next pass looks at the file, whenever it did last.
++    asked: AtomicBool,
+     path: ZBox, // owned NUL-terminated path; was `[:0]u8` allocSentinel'd + freed in deinit (Drop frees)
+     persistent: Cell<bool>,
+     stats_kind: StatsKind,
+@@ -471,6 +484,15 @@ impl StatWatcher {
+         }
+     }
+ 
++    /// The file may have changed: a pass that comes at once looks whether it has.
++    pub(crate) fn do_check(this: &Self) {
++        if !this.closed.load(Ordering::Relaxed) {
++            this.asked.store(true, Ordering::Release);
++            this.scheduler.asked.set(true);
++            this.scheduler.set_timer(1);
++        }
++    }
++
+     /// Stops file watching but does not free the instance.
+     ///
+     /// Always runs on the JS thread (`close`, its context stopping,
+@@ -641,6 +663,7 @@ impl StatWatcher {
+             pending_hop: Cell::new(0),
+             ref_count: ThreadSafeRefCount::init(),
+             closed: AtomicBool::new(false),
++            asked: AtomicBool::new(false),
+             path: alloc_file_path,
+             persistent: Cell::new(args.persistent),
+             stats_kind: args.stats_kind,
+@@ -842,7 +865,8 @@ impl StatWatcherTimerUpdate {
+                 interval = appended;
+                 (self.scheduler.current_interval).store(interval, Ordering::Relaxed);
+             }
+-            self.scheduler.set_timer(interval);
++            self.scheduler
++                .set_timer(if self.scheduler.asked.get() { 1 } else { interval });
+         }
+     }
+ }
 diff --git a/src/runtime/node/node_os.rs b/src/runtime/node/node_os.rs
 index 9fb1662c7..9859cf9f3 100644
 --- a/src/runtime/node/node_os.rs
@@ -11742,6 +12005,20 @@ index 66ca2cf1f..997dd7560 100644
              const SA_RESTART: core::ffi::c_int = 0x10000000;
              #[cfg(any(target_os = "macos", target_os = "freebsd"))]
              const SA_RESTART: core::ffi::c_int = 0x0002;
+diff --git a/src/threading/ThreadPool.rs b/src/threading/ThreadPool.rs
+index 84ea84ebe..0acbf0536 100644
+--- a/src/threading/ThreadPool.rs
++++ b/src/threading/ThreadPool.rs
+@@ -1677,7 +1677,8 @@ impl Event {
+                 has_swept = true;
+                 bun_alloc::mimalloc::mi_on_thread_idle();
+             }
+-            let timeout_ns: Option<u64> = if !is_idle {
++            // In Chronolog OS a wait with an end is a step of the program that somebody makes and signs.
++            let timeout_ns: Option<u64> = if !is_idle && !cfg!(target_os = "wasi") {
+                 Some(100_000_000) // 100ms
+             } else {
+                 None
 diff --git a/src/threading/lib.rs b/src/threading/lib.rs
 index 30fb10974..fba1e60dd 100644
 --- a/src/threading/lib.rs

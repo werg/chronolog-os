@@ -81,6 +81,12 @@ device's. `node:http`, `node:https` and packages with sockets of their own reach
 in our Node (`packages/nodejs/lib/outside.js`). Only HTTP goes out. `os.mts` runs `bun.wasm` as a job with a device that
 answers from a made-up site; `port/test/outside.ts` is the test with it.
 
+### A program that waits
+
+Each time a waiting program wakes is a step that somebody makes and signs. So nothing in Bun itself wakes one by the clock: `fs.watchFile` waits for the
+changes that the drive tells of (`src/js/internal/fs/watchfile.ts`, `port/test/watch-file.ts`), Bun's own collection timer is off
+(`BUN_GC_TIMER_DISABLE=0` turns it on; JavaScriptCore still collects by what was allocated), and a pool thread without work sleeps until there is some.
+
 ### Programs that Bun compiled for Linux
 
 `bun build --compile` appends a program's JavaScript to a Linux build of Bun. `bun --chronolog-standalone FILE ARGS…`
@@ -96,7 +102,9 @@ machine code too, so it fails when it is reached.
 | Its full-screen interface | 2.1.270 | From 2.1.271 on it draws with `Bun.ant.CellSegmenter`, which only Anthropic's own Bun has. It isn't imitated here |
 
 `-p` answers after 65 to 86 s on the dgx with Chronolog 0.11.0 and three changes of its main (`ae123fb35`, `977aa05c7`, `9c324b321`), and 54 G of
-fuel; on 0.9.0 alone it had not asked after 900 s. The interface takes typed text after 49 s, shows the answer, and opens the menu for `/exit`, slowly.
+fuel; on 0.9.0 alone it had not asked after 900 s. The interface
+takes typed text after 40 s, answers 25 s after Enter, and ends with code 0 three seconds after `/exit`: 78 s and 37 G of fuel in all. It ends only on
+Chronolog's main (`b4760606e`). While nobody types, a timer of its own wakes it every second, for some 30,000 of fuel.
 
     node packages/bun/os.mts bun.wasm <prepared> -t 900 -s packages/bun/port/test/messages.mts \
       -e ANTHROPIC_BASE_URL=https://api.test -e ANTHROPIC_AUTH_TOKEN=made-up -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
