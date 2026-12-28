@@ -8,6 +8,7 @@ import test from 'node:test'
 import binaryen from 'binaryen'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { putWasiToolPackage } from '../packages/wasm-os/src/registry.ts'
+import { admitWasmProgram } from '../packages/wasm-os/src/wasm-admit.ts'
 import { validateWasiAbi } from '../scripts/validate-wasi-abi.ts'
 import { assertCleanWasm } from '../scripts/check-wasm-os-package.ts'
 import { expectedFiles, verifyWasiBuilds } from '../scripts/verify-wasi-builds.ts'
@@ -37,6 +38,10 @@ test('wasi-proc-v3 requires both exports and rejects unknown host capabilities',
   const pipe = guest({ host: 'wasi_ext', name: 'pipe' })
   assert.throws(() => validateWasiAbi(pipe), /Forbidden host import: wasi_ext\.pipe/, 'wasi_ext must default to denied')
   validateWasiAbi(pipe, ['wasi_ext.pipe'])
+  // A plain WASI program goes to its directory as it starts, and has nothing else beyond Preview 1
+  assert.throws(() => admitWasmProgram(pipe, { profile: 'wasi' }), /Forbidden host import: wasi_ext\.pipe/)
+  const starts = binaryen.parseText('(module (import "wasi_ext" "proc_getcwd" (func (param i32 i32 i32) (result i32))) (memory (export "memory") 1) (func (export "_start")))')
+  try { assert.deepEqual(admitWasmProgram(starts.emitBinary(), { profile: 'wasi', instrument: true }).extensionImports, ['wasi_ext.proc_getcwd']) } finally { starts.dispose() }
 })
 
 test('package, derivation and read-only library match the canonical CAS DAG and verify after reopening', async t => {

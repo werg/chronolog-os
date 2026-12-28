@@ -114,6 +114,7 @@ jobs:
           echo "same=$same" >> "$GITHUB_OUTPUT"
       - run: npm run check:consistency
       - name: C extensions, the wheelhouse and pip
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }} # also after a failed catalogue: one run tells of all
         run: |
           export PYTHON_DYNAMIC_IMAGE=$(nix build --no-link --print-out-paths .#autoport.python.image.dynamic)
           export PYTHON_WHEELHOUSE=$(nix build --no-link --print-out-paths .#autoport.python.wheelhouse)
@@ -122,6 +123,7 @@ jobs:
           node scripts/test-strict.ts --group python-dynamic
           node scripts/test-strict.ts --group python-build
       - name: rustc and cargo in the OS
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }} # also after a failed catalogue: one run tells of all
         run: |
           cargo metadata --locked --manifest-path packages/wasm-os/Cargo.toml --format-version 1 >/dev/null
           node scripts/test-strict.ts tests/rust-sandbox.test.ts

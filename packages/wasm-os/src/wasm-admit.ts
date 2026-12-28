@@ -11,10 +11,13 @@ export { validateWasiAbi, WASI_ABI, loweredProgram, POSIX_IMPORTS, runtimeProvid
 /** Default admission memory cap (1 GiB, matching `COMMAND_MEMORY_BYTES`). */
 export const DEFAULT_ADMIT_MEMORY_BYTES = 1024 ** 3
 
+/** What every C program's start code asks for (packages/nix-autoport/start-directory.c), also one that is otherwise plain WASI. */
+const START_IMPORTS: readonly string[] = ['wasi_ext.proc_getcwd', 'wasi_ext.proc_ids', 'wasi_ext.proc_chdir']
+
 export type AdmitProfile = 'wasi' | 'posix' | 'runtime'
 export type ImportAllowList = Pick<readonly string[], 'includes'>
 export interface AdmitWasmOptions {
-  profile?: AdmitProfile | ImportAllowList // `'wasi'` (Preview 1 only), `'posix'` (Preview 1 + runtime `wasi_ext.*`), `'runtime'` (Preview 1 + runtime `wasi_ext.*` & `chronolog_proc.*`), or a custom allow-list. Defaults to `'posix'`.
+  profile?: AdmitProfile | ImportAllowList // `'wasi'` (Preview 1, and what the start code asks for), `'posix'` (Preview 1 + runtime `wasi_ext.*`), `'runtime'` (Preview 1 + runtime `wasi_ext.*` & `chronolog_proc.*`), or a custom allow-list. Defaults to `'posix'`.
   allow?: ImportAllowList // explicit allow-list overriding `profile`
   limits?: { maxMemoryBytes?: number, memoryMaxBytes?: number }
   instrument?: boolean // run kernel metering/instrumentation admission check
@@ -54,18 +57,14 @@ export function wasmImportNames(bytes: Uint8Array | BufferSource): string[] {
   }
 }
 
-/** Resolve `profile` / `allow` into `{ allowList, allowProcImports }`. */
-function resolveProfile(profile: AdmitProfile | ImportAllowList, allow: ImportAllowList | undefined): { allowList: ImportAllowList, allowProcImports: boolean } {
-  if (allow !== undefined) {
-    return { allowList: allow, allowProcImports: true }
-  }
-  if (typeof profile === 'string') {
-    if (profile === 'wasi') return { allowList: [], allowProcImports: false }
-    if (profile === 'posix') return { allowList: POSIX_IMPORTS, allowProcImports: true }
-    if (profile === 'runtime') return { allowList: { includes: runtimeProvides }, allowProcImports: true }
-    throw new Error(`WASM_ADMIT_PROFILE_INVALID:${profile}`)
-  }
-  return { allowList: profile, allowProcImports: true }
+/** What a module may import beyond Preview 1. */
+function allowedImports(profile: AdmitProfile | ImportAllowList, allow: ImportAllowList | undefined): ImportAllowList {
+  if (allow !== undefined) return allow
+  if (typeof profile !== 'string') return profile
+  if (profile === 'wasi') return START_IMPORTS
+  if (profile === 'posix') return POSIX_IMPORTS
+  if (profile === 'runtime') return { includes: runtimeProvides }
+  throw new Error(`WASM_ADMIT_PROFILE_INVALID:${profile}`)
 }
 
 /**
@@ -88,7 +87,6 @@ export function admitWasmProgram(bytes: Uint8Array | BufferSource, {
   lowering = 'stopping',
 }: AdmitWasmOptions = {}): AdmittedWasmProgram {
   const raw = toUint8Array(bytes)
-  const { allowList, allowProcImports } = resolveProfile(profile, allow)
   const maxMemoryBytes = limits?.maxMemoryBytes ?? limits?.memoryMaxBytes ?? DEFAULT_ADMIT_MEMORY_BYTES
 
   let lowered: Uint8Array<ArrayBuffer>
@@ -100,7 +98,7 @@ export function admitWasmProgram(bytes: Uint8Array | BufferSource, {
 
   let mod: WebAssembly.Module
   try {
-    mod = validateWasiAbi(lowered, allowList)
+    mod = validateWasiAbi(lowered, allowedImports(profile, allow))
   } catch (cause) {
     throw admitError('WASM_ADMIT_ABI_INVALID', (cause as { message?: string } | null)?.message ?? String(cause), cause)
   }
@@ -123,7 +121,7 @@ export function admitWasmProgram(bytes: Uint8Array | BufferSource, {
     try {
       const result = instrumentWasmModule(lowered, {
         allowWasiImports: true,
-        allowProcImports,
+        allowProcImports: true, // those let in above
         memoryMaxBytes: maxMemoryBytes,
       })
       instrumented = result instanceof Uint8Array ? result : result.bytes
