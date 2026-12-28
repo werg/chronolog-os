@@ -127,7 +127,7 @@ show('at the end')
 for (const path of wanted) {
   // A larger file comes as a reference
   const got = await os.file(path).catch((error: unknown) => ({ text: String(error) })) as { text?: string, ref?: string } | null
-  console.log(`-- ${path}\n${got?.text ?? (got?.ref === undefined ? 'not there' : new TextDecoder().decode(await readBlobDag(os.app.cas, parseCasRef(got.ref), 'public')))}`)
+  console.log(`-- ${path}\n${got?.text ?? (got?.ref === undefined ? 'not there' : new TextDecoder().decode(await readBlobDag(os.app.cas, parseCasRef(got.ref), 'public') ?? undefined))}`)
 }
 const code = row?.status === 'exited' ? row.exitCode ?? 1 : 1
 console.error(`[${code}] ${((Date.now() - started) / 1000).toFixed(1)} s, ${String(row?.step)} steps, fuel ${String(row?.fuelUsed)}`)
