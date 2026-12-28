@@ -7416,9 +7416,27 @@ index 603e3e0b4..2ec775c3e 100644
 +extern "C" void JSC__JSObject__putDirectByBuiltinName__words(uint64_t a0, uint32_t a1, uint32_t a2, uint64_t a3, uint32_t a4) { return Bun::CellWords::call<void>(JSC__JSObject__putDirectByBuiltinName, a0, a1, a2, a3, a4); }
 +#endif
 diff --git a/src/jsc/bindings/c-bindings.cpp b/src/jsc/bindings/c-bindings.cpp
-index 203a7d618..3c0f487a2 100644
+index 203a7d618..d2e0fd677 100644
 --- a/src/jsc/bindings/c-bindings.cpp
 +++ b/src/jsc/bindings/c-bindings.cpp
+@@ -856,7 +856,7 @@ extern "C" int __cxa_atexit(void (*)(void*), void*, void*);
+ extern "C" struct mach_header __dso_handle;
+ #endif
+ 
+-#if OS(LINUX) || OS(DARWIN) || OS(FREEBSD)
++#if OS(LINUX) || OS(DARWIN) || OS(FREEBSD) || OS(WASI)
+ static NEVER_INLINE void openDevNullIfStdioIsClosed(int fd)
+ {
+     // Don't use isatty() here. It also fails with EBADF on an open O_PATH descriptor.
+@@ -915,7 +915,7 @@ extern "C" void bun_initialize_process()
+ #endif
+ #endif
+ 
+-#if OS(LINUX) || OS(DARWIN) || OS(FREEBSD)
++#if OS(LINUX) || OS(DARWIN) || OS(FREEBSD) || OS(WASI)
+ 
+     bool anyTTYs = false;
+ 
 @@ -996,6 +996,13 @@ static bool can_open_as_nonblocking_tty(int32_t fd)
  
      result = ioctl(fd, TIOCPTYGNAME, &dummy) != 0;

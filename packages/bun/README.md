@@ -88,13 +88,21 @@ leaves the machine code alone and runs that JavaScript (`src/standalone_graph/li
 A program compiled ahead of time (AOT) has none: it is refused with that reason. What the program loads by `bun:ffi` is
 machine code too, so it fails when it is reached.
 
-Claude Code 2.1.337 (`claude -p "say hello"`) asks a made-up Messages API and prints its streamed answer. 2026-12-28, on
-the dgx: about 150 s and 54 G of fuel, on Chronolog 0.9.0 with the three changes of its main that a program of 328 MB
-needs (`ae123fb35`, `977aa05c7`); on 0.9.0 alone it had not asked after 900 s. Not tried: its interface, its tools, a real model.
+**Claude Code** (2026-12-28, against a made-up Messages API; not tried: its tools, a real model):
+
+| | Newest version | |
+|---|---|---|
+| `claude -p "say hello"` | 2.1.337 (Bun 1.4.6) | From 2.1.339 on its Linux binary has only machine code |
+| Its full-screen interface | 2.1.270 | From 2.1.271 on it draws with `Bun.ant.CellSegmenter`, which only Anthropic's own Bun has. It isn't imitated here |
+
+`-p` answers after 65 to 86 s on the dgx with Chronolog 0.11.0 and three changes of its main (`ae123fb35`, `977aa05c7`, `9c324b321`), and 54 G of
+fuel; on 0.9.0 alone it had not asked after 900 s. The interface takes typed text after 49 s, shows the answer, and opens the menu for `/exit`, slowly.
 
     node packages/bun/os.mts bun.wasm <prepared> -t 900 -s packages/bun/port/test/messages.mts \
       -e ANTHROPIC_BASE_URL=https://api.test -e ANTHROPIC_AUTH_TOKEN=made-up -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
       -p cc=<directory of claude> -- --chronolog-standalone /pkg/cc/lib/claude -p "say hello"
+
+The interface is the same without `-p "say hello"`, with `-x <folder of @xterm/headless>`, which draws the screen, and what to type: `-u "?" -i "say hello" -i "\\r"`.
 
 ### Child processes
 

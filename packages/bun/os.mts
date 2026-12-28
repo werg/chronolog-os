@@ -1,8 +1,10 @@
-// os.mts <bun.wasm> <folder for its job form> [-p name=folder]… [-e NAME=value]… [-t seconds] [-i text]… [-s site.mts] -- <arguments of bun>: Bun as a job that stops and goes on, in an OS
+// os.mts <bun.wasm> <folder for its job form> [-p name=folder]… [-e NAME=value]… [-t seconds] [-w path=text]… [-r path]… [-u text] [-i text]… [-s site.mts] [-x folder of @xterm/headless] -- <arguments of bun>: Bun as a job that stops and goes on, in an OS
 // without an image, and a device that answers its requests to other hosts from the site below. For whoever works on the port. A folder is at /pkg/<name>/lib; each -i is typed
-// once the program waits; a file of -s gives another site, a `fetch` as its default. The outside test: … -p test=packages/bun/port/test -- /pkg/test/lib/outside.ts
+// once the program waits, after -u only when that was printed since the last one; -w writes a file of the drive (/mnt), -r prints one at the end; a file of -s gives another site, a `fetch` as its default;
+// -x answers what a program asks of its terminal, looks for the text of -u on the screen, and prints the screen when it is typed at and at the end. The outside test: … -p test=packages/bun/port/test -- /pkg/test/lib/outside.ts
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join, resolve as resolvePath } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
@@ -11,18 +13,22 @@ import { putJobProgram } from '../wasm-os/src/jobs.ts'
 import { createOutside } from '../wasm-os/src/outside.ts'
 import { createProcTreeDriver } from '../wasm-os/src/proc-tree.ts'
 import { jobProgram } from '../image/program.ts'
-import { openJobOs } from '../../tests/job-helpers.ts'
+import { openJobOs, plain, TTY } from '../../tests/job-helpers.ts'
 
-const argv = process.argv.slice(2), file = argv.shift() ?? '', forms = argv.shift() ?? '', folders: [string, string][] = [], typed: string[] = []
+const argv = process.argv.slice(2), file = argv.shift() ?? '', forms = argv.shift() ?? '', folders: [string, string][] = [], typed: { text: string, after: string }[] = [], files: [string, string][] = [], wanted: string[] = []
 const env: Record<string, string> = { HOME: '/tmp', PATH: '/bin' }
-let limit = 300, own = ''
+let limit = 300, own = '', until = '', emulator = ''
 const pair = (text: string): [string, string] => { const at = text.indexOf('='); return [text.slice(0, at), text.slice(at + 1)] }
 while (argv.length > 0 && argv[0] !== '--') {
   const option = argv.shift(), value = argv.shift() ?? ''
   if (option === '-p') folders.push(pair(value))
   else if (option === '-e') { const [name, is] = pair(value); env[name] = is } else if (option === '-t') limit = Number(value)
   else if (option === '-s') own = value
-  else if (option === '-i') typed.push(JSON.parse(`"${value}"`) as string)
+  else if (option === '-x') emulator = value
+  else if (option === '-w') files.push(pair(value))
+  else if (option === '-r') wanted.push(value)
+  else if (option === '-u') until = value
+  else if (option === '-i') { typed.push({ text: JSON.parse(`"${value}"`) as string, after: until }); until = '' }
   else throw new Error(`no option ${option ?? ''}`)
 }
 argv.shift()
@@ -75,20 +81,45 @@ const os = await openJobOs({ after: run => { ended.push(run) } }, async cas => {
 })
 const outside = createOutside(os.app, { owner: 'alice', submitOptions: { attest: true }, fetchFn: process.env.REAL === undefined ? site : fetch, approve: ({ origin }) => refused(origin) ? 'denied' : 'origin', onError: error => { console.error('request:', error) } })
 outside.start()
+for (const [path, text] of files) await os.writeFile(path, text)
 // Steps it as a page does
 const driver = createProcTreeDriver(os.app, { topic: 'procs', onError: error => { console.error('step:', error) } })
 driver.start()
+/** What is used of `@xterm/headless`. */
+interface Screen { write(text: string, done: () => void): void; onData(heard: (answer: string) => void): void; readonly buffer: { readonly active: { readonly baseY: number; getLine(y: number): { translateToString(trim: boolean): string } | undefined } } }
+const answers: string[] = []
+const screen = emulator === '' ? null : new (createRequire(import.meta.url)(resolvePath(emulator)) as { Terminal: new (options: object) => Screen }).Terminal({ ...TTY, allowProposedApi: true })
+screen?.onData(answer => { answers.push(answer) })
+const lines = (): string => screen === null ? '' : Array.from({ length: TTY.rows }, (_, y) => screen.buffer.active.getLine(screen.buffer.active.baseY + y)?.translateToString(true) ?? '').join('\n').trimEnd()
+const show = (when: string): void => { if (screen !== null) console.log(`-- ${((Date.now() - started) / 1000).toFixed(1)} s, ${when}\n${lines()}`) }
 const pid = 'bun', started = Date.now()
-let row = await os.exec(['bun', ...argv], pid, { env, permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' } }), shown = 0
+let row = await os.exec(['bun', ...argv], pid, { env, permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' } }), shown = 0, heard = 0
 for (;;) {
   const out = String(row?.stdout ?? '') + String(row?.stderr ?? '')
-  if (out.length > shown) { process.stdout.write(out.slice(shown)); shown = out.length }
+  if (out.length > shown) {
+    const text = out.slice(shown)
+    shown = out.length
+    if (process.env.RAW !== undefined) console.error('RAW', JSON.stringify(text))
+    if (screen === null) process.stdout.write(text); else await new Promise<void>(done => { screen.write(text, done) })
+  }
   if (!row || row.status === 'exited' || row.status === 'killed') break
   if (Date.now() - started > limit * 1000) { console.error(`still ${row.status} (${String(row.waitReason)}) after ${limit} s`); break }
-  if (row.waitReason === 'input' && typed.length > 0 && !('exchanges' in row)) await os.send(pid, typed.shift())
+  const next = typed[0]
+  if (answers.length > 0) {
+    const text = answers.splice(0).join('')
+    if (process.env.RAW !== undefined) console.error('ANSWERED', JSON.stringify(text))
+    await os.send(pid, text)
+  } else if (next !== undefined && row.waitReason === 'input' && !('exchanges' in row) && (screen === null ? plain(out.slice(heard)) : lines()).includes(next.after)) {
+    show(`typed ${JSON.stringify(next.text)}`)
+    typed.shift()
+    heard = out.length
+    await os.send(pid, next.text)
+  }
   else await new Promise(resolve => setTimeout(resolve, 20))
   row = await os.proc(pid)
 }
+show('at the end')
+for (const path of wanted) console.log(`-- ${path}\n${(await os.file(path).catch((error: unknown) => ({ text: String(error) })))?.text ?? 'not there'}`)
 const code = row?.status === 'exited' ? row.exitCode ?? 1 : 1
 console.error(`[${code}] ${((Date.now() - started) / 1000).toFixed(1)} s, ${String(row?.step)} steps, fuel ${String(row?.fuelUsed)}`)
 driver.stop()
