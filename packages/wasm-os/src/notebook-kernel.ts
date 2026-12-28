@@ -15,6 +15,7 @@ import { replyText } from './kernel-runs.ts'
 import { sha256Hex } from './notebook-outputs.ts'
 import { tryAhead } from './start-ahead.ts'
 import { coprocessBackupDelayMs, createProcessCoprocessor, processLiveStatus } from './proc-coprocessor.ts'
+import { deviceAccount, waitsForAccount } from './principal.ts'
 
 import type { OsApp, ProcView, CasRef } from './shapes.ts'
 import type { NotebookOutput } from './notebook-outputs.ts'
@@ -71,6 +72,8 @@ export interface KernelTransport {
    Promise<KernelProc | null | undefined>
   /** Compute `updates` ahead of the write that will name them (start-ahead.ts). */
   ahead?: (updates: KernelUpdate[], options: { signal?: AbortSignal | null }) => Promise<boolean>
+  /** Whom this device signs for: what waits for them it steps too. */
+  account?: () => string | undefined
 }
 export type KernelError = Error & { code?: string, reason?: string, refused?: boolean }
 
@@ -179,13 +182,15 @@ const spentQuantum = (proc: KernelProc | null | undefined) => {
     return false
   }
 }
+/** A cell whose next writes are for another account than signed the last step waits for a device of theirs. */
+const waitingForWriter = (proc: KernelProc | null | undefined) => proc?.status === 'waiting' && proc.waitReason === 'writer'
 /**
- * Whether a committed cell is still on its way: waiting for its owner's HTTP receipt, or left ready
- * to step (`yielded`) because it, or a process it started, has more to do. The device's process scheduler steps such processes; the
+ * Whether a committed cell is still on its way: waiting for its owner's HTTP receipt, for a device of
+ * the account it writes for, or left ready to step (`yielded`) because it, or a process it started, has more to do. The device's process scheduler steps such processes; the
  * reply is in the step that finishes the cell. A kernel that yielded because its own step used the
  * cell's whole budget is not on its way: that cell is refused (kernelReply, `kernel:budget`).
  */
-export const kernelPending = (proc: KernelProc | null | undefined) => waitingForHttp(proc) || (proc?.status === 'yielded' && !spentQuantum(proc))
+export const kernelPending = (proc: KernelProc | null | undefined) => waitingForHttp(proc) || waitingForWriter(proc) || (proc?.status === 'yielded' && !spentQuantum(proc))
 const HTTP_PENDING = Object.freeze({ pending: 'http' })
 const YIELDED_PENDING = Object.freeze({ pending: 'yielded' })
 
@@ -327,18 +332,19 @@ export interface KernelLiveStatus {
  * owner's browser for an HTTP receipt (`waitingForOtherOwner: true`, so an offline-owner peer can
  * fork onto a kernel they own).
  */
-export function kernelLiveStatus(proc: KernelProc | null | undefined, { deviceKey = null, pid = proc?.pid }: { deviceKey?: string | null, pid?: string } = {}): KernelLiveStatus {
+export function kernelLiveStatus(proc: KernelProc | null | undefined, { deviceKey = null, account = null, pid = proc?.pid }: { deviceKey?: string | null, account?: string | null, pid?: string } = {}): KernelLiveStatus {
   if (!proc || !record(proc)) {
     return { state: 'missing', pid: typeof pid === 'string' ? pid : null, step: null, checkpointRoot: null,
       incarnation: null, ownerKey: null, canContinue: false, waitingForOtherOwner: false, waiting: null }
   }
   const basis = kernelBasis(proc, typeof pid === 'string' ? pid : proc.pid)
-  const live = processLiveStatus(proc, { deviceKey })
+  const live = processLiveStatus(proc, { deviceKey, account })
   const ownerKey = live.owner
   const isEnded = live.state === 'exited' || live.state === 'killed'
   const isHttp = live.state === 'waiting-http'
   const isYielded = live.cooperative
-  const state = isEnded ? 'ended' : isHttp ? 'waiting_http' : isYielded ? 'yielded' : 'idle'
+  const isWaitingForWriter = live.state === 'waiting-writer' && !isYielded
+  const state = isEnded ? 'ended' : isHttp ? 'waiting_http' : isYielded ? 'yielded' : isWaitingForWriter ? 'waiting_writer' : 'idle'
   const waitingForOtherOwner = live.waitingForOtherOwner
   let waiting: string | null = null
   const frames = parseKernelFrames(proc.stdout ?? proc.stdoutDelta)
@@ -351,7 +357,7 @@ export function kernelLiveStatus(proc: KernelProc | null | undefined, { deviceKe
   }
   let liveStreams: KernelStream[] = []
   let activeCell: string | null = null
-  if (isYielded || isHttp) {
+  if (isYielded || isHttp || isWaitingForWriter) {
     let lastTerminal = -1
     for (let i = frames.length - 1; i >= 0; i--) {
       const type = frames[i]?.type
@@ -595,7 +601,7 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
     if (signal?.aborted) throw interrupted()
     const current = observed ?? await transport.get(pid)
     if (!current) throw refusal('missing', 'The kernel process is gone.')
-    if (current.status !== 'yielded') {
+    if (current.status !== 'yielded' && !waitsForAccount(current, transport.account?.())) {
       return { proc: current, basis: kernelBasis(current, pid), stepped: false, waiting: waitingForInput(current), yielded: false }
     }
     const procs = await transport.apply(kernelUpdates.step({ topic, pid }), {
@@ -808,6 +814,7 @@ export function procTreeKernelTransport(app: OsApp, { topic = 'procs', simulate 
     .map(update => update.input.arguments.childPid ?? update.input.arguments.pid)) as Set<string>)
   return {
     get: query,
+    account: () => deviceAccount(app),
     ahead: (updates, options) => tryAhead(app, updates, options),
     async apply(updates, { check, expected = null, signal = null }) {
       if (expected && !sameKernelState(kernelBasis(await query(expected.pid), expected.pid), expected))
@@ -874,6 +881,7 @@ export interface CreateKernelCoprocessorOptions {
   pid: string
   peerId?: string
   by?: string
+  account?: string // whom this device signs for, in place of the transport's
   signals?: import('./proc-coprocessor.ts').ActivitySignals | null
   maxQuanta?: number
   leaseMs?: number
@@ -893,6 +901,7 @@ export function createKernelCoprocessor({
   pid,
   peerId = 'peer-' + globalThis.crypto.randomUUID().slice(0, 8),
   by = 'peer',
+  account = transport?.account?.(),
   signals = null,
   maxQuanta = 32,
   leaseMs = 2500,
@@ -910,6 +919,7 @@ export function createKernelCoprocessor({
     pid,
     peerId,
     by,
+    ...(account === undefined ? {} : { account }),
     signals,
     signalTopic: kernelActivityTopic(pid),
     signalFormat: KERNEL_ACTIVITY_FORMAT,

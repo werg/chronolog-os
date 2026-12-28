@@ -15,10 +15,13 @@
 //   - In `mode: 'auto'` (default), the active stepper runs continuously at 0 ms overhead while
 //     caring peers provide instant failover. In `mode: 'relay'`, after stepping step `k`, a
 //     peer yields a brief `relayHandOffMs` baton so another peer can claim step `k+1`.
+//   - A job that waits for this device's account (`waitsFor`) is stepped at once, whoever else said it steps:
+//     a step's writes go out as its signer's, so theirs can't move what waits.
 //   - A refused step is reported once. One its program makes fail always (`proc:wasi:…`) is not
 //     submitted again until the process moves; another waits, twice as long each time
 //     (step-refusals.ts).
 
+import { waitsForAccount } from './principal.ts'
 import { movedOn, stepBasis, stepRefusals } from './step-refusals.ts'
 import { sliceFuel, type Sliced } from './slice-fuel.ts'
 
@@ -43,9 +46,11 @@ export function coprocessBackupDelayMs(peerId: string | null | undefined, step: 
 /**
  * Inspect any `chronolog/proc-tree` process's distributed execution state without running Wasm:
  * whether it is cooperatively yielded (`yielded`), waiting on virtual HTTP (including whether
- * another peer owns the pending HTTP fetch), waiting on stdin/input, or terminated.
+ * another peer owns the pending HTTP fetch), waiting on stdin/input, waiting for a device of
+ * another account to sign a step (`waiting-writer`), or terminated. `cooperative`: this device may
+ * step it now. With `account` that includes a job that waits for it.
  */
-export function processLiveStatus(proc: ProcView | null | undefined, { deviceKey = null }: { deviceKey?: string | null } = {}): { state: string, step?: number | null, incarnation?: number | null, cooperative: boolean,
+export function processLiveStatus(proc: ProcView | null | undefined, { deviceKey = null, account = null }: { deviceKey?: string | null, account?: string | null } = {}): { state: string, step?: number | null, incarnation?: number | null, cooperative: boolean,
    waitingForOtherOwner: boolean, owner: string | null, httpRequest: ProcHttpRequest | null } {
   if (!proc || !record(proc)) return { state: 'missing', cooperative: false, waitingForOtherOwner: false, owner: null, httpRequest: null }
   const waitReason = String(proc.waitReason ?? '')
@@ -57,13 +62,14 @@ export function processLiveStatus(proc: ProcView | null | undefined, { deviceKey
   const state = proc.status === 'yielded' ? 'yielded'
     : isHttp ? 'waiting-http'
     : proc.status === 'waiting' && (waitReason === 'stdin' || waitReason === 'input') ? 'waiting-input'
+    : proc.status === 'waiting' && waitReason === 'writer' ? 'waiting-writer'
     : proc.status === 'exited' || proc.status === 'killed' ? proc.status
     : proc.status ?? 'unknown'
   return {
     state,
     step: proc.step ?? null,
     incarnation: proc.incarnation ?? null,
-    cooperative: proc.status === 'yielded',
+    cooperative: proc.status === 'yielded' || waitsForAccount(proc, account),
     waitingForOtherOwner,
     owner: ownerKey,
     httpRequest: isHttp ? (proc.httpRequest ?? proc.frame?.request ?? null) : null,
@@ -71,7 +77,7 @@ export function processLiveStatus(proc: ProcView | null | undefined, { deviceKey
 }
 
 /** What a coprocessor reads of a process. */
-export type SteppedProc = Pick<ProcView, 'incarnation' | 'checkpointRoot'> & { step: number, status?: string } & Omit<Sliced, 'incarnation'>
+export type SteppedProc = Pick<ProcView, 'incarnation' | 'checkpointRoot' | 'waitsFor'> & { step: number, status?: string } & Omit<Sliced, 'incarnation'>
 export type StepAnswer<P extends SteppedProc> = { stepped?: boolean, yielded?: boolean, proc?: P | null }
 /** another peer's claim on the next step */
 export type StepLease = { peerId: string, by: string, step: number, leaseUntil: number, incarnation: unknown, checkpointRoot: unknown }
@@ -102,6 +108,7 @@ export interface CreateProcessCoprocessorOptions<P extends SteppedProc = ProcRec
   pid: string
   peerId?: string
   by?: string // the name other peers are shown
+  account?: string // whom this device signs for (`deviceAccount`): what waits for them is stepped too
   signals?: ActivitySignals | null
   signalTopic?: string
   signalFormat?: string
@@ -135,6 +142,7 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
   pid,
   peerId = 'peer-' + globalThis.crypto.randomUUID().slice(0, 8),
   by = 'peer',
+  account,
   signals = null,
   signalTopic = procActivityTopic(pid),
   signalFormat = PROC_ACTIVITY_FORMAT,
@@ -237,7 +245,8 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
   async function advance(): Promise<CoprocessorTick<P>> {
     const proc = await getProc(pid)
     if (stopped) return { action: 'stopped' }
-    if (!proc || proc.status !== 'yielded') {
+    const awaited = waitsForAccount(proc, account)
+    if (!proc || (proc.status !== 'yielded' && !awaited)) {
       remoteLease = null
       status({ event: 'settled', pid, status: proc?.status ?? 'missing', step: proc?.step ?? null })
       return { action: 'settled', proc }
@@ -250,6 +259,7 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
     if (remoteLease && (remoteLease.leaseUntil <= t || remoteLease.step !== proc.step ||
         (remoteLease.incarnation != null && remoteLease.incarnation !== proc.incarnation) ||
         (remoteLease.checkpointRoot != null && remoteLease.checkpointRoot !== proc.checkpointRoot))) remoteLease = null
+    if (awaited) remoteLease = null
     if (remoteLease) {
       const waitMs = (remoteLease.leaseUntil - t) + coprocessBackupDelayMs(peerId, proc.step)
       schedule(waitMs)
@@ -261,7 +271,7 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
       if (until !== Infinity) schedule(until - t)
       return { action: 'refused', step: proc.step, waitMs: until - t }
     }
-    if (mode === 'relay' && lastSteppedStep !== null && lastSteppedStep === proc.step - 1 && !remoteLease) {
+    if (!awaited && mode === 'relay' && lastSteppedStep !== null && lastSteppedStep === proc.step - 1 && !remoteLease) {
       lastSteppedStep = null
       broadcast({ status: 'handoff', step: proc.step })
       schedule(relayHandOffMs)
@@ -279,7 +289,7 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
         lastSteppedStep = claimedStep
         status({ event: 'stepped', pid, step: res.proc?.step ?? null, stepsTaken, by })
       }
-      if (res?.stepped && res.yielded && !stopped) schedule(0)
+      if (res?.stepped && (res.yielded || waitsForAccount(res.proc, account)) && !stopped) schedule(0)
       else broadcast({ status: 'idle', step: res?.proc?.step ?? claimedStep })
       return { action: 'stepped', stepped: Boolean(res?.stepped), proc: res?.proc ?? null, stepsTaken }
     } catch (error) {

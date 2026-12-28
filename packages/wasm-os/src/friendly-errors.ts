@@ -121,6 +121,7 @@ export const ERROR_MESSAGES = Object.freeze(({
   OS_EXEC_REFUSED: denied('This program could not start.', 'Check the command. If it should be allowed, ask the owner or an admin of this page.'),
   OS_UPGRADE_REFUSED: denied('The OS update was refused.'),
   PROC_TREE_REFUSED: denied('The process could not be changed.'),
+  'wasi:another_writer': denied('This program would act for somebody else, so only their device may run this step.', 'Ask them to open it, or start your own copy.'),
   'proc:compute_denied': denied('Only people the owner allows may run this program’s next step.', 'Open your own copy (fork it), or ask the owner.'),
   'proc:deliver_denied': denied('You cannot type into this program.', 'Open your own copy (fork it), or ask the person who started it.'),
   'proc:signal_denied': denied('You cannot stop this program.', 'Ask the person who started it.'),

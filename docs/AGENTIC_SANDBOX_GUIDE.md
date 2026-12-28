@@ -859,6 +859,16 @@ HTTP waits belong to the owner's egress gateway. Remote writes wake it
 through the session's own sync, which materializes them. For deterministic
 tests, inject `now` and call `await driver.tick()` without starting it.
 
+A step's writes go out as its signer's, so what a process writes for somebody
+waits for a step that a device of theirs signs: the person who started the job,
+or whoever typed or sent what it last read. The process's `waitsFor` names those
+accounts, and `waitReason` is `writer` where nothing else goes on. The driver
+and `createProcessCoprocessor` (with `account`) send that step at once, with no
+input. The driver takes the account from the session (`deviceAccount`). A host
+of a signed-in guest passes `account`. A process is only stepped by those who may
+`compute` it, so a shell that several people type into needs `compute` for them
+all. See [Terminal](TERMINAL.md#a-shell-that-several-people-type-into).
+
 A program that runs can write files. They are saved with the operation that ran
 it, whoever submits that and however: the process tree sends them to the drive
 with its answer, and the fold hands them on right after the step. A drive that

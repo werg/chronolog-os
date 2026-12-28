@@ -11,6 +11,7 @@ import { COMMAND_SENDERS, isProcessTreeTopic, PROCESS_TREE_PREFIX, processTreeTo
 import { REDUCERS } from './reducers.generated.ts'
 import { movedOn, overBudget, stepBasis, stepFence, stepRefusals } from './step-refusals.ts'
 import { sliceFuel } from './slice-fuel.ts'
+import { deviceAccount, waitsForAccount } from './principal.ts'
 import { processRefusal } from './proc-interactions.ts'
 import { createTypedInput, isLongInput } from './typed-input.ts'
 import {
@@ -390,7 +391,10 @@ export interface ProcStepOptions {
 }
 export type StepProcOptions = ProcCallOptions & ProcStepOptions
 export { stepFence }
-/** Step one fenced continuation quantum for `pid`. */
+/**
+ * Step one fenced continuation quantum for `pid`. A `proc` without a `pendingContinuation` sends no fence: what
+ * waits for this device's account goes on from wherever the job is when the step arrives.
+ */
 export async function stepProc(app: OsApp, {
   topic = 'procs',
   pid,
@@ -422,24 +426,30 @@ export async function stepProc(app: OsApp, {
  * Inspect `topic` and return every process that is due to execute a continuation quantum:
  * - `status === 'ready'` or `status === 'yielded'`
  * - `status === 'waiting'` AND (`inbox.length > 0` OR `nextDeadlineMs <= nowMs`)
+ * - processes of it wait for `account` to sign a step (`waitsFor`), whatever else it waits for
  *
  * Sleeping daemons with empty inboxes and future (or null) deadlines consume ZERO CPU.
  */
-export async function listDueProcs(app: Pick<OsApp, 'query'>, { topic = 'procs', nowMs = Date.now() }: { topic?: string, nowMs?: number } = {}) {
-  return (await inspectSchedule(app, topic, nowMs)).due
+export async function listDueProcs(app: Pick<OsApp, 'query' | 'publicKeyHex' | 'session'>,
+  { topic = 'procs', nowMs = Date.now(), account = deviceAccount(app) }: { topic?: string, nowMs?: number, account?: string | undefined } = {}) {
+  return (await inspectSchedule(app, topic, nowMs, account)).due
 }
 
 /** Nothing but an answer from the network lets it go on: no input, no time. */
 const onlyHttp = (proc: ProcRecord) => typeof proc.waitReason === 'string' && proc.waitReason.startsWith('http:')
 
-export type DueProc = { pid: string, reason: 'ready' | 'yielded' | 'running' | 'inbox' | 'deadline', proc: ProcRecord }
-async function inspectSchedule(app: Pick<OsApp, 'query'>, topic: string, nowMs: number, only?: string): Promise<{ due: DueProc[], deadline: number }> {
+export type DueProc = { pid: string, reason: 'writer' | 'ready' | 'yielded' | 'running' | 'inbox' | 'deadline', proc: ProcRecord }
+async function inspectSchedule(app: Pick<OsApp, 'query'>, topic: string, nowMs: number, account: string | undefined, only?: string): Promise<{ due: DueProc[], deadline: number }> {
   const state = (await app.query(topic, { query: 'list', arguments: {} }) as ProcTreeState | null)
   let deadline = Infinity
   const procs = state && typeof state.procs === 'object' && state.procs !== null ? Object.values(state.procs) : []
   const due: DueProc[] = []
   for (const p of procs) {
     if (!p || p.status === 'exited' || p.status === 'killed' || (only !== undefined && p.pid !== only)) continue
+    if (waitsForAccount(p, account)) {
+      due.push({ pid: p.pid, reason: 'writer', proc: p })
+      continue
+    }
     if (p.status === 'ready' || p.status === 'yielded' || (p.status === 'running' && p.step === 0)) {
       due.push({ pid: p.pid, reason: p.status, proc: p })
       continue
@@ -481,10 +491,11 @@ async function runQuantum(app: DriverApp, {
   nowMs,
   refusals,
   slices,
+  account,
   only,
   maxSteps = 16,
-}: { topic: string, nowMs: number, refusals: ReturnType<typeof stepRefusals>, slices: ReturnType<typeof sliceFuel>, only?: string | undefined, maxSteps?: number }) {
-  const { due: all, deadline } = await inspectSchedule(app, topic, nowMs, only)
+}: { topic: string, nowMs: number, account: string | undefined, refusals: ReturnType<typeof stepRefusals>, slices: ReturnType<typeof sliceFuel>, only?: string | undefined, maxSteps?: number }) {
+  const { due: all, deadline } = await inspectSchedule(app, topic, nowMs, account, only)
   const pids = new Set(all.map(item => item.pid))
   refusals.keep(pids)
   slices.keep(pids)
@@ -508,7 +519,7 @@ async function runQuantum(app: DriverApp, {
     let after
     const started = performance.now()
     try {
-      after = await stepProc(app, { topic, pid: item.pid, proc: item.proc,
+      after = await stepProc(app, { topic, pid: item.pid, proc: item.reason === 'writer' ? { pendingContinuation: null } : item.proc,
         operationId, quantumFuel: fuel ?? null,
         deadlineMs: item.reason === 'deadline' ? item.proc.nextDeadlineMs : null })
       slices.took(item.proc, after, performance.now() - started)
@@ -524,7 +535,7 @@ async function runQuantum(app: DriverApp, {
     }
     stepped.push({ pid: item.pid, reason: item.reason, status: after?.status ?? null, step: after?.step ?? null })
     if (after && after.status !== 'exited' && after.status !== 'killed') {
-      if (after.status === 'ready' || after.status === 'yielded' || (after.status === 'running' && after.step === 0)) {
+      if (waitsForAccount(after, account) || after.status === 'ready' || after.status === 'yielded' || (after.status === 'running' && after.step === 0)) {
         needsFollowUp = true
       } else if (after.status === 'waiting' && !onlyHttp(after)) {
         if (Array.isArray(after.inbox) && after.inbox.length > 0) {
@@ -540,8 +551,8 @@ async function runQuantum(app: DriverApp, {
   // again before going idle.
   if (stepped.length > 0 && !needsFollowUp) {
     const steppedPids = new Set(stepped.map(item => item.pid))
-    const { due: left } = await inspectSchedule(app, topic, nowMs, only)
-    if (left.some(item => !steppedPids.has(item.pid) && refusals.waits(item.pid, stepBasis(item.proc)) === null && (item.reason === 'yielded' || item.reason === 'ready'))) needsFollowUp = true
+    const { due: left } = await inspectSchedule(app, topic, nowMs, account, only)
+    if (left.some(item => !steppedPids.has(item.pid) && refusals.waits(item.pid, stepBasis(item.proc)) === null && (item.reason === 'writer' || item.reason === 'yielded' || item.reason === 'ready'))) needsFollowUp = true
   }
   return { stepped, idle: stepped.length === 0, deadline: nextDeadline, needsFollowUp, errors }
 }
@@ -553,6 +564,7 @@ export interface ProcTreeDriverOptions {
   drive?: string // the drive a watch's `prefix` is read on
   watches?: readonly ProcWatch[]
   only?: string // step this process alone, and leave the others to their own devices
+  account?: string // whom this device signs for, in place of `deviceAccount`: a signed-in guest's
   now?: () => number
   onStep?: ((stepped: SteppedItem[]) => void) | null
   onError?: ((error: unknown) => void) | null
@@ -566,6 +578,7 @@ export interface ProcTreeDriver {
 }
 /**
  * Create a reactive sleep-at-zero-cost driver for a `chronolog/proc-tree` topic.
+ * A job that waits for this device's account (`waitsFor`) is stepped at once.
  * Call `tick()` deterministically in tests, or `start()` / `stop()` for a live daemon host.
  * The driver wakes on `app.onChange` and on the earliest process deadline; it has no periodic
  * timer. `onError` is told of a refused step once; when it is submitted again: step-refusals.ts. Remote writes reach it through the session's own sync, which materializes them.
@@ -575,6 +588,7 @@ export function createProcTreeDriver(app: DriverApp, {
   drive = 'vfs',
   watches = [],
   only,
+  account,
   now = () => Date.now(),
   onStep = null,
   onError = null,
@@ -663,7 +677,7 @@ export function createProcTreeDriver(app: DriverApp, {
       ticks++
       await (read ??= app.caughtUp().catch(error => { read = null; throw error }))
       if (watches.length > 0) await processWatches(topicsFilter)
-      const { stepped, idle, deadline, needsFollowUp, errors } = await runQuantum(app, { topic, nowMs: now(), refusals, slices, only })
+      const { stepped, idle, deadline, needsFollowUp, errors } = await runQuantum(app, { topic, nowMs: now(), account: account ?? deviceAccount(app), refusals, slices, only })
       totalSteps += stepped.length
       next = needsFollowUp ? 0 : deadline
       if (!idle && onStep) onStep(stepped)

@@ -16,7 +16,8 @@ export const MAX_REFUSED_WAIT_MS = 300_000
 /**
  * Whether the program itself makes this step fail: its output is too large, it crashed
  * (`proc:wasi:…`), or what it wrote takes more than one write may (`vm:fuel_exhausted`). Every
- * device refuses it, now and later.
+ * device refuses it, now and later; `proc:wasi:another_writer` (a first step that would write for
+ * another account) every time this device signs it.
  */
 export function failsAlways(error: unknown) {
   const { code, reason, message } = ((error ?? {}) as { code?: unknown, reason?: unknown, message?: unknown })

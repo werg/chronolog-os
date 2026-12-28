@@ -79,6 +79,7 @@ export function peerActivityText(status: KernelStatus | null | undefined, cells:
       ? `paused mid-computation at state ${status.step} — any peer can continue`
       : 'paused mid-computation — any peer can continue'
   }
+  if (status.state === 'waiting_writer') return 'waiting for the device of the person whose run this is'
   if (status.state === 'waiting_http') {
     const what = status.waiting ? ` (${status.waiting})` : ''
     return status.waitingForOtherOwner

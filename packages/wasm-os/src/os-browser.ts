@@ -65,6 +65,7 @@ export {
   procActivityTopic,
   processLiveStatus,
 } from './proc-coprocessor.ts'
+export { deviceAccount, waitsForAccount } from './principal.ts'
 export { describeOsProgram, PROGRAM_INTERACTION_PROFILES } from './jobs.ts'
 
 /** a policy with signers (never `'none'`) */

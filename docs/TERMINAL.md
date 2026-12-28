@@ -4,6 +4,24 @@ The host command is `tendril`. Check `tendril shell --help` for the integrated c
 
 **This is a shared machine.** Other people can see commands and input, edit the same files and use the same terminals. Keep credentials out of the session.
 
+## A shell that several people type into
+
+A command writes with the rights of whoever typed the line that the shell last
+read. A background job writes for whoever started it. Where a step that
+somebody else signed gets that far, it waits, and their device goes on by
+itself. So a job of yours stands still while your device is away.
+
+The rest belongs to the shell, not to a person. It was started by one person,
+and everybody who types gets that person's `HOME`, history, `PATH`, variables,
+aliases, functions and `CHRONOLOG_*` identity, and the packages as they were
+then. What somebody else defines in it runs with your rights when you type its
+name. Type only into a shell whose other users you trust with your account, or
+open your own.
+
+The shell edits its line itself, key by key. A line that somebody else has half
+typed is still there when you type, and Enter runs it as yours. Look before you
+press Enter.
+
 ## Connect once
 
 For any live public or private Desktop URL, connect in one command (zero workspace setup for public rooms; auto-reuses `~/.local/share/tendriller/workspace` and starts the local daemon on demand for private pages):

@@ -125,7 +125,8 @@ export type SentCommands = { topic: string, commands: readonly StagedCommand[] }
 /** `running` at step 0: started, no quantum run yet */
 export type ProcStatus = 'running' | 'ready' | 'yielded' | 'waiting' | 'exited' | 'killed'
 /** `http:<id>`: for nothing but that answer */
-export type ProcWaitReason = 'quantum' | 'stdin' | 'input' | 'http' | `http:${string}`
+/** `writer`: nothing goes on until a device of one of the accounts in `waitsFor` signs a step. */
+export type ProcWaitReason = 'quantum' | 'stdin' | 'input' | 'writer' | 'http' | `http:${string}`
 export type PermissionRule = 'owner' | 'writers' | 'members' | 'admins' | 'anyone' | { principals: readonly string[] }
 export type ProcPermissions = { compute: PermissionRule, deliver: PermissionRule, signal: PermissionRule, fork: PermissionRule }
 /** a missing field is unrestricted */
@@ -192,6 +193,7 @@ export interface ProcRecord {
   tty: Tty | null
   status: ProcStatus
   waitReason: ProcWaitReason | null
+  waitsFor?: readonly string[] // the accounts that processes of the job wait for to write for them (also beside another wait)
   httpRequest: ProcHttpRequest | null // one that waits for its answer, also beside a prompt or a sleep
   processes?: readonly { pid: number, ppid: number, name: string, state: 'ready' | 'waiting', fuelUsed: string }[] // those that live of a job of several
   leader?: { exitCode: number, signal?: number } // how its first process ended while others go on

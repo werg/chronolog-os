@@ -18,7 +18,7 @@
 
 import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { queryOptionalTopic, write } from './operation.ts'
-import { principalOf } from './principal.ts'
+import { deviceAccount, principalOf } from './principal.ts'
 import { bytesToBase64 } from './base64.ts'
 import { readDriveFile } from './drive-read.ts'
 import { forkComputer, snapshotVfsEntries } from './fork.ts'
@@ -1947,7 +1947,7 @@ function buildSandbox(target: SandboxApp, {
         const proc = await transport.get(pid)
         if (!proc) return null
         return {
-          ...kernelLiveStatus(proc, { deviceKey, pid }),
+          ...kernelLiveStatus(proc, { deviceKey, account: rootApp ? deviceAccount(rootApp) ?? null : null, pid }),
           window: current?.window ?? win,
           status: proc.status ?? null,
           waitReason: proc.waitReason ?? null,
