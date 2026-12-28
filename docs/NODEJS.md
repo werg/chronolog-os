@@ -73,8 +73,8 @@ compression, `crypto`, HTTP and HTTP/2, Unix sockets and UDP inside the sandbox,
 These run unchanged as well: npm, express, TypeScript, tsx, esbuild, Vite, webpack, Rollup, Jest, Vitest, Mocha, ESLint, Prettier and ink.
 
 Of the coding agents, these start their full-screen interface, take input and run shell commands: Gemini CLI 0.74, Pi 1.12 and Claude
-Code 2.1.112, the last version that is JavaScript. Later versions of Claude Code, opencode, Copilot, Cline and Amp are programs compiled
-with Bun, and Codex is a Rust program: npm installs executables for Linux on x86-64, which do not run here.
+Code 2.1.112, the last version that is a JavaScript package. Later versions of Claude Code, opencode, Copilot, Cline and Amp are programs
+compiled with Bun ([NEXT_WORK](NEXT_WORK.md#13-programs-compiled-with-bun) says which our Bun can run), and Codex is a Rust program: npm installs executables for Linux on x86-64, which do not run here.
 
 `suite.mts` runs Node's own tests. `WebAssembly` has its [own tests](../packages/nodejs/webassembly/README.md#tests).
 
