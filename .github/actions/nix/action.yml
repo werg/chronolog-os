@@ -1,5 +1,5 @@
 name: Set up Nix
-description: Nix with the cache of what this repository built before, https://chronolog-os.cachix.org. Runs on main add to it, others only read.
+description: Nix with the cache of what this repository built before, https://chronolog-os.cachix.org. Runs on main and those that somebody starts by hand add to it, the others only read.
 inputs:
   cachix-token:
     description: secrets.CACHIX_AUTH_TOKEN
@@ -11,12 +11,12 @@ runs:
     - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
       with:
         name: chronolog-os
-        authToken: ${{ github.ref == 'refs/heads/main' && inputs.cachix-token || '' }}
-        skipPush: ${{ github.ref != 'refs/heads/main' || inputs.cachix-token == '' }}
+        authToken: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && inputs.cachix-token || '' }}
+        skipPush: ${{ !(github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') || inputs.cachix-token == '' }}
         # Sources are fetched again as fast as they'd come from here
         pushFilter: '(-source$|-vendor$|\.tar\.[a-z0-9]+$|\.tgz$|\.crate$|\.drv$)'
     # The action above goes on when an upload is refused, and the next run then builds everything again
-    - if: github.ref == 'refs/heads/main' && inputs.cachix-token != ''
+    - if: (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && inputs.cachix-token != ''
       shell: bash
       run: |
         echo "run $GITHUB_RUN_ID" > cache-probe

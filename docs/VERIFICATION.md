@@ -18,7 +18,7 @@ The OS image is not in Git, only its name and digest are: [Build and release](BU
 
 ## Reusing WASI builds
 
-Nix takes what the workflows on main built before from <https://chronolog-os.cachix.org> (`nixConfig` in [flake.nix](../flake.nix); Nix asks once whether you accept it, `--accept-flake-config` says yes). The [setup action](../.github/actions/nix/action.yml) writes there only on main. The cache is no part of a build: without it Nix makes the same outputs from source. The two builds the release compares don't read it.
+Nix takes what our workflows built before from <https://chronolog-os.cachix.org> (`nixConfig` in [flake.nix](../flake.nix); Nix asks once whether you accept it, `--accept-flake-config` says yes). The [setup action](../.github/actions/nix/action.yml) writes there on main and in runs that somebody starts by hand. The cache is no part of a build: without it Nix makes the same outputs from source. The two builds the release compares don't read it.
 
 A main push runs the WASI matrix once through the OS release plan. Changes to build inputs trigger verification. Publishing still requires a version change or an explicit publish dispatch. Pull requests run the comparison workflow directly.
 
