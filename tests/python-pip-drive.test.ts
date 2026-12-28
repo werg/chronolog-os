@@ -150,15 +150,16 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   assert.equal(text(second.reply), `${SITE}/numpy/__init__.py True\n2016.0`)
 
   // Reopened with an empty store by a peer that believes who submitted, as the desktop's devices do:
-  // it reads the log afresh, runs none of the steps, and imports numpy in a kernel of its own.
+  // it reads the log afresh, takes the steps that were claimed, and imports numpy in a kernel of its own.
   open = false
-  // What a step came to can be 14 MB, which goes to the host after the write. Whoever finds only the claim runs the step.
+  // What a step came to can be 14 MB, which goes to the host after the write. Whoever finds only the claim runs the step, as
+  // one that costs less to run than to bring: nobody claims that.
   await other.session.publishContent([...new Set(other.session.derivationAnswers().flatMap(answer => [answer.outputRoot, answer.readsRoot]).map(root => parseCasRef(root)))])
   await other.close()
   const reopened = await g.open({ policy: { mode: 'trust', trustedSigners: '*', threshold: 1 } })
   t.after(() => reopened.close())
   await reopened.caughtUp()
-  assert.deepEqual([...new Set(reopened.session.derivationAnswers().map(answer => answer.basis))], ['claimed'])
+  assert.ok(reopened.session.derivationAnswers().some(answer => answer.basis === 'claimed'))
   assert.equal((await reopened.query('procs', { query: 'get', arguments: { pid: imported.kernel.pid } })).stateRoot,
     (await g.proc(imported.kernel.pid)).stateRoot)
   const third = await kernel(reopened, 'nb-3').execute({ cell: 'c4', source })
