@@ -1,7 +1,7 @@
 {
  "format": "chronolog-os-image/v2",
- "name": "os-image-567bf3d7d23a.tar.zst",
- "url": "https://github.com/werg/chronolog-os/releases/download/os-image-567bf3d7d23a/os-image-567bf3d7d23a.tar.zst",
- "sha256": "567bf3d7d23ab74ef576138ee6cb44f27722420b1b1ab3e0de40a98626854835",
- "bytes": 363818868
+ "name": "os-image-de9123cd2698.tar.zst",
+ "url": "https://github.com/werg/chronolog-os/releases/download/os-image-de9123cd2698/os-image-de9123cd2698.tar.zst",
+ "sha256": "de9123cd2698c1ded0e5e42ac0a5cb47a95bcb0b398f846914faeeb646ee1e57",
+ "bytes": 363819292
 }
