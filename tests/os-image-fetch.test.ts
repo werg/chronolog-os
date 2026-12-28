@@ -111,10 +111,11 @@ test('processes that start together in a new checkout fetch the image once, also
   const { dir, archive, pin, cacheDir } = image('together')
   const ended = spawnSync(process.execPath, ['--version']).pid
   writeFileSync(join(dir, '.image.lock'), String(ended))
-  const code = `const { fetchImage } = await import(process.env.IMAGE_SCRIPT); console.log((await fetchImage(JSON.parse(process.env.OPTIONS))).fetched)`
-  const answers = await Promise.all(Array.from({ length: 4 }, () => promisify(execFile)(process.execPath,
-    ['--input-type=module', '-e', code], { env: { ...process.env, IMAGE_SCRIPT: join(import.meta.dirname, '../scripts/image.ts'), OPTIONS: JSON.stringify({ dir, pin, archive, cacheDir }) } })))
-  assert.deepEqual(answers.map(({ stdout }) => stdout.trim()).sort(), ['false', 'false', 'false', 'true'])
+  // All ask at one moment, so that several find the lock abandoned together
+  const code = `const { fetchImage } = await import(process.env.IMAGE_SCRIPT); await new Promise(go => setTimeout(go, Number(process.env.AT) - Date.now())); console.log((await fetchImage(JSON.parse(process.env.OPTIONS))).fetched)`
+  const env = { ...process.env, IMAGE_SCRIPT: join(import.meta.dirname, '../scripts/image.ts'), AT: String(Date.now() + 800), OPTIONS: JSON.stringify({ dir, pin, archive, cacheDir }) }
+  const answers = await Promise.all(Array.from({ length: 8 }, () => promisify(execFile)(process.execPath, ['--input-type=module', '-e', code], { env })))
+  assert.deepEqual(answers.map(({ stdout }) => stdout.trim()).sort(), [...Array<string>(7).fill('false'), 'true'])
   assert.deepEqual(readdirSync(dir).filter(name => name.startsWith('.image.')), [])
   assert.deepEqual(imageFiles(dir), FILES.map(([path]) => path).sort())
 })

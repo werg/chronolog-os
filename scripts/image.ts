@@ -134,10 +134,27 @@ async function alone<T>(dir: string, work: () => Promise<T>): Promise<T> {
     try { writeFileSync(lock, String(process.pid), { flag: 'wx' }); break } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
     }
-    if (abandoned(lock)) rmSync(lock, { force: true })
-    else await delay(200)
+    if (!(abandoned(lock) && takeAway(lock))) await delay(200)
   }
   try { return await work() } finally { rmSync(lock, { force: true }) }
+}
+
+/**
+ * Removes an abandoned lock: one process at a time, which looks again once it may. Else one that saw the lock
+ * abandoned could remove the lock that another has taken since.
+ */
+function takeAway(lock: string) {
+  const turn = `${lock}.break`
+  try { writeFileSync(turn, String(process.pid), { flag: 'wx' }) } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    // Left by a process that ended within these few lines
+    if (abandoned(turn)) rmSync(turn, { force: true })
+    return false
+  }
+  try {
+    if (abandoned(lock)) rmSync(lock, { force: true })
+    return true
+  } finally { rmSync(turn, { force: true }) }
 }
 
 /** Whether the process that holds `lock` has ended. */
