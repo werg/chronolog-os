@@ -95,7 +95,7 @@ jobs:
           archive=$(jq -er .name image/image.json)
           echo "name=${archive%.tar.zst}" >> "$GITHUB_OUTPUT"
       - name: Every package does in an OS what it is there for
-        run: nix build -L --no-link .#image.tested
+        run: nix build -L --no-link --keep-going .#image.tested
       - uses: actions/setup-node@v7
         with:
           node-version: 24
