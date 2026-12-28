@@ -42,6 +42,8 @@ export interface PythonJob {
 
 /** The directory of a process, as the port names it (wasi-posix internal.h). */
 const CWD = -100
+// wasi-posix internal.h
+const CLOEXEC = 0x80000
 const EBADF = 8, ENOENT = 44, ERANGE = 68
 /** WASI's calls with a path: where their folder stands, and where the path, whose length follows it. */
 const PATHS = {
@@ -86,10 +88,20 @@ async function interpret({ args, dirs, interpreter: { home, wasm }, stderr }: Py
       for (const [at, was] of put.reverse()) new Uint8Array(memory.buffer).set(was, at)
     }
   }
-  // Every folder gives the same rights. WASI's flags end at bit 4: the port says further up that a file closes on exec
+  // Every folder gives the same rights. WASI's flags end at bit 4: that a file closes on exec the port says further up, and asks
+  // for again (`fd_flags`). Python does so for every file that it opens
   const { fd_fdstat_get, path_open } = preview1 as Record<'fd_fdstat_get' | 'path_open', (...args: number[]) => number>
+  const closesOnExec = new Set<number>()
   preview1.fd_fdstat_get = (fd, out) => fd_fdstat_get(fd === CWD ? folders[0]!.fd : fd!, out!)
-  preview1.path_open = (...args) => path_open(...args.map((arg, i) => (i === 7 ? arg & 31 : arg)))
+  preview1.path_open = (...args) => {
+    const error = path_open(...args.map((arg, i) => (i === 7 ? arg & 31 : arg)))
+    if (error === 0) {
+      const fd = new DataView(memory.buffer).getUint32(args[8]!, true)
+      if ((args[7]! & CLOEXEC) !== 0) closesOnExec.add(fd)
+      else closesOnExec.delete(fd)
+    }
+    return error
+  }
   for (const [name, pairs] of Object.entries(PATHS)) preview1[name] = placed(preview1[name]!, pairs)
   // wasi-libc looks for the folders at its first close, when files are open too, and takes any answer but EBADF for a fault
   const { fd_prestat_get } = preview1 as Record<'fd_prestat_get', (...args: number[]) => number>
@@ -105,6 +117,16 @@ async function interpret({ args, dirs, interpreter: { home, wasm }, stderr }: Py
       view.setUint32(length, 1, true)
       if (room < 1) return ERANGE
       view.setUint8(out, 0x2f)
+      return 0
+    },
+    fd_flags: (fd: number, flags: number, before: number) => {
+      // Asked only to see whether the file is open. Its answer is 8 bytes long, of which 4 belong to somebody else
+      const next = new Uint8Array(memory.buffer, before, 8).slice(), error = preview1.fd_tell!(fd, before)
+      new Uint8Array(memory.buffer).set(next, before)
+      if (error === EBADF) return error
+      new DataView(memory.buffer).setInt32(before, closesOnExec.has(fd) ? 1 : 0, true)
+      if (flags === 1) closesOnExec.add(fd)
+      else if (flags === 0) closesOnExec.delete(fd)
       return 0
     },
     fd_stat: (fd: number, out: number) => withMode(preview1.fd_filestat_get!(fd, out), out),
