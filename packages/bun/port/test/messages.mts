@@ -3,6 +3,8 @@
 type Part = { type: string; text?: string; content?: string | Part[] }
 const parts = (content: string | Part[]): Part[] => typeof content === 'string' ? [{ type: 'text', text: content }] : content
 const textOf = (content: string | Part[] | undefined): string => parts(content ?? '').map(part => part.text ?? '').join('')
+/** Its words, or of many words 20 parts: it takes a tenth of a second for each. */
+const inParts = (text: string): string[] => { const words = text.split(/(?<= )/u), size = Math.ceil(words.length / 20); return Array.from({ length: Math.ceil(words.length / size) }, (_, n) => words.slice(n * size, (n + 1) * size).join('')) }
 const site: typeof fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input)
   const body = init?.body ? await new Response(init.body).text() : ''
@@ -18,7 +20,7 @@ const site: typeof fetch = async (input, init) => {
   if (!asked.stream) return Response.json({ ...message, content: [{ type: 'text', text }, ...(tool === null ? [] : [{ ...tool, input: JSON.parse(next?.[2] ?? '{}') as unknown }])], stop_reason: stop })
   const events: { type: string; [key: string]: unknown }[] = [
     { type: 'message_start', message }, { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
-    ...text.split(/(?<= )/u).map(part => ({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: part } })),
+    ...inParts(text).map(part => ({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: part } })),
     { type: 'content_block_stop', index: 0 },
     ...(tool === null ? [] : [{ type: 'content_block_start', index: 1, content_block: { ...tool, input: {} } }, { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: next?.[2] ?? '{}' } }, { type: 'content_block_stop', index: 1 }]),
     { type: 'message_delta', delta: { stop_reason: stop, stop_sequence: null }, usage }, { type: 'message_stop' }]
