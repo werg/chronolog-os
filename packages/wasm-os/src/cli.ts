@@ -12,22 +12,7 @@ import { resolveCoreLock } from './core.ts'
 import { addPackages, envDigest, listPackages, removedMounts, removePackages, searchPackages } from './env-edit.ts'
 import { ENV_PRESETS, lockEnv, diffEnv, applyEnv, executionPolicy } from './env.ts'
 import { nixSpecAttr } from './nix-catalogue.ts'
-import {
-  checkProvable,
-  checkRunProof,
-  connectSp1Prover,
-  proveProcess,
-  proveProcessSp1,
-  verifyCompileProofBundle,
-  verifyProcessBatchBundle,
-  verifyProcessChainBundle,
-  verifyProcessProof,
-  ZK_BATCH_PROOF_FORMAT,
-  ZK_CHAIN_PROOF_FORMAT,
-  ZK_COMPILE_PROOF_FORMAT,
-  ZK_PROOF_FORMAT,
-  type OpenRunFields,
-} from './zk.ts'
+import { checkProvable, checkRunProof, proveProcess, verifyProcessProof, type OpenRunFields } from './zk.ts'
 import { readStarterPackageBytes } from './packages.ts'
 import { stoppedCommands, stopSummary, takeBackCommand } from './stopped.ts'
 
@@ -54,17 +39,14 @@ chronolog os stopped --session host.mjs                  the commands the page s
 chronolog os take-back <fact id> --session host.mjs [--yes]   (drops that command for everyone; cannot be undone)
 chronolog run export <operation id> --session host.mjs [--os dev] [--out run.json]   (all that one command's run needs)
 chronolog run check <run.json> [--fuel N] [--session host.mjs]   (runs it again; --session: a store that has the OS image)
-chronolog zk prove [--jet] [--stdin file] [--env K=V]... [--fuel N] [--memory N] [--place hex] [--out proof.json]
-  [--salt hex --open field...] [--work dir] [--prover path] [--po2 N] -- <module.wasm|starter-package> [args...]
+chronolog zk check [--stdin file] [--env K=V]... [--fuel N] [--memory N] -- <module.wasm|starter-package> [args...]
+  (whether this run can be proved: runs it, without the proving, and prints what a proof would say)
+chronolog zk prove [--stdin file] [--env K=V]... [--fuel N] [--memory N] [--place hex] [--salt hex --open field...]
+  [--out proof.json] -- <module.wasm|starter-package> [args...]
   (--salt, 32 random bytes, hides the run but for the fields that --open names)
-chronolog zk prove-sp1 [--prover-url url] [--token tok] [--stdin file] [--env K=V]... [--fuel N] [--memory N]
-  [--place hex] [--out proof.json] -- <module.wasm|starter-package> [args...]
-chronolog zk health [--prover-url url] [--token tok]
-chronolog zk verify <bundle.json> [--jet-image hex] [--place hex]   (a proof of one run, of several, of a long run's steps, or of a compilation)
+chronolog zk verify <bundle.json> [--place hex] [--trust hex]
   [--run run.json]                                       (whether it proves what this recorded run claims)
-  (check, prove and prove-sp1 also take --run run.json, from "chronolog run export", in place of a program)
-chronolog zk check [--sp1] [--stdin file] [--env K=V]... [--fuel N] [--memory N] -- <module.wasm|starter-package> [args...]
-  (whether this run can be proved: runs it once, without the proving, and prints what a proof would say; --sp1: by an SP1 prover)
+  (check and prove also take --run run.json, from "chronolog run export", in place of a program)
 Options: --manifest path --lock path --store path`
 const encode = (value: unknown) => JSON.stringify(value, null, 2) + '\n'
 const json = async (path: string) => JSON.parse(await readFile(path, 'utf8'))
@@ -117,64 +99,27 @@ async function runZk(args: string[]) {
   const { values, positionals } = parseArgs({
     args, allowPositionals: true,
     options: {
-      jet: { type: 'boolean' }, stdin: { type: 'string' }, env: { type: 'string', multiple: true },
+      stdin: { type: 'string' }, env: { type: 'string', multiple: true },
       fuel: { type: 'string', default: '1000000000' }, memory: { type: 'string', default: String(16 * 1024 * 1024) },
-      out: { type: 'string', default: 'proof.json' }, work: { type: 'string', default: '.chronolog/zk' },
-      prover: { type: 'string' }, po2: { type: 'string' }, 'jet-image': { type: 'string' },
-      'prover-url': { type: 'string' }, token: { type: 'string' }, sp1: { type: 'boolean' },
+      out: { type: 'string', default: 'proof.json' }, trust: { type: 'string' },
       salt: { type: 'string' }, open: { type: 'string', multiple: true }, place: { type: 'string' }, run: { type: 'string' },
       store: { type: 'string', default: '.chronolog/packages.sqlite' },
     },
   })
   const [action, ...rest] = positionals
-  if (action === 'health' && rest.length === 0) {
-    return await connectSp1Prover(values['prover-url'], {
-      ...(values.token !== undefined ? { bearerToken: values.token } : {}),
-    }).health()
-  }
   const place = values.place === undefined ? {} : { place: hexBytes(values.place, 'place') }
   if (action === 'verify' && rest.length === 1 && rest[0] !== undefined) {
-    const raw = await readFile(rest[0], 'utf8')
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(raw)
-    } catch (cause) {
-      throw new Error(`ZK_VERIFY_INVALID_JSON: ${(cause as Error).message}`, { cause })
-    }
-    const obj = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null
-    const cert = obj?.certificate !== null && typeof obj?.certificate === 'object' && !Array.isArray(obj?.certificate)
-      ? (obj.certificate as Record<string, unknown>)
-      : null
-    const format = typeof cert?.format === 'string'
-      ? cert.format
-      : (typeof obj?.format === 'string' ? obj.format : null)
-
+    const text = await readFile(rest[0], 'utf8')
+    const trust = values.trust === undefined ? {} : { hiddenPrograms: new Set([values.trust]) }
     if (values.run !== undefined) {
-      const { output: _, ...checked } = { output: undefined, ...await checkRunProof(JSON.parse(await readFile(values.run, 'utf8')), obj as object, { trustedJetImage: values['jet-image'] }) }
+      const { output: _, ...checked } = { output: undefined, ...await checkRunProof(JSON.parse(await readFile(values.run, 'utf8')), text, trust) }
       return checked
     }
-    if (format === ZK_PROOF_FORMAT) {
-      const { open: _open, hiding: _hiding, ...run } = await verifyProcessProof(obj as object, { trustedJetImage: values['jet-image'], ...place })
-      return run
-    }
-    if (format === ZK_BATCH_PROOF_FORMAT) {
-      const { statement, aggregatorVk } = await verifyProcessBatchBundle(obj as object)
-      return { ...statement, aggregatorVk }
-    }
-    if (format === ZK_CHAIN_PROOF_FORMAT) {
-      const { statement } = await verifyProcessChainBundle(obj as object)
-      return statement
-    }
-    if (format === ZK_COMPILE_PROOF_FORMAT) {
-      const { statement } = await verifyCompileProofBundle(obj as object)
-      return statement
-    }
-    throw new Error(`ZK_PROOF_FORMAT_UNKNOWN:${format ?? 'missing'}`)
+    const { open: _open, ...run } = await verifyProcessProof(text, { ...trust, ...place })
+    return run
   }
   const [command, ...commandArgs] = rest
-  if (!['check', 'prove', 'prove-sp1'].includes(action ?? '') || (command === undefined) === (values.run === undefined)) throw new Error(help)
+  if (action !== 'check' && action !== 'prove' || (command === undefined) === (values.run === undefined)) throw new Error(help)
   const spec = {
     ...(command === undefined ? { run: JSON.parse(await readFile(values.run!, 'utf8')) } : {
       wasmBytes: await readZkCommandBytes(command), args: [command.replace(/^.*\//u, '').replace(/\.wasm$/u, ''), ...commandArgs], env: parseZkEnv(values.env),
@@ -184,20 +129,10 @@ async function runZk(args: string[]) {
     ...(values.salt === undefined ? {} : { salt: wasiProcessSaltFromHex(values.salt) }),
     ...place,
   }
-  if (action === 'check') return checkProvable(spec, { sp1: values.sp1 === true })
-  if (action === 'prove-sp1') {
-    const { bundle, run, vkHex, vkFullHex, sp1 } = await proveProcessSp1({ ...spec, proverUrl: values['prover-url'], bearerToken: values.token })
-    const ref = await storeZkBundle(values.out, values.store, JSON.stringify(bundle) + '\n')
-    return { out: values.out, ref, run, vkHex, ...(vkFullHex !== undefined ? { vkFullHex } : {}), sp1 }
-  }
-  const po2 = values.po2 === undefined ? undefined : parsePositiveSafeInt(values.po2, 'po2')
-  const { bundle, run, stats } = await proveProcess({
-    ...spec, ...(values.open === undefined ? {} : { open: values.open as unknown as OpenRunFields }), jet: values.jet === true, workDir: values.work,
-    ...(values.prover === undefined ? {} : { prover: values.prover }), ...(po2 === undefined ? {} : { po2 }),
-  })
-  const text = JSON.stringify(bundle) + '\n'
-  const ref = await storeZkBundle((values.out as string), (values.store as string), text)
-  return { out: values.out, ref, run, stats }
+  if (action === 'check') return checkProvable(spec)
+  const { bundle, run } = await proveProcess({ ...spec, ...(values.open === undefined ? {} : { open: values.open as unknown as OpenRunFields }) })
+  const ref = await storeZkBundle(values.out, values.store, JSON.stringify(bundle) + '\n')
+  return { out: values.out, ref, run }
 }
 
 /** A channel a host configures: the registry's app, or the app itself. */

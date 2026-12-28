@@ -9,7 +9,8 @@ import test from 'node:test'
 import binaryen from 'binaryen'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { connectLogApplication, serveLogApplication } from '@chronolog/peer-session/log-service'
-import { ContentAddressedStore, MemoryBytesStore, putBlobDag, RECEIPT_VERIFIER_METERED_SHA256 } from '@chronolog/peer-session/kernel'
+import { ContentAddressedStore, MemoryBytesStore, putBlobDag } from '@chronolog/peer-session/kernel'
+import { WASM_NATIVE_CHECKER_METERED_SHA256 } from '@chronolog/peer-session/proofs'
 import { runCli } from '../packages/wasm-os/src/cli.ts'
 import { explainFailure } from '../packages/wasm-os/src/friendly-errors.ts'
 import { createOs, execOnOs, openSandbox, readRunOutput, runOnOs, stoppedCommands, takeBackCommand } from '../packages/wasm-os/src/os.ts'
@@ -27,7 +28,7 @@ const STOPS = 'check > /mnt/checked'
 // The verifier of proofs compiles on no device until `repair`; then it stays loaded in this process
 const compile = WebAssembly.compile
 WebAssembly.compile = (async (...args: Parameters<typeof WebAssembly.compile>) => {
-  if (createHash('sha256').update(args[0] as Uint8Array).digest('hex') === RECEIPT_VERIFIER_METERED_SHA256) throw new Error('INJECTED_FAILURE')
+  if (createHash('sha256').update(args[0] as Uint8Array).digest('hex') === WASM_NATIVE_CHECKER_METERED_SHA256) throw new Error('INJECTED_FAILURE')
   return Reflect.apply(compile, WebAssembly, args)
 }) as typeof WebAssembly.compile
 const repair = () => { WebAssembly.compile = compile }
@@ -54,7 +55,8 @@ async function openPage(t: TestContext) {
   const module = binaryen.parseText(`(module
     (import "chronolog_proc" "zk_verify" (func $verify (param i32 i32 i32 i32 i32) (result i32)))
     (memory (export "memory") 1)
-    (func (export "_start") (drop (call $verify (i32.const 0) (i32.const 8) (i32.const 0) (i32.const 8) (i32.const 64)))))`)
+    (data (i32.const 64) "wasm-native/v1")
+    (func (export "_start") (drop (call $verify (i32.const 64) (i32.const 16) (i32.const 0) (i32.const 32) (i32.const 32)))))`)
   const bytes = module.emitBinary()
   module.dispose()
   const { ref } = await putWasiToolPackage(app.cas, { name: 'check', wasmBytes: bytes })

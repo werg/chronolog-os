@@ -4,9 +4,8 @@
 // from a bundle leaves the check undecided. It is never taken for a refutation.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import {
@@ -15,7 +14,8 @@ import {
 import { runCli } from '../packages/wasm-os/src/cli.ts'
 import { claimOsAccount, createOs, runOnOs } from '../packages/wasm-os/src/os.ts'
 import { checkRun, exportRun, readRunBundle, recordsOf, rerun, runIdOf, type RunBundle, type RunCheck, type RunRecord } from '../packages/wasm-os/src/run-record.ts'
-import { checkRunProof } from '../packages/wasm-os/src/zk.ts'
+import { checkRunProof, proveProcess } from '../packages/wasm-os/src/zk.ts'
+import { SHOUT } from './zk-fixture.ts'
 import { quickSettlement, type DeriveOptions } from './helpers.ts'
 import { present } from './present.ts'
 import { tempDir } from './temp-dir.ts'
@@ -173,42 +173,36 @@ test('a record of an entry the device does not know is refused', async () => {
 })
 
 test('a proof confirms the record of the run it proves, without running it, and no other', async t => {
-  const fixture = (name: string) => fileURLToPath(new URL(`fixtures/zk/${name}`, import.meta.url))
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-  const program = casRef((await putBlobDag(cas, new Uint8Array(readFileSync(fixture('notes.wasm'))), 'public')).hash)
+  const program = casRef((await putBlobDag(cas, SHOUT, 'public')).hash)
   const fn = await putWasiProcV3Descriptor(cas, { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxFuel: 1_000_000, maxMemoryBytes: 1024 * 1024 })
-  // The drive that the proved run read: Chronolog's case `notes`, two files in a directory
-  const { treeRoot, nodes } = JSON.parse(readFileSync(fixture('notes.drive.json'), 'utf8')) as { treeRoot: string, nodes: RunBundle['nodes'] }
-  for (const { hash, links, base64 } of nodes) assert.equal(await cas.put(new Uint8Array(Buffer.from(base64, 'base64')), [...links], 'public'), hash)
-  const context = { drive: { format: 'chronolog-vfs/v2', treeRoot } }
-  const recordOf = (from: string): RunRecord => ({ format: 'chronolog-run-record/v1', fn, context, answers: [],
-    inputs: { args: ['notes', from, '/mnt/notes/upper.txt'], timeMs: 1_765_584_000_000, intentId: '5f'.repeat(32) } })
+  const recordOf = (said: string): RunRecord => ({ format: 'chronolog-run-record/v1', fn, context: {}, answers: [],
+    inputs: { args: ['shout'], stdinBase64: Buffer.from(said).toString('base64'), timeMs: 1_765_584_000_000, intentId: '5f'.repeat(32) } })
   const bundled = async (record: RunRecord) => exportRun({ runId: runIdOf(record), record, outputRoot: (await rerun(record, cas)).outputRoot }, cas)
-  const proof = JSON.parse(readFileSync(fixture('notes.reference.bundle.json'), 'utf8'))
+  const run = await bundled(recordOf('alpha\n'))
+  const file = join(tempDir(t, 'run-proof-'), 'run.json'), proofFile = join(tempDir(t, 'run-proof-'), 'proof.json')
+  writeFileSync(file, JSON.stringify(run))
+  const { bundle: proof, run: shown } = await proveProcess({ run })
+  writeFileSync(proofFile, JSON.stringify(proof))
 
-  const run = await bundled(recordOf('/mnt/notes/a.txt'))
   const byProof = await checkRunProof(run, proof)
   assert.equal(byProof.verdict, 'confirmed')
   assert.deepEqual(byProof, await checkRun(run), 'the proof says what running it says')
 
-  const other = await bundled(recordOf('/mnt/notes/b.txt'))
+  const other = await bundled(recordOf('beta\n'))
   assert.equal((await checkRunProof({ ...run, outputRoot: other.outputRoot }, proof)).verdict, 'refuted')
   await assert.rejects(checkRunProof(other, proof), /WASI_PROCESS_/u, 'a proof of another run says nothing about this one')
 
-  const file = join(tempDir(t, 'run-proof-'), 'run.json')
-  writeFileSync(file, JSON.stringify(run))
-  assert.equal((await runCli(['zk', 'verify', fixture('notes.reference.bundle.json'), '--run', file]) as { verdict: string }).verdict, 'confirmed')
+  assert.equal((await runCli(['zk', 'verify', proofFile, '--run', file]) as { verdict: string }).verdict, 'confirmed')
   // What a prover would be given for this record is what was proved
-  assert.deepEqual(await runCli(['zk', 'check', '--run', file]), await runCli(['zk', 'verify', fixture('notes.reference.bundle.json')]))
+  assert.deepEqual(await runCli(['zk', 'check', '--run', file]), shown)
 })
 
-test('a command of an OS can be proved from its record', async t => {
+test('a command of an OS has no proof yet, and the check says so from its record', async t => {
   const { ada, run } = await room
   const done = await run('printf "b\\na\\n" | sort > /mnt/shared/sorted.txt')
   const recorded = present((await recordsOf(ada, done.of))[0])
   const file = join(tempDir(t, 'run-proof-'), 'run.json')
   writeFileSync(file, JSON.stringify(await exportRun(recorded, ada.cas)))
-  const shown = await runCli(['zk', 'check', '--run', file]) as { args: string[], output: { exitCode: number, writes: object }, reads: { entries: object } }
-  assert.deepEqual([shown.args.slice(0, 2), shown.output.exitCode], [['sh', '-c'], 0])
-  assert.ok(JSON.stringify(shown.output).includes('/shared/sorted.txt'), 'and what it wrote to the drive')
+  await assert.rejects(runCli(['zk', 'check', '--run', file]), /WASM_NATIVE_NO_PROOF|WASI_PROCESS_NOT_PROVABLE/u)
 })

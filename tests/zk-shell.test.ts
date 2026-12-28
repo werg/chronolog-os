@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 // `zk verify` in the OS shell (docs/ZK_PROCESSES.md): the shell runs it as a derivation, and
-// the runtime answers its chronolog_proc.zk_verify call with the pinned verifier, which no replica is
-// given. The proof is of the image's `base64` (tests/fixtures/zk).
+// the runtime answers its chronolog_proc.zk_verify_module call with the pinned checker, which no
+// replica is given.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { MemoryBytesStore, casRef, putBlobDag, seedStandardModules } from '@chronolog/peer-session/kernel'
@@ -11,11 +10,12 @@ import { createOs, runOnOs } from '../packages/wasm-os/src/os.ts'
 import { installStarterPackages } from '../packages/wasm-os/src/packages.ts'
 import { quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
+import { proveProcess } from '../packages/wasm-os/src/zk.ts'
+import { flipped, replaceBlob, SHOUT } from './zk-fixture.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
-const bundle = readFileSync(new URL('fixtures/zk/notes.reference.bundle.json', import.meta.url), 'utf8')
-
 test('zk verify in the shell accepts a real process proof and refuses a changed one, alike on every replica', async t => {
+  const { bundle } = await proveProcess({ wasmBytes: SHOUT, args: ['shout'], stdin: new TextEncoder().encode('beta gamma\n') })
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
@@ -34,12 +34,10 @@ test('zk verify in the shell accepts a real process proof and refuses a changed 
   const name = 'dev'
   await createOs(app, { name, packages: {} })
   await installStarterPackages(app, { name, packages: ['zk'] })
-  // The bundles go into the drive by reference, one write each. The changed one has a byte of its receipt flipped.
-  const real = JSON.parse(bundle), { receiptRef } = real.certificate.proof, receipt = Buffer.from(real.blobs[receiptRef], 'base64')
-  receipt[receipt.length - 9] = present(receipt[receipt.length - 9]) ^ 1
-  const changedRef = casRef((await putBlobDag(app.cas, new Uint8Array(receipt), 'public')).hash), { [receiptRef]: _, ...blobs } = real.blobs
-  const changed = { certificate: { ...real.certificate, proof: { ...real.certificate.proof, receiptRef: changedRef } }, blobs: { ...blobs, [changedRef]: receipt.toString('base64') } }
-  for (const [path, text] of [['/proof.json', bundle], ['/changed.json', JSON.stringify(changed)]]) {
+  // The bundles go into the drive by reference, one write each. The changed one has a bit of its proof flipped.
+  const { receiptRef } = bundle.certificate.proof
+  const changed = await replaceBlob(bundle, receiptRef, flipped(present(bundle.blobs[receiptRef])))
+  for (const [path, text] of [['/proof.json', JSON.stringify(bundle)], ['/changed.json', JSON.stringify(changed)]]) {
     const { hash } = await putBlobDag(app.cas, new TextEncoder().encode(text), 'public')
     const input = { command: 'writeFile', arguments: { path, casRef: casRef(hash) } }
     const put = await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input }] })).materialized()
@@ -54,7 +52,7 @@ test('zk verify in the shell accepts a real process proof and refuses a changed 
   const accepted = await verify('proof.json', 'accepted.txt')
   assert.match(accepted, /^exit 0\n/u)
   assert.match(accepted, /BETA GAMMA/u)
-  assert.equal(await verify('changed.json', 'refused.txt'), 'exit 1\nzk: receipt does not verify\n')
+  assert.equal(await verify('changed.json', 'refused.txt'), 'exit 1\nzk: the proof does not hold\n')
   await app.sync()
   const state = await app.query('os/dev', null)
   const verdicts = async (a: LogApplicationSession) => Promise.all(['/accepted.txt', '/refused.txt'].map(path => a.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })))

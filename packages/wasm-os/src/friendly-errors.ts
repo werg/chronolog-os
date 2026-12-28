@@ -362,8 +362,6 @@ export const ERROR_MESSAGES = Object.freeze(({
   NPM_INVALID_RANGE: invalid('That npm version range is not valid.'),
   RUNTIME_UNSUPPORTED: denied('This program is built for a system this OS does not run.', 'Use a wasm32-wasi build.'),
   UNSUPPORTED_REDUCER_RUNTIME: denied('This program is built for a system this OS does not run.', 'Use a supported build.'),
-  ZK_PROVER_UNAVAILABLE: unavailable('Proofs cannot be made in this browser.', 'The result still runs and is checked; a device with the prover can prove it later.'),
-  ZK_PROVE_NATIVE_ONLY: unavailable('Proofs cannot be made in this browser.', 'The result still runs and is checked; a device with the prover can prove it later.'),
   ZK_PROOF_INVALID: t('denied', 'A proof did not check out, so its result was not trusted.', 'Nothing to do; the result is checked another way.'),
   'wasi:trapped': internal('The program crashed.'),
   'wasi:deadlock': invalid('Every program of this command waited for another one, so it could not go on and was stopped.', 'A named pipe needs a program at each end: start one of them with &.'),

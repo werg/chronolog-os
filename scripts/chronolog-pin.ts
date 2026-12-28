@@ -179,21 +179,12 @@ export function check({ allowDirty = false, allowCanary = false } = {}) {
   return { version: expectedVersion, source: sources.size === 1 ? [...sources][0] : null, dirty, problems }
 }
 
-/**
- * What this repository commits and another Chronolog made: programs in the form that can be stopped, which only the compiler that made them
- * runs as they are, and example proofs, which only the guest that made them verifies.
- */
-export function madeForAnother({ compiler, guest }: { compiler: string, guest: string }, root = ROOT) {
-  const read = (file: string) => JSON.parse(readFileSync(join(root, file), 'utf8'))
-  const programs = globSync('packages/*/artifacts/*.continuation.json', { cwd: root }).filter(file => read(file).profile.compiler !== compiler)
-  const proofs = globSync('tests/fixtures/zk/*.bundle.json', { cwd: root }).filter(file => {
-    const { profile, engine, image } = read(file).certificate.proof
-    return profile === 'sp1-rv64-wasi/v1' && engine === 'reference' && image !== guest
-  })
-  return [
-    ...programs.map(file => `${file}: made by another compiler than ${compiler}: run scripts/build-tools-job.ts, build-interactive-apps.ts and build-live-apps.ts`),
-    ...proofs.map(file => `${file}: proved by another guest than ${guest}: prove its run again`),
-  ].sort()
+/** The programs in the form that can be stopped that this repository commits: only the compiler that made them runs them as they are. */
+export function madeForAnother(compiler: string, root = ROOT) {
+  return globSync('packages/*/artifacts/*.continuation.json', { cwd: root })
+    .filter(file => JSON.parse(readFileSync(join(root, file), 'utf8')).profile.compiler !== compiler)
+    .map(file => `${file}: made by another compiler than ${compiler}: run scripts/build-tools-job.ts, build-interactive-apps.ts and build-live-apps.ts`)
+    .sort()
 }
 
 async function main() {
@@ -210,8 +201,8 @@ async function main() {
   if (values.check) {
     const { version, source, dirty, problems } = check({ allowDirty: values['allow-dirty'], allowCanary: values['allow-canary'] })
     if (problems.length === 0) {
-      const { WASM_CONTINUATION_COMPILER, WASI_SP1_REFERENCE_VK } = await import('@chronolog/materializer')
-      problems.push(...madeForAnother({ compiler: WASM_CONTINUATION_COMPILER, guest: WASI_SP1_REFERENCE_VK }))
+      const { WASM_CONTINUATION_COMPILER } = await import('@chronolog/materializer')
+      problems.push(...madeForAnother(WASM_CONTINUATION_COMPILER))
     }
     if (problems.length > 0) {
       console.error(`chronolog pin check FAILED:\n  - ${problems.join('\n  - ')}`)

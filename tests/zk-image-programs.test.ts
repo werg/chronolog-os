@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// A program of the image runs for a proof as it is. What a proof says of a run is in zk-processes.test.ts and run-record.test.ts.
+// A program of the image runs for a proof as it is, though the prover has none for it yet: it asks for its
+// environment. What a proof says of a run is in zk-processes.test.ts and run-record.test.ts.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -8,6 +9,7 @@ import { runWasiProcessForProof, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PR
 import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { PREINSTALLED_DIR, requireImageFiles } from '../packages/wasm-os/src/os.ts'
+import { checkProvable } from '../packages/wasm-os/src/zk.ts'
 
 test('the image\'s base64 runs for a proof as it is, with the same outcome', async () => {
   requireImageFiles()
@@ -22,4 +24,10 @@ test('the image\'s base64 runs for a proof as it is, with the same outcome', asy
   assert.equal(run.module, program)
   const output = run.output as { stdout?: string, exitCode?: number }
   assert.deepEqual([output.stdout, output.exitCode], ['cHJvdmVkIGluIHRoZSBmdWxsIGltYWdl\n', 0])
+})
+
+test('the image\'s base64 has no proof yet', async () => {
+  requireImageFiles()
+  const wasmBytes = new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts/basez/bin/basez')))
+  await assert.rejects(checkProvable({ wasmBytes, args: ['base64'] }), /WASM_NATIVE_NO_PROOF: .*environ_sizes_get/u)
 })
