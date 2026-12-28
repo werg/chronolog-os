@@ -253,6 +253,9 @@ bool mark(Zig::GlobalObject* realm)
         const JSValue prototype = type.get(realm, vm.propertyNames->prototype);
         RETURN_IF_EXCEPTION(scope, false);
         asObject(prototype)->putDirect(vm, WebCore::builtinNames(vm).isWebAssemblyPrototypePrivateName(), jsBoolean(true), static_cast<unsigned>(PropertyAttribute::DontEnum));
+        // The module loader makes its Modules by this one, whatever the program puts in its place
+        if (name == "Module"_s)
+            realm->putDirect(vm, WebCore::builtinNames(vm).isWebAssemblyPrototypePrivateName(), type, static_cast<unsigned>(PropertyAttribute::DontEnum));
     }
     return true;
 }
@@ -276,4 +279,43 @@ extern "C" bool Bun__installWebAssembly(Zig::GlobalObject* realm, std::string* e
         return false;
     napi_add_env_cleanup_hook(env, [](void* p) { reap(); wasm_uninstall(static_cast<State*>(p)); }, state);
     return mark(realm);
+}
+
+// The WebAssembly.Module of a file that a program imports by its source (BunModuleSource.cpp). A CompileError names the file. Empty when it has thrown.
+extern "C" EncodedJSValue Bun__createWebAssemblyModuleFromBytes(JSGlobalObject* lexical, const uint8_t* bytes, size_t length, const BunString* path)
+{
+    auto* realm = defaultGlobalObject(lexical);
+    VM& vm = realm->vm();
+    auto scope = DECLARE_THROW_SCOPE(vm);
+    const auto& name = WebCore::builtinNames(vm).isWebAssemblyPrototypePrivateName();
+    JSValue type = realm->getDirect(vm, name);
+    if (!type) {
+        realm->get(realm, Identifier::fromString(vm, "WebAssembly"_s));
+        RETURN_IF_EXCEPTION(scope, {});
+        type = realm->getDirect(vm, name);
+    }
+    if (!type)
+        return throwVMTypeError(realm, scope, "WebAssembly was replaced before its first use"_s);
+    auto buffer = ArrayBuffer::tryCreate(std::span { bytes, length });
+    if (!buffer) {
+        throwOutOfMemoryError(realm, scope);
+        return {};
+    }
+    MarkedArgumentBuffer in;
+    in.append(JSArrayBuffer::create(vm, realm->arrayBufferStructure(ArrayBufferSharingMode::Default), WTF::move(buffer)));
+    JSObject* module = JSC::construct(realm, type, in, "WebAssembly.Module is no constructor"_s);
+    if (Exception* exception = scope.exception()) [[unlikely]] {
+        if (vm.isTerminationException(exception) || !exception->value().isObject())
+            return {};
+        JSObject* error = asObject(exception->value());
+        (void)scope.tryClearException();
+        const auto message = error->get(realm, vm.propertyNames->message);
+        RETURN_IF_EXCEPTION(scope, {});
+        const auto text = message.toWTFString(realm);
+        RETURN_IF_EXCEPTION(scope, {});
+        error->putDirect(vm, vm.propertyNames->message, jsString(vm, makeString(path->toWTFString(), ": "_s, text)), static_cast<unsigned>(PropertyAttribute::DontEnum));
+        throwException(realm, scope, error);
+        return {};
+    }
+    return JSValue::encode(module);
 }

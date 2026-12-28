@@ -71,7 +71,7 @@ check() {
 staticlib() {  # all of Bun's Rust as one archive: <work dir>/target/wasm32-wasip1-threads/release/libbun_executable.a
   # `check` does not see what only fails when code is generated (assertions in generic code): this does.
   # Two jobs: with four, the compiler did not stay within 8 GB.
-  (cd "$W/port" && BUN_PORT=$W/port BUN_CODEGEN_DIR=$CODEGEN CARGO_TARGET_DIR=$W/target RUSTC_WRAPPER=$HERE/wrap.sh RUSTFLAGS="--cap-lints=warn -Zlocation-detail=file,line" \
+  (cd "$W/port" && BUN_PORT=$W/port BUN_CODEGEN_DIR=$CODEGEN CARGO_TARGET_DIR=$W/target RUSTC_WRAPPER=$HERE/wrap.sh RUSTFLAGS="--cap-lints=warn -Zlocation-detail=file,line --cfg=bun_codegen_embed" \
     CARGO_BUILD_JOBS=2 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_DEBUG=0 \
     CC_wasm32_wasip1_threads=$SDK/bin/clang CXX_wasm32_wasip1_threads=$SDK/bin/clang++ AR_wasm32_wasip1_threads=$SDK/bin/llvm-ar \
     CFLAGS_wasm32_wasip1_threads="--sysroot=$SDK/share/wasi-sysroot -pthread -isystem $POSIX_INCLUDE" \

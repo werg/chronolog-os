@@ -5822,6 +5822,33 @@ index fc968e3b0..a78f68149 100644
  }
  
  }
+diff --git a/src/jsc/bindings/BunModuleSource.cpp b/src/jsc/bindings/BunModuleSource.cpp
+index 3fd6a2b06..8c7654e8f 100644
+--- a/src/jsc/bindings/BunModuleSource.cpp
++++ b/src/jsc/bindings/BunModuleSource.cpp
+@@ -31,7 +31,7 @@ extern "C" EncodedJSValue Bun__createWebAssemblyModuleFromBytes(JSGlobalObject*
+     return JSValue::encode(JSWebAssembly::createModuleForModuleLoader(globalObject, std::span { bytes, length }, path->toWTFString()));
+ }
+ 
+-#else
++#elif !OS(WASI) // there port/wasm/webassembly-jsc.cpp has it
+ 
+ // No module has a module source, so nothing asks for one.
+ extern "C" EncodedJSValue Bun__createWebAssemblyModuleFromBytes(JSGlobalObject*, const uint8_t*, size_t, const BunString*) { RELEASE_ASSERT_NOT_REACHED(); }
+@@ -138,6 +138,13 @@ JSObject* moduleLoaderModuleSource(JSGlobalObject* globalObject, JSModuleLoader*
+             return source.getObject();
+         }
+     }
++#elif OS(WASI)
++    if (record && record->hasHostModuleSource()) {
++        BunString moduleKey = Bun::toString(key.string().string());
++        JSValue source = JSValue::decode(Bun__webAssemblyModuleSourceOfFile(globalObject, &moduleKey));
++        RETURN_IF_EXCEPTION(scope, nullptr);
++        return source.getObject();
++    }
+ #endif
+     // Node.js prints the URL of a module of its loader and the identifier of a node:vm module as it is. A Symbol key reads as its description.
+     bool isFileOfLoader = !key.isSymbol() && isAbsolutePath(key.string()) && isModuleOfLoader(loader, key, record);
 diff --git a/src/jsc/bindings/BunPlugin.cpp b/src/jsc/bindings/BunPlugin.cpp
 index 701ec3f1f..e698e2312 100644
 --- a/src/jsc/bindings/BunPlugin.cpp
