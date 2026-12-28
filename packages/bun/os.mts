@@ -9,6 +9,7 @@ import { putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { continuationFile, readContinuationFile, type ContinuationManifest } from '../wasm-os/src/continuation-file.ts'
 import { putJobProgram } from '../wasm-os/src/jobs.ts'
 import { createOutside } from '../wasm-os/src/outside.ts'
+import { createProcTreeDriver } from '../wasm-os/src/proc-tree.ts'
 import { jobProgram } from '../image/program.ts'
 import { openJobOs } from '../../tests/job-helpers.ts'
 
@@ -74,6 +75,9 @@ const os = await openJobOs({ after: run => { ended.push(run) } }, async cas => {
 })
 const outside = createOutside(os.app, { owner: 'alice', submitOptions: { attest: true }, fetchFn: process.env.REAL === undefined ? site : fetch, approve: ({ origin }) => refused(origin) ? 'denied' : 'origin', onError: error => { console.error('request:', error) } })
 outside.start()
+// Steps it as a page does
+const driver = createProcTreeDriver(os.app, { topic: 'procs', onError: error => { console.error('step:', error) } })
+driver.start()
 const pid = 'bun', started = Date.now()
 let row = await os.exec(['bun', ...argv], pid, { env, permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' } }), shown = 0
 for (;;) {
@@ -81,13 +85,13 @@ for (;;) {
   if (out.length > shown) { process.stdout.write(out.slice(shown)); shown = out.length }
   if (!row || row.status === 'exited' || row.status === 'killed') break
   if (Date.now() - started > limit * 1000) { console.error(`still ${row.status} (${String(row.waitReason)}) after ${limit} s`); break }
-  if (row.status === 'yielded' || row.status === 'ready' || Number.isSafeInteger(row.nextDeadlineMs) && Number(row.nextDeadlineMs) <= Date.now()) await os.step(pid).catch(() => null)
-  else if (row.waitReason === 'input' && typed.length > 0 && !('exchanges' in row)) await os.send(pid, typed.shift())
-  else await new Promise(resolve => setTimeout(resolve, 5))
+  if (row.waitReason === 'input' && typed.length > 0 && !('exchanges' in row)) await os.send(pid, typed.shift())
+  else await new Promise(resolve => setTimeout(resolve, 20))
   row = await os.proc(pid)
 }
 const code = row?.status === 'exited' ? row.exitCode ?? 1 : 1
 console.error(`[${code}] ${((Date.now() - started) / 1000).toFixed(1)} s, ${String(row?.step)} steps, fuel ${String(row?.fuelUsed)}`)
+driver.stop()
 outside.stop()
 for (const run of ended.reverse()) await run()
 process.exit(code)

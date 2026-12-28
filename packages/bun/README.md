@@ -88,6 +88,14 @@ leaves the machine code alone and runs that JavaScript (`src/standalone_graph/li
 A program compiled ahead of time (AOT) has none: it is refused with that reason. What the program loads by `bun:ffi` is
 machine code too, so it fails when it is reached.
 
+Claude Code 2.1.337 (`claude -p "say hello"`) asks a made-up Messages API and prints its streamed answer. 2026-12-28, on
+the dgx: about 150 s and 54 G of fuel, on Chronolog 0.9.0 with the three changes of its main that a program of 328 MB
+needs (`ae123fb35`, `977aa05c7`); on 0.9.0 alone it had not asked after 900 s. Not tried: its interface, its tools, a real model.
+
+    node packages/bun/os.mts bun.wasm <prepared> -t 900 -s packages/bun/port/test/messages.mts \
+      -e ANTHROPIC_BASE_URL=https://api.test -e ANTHROPIC_AUTH_TOKEN=made-up -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+      -p cc=<directory of claude> -- --chronolog-standalone /pkg/cc/lib/claude -p "say hello"
+
 ### Child processes
 
 `Bun.spawn`, `spawnSync`, `Bun.$` and `node:child_process` are Bun's own code over `link/spawn.c`: the C library's
