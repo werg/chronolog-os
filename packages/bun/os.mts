@@ -1,7 +1,7 @@
 // os.mts <bun.wasm> <folder for its job form> [-p name=folder]… [-e NAME=value]… [-t seconds] [-w path=text]… [-r path]… [-u text] [-i text]… [-s site.mts] [-x folder of @xterm/headless] -- <arguments of bun>: Bun as a job that stops and goes on, in an OS
 // without an image, and a device that answers its requests to other hosts from the site below. For whoever works on the port. A folder is at /pkg/<name>/lib; each -i is typed
 // once the program waits, after -u only when that was printed since the last one; -w writes a file of the drive (/mnt), -r prints one at the end; a file of -s gives another site, a `fetch` as its default;
-// -c gives it the commands of the OS's shell, whose program is that file; -l what starts Linux executables (chronolog-tools.wasm); -x answers what a program asks of its terminal, looks for the text of -u on the screen, and prints the screen when it is typed at and at the end. The outside test: … -p test=packages/bun/port/test -- /pkg/test/lib/outside.ts
+// -c gives it the commands of the OS's shell, whose program is that file; -b <name>=<file> one more command, a program or an executable (what starts Linux executables: ld.so=<chronolog-tools.wasm>); -x answers what a program asks of its terminal, looks for the text of -u on the screen, and prints the screen when it is typed at and at the end. The outside test: … -p test=packages/bun/port/test -- /pkg/test/lib/outside.ts
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -15,10 +15,10 @@ import { createProcTreeDriver } from '../wasm-os/src/proc-tree.ts'
 import { jobProgram } from '../image/program.ts'
 import { openJobOs, plain, TTY } from '../../tests/job-helpers.ts'
 
-const argv = process.argv.slice(2), file = argv.shift() ?? '', forms = argv.shift() ?? '', folders: [string, string][] = [], typed: { text: string, after: string }[] = [], files: [string, string][] = [], wanted: string[] = []
+const argv = process.argv.slice(2), file = argv.shift() ?? '', forms = argv.shift() ?? '', folders: [string, string][] = [], typed: { text: string, after: string }[] = [], files: [string, string][] = [], wanted: string[] = [], commandFiles: [string, string][] = []
 const SHELL_COMMANDS = ['sh', 'bash', 'ls', 'cat', 'echo', 'pwd', 'printf', 'grep', 'rg', 'find', 'head', 'tail', 'wc', 'sort', 'sed', 'awk', 'mkdir', 'rm', 'cp', 'mv', 'touch', 'chmod', 'env', 'which', 'uname', 'date', 'true', 'false', 'test', 'sleep', 'tr', 'cut', 'git', 'ps', 'xargs', 'diff']
 const env: Record<string, string> = { HOME: '/tmp', PATH: '/bin' }
-let limit = 300, own = '', until = '', emulator = '', shell = '', tools = ''
+let limit = 300, own = '', until = '', emulator = '', shell = ''
 const pair = (text: string): [string, string] => { const at = text.indexOf('='); return [text.slice(0, at), text.slice(at + 1)] }
 while (argv.length > 0 && argv[0] !== '--') {
   const option = argv.shift(), value = argv.shift() ?? ''
@@ -27,7 +27,7 @@ while (argv.length > 0 && argv[0] !== '--') {
   else if (option === '-s') own = value
   else if (option === '-x') emulator = value
   else if (option === '-c') shell = value
-  else if (option === '-l') tools = value
+  else if (option === '-b') commandFiles.push(pair(value))
   else if (option === '-w') files.push(pair(value))
   else if (option === '-r') wanted.push(value)
   else if (option === '-u') until = value
@@ -83,7 +83,7 @@ const os = await openJobOs({ after: run => { ended.push(run) } }, async cas => {
   const commands = shell === '' ? null : new Uint8Array(readFileSync(shell))
   // By the file bin/sh.wasm the shell knows its own commands
   if (commands !== null) for (const name of SHELL_COMMANDS) packages[name] = (await putPackageDag(cas, { runtime: 'wasi-proc-v3', files: { 'bin/sh.wasm': commands }, tool: { bin: { [name]: 'bin/sh.wasm' } } } as never, 'public')).ref
-  if (tools !== '') packages['ld.so'] = (await putPackageDag(cas, { runtime: 'wasi-proc-v3', files: { 'bin/tools.wasm': new Uint8Array(readFileSync(tools)) }, tool: { bin: { 'ld.so': 'bin/tools.wasm' } } } as never, 'public')).ref
+  for (const [name, path] of commandFiles) packages[name] = (await putPackageDag(cas, { runtime: 'wasi-proc-v3', files: { [`bin/${name}`]: new Uint8Array(readFileSync(path)) }, tool: { bin: { [name]: `bin/${name}` } } } as never, 'public')).ref
   return { bun: await putJobProgram(cas, program, { maxFuel: 1e14, packages }) }
 }, { apart: true })
 const outside = createOutside(os.app, { owner: 'alice', fetchFn: process.env.REAL === undefined ? site : fetch, approve: ({ origin }) => refused(origin) ? 'denied' : 'origin', onError: error => { console.error('request:', error) } })

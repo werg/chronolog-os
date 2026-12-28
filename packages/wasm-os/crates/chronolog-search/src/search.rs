@@ -61,7 +61,8 @@ struct Options {
     /// Longer lines are not printed; 0 is no limit.
     longest: usize,
     stats: bool,
-    reverse: bool,
+    /// Walks go by path already.
+    order: Order,
     with_name: Option<bool>,
     before: Option<usize>,
     after: Option<usize>,
@@ -69,6 +70,14 @@ struct Options {
     most: Option<usize>,
     patterns: Vec<String>,
     walk: WalkOptions,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Order {
+    Path,
+    PathReversed,
+    /// By when a file was written, or read; the newest first with `newest`.
+    Time { read: bool, newest: bool },
 }
 
 /// Short letters and the long name each stands for.
@@ -130,8 +139,9 @@ impl Options {
             "threads" => {
                 number()?;
             }
-            "sort-files" => self.reverse = false,
-            "sort" | "sortr" if value == "path" => self.reverse = name == "sortr",
+            "sort-files" => self.order = Order::Path,
+            "sort" | "sortr" if value == "path" => self.order = if name == "sortr" { Order::PathReversed } else { Order::Path },
+            "sort" | "sortr" if value == "modified" || value == "accessed" => self.order = Order::Time { read: value == "accessed", newest: name == "sortr" },
             "sort" | "sortr" if value == "none" => {}
             "color" if value == "never" || value == "auto" => self.color = false,
             "color" if value == "always" || value == "ansi" => self.color = true,
@@ -208,7 +218,7 @@ fn parse(args: &[String]) -> Result<Result<(Options, Vec<String>), Stop>, Mistak
         mode: Mode::Lines, case: Case::Exact, fixed: false, word: false, line: false, invert: false, numbers: None,
         column: false, heading: false, only: false, quiet: false, list: false, multiline: false, dotall: false,
         binary: false, text: false, unrestricted: 0, messages: true, replace: None, pattern_files: Vec::new(),
-        color: false, vimgrep: false, trim: false, null: false, longest: 0, stats: false, reverse: false,
+        color: false, vimgrep: false, trim: false, null: false, longest: 0, stats: false, order: Order::Path,
         with_name: None, before: None, after: None, context: 0, most: None, patterns: Vec::new(),
         walk: WalkOptions {
             hidden: false, no_ignore: false, no_ignore_parent: false, follow: false, max_depth: None,
@@ -826,7 +836,7 @@ pub fn run(args: &[String], cwd: &str, stdin: &mut dyn Read, live: bool, out: &m
             let _ = writeln!(err, "{message}");
         }
     };
-    // What `--sortr` holds back until every path is known
+    // What another order holds back until every path is known
     let mut later: Vec<(WalkEntry, Origin)> = Vec::new();
     for operand in &operands {
         if operand == "-" && streams {
@@ -873,7 +883,7 @@ pub fn run(args: &[String], cwd: &str, stdin: &mut dyn Read, live: bool, out: &m
                     tell(format!("rg: File system loop found: {} points to an ancestor {above}", told(&entry.display_path)), err);
                     failed = true;
                 } else if entry.is_dir || (entry.is_link && !options.walk.follow) {
-                } else if options.reverse {
+                } else if options.order != Order::Path {
                     later.push((entry, origin));
                 } else if let Err(e) = search.entry(&entry, origin, names, &mut out, &mut matched) {
                     tell(explain(&told(&entry.display_path), &e), err);
@@ -889,7 +899,17 @@ pub fn run(args: &[String], cwd: &str, stdin: &mut dyn Read, live: bool, out: &m
             break;
         }
     }
-    later.sort_by(|(a, _), (b, _)| b.display_path.split('/').cmp(a.display_path.split('/')));
+    match options.order {
+        Order::Path => {}
+        Order::PathReversed => later.sort_by(|(a, _), (b, _)| b.display_path.split('/').cmp(a.display_path.split('/'))),
+        Order::Time { read, newest } => {
+            let time = |entry: &WalkEntry| fs::metadata(&entry.abs_path).and_then(|meta| if read { meta.accessed() } else { meta.modified() }).ok();
+            let mut timed: Vec<_> = later.into_iter().map(|item| (time(&item.0), item)).collect();
+            // Those of one time stay in the order of their paths
+            timed.sort_by(|(a, _), (b, _)| if newest { b.cmp(a) } else { a.cmp(b) });
+            later = timed.into_iter().map(|(_, item)| item).collect();
+        }
+    }
     for (entry, origin) in &later {
         if options.quiet && matched {
             break;

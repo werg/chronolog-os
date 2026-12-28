@@ -1528,10 +1528,36 @@ impl Shell {
             "umask" => return self.umask(args, stdout, stderr),
             "mkfifo" | "mknod" => self.fifos.set(true),
             "exec" => {
-                let Some(program) = args.first() else {
+                let (mut at, mut name, mut login, mut bare) = (0, None, false, false);
+                while let Some(letters) = args.get(at).and_then(|arg| arg.strip_prefix('-')).filter(|letters| !letters.is_empty()) {
+                    at += 1;
+                    if letters == "-" { break; }
+                    for (n, letter) in letters.char_indices() {
+                        match letter {
+                            'c' => bare = true,
+                            'l' => login = true,
+                            'a' => {
+                                let rest = &letters[n + 1..];
+                                name = if rest.is_empty() { at += 1; args.get(at - 1).cloned() } else { Some(rest.to_string()) };
+                                if name.is_none() {
+                                    let _ = writeln!(stderr, "sh: exec: -a: option requires an argument");
+                                    return 2;
+                                }
+                                break;
+                            }
+                            _ => {
+                                let _ = writeln!(stderr, "sh: exec: -{letter}: invalid option");
+                                return 2;
+                            }
+                        }
+                    }
+                }
+                let Some(program) = args.get(at) else {
                     return 0;
                 };
-                let code = self.dispatch(program, &args[1..], stdin, stdout, stderr);
+                if bare { self.env = Rc::default(); }
+                if login || name.is_some() { self.argv0 = Some(format!("{}{}", if login { "-" } else { "" }, name.as_ref().unwrap_or(program))); }
+                let code = self.dispatch(program, &args[at + 1..], stdin, stdout, stderr);
                 self.exit_requested = Some(code);
                 return code;
             }
@@ -1794,6 +1820,9 @@ impl Shell {
             if words.first().is_some_and(|name| !self.is_own_shell(system_command(name).unwrap_or(name))) {
                 return self.run_wasm(cmd, &file, args, stdin, stdout, stderr);
             }
+        } else if head.starts_with(b"\x7fELF") && fs::metadata("/bin/ld.so").is_ok() {
+            // The kernel starts the command `ld.so` for it, which knows what runs in its place
+            return self.run_wasm(cmd, &file, args, stdin, stdout, stderr);
         } else if head.contains(&0) {
             return refuse(126, "cannot execute binary file");
         }

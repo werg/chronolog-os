@@ -533,6 +533,13 @@ fn rg_follows_links_only_with_l_and_searches_what_a_rule_takes_back() {
     };
     check("-l hit", 0, ".env.example\n.github/ci\nd/in\n", "");
     check("--sortr path -l hit", 0, "d/in\n.github/ci\n.env.example\n", "");
+    // By time, the oldest first; those of one time by their paths
+    for (at, file) in [(3, ".env.example"), (1, "d/in"), (3, ".github/ci")] {
+        std::fs::File::options().write(true).open(root.join(file)).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at)).unwrap();
+    }
+    check("--sort=modified -l hit", 0, "d/in\n.env.example\n.github/ci\n", "");
+    check("--sortr modified --files", 0, ".env.example\n.github/ci\nd/in\n", "");
+    check("--sort created -l hit", 2, "", "rg: unsupported value 'created' for --sort\n");
     check("-L -l hit", 2, ".env.example\n.github/ci\nd/in\ndl/in\n",
         "rg: File system loop found: ./d/up points to an ancestor ./\nrg: File system loop found: ./dl/up points to an ancestor ./\n");
     check("-l hit dl", 0, "dl/in\n", "");
@@ -634,6 +641,8 @@ fn env_changes_directory_and_splits_words() {
     // The name a program is started with: its own scripts and commands keep theirs
     assert_eq!(with("env --argv0=other printf %s a; env -a other -C sub ./tool b; echo $?"), (0, format!("a{d}/sub:b:1\n0\n"), String::new()));
     assert_eq!(with("env --argv0").0, 125);
+    assert_eq!(with("(exec -a other printf %s a); (exec -c printenv A); echo $?; exec -a; echo $?; (exec -x true); echo $?"),
+        (0, "a1\n2\n2\n".into(), "sh: exec: -a: option requires an argument\nsh: exec: -x: invalid option\n".into()));
     // After an assignment comes the command, whatever it looks like
     assert_eq!(with("env A=1 -i").0, 127);
     assert_eq!(with(r#"env -S "'a""#).0, 125);

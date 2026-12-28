@@ -7,12 +7,18 @@ use std::path::PathBuf;
 #[global_allocator]
 static HEAP: chronolog_heap::Heap = chronolog_heap::Heap::new();
 
+/// The command that the first argument names, which may be a path.
+fn name_of(arg0: &str) -> &str {
+    let name = arg0.rsplit('/').next().unwrap_or(arg0);
+    name.strip_suffix(".wasm").unwrap_or(name)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let cwd = PathBuf::from(chronolog_proc_sdk::start_directory("/"));
 
     let raw0 = args.first().map(String::as_str).unwrap_or("chronolog-tools");
-    let prog = raw0.rsplit('/').next().unwrap_or(raw0).strip_suffix(".wasm").unwrap_or(raw0);
+    let prog = name_of(raw0);
 
     let (cmd, rest): (&str, &[String]) = if prog == "chronolog-tools" && args.len() >= 2 {
         (args[1].as_str(), &args[2..])
@@ -46,6 +52,11 @@ mod tests {
     use std::fs;
     use std::io::Write;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn a_command_called_by_its_path_is_that_command() {
+        for (arg0, name) in [("curl", "curl"), ("/bin/curl", "curl"), ("/pkg/zip/bin/zip.wasm", "zip"), ("npm.wasm", "npm"), ("/bin/ld.so", "ld.so")] { assert_eq!(name_of(arg0), name); }
+    }
 
     static SEQ: AtomicUsize = AtomicUsize::new(0);
     fn temp_dir(tag: &str) -> PathBuf {
