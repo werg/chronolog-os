@@ -101,13 +101,12 @@ machine code too, so it fails when it is reached.
 | `claude -p "say hello"` | 2.1.337 (Bun 1.4.6) | From 2.1.339 on its Linux binary has only machine code |
 | Its full-screen interface | 2.1.270 | From 2.1.271 on it draws with `Bun.ant.CellSegmenter`, which only Anthropic's own Bun has. It isn't imitated here |
 
-`-p` answers after 65 to 86 s on the dgx with Chronolog 0.11.0 and three changes of its main (`ae123fb35`, `977aa05c7`, `9c324b321`), and 54 G of
-fuel; on 0.9.0 alone it had not asked after 900 s. The interface
-takes typed text after 40 s, answers 25 s after Enter, and ends with code 0 three seconds after `/exit`: 78 s and 37 G of fuel in all. It ends only on
-Chronolog's main (`b4760606e`). While nobody types, a timer of its own wakes it every second, for some 30,000 of fuel.
+With Chronolog's main (0.12) on the fast cores of the dgx: the interface shows its prompt after 24 s and ends with code 0 after 52 s, with a typed question, a command it asked
+leave for and ran in between, and `/exit` (45 G of fuel). `-p` with seven calls of its tools takes about two minutes and 61 G. While nobody types, a timer of its own wakes it every
+second, for some 30,000 of fuel. Chronolog 0.11.0 isn't enough: there `/exit` doesn't end it and its file tools fail.
 
-Its tools `Bash`, `Read`, `Edit`, `Write`, `Grep` and `Glob` work with the OS's shell and drive, from Chronolog 0.12 on: before, a file couldn't be reached through a held
-directory (`/proc/self/fd/<n>/…`). `USE_BUILTIN_RIPGREP=0`, a setting of its own, makes it search with the OS's `rg`: by itself it starts its own file under the name `rg`, for a
+Its tools `Bash`, `Read`, `Edit`, `Write`, `Grep` and `Glob` work with the OS's shell and drive: they reach files through a held
+directory (`/proc/self/fd/<n>/…`), which 0.11.0 can't follow. `USE_BUILTIN_RIPGREP=0`, a setting of its own, makes it search with the OS's `rg`: by itself it starts its own file under the name `rg`, for a
 program that is built into Anthropic's Bun, with a flag that `rg` doesn't have. A line `call Bash {"command":"ls"}` in the question makes the made-up model call that tool.
 As an installed command (`-b claude=<file>`) it is started by the OS's `ld.so` (`-b ld.so=<chronolog-tools.wasm>`), which hands what Bun compiled to `/bin/bun`.
 
