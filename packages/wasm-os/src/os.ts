@@ -435,7 +435,13 @@ export function preinstalledImage(cas: Cas, { dir = PREINSTALLED_DIR }: ImageDir
  * (`preinstalledImage`) that the OS's one-shot runs mount. Empty until they are built.
  */
 export function preinstalledJobs(cas: Cas, { dir = PREINSTALLED_DIR }: ImageDir = {}): Promise<JobMap> {
-  return cached(cas, `jobs:${dir}`, async () => {
+  // From the prepared image where there is one (`osImageRoot` keeps it): its files are then not read again
+  return cached(cas, `jobs:${dir}`, async () => (await preparedRoot(cas, dir))?.jobs ?? jobsFromFiles(cas, dir))
+}
+
+/** `preinstalledJobs`, made from the image's files. */
+function jobsFromFiles(cas: Cas, dir: string): Promise<JobMap> {
+  return cached(cas, `jobs-from-files:${dir}`, async () => {
     const indexPath = resolve(dir, 'jobs.json')
     if (!existsSync(indexPath)) return {}
     const image = await preinstalledImage(cas, { dir })
@@ -475,20 +481,10 @@ export type ImageCacheOptions = { imageCache?: boolean, cacheDir?: string | null
 export function osImageRoot(cas: Cas, { dir = PREINSTALLED_DIR, imageCache: useDiskCache = true, cacheDir }: ImageDir & ImageCacheOptions = {}): Promise<StoredImageRoot> {
   const diskEnabled = useDiskCache !== false && (cacheDir !== undefined ? cacheDir !== null : defaultImageCacheDir() !== null)
   return cached(cas, `root:${dir}`, async () => {
-    const cacheKey = diskEnabled
-      ? computeImageCacheKey({ dir, shellWasmPath: SHELL_WASM_PATH, osTopicPath: OS_TOPIC_PATH, accountsPath: ACCOUNTS_PATH })
-      : null
-    if (cacheKey) {
-      const hit = (await loadImageCasPack(cas, cacheKey, ...(cacheDir !== undefined ? [{ cacheDir }] : [])) as StoredImageRoot | null)
-      if (hit) {
-        let perCas = imageCache.get(cas)
-        if (!perCas) imageCache.set(cas, perCas = new Map())
-        perCas.set(`image:${dir}`, Promise.resolve(hit.image))
-        perCas.set(`jobs:${dir}`, Promise.resolve(hit.jobs))
-        return hit
-      }
-    }
-    const [image, jobs] = await Promise.all([preinstalledImage(cas, { dir }), preinstalledJobs(cas, { dir })])
+    const cacheKey = diskEnabled ? imageCacheKey(dir) : null
+    const hit = diskEnabled ? await preparedRoot(cas, dir, cacheDir) : null
+    if (hit) return hit
+    const [image, jobs] = await Promise.all([preinstalledImage(cas, { dir }), jobsFromFiles(cas, dir)])
     const shellBytes = new Uint8Array(readFileSync(SHELL_WASM_PATH))
     const shellBuilds = await pinnedShellBuilds(installedToolBuilds(dir), shellBytes)
     const [host] = await Promise.all([installOsHostFromBytes(cas, { shellWasmBytes: shellBytes, shellBuilds, image }), storeShellBuild(cas, shellBuilds, dir)])
@@ -496,6 +492,23 @@ export function osImageRoot(cas: Cas, { dir = PREINSTALLED_DIR, imageCache: useD
     const built = { ...root, ref: await putOsImageRoot(cas, root), builds: await pinnedBuildRoots(cas, image, host.shell) }
     if (cacheKey) await saveImageCasPack(cas, cacheKey, built, ...(cacheDir !== undefined ? [{ cacheDir }] : []))
     return built
+  })
+}
+
+const imageCacheKey = (dir: string) => computeImageCacheKey({ dir, shellWasmPath: SHELL_WASM_PATH, osTopicPath: OS_TOPIC_PATH, accountsPath: ACCOUNTS_PATH })
+
+/** The root of the image in `dir` as it was prepared before and kept on disk, loaded into `cas` once; null where none is. */
+function preparedRoot(cas: Cas, dir: string, cacheDir?: string | null): Promise<StoredImageRoot | null> {
+  return cached(cas, `prepared:${dir}:${cacheDir ?? ''}`, async () => {
+    if (cacheDir === null || (cacheDir === undefined && defaultImageCacheDir() === null)) return null
+    const key = imageCacheKey(dir)
+    const hit = key === null ? null : (await loadImageCasPack(cas, key, ...(cacheDir !== undefined ? [{ cacheDir }] : [])) as StoredImageRoot | null)
+    if (hit) {
+      const perCas = imageCache.get(cas)!
+      perCas.set(`image:${dir}`, Promise.resolve(hit.image))
+      perCas.set(`jobs:${dir}`, Promise.resolve(hit.jobs))
+    }
+    return hit
   })
 }
 

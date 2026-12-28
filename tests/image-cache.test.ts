@@ -13,7 +13,7 @@ import {
   pruneImageCache,
   saveImageCasPack,
 } from '../packages/wasm-os/src/image-cache.ts'
-import { createOs, PREINSTALLED_DIR, runOnOs, SHELL_WASM_PATH } from '../packages/wasm-os/src/os.ts'
+import { createOs, preinstalledJobs, PREINSTALLED_DIR, runOnOs, SHELL_WASM_PATH } from '../packages/wasm-os/src/os.ts'
 import { tempDir } from './temp-dir.ts'
 import { present } from './present.ts'
 
@@ -221,4 +221,30 @@ test('a command that writes signs its run alone, and one that wrote nothing is n
   // The nearest applied case: the same command without it writes the file
   await runOnOs(app, { name: 'dev', cmd: 'echo kept > /mnt/kept.txt' })
   assert.equal((await app.query('vfs', { query: 'readRange', arguments: { path: '/kept.txt', encoding: 'utf8' } }))?.text, 'kept\n')
+})
+
+test('preinstalledJobs takes the jobs of a prepared image, and makes them from the files where there is none', async t => {
+  const base = tempDir(t, 'chronolog-img-cache-jobs-'), cacheDir = join(base, 'cache'), dir = join(base, 'image'), other = join(base, 'other')
+  mkdirSync(dir); mkdirSync(other)
+  writeFileSync(join(other, 'preinstalled.json'), '{}')
+  const before = process.env.CHRONOLOG_IMAGE_CACHE
+  process.env.CHRONOLOG_IMAGE_CACHE = cacheDir
+  t.after(() => { if (before === undefined) delete process.env.CHRONOLOG_IMAGE_CACHE; else process.env.CHRONOLOG_IMAGE_CACHE = before })
+  const made = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const program = await made.put(new TextEncoder().encode('a job program'), [], 'public')
+  const rootHash = await made.put(new TextEncoder().encode('an image root'), [program], 'public')
+  const root = { ref: `cas:sha256-${rootHash}`, image: `cas:sha256-${program}`, jobs: { sqlite3: `cas:sha256-${program}` }, builds: [] }
+  const src = join(import.meta.dirname, '../packages/wasm-os/src')
+  const key = computeImageCacheKey({ dir, shellWasmPath: SHELL_WASM_PATH, osTopicPath: join(src, 'os-topic.ts'), accountsPath: join(src, 'accounts.ts') })
+  assert.equal(await saveImageCasPack(made, present(key), root, { cacheDir }), true)
+
+  // Nothing but the pack says what the jobs of `dir` are, and it brings their content along
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  assert.deepEqual(await preinstalledJobs(cas, { dir }), root.jobs)
+  assert.ok(await cas.get(program, 'public'))
+
+  // Another image has no pack here, and this one has no job builds
+  const fresh = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  assert.deepEqual(await preinstalledJobs(fresh, { dir: other }), {})
+  assert.equal(await fresh.get(program, 'public'), null)
 })
