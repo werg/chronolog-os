@@ -11,7 +11,7 @@
 // the owner device's signed fact, so every replica replays the same response.
 import { queryOptionalTopic, refusalReason, write as submitWrite } from './operation.ts'
 import { principalOf } from './principal.ts'
-import { canonicalJson } from '@chronolog/peer-session/browser'
+import { canonicalJson } from '@chronolog/peer-session'
 import { casRefPattern, checkHttpRequest, credentialHeaders, httpRequestOrigin, validId } from './http-policy.ts'
 import { readDriveRange } from './drive-read.ts'
 import { base64ToBytes, bytesToBase64 } from './base64.ts'
