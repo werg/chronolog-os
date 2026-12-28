@@ -2,7 +2,7 @@
   "name": "@chronolog/wasm-os-nixpkgs",
   "version": "0.9.0",
   "type": "module",
-  "description": "The commands every @chronolog/wasm-os image preinstalls under /pkg, converted from nixpkgs, its Python (CPython and IPython), its Node.js with npm, its C/C++ toolchain (Clang, LLD, wasi-sdk 34's sysroot), and the job builds of its terminal programs",
+  "description": "The commands every @chronolog/wasm-os image preinstalls under /pkg, converted from nixpkgs, its Python (CPython and IPython), its Node.js with npm, Bun, its C/C++ toolchain (Clang, LLD, wasi-sdk 34's sysroot), and the job builds of its terminal programs",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/werg/chronolog-os.git",
@@ -18,6 +18,7 @@
     "./clang.json": "./clang.json",
     "./rust.json": "./rust.json",
     "./node.json": "./node.json",
+    "./bun.json": "./bun.json",
     "./tool-builds.json": "./tool-builds.json",
     "./artifacts/*": "./artifacts/*",
     "./jobs/*": "./jobs/*"
@@ -29,6 +30,7 @@
     "clang.json",
     "rust.json",
     "node.json",
+    "bun.json",
     "tool-builds.json",
     "artifacts/",
     "jobs/"

@@ -127,6 +127,10 @@ test('what is packed is what is fetched, and the same files make the same archiv
   assert.deepEqual(readdirSync(out), [packed.name])
   await fetchImage({ dir: other.dir, pin: packed, archive: join(out, packed.name), cacheDir })
   for (const [path, data] of FILES) assert.deepEqual(new Uint8Array(readFileSync(join(other.dir, path))), data, path)
+  // The build step that packs refuses an index it doesn't know of, which the archive would drop
+  writeFileSync(join(dir, 'other.json'), '{}')
+  const archived = spawnSync(process.execPath, [join(import.meta.dirname, '../packages/image/archive.ts'), dir, join(root, 'refused')], { encoding: 'utf8' })
+  assert.match(archived.stderr, /OS_IMAGE_EXTRA_FILE:other\.json/u)
   writeFileSync(join(root, 'image.json'), JSON.stringify({ ...packed, format: 'other' }))
   assert.throws(() => readImagePin(join(root, 'image.json')), /^Error: OS_IMAGE_PIN_INVALID:/u)
 })

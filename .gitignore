@@ -28,6 +28,7 @@ packages/nix-autoport/python.json
 packages/nix-autoport/clang.json
 packages/nix-autoport/rust.json
 packages/nix-autoport/node.json
+packages/nix-autoport/bun.json
 packages/nix-autoport/tool-builds.json
 packages/nix-autoport/.image*
 /image
