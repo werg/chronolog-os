@@ -107,7 +107,7 @@ jobs:
         run: |
           before=$(cat packages/image/image.json; jq .root packages/wasm-os/src/nix-catalogue.json)
           mkdir release && cp image/* release/ && node scripts/image.ts use release
-          node scripts/build-nix-catalogue.ts --out catalogue
+          node scripts/build-nix-catalogue.ts --rebuild --out catalogue
           cp packages/wasm-os/src/nix-catalogue.json release/
           after=$(cat packages/image/image.json; jq .root packages/wasm-os/src/nix-catalogue.json)
           [ "$before" = "$after" ] && same=true || same=false

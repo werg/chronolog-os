@@ -7,6 +7,8 @@
 // needs Nix). Then it uses each package for real (packages/nix-autoport/real-uses.ts) on the Chronolog
 // this checkout has. One that fails is reported and left out, and so is a command that no use names.
 // packages/nix-autoport/absent.json is what the catalogue says of commands it lacks: why, and what to use.
+// --rebuild builds what the current catalogue holds beyond the image again, with the C library and patches of this checkout
+// (needs Nix, which has what didn't change). Without it such a package stays the program it was.
 // --fresh starts without the current catalogue.
 // --nix takes the OS's own `nix` and nixpkgs from packages/nix-eval/artifacts (scripts/build-nix-eval.ts).
 // They have an archive and a release of their own; without --nix the current entry stays as it is.
@@ -37,7 +39,7 @@ const git = (...args: string[]) => execFileSync('git', args, { cwd: ROOT, encodi
 
 async function main() {
   const { values, positionals: attrs } = parseArgs({ allowPositionals: true, options: {
-    target: { type: 'string' }, drop: { type: 'string', multiple: true, default: [] }, nix: { type: 'boolean' }, fresh: { type: 'boolean' },
+    target: { type: 'string' }, drop: { type: 'string', multiple: true, default: [] }, nix: { type: 'boolean' }, fresh: { type: 'boolean' }, rebuild: { type: 'boolean' },
     out: { type: 'string', default: join(ROOT, 'dist') }, repo: { type: 'string', default: 'werg/chronolog-os' },
   } })
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
@@ -53,8 +55,11 @@ async function main() {
     const names = new Set(entry.commands.map(c => c.name))
     converted.push([await packageOutput(cas, join(IMAGE, 'artifacts', entry.attr), { build: { drvPath: '', outPath: '', narHash: entry.narHash } }), name => names.has(name)])
   }
+  const source = !values.fresh && existsSync(NIX_CATALOGUE_PATH) ? await loadNixCatalogue({ from: NIX_CATALOGUE_PATH }) : null
+  const here = new Set([...converted.map(([pkg]) => pkg.attr), ...values.drop, ...attrs.map(name => name.replace(/^wasi(?:-posix)?\./u, ''))])
+  const again = values.rebuild ? (source?.catalogue.packages ?? []).filter(pkg => !pkg.objects?.archive && !here.has(pkg.attr)).map(pkg => `${pkg.target}.${pkg.attr}`) : []
   let failed = false
-  for (const name of attrs) {
+  for (const name of [...attrs, ...again]) {
     const match = name.match(/^(?:(wasi|wasi-posix)\.)?(.+)$/u)
     const target = match?.[1]
     const attr = match?.[2]
@@ -70,8 +75,7 @@ async function main() {
     converted.push([await packageOutput(cas, built.outPath, { build: built }), name => smoke.commands[name]?.pass === true])
   }
 
-  if (!values.fresh && existsSync(NIX_CATALOGUE_PATH)) {
-    const source = await loadNixCatalogue({ from: NIX_CATALOGUE_PATH })
+  if (source) {
     const replaced = new Set([...converted.map(([pkg]) => pkg.attr), ...values.drop])
     for (const { objects, ...pkg } of source.catalogue.packages) {
       if (objects?.archive) {

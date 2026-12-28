@@ -71,6 +71,7 @@ export async function provenCommands(cas: Cas, packages: readonly { attr: string
   for (const { attr, commands } of packages) {
     if (only && !only.has(attr)) continue
     const results = REAL_USES[attr] ? await runRealUses(cas, attr, { ...all, ...Object.fromEntries(commands.map(c => [c.name, c.pkgRef])) })
+        .catch((error: unknown): UseResult[] => [{ attr, does: '', ok: false, missing: [], detail: String(error) }])
       : [{ attr, does: '', ok: false, missing: [], detail: 'no use is written for it in packages/nix-autoport/real-uses.ts' }]
     results.forEach(report)
     const failed = results.filter(r => !r.ok)
