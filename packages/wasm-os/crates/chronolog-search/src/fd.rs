@@ -42,6 +42,13 @@ static HEAP: chronolog_heap::Heap = chronolog_heap::Heap::new();
 
 fn main() {
     let args = separate(env::args().skip(1).collect());
+    // The shell answers this for what is typed; a program that starts fd itself asks here
+    if let [only] = args.as_slice() {
+        if only == "--version" || only == "-V" {
+            println!("fd (chronolog-shell)");
+            return;
+        }
+    }
     let mut glob_mode = false;
     let mut full_path = false;
     let mut hidden = false;
