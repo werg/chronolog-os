@@ -111,7 +111,7 @@
         # Bun and its JavaScriptCore, as far as they are built here: packages/bun/default.nix.
         bun = import ./packages/bun { pkgs = forSystem system; nightly = (rust-nightly.lib.mkRustBin { } (forSystem system)).nightly; inherit (self.packages.${system}) nodejs; };
         # The OS image and the steps it is made in: packages/image/default.nix.
-        image = import ./packages/image { pkgs = forSystem system; inherit (self.legacyPackages.${system}) autoport; commands = self.packages.${system}.default; inherit (self.packages.${system}) c-tools nodejs; inherit (self.legacyPackages.${system}) bun; };
+        image = import ./packages/image { pkgs = forSystem system; inherit (self.legacyPackages.${system}) autoport; commands = self.packages.${system}.default; inherit (self.packages.${system}) c-tools nodejs; inherit (self.legacyPackages.${system}) bun moduleRoots; };
       });
       packages = forEach (system: {
         default = build system;
