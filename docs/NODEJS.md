@@ -17,6 +17,7 @@ In `packages/nodejs/`:
   what that copy adds for native addons. The commit is `QUICKJS` in `build.sh`. The `src` step puts it there.
 - `patches/engine-*.py`: faults of the engine where it does something else than the language says, found with `test/random-programs.cjs`.
 - `lib/outside.js`: connections to other hosts.
+- `lib/stat-watcher.js`: `fs.watchFile` waits for the changes that the drive tells of, where Node.js looks at the file by a clock.
 - `programs/esbuild`: stands in for esbuild's program, which exists for processors only. The program sets `ESBUILD_BINARY_PATH` to it, and an
   unchanged `esbuild` package then runs the WebAssembly build of its version.
 - `programs/twins.cjs`: part of npm. Rollup and Lightning CSS have native parts for processors only, and WebAssembly under another package's name.
@@ -65,7 +66,7 @@ The workflow "OS image" runs `test/check.sh` on each build.
 
 ## What works
 
-The programs in `test/` cover: child processes and `fork` with IPC, signals, worker threads, the file system and `fs.watch`,
+The programs in `test/` cover: child processes and `fork` with IPC, signals, worker threads, the file system, `fs.watch` and `fs.watchFile`,
 compression, `crypto`, HTTP and HTTP/2, Unix sockets and UDP inside the sandbox, a terminal, ES modules and `import()`, `Intl`,
 `node:sqlite`, TypeScript files, npm installing and running packages, and requests to other hosts. Run one on the kernel with `run.mts`. All but
 `outside-gateway.cjs`, which needs the port's own module, also run on Node on Linux, where they must pass too.
