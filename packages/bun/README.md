@@ -60,7 +60,8 @@ image ships done: run with `-n 2` and quote the second run (a benchmark loop 1.8
 - `port/test/wrappers.ts`: 14 of 14, by the program that `bun.yml` built.
 - `port/test/compress.ts`: what native Bun compresses and what this one compresses are the same bytes, in each format at
   each level it tries.
-- **Known fault:** `bun build` with macros or with plugins in JavaScript can panic with `index out of bounds`.
+- `port/test/stress.ts`: `bun build` with plugins and macros, and more that goes from JavaScript into Bun's crates and
+  back, also with a collection of garbage at every 40th allocation.
 
 `bun.wasm` has 112 MB. The first run pays 30 to 45 s for the host engine to prepare it, a second `console.log(1)` takes
 under 0.1 s. `link/bun.map` says where the bytes are. The cold crates (type checker, linter, formatter, installer,

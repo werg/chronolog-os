@@ -7771,7 +7771,7 @@ new file mode 100644
 index 000000000..026ff0b0b
 --- /dev/null
 +++ b/src/malloc/system.rs
-@@ -0,0 +1,510 @@
+@@ -0,0 +1,511 @@
 +//! `bun_malloc` for WebAssembly: its interface (mimalloc's) over the C library's allocator. Bun's own allocator reserves
 +//! terabytes of address space and lays it out by 64-bit arithmetic; a linear memory has neither.
 +//!
@@ -7929,7 +7929,8 @@ index 000000000..026ff0b0b
 +        };
 +    };
 +    let distance = if align <= HEAD { HEAD } else { align };
-+    let Some(total) = size.checked_add(distance) else { return ptr::null_mut() };
++    // Of 0 bytes, too, it has one of its own: right behind its header is the next block's address, whose mark this would be
++    let Some(total) = size.max(1).checked_add(distance) else { return ptr::null_mut() };
 +    let base = unsafe {
 +        if distance == HEAD {
 +            if zero { calloc(1, total) } else { malloc(total) }
