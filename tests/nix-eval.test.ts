@@ -43,6 +43,7 @@ before(async () => {
   await bindOsServices(app, { name: 'dev', mail: null })
   await claimOsAccount(app, { name: 'dev', accountName: 'ann' })
   added = await run('pkg add nix')
+  await app.sync()
   await admitPrincipal(host, genesis.logId, { admitter: creator, principalHex: member.publicKeyHex, role: 'writer' })
   peer = await open(member)
   await peer.sync()
@@ -89,6 +90,8 @@ test('an answer kept on the drive serves a peer, until a file it read changes', 
   const first = await run(ask)
   assert.equal(first.stdout.trim(), '41')
   assert.doesNotMatch(first.stderr, /answered from the drive/u)
+  // What this device wrote may still be on its way
+  await app.sync()
   await peer.sync()
   const shared = await run(ask, { on: peer })
   assert.equal(shared.stdout.trim(), '41')
