@@ -52,11 +52,12 @@ jobs:
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: chronolog/package.json
-      - name: Install the upstream Rust toolchain for Cargo package notices
+      # Packing reads Cargo offline for the notices of every crate the packages are built of
+      - name: Install the upstream Rust toolchain and fetch its crates
         working-directory: chronolog
         run: |
           rustup toolchain install
-          node tools/protocol-cargo.*s fetch --locked --manifest-path protocols/Cargo.toml
+          node tools/lib/wasm-artifacts.ts --fetch
       - uses: ./os/.github/actions/os-image
       - name: Verify against a clean build of the upstream packages
         working-directory: os
