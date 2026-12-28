@@ -580,7 +580,7 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/continuation-file` | A job program as the packages ship it: `readContinuationFile(manifest, wasm)` for `<name>.continuation.{json,wasm}`, and the writer |
 | `@chronolog/wasm-os/run-output` | Browser-safe streaming/truncated process output readers (`followOutput`, `stepOutputReader`, `readRunOutput`) |
 | `@chronolog/wasm-os/stopped` | Browser-safe inspection and moderation for commands that stopped a fold (`stoppedCommands`, `takeBackCommand`) |
-| `@chronolog/wasm-os/step-refusals` | Browser-safe backoff and retry classification for refused process steps (`stepRefusals`, `failsAlways`, `overBudget`) |
+| `@chronolog/wasm-os/step-refusals` | Browser-safe backoff and retry classification for refused process steps (`stepRefusals`, `failsAlways`, `overBudget`), and what a step has to find (`stepFence`) |
 | `@chronolog/wasm-os/notebook` | Browser-safe cohesive notebook entrypoint re-exporting `notebook-kernel` and `notebook-outputs` |
 | `@chronolog/wasm-os/notebook-kernel` | Browser-safe shared CPython notebook kernel protocol and lifecycle helpers |
 | `@chronolog/wasm-os/notebook-outputs` | Browser-safe notebook output files: plots stored on the shared drive by sha256 and read back when shown |

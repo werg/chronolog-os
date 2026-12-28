@@ -9,7 +9,7 @@ import { observeOperation, write } from './operation.ts'
 import { sha256Hex } from './internal/util.ts'
 import { COMMAND_SENDERS, isProcessTreeTopic, PROCESS_TREE_PREFIX, processTreeTopic, RUN_CLOCK } from './jobs.ts'
 import { REDUCERS } from './reducers.generated.ts'
-import { movedOn, overBudget, stepBasis, stepRefusals } from './step-refusals.ts'
+import { movedOn, overBudget, stepBasis, stepFence, stepRefusals } from './step-refusals.ts'
 import { sliceFuel } from './slice-fuel.ts'
 import { processRefusal } from './proc-interactions.ts'
 import { createTypedInput, isLongInput } from './typed-input.ts'
@@ -23,7 +23,7 @@ import {
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
 
-import type { CasRef, LogSession, OsApp, ProcCapabilities, ProcFence, ProcHalt, ProcPermissions, ProcRecord, ProcTreeState, Session, Tty } from './shapes.ts'
+import type { CasRef, LogSession, OsApp, ProcCapabilities, ProcHalt, ProcPermissions, ProcRecord, ProcTreeState, Session, Tty } from './shapes.ts'
 import type { WasmContinuationProgram } from '@chronolog/peer-session/kernel'
 export type BindApp = Pick<Session, 'cas' | 'sync'> & { session: Pick<LogSession, 'bindTopic' | 'setReducer'> }
 /** What every process call takes besides its own arguments. */
@@ -389,9 +389,7 @@ export interface ProcStepOptions {
   deadlineMs?: number | null
 }
 export type StepProcOptions = ProcCallOptions & ProcStepOptions
-/** What a step has to find, to go on from `at` and nothing else. The checkpoint's bare hash: a `cas:` reference would bring the process's memory along with each step. */
-export const stepFence = (at: NonNullable<ProcRecord['pendingContinuation']>): ProcFence =>
-  ({ incarnation: at.incarnation, checkpoint: String(at.checkpointRoot).slice('cas:sha256-'.length), consumedStepId: at.stepId })
+export { stepFence }
 /** Step one fenced continuation quantum for `pid`. */
 export async function stepProc(app: OsApp, {
   topic = 'procs',

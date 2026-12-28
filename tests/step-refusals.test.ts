@@ -15,7 +15,7 @@ import { createEgressGateway } from '../packages/wasm-os/src/http.ts'
 import { explainFailure } from '../packages/wasm-os/src/friendly-errors.ts'
 import type { CodedError } from '../packages/wasm-os/src/proc-coprocessor.ts'
 import type { OsApp, ProcRecord } from '../packages/wasm-os/src/shapes.ts'
-import { stepRefusals } from '../packages/wasm-os/src/step-refusals.ts'
+import { stepFence, stepRefusals } from '../packages/wasm-os/src/step-refusals.ts'
 import { quickSettlement } from './helpers.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 import { present } from './present.ts'
@@ -283,4 +283,10 @@ test('a program built for an earlier version is refused with a sentence that say
   assert.equal(old?.kind, 'unavailable', 'and not as a crash')
   assert.equal(explainFailure('OS_EXEC_REFUSED:proc:wasi:trapped')?.title, 'The program crashed.', 'one that crashes still says that')
   assert.equal(explainFailure('OS_EXEC_REFUSED:proc:wasi:deadlock')?.kind, 'invalid', 'programs that wait for each other are the command\'s, not a bug of the OS')
+})
+
+test('a step finds the incarnation, the checkpoint by its bare hash, and the step it goes on from', () => {
+  const hash = 'a'.repeat(64)
+  assert.deepEqual(stepFence({ incarnation: 2, checkpointRoot: `cas:sha256-${hash}`, stepId: 'step-7' } as Parameters<typeof stepFence>[0]),
+    { incarnation: 2, checkpoint: hash, consumedStepId: 'step-7' })
 })

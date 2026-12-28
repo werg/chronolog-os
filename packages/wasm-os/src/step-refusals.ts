@@ -4,6 +4,12 @@
 // a write that updates the page: whoever steps a process on each update would submit the same step
 // for ever.
 
+import type { ProcFence, ProcRecord } from './shapes.ts'
+
+/** What a step has to find, to go on from `at` and nothing else. The checkpoint's bare hash: a `cas:` reference would bring the process's memory along with each step. */
+export const stepFence = (at: NonNullable<ProcRecord['pendingContinuation']>): ProcFence =>
+  ({ incarnation: at.incarnation, checkpoint: String(at.checkpointRoot).slice('cas:sha256-'.length), consumedStepId: at.stepId })
+
 /** The longest a refused step waits before it is submitted once more. */
 export const MAX_REFUSED_WAIT_MS = 300_000
 
