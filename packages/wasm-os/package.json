@@ -201,6 +201,14 @@
       "types": "./dist/vault.d.ts",
       "default": "./dist/vault.js"
     },
+    "./network": {
+      "types": "./dist/network.d.ts",
+      "default": "./dist/network.js"
+    },
+    "./run-online": {
+      "types": "./dist/run-online.d.ts",
+      "default": "./dist/run-online.js"
+    },
     "./outside": {
       "types": "./dist/outside.d.ts",
       "default": "./dist/outside.js"

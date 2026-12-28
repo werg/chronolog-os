@@ -249,7 +249,8 @@ export type ExpectedProcess = { stateRoot: string, incarnation: number }
 export type OsAccount = { user: string, uid: number }
 /** by principal */
 export type OsAccounts = Record<string, OsAccount>
-export type OsPolicy = { maxFuel?: number, writes?: readonly string[], env?: Record<string, string> }
+/** `network`: which sites programs use without a question (network.ts): any, or these origins; absent or `ask`: whoever started one is asked. */
+export type OsPolicy = { maxFuel?: number, writes?: readonly string[], env?: Record<string, string>, network?: 'ask' | 'any' | readonly string[] }
 /** A package installed on an OS. */
 export interface OsPackage {
   ref: CasRef

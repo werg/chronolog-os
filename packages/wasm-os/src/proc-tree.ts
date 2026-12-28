@@ -6,12 +6,8 @@
 //! delivery or deterministic deadline (`nextDeadlineMs`) wakes them.
 
 import { observeOperation, submitOperation, refusalReason } from './operation.ts'
-import { resolveTopicDomain } from './internal/util.ts'
+import { resolveTopicDomain, sha256Hex } from './internal/util.ts'
 import { COMMAND_SENDERS, isProcessTreeTopic, PROCESS_TREE_PREFIX, processTreeTopic, RUN_CLOCK } from './jobs.ts'
-import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
-import { readContinuationFile } from './continuation-file.ts'
-import { optionalArtifactPath, requireOptionalArtifact } from './optional-artifacts.ts'
 import { REDUCERS } from './reducers.generated.ts'
 import { overBudget, stepBasis, stepRefusals } from './step-refusals.ts'
 import { sliceFuel } from './slice-fuel.ts'
@@ -36,43 +32,6 @@ export interface ProcCallOptions {
   domain?: string
   operationId?: string
 }
-
-const appArtifact = (file: string) => optionalArtifactPath('wasm-os-apps', file)
-
-export const INTERACTIVE_APPS = Object.freeze({
-  'pi': Object.freeze({
-    name: 'pi',
-    kind: 'tui',
-    wasmPath: appArtifact('pi.continuation.wasm'),
-    manifestPath: appArtifact('pi.continuation.json'),
-    description: 'Minimalist POSIX coding agent TUI with virtual OpenAI LLM bridge',
-  }),
-  'freedoom': Object.freeze({
-    name: 'freedoom',
-    kind: 'canvas',
-    wasmPath: appArtifact('freedoom.continuation.wasm'),
-    manifestPath: appArtifact('freedoom.continuation.json'),
-    description: 'Freedoom for up to four players, a live process (freedoom.lib.zip is its package)',
-  }),
-  'life': Object.freeze({
-    name: 'life',
-    kind: 'canvas',
-    wasmPath: appArtifact('life.continuation.wasm'),
-    manifestPath: appArtifact('life.continuation.json'),
-    description: 'Conway\'s Game of Life on one board for everybody, a live process',
-  }),
-})
-
-/** Load a continuation program made ahead (`pi`). */
-export function readInteractiveAppProgram(name: string): WasmContinuationProgram | null {
-  if (!Object.hasOwn(INTERACTIVE_APPS, name)) return null
-  const spec = INTERACTIVE_APPS[(name as keyof typeof INTERACTIVE_APPS)]
-  const manifest = JSON.parse(readFileSync(requireOptionalArtifact(spec.manifestPath, 'wasm-os-apps'), 'utf8'))
-  const bytes = new Uint8Array(readFileSync(requireOptionalArtifact(spec.wasmPath, 'wasm-os-apps')))
-  return readContinuationFile(manifest, bytes, name)
-}
-
-const sha256Hex = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
 export async function putProcTreeProgram(cas: Session['cas']) {
   const { ref } = await putPackageDag(cas, {
@@ -533,13 +492,13 @@ export async function listDueProcs(app: Pick<OsApp, 'query'>, { topic = 'procs',
 const onlyHttp = (proc: ProcRecord) => typeof proc.waitReason === 'string' && proc.waitReason.startsWith('http:')
 
 export type DueProc = { pid: string, reason: 'ready' | 'yielded' | 'running' | 'inbox' | 'deadline', proc: ProcRecord }
-async function inspectSchedule(app: Pick<OsApp, 'query'>, topic: string, nowMs: number): Promise<{ due: DueProc[], deadline: number }> {
+async function inspectSchedule(app: Pick<OsApp, 'query'>, topic: string, nowMs: number, only?: string): Promise<{ due: DueProc[], deadline: number }> {
   const state = (await app.query(topic, { query: 'list', arguments: {} }) as ProcTreeState | null)
   let deadline = Infinity
   const procs = state && typeof state.procs === 'object' && state.procs !== null ? Object.values(state.procs) : []
   const due: DueProc[] = []
   for (const p of procs) {
-    if (!p || p.status === 'exited' || p.status === 'killed') continue
+    if (!p || p.status === 'exited' || p.status === 'killed' || (only !== undefined && p.pid !== only)) continue
     if (p.status === 'ready' || p.status === 'yielded' || (p.status === 'running' && p.step === 0)) {
       due.push({ pid: p.pid, reason: p.status, proc: p })
       continue
@@ -567,7 +526,7 @@ async function endOverBudget(app: OsApp, { topic, domain, attest, proc: { pid, i
   try {
     await submitProcAction(app, {
       topic, domain, attest,
-      operationId: 'over-budget.' + sha256Hex(JSON.stringify([topic, pid, from])),
+      operationId: 'over-budget.' + await sha256Hex(JSON.stringify([topic, pid, from])),
       input: { command: 'signal', arguments: { pid, signal: 'SIGKILL', step: false, expectedProcess: { incarnation, stateRoot: stateRoot ?? null } } },
     })
   } catch (error) {
@@ -586,10 +545,11 @@ async function runQuantum(app: DriverApp, {
   attest,
   refusals,
   slices,
+  only,
   maxSteps = 16,
-}: { topic: string, domain: string, nowMs: number, attest: boolean, refusals: ReturnType<typeof stepRefusals>, slices: ReturnType<typeof sliceFuel>, maxSteps?: number }) {
+}: { topic: string, domain: string, nowMs: number, attest: boolean, refusals: ReturnType<typeof stepRefusals>, slices: ReturnType<typeof sliceFuel>, only?: string | undefined, maxSteps?: number }) {
   await app.caughtUp()
-  const { due: all, deadline } = await inspectSchedule(app, topic, nowMs)
+  const { due: all, deadline } = await inspectSchedule(app, topic, nowMs, only)
   const pids = new Set(all.map(item => item.pid))
   refusals.keep(pids)
   slices.keep(pids)
@@ -608,7 +568,7 @@ async function runQuantum(app: DriverApp, {
     // The log answers a refused operation's id with that refusal: another try is another operation.
     const tried = refusals.count(item.pid, from)
     const fuel = slices.next(item.proc)
-    const operationId = basis ? 'wake.' + sha256Hex(JSON.stringify([topic, item.pid, basis.incarnation,
+    const operationId = basis ? 'wake.' + await sha256Hex(JSON.stringify([topic, item.pid, basis.incarnation,
       basis.checkpointRoot, basis.stepId, item.proc.stateRoot ?? null, item.reason, ...(tried > 0 ? [tried] : []), ...(fuel === undefined ? [] : [{ fuel }])])) : undefined
     let after
     const started = performance.now()
@@ -645,7 +605,7 @@ async function runQuantum(app: DriverApp, {
   // again before going idle.
   if (stepped.length > 0 && !needsFollowUp) {
     const steppedPids = new Set(stepped.map(item => item.pid))
-    const { due: left } = await inspectSchedule(app, topic, nowMs)
+    const { due: left } = await inspectSchedule(app, topic, nowMs, only)
     if (left.some(item => !steppedPids.has(item.pid) && refusals.waits(item.pid, stepBasis(item.proc)) === null && (item.reason === 'yielded' || item.reason === 'ready'))) needsFollowUp = true
   }
   return { stepped, idle: stepped.length === 0, deadline: nextDeadline, needsFollowUp, errors }
@@ -659,6 +619,7 @@ export interface ProcTreeDriverOptions {
   drive?: string // the drive a watch's `prefix` is read on
   watches?: readonly ProcWatch[]
   attest?: boolean
+  only?: string // step this process alone, and leave the others to their own devices
   now?: () => number
   onStep?: ((stepped: SteppedItem[]) => void) | null
   onError?: ((error: unknown) => void) | null
@@ -682,6 +643,7 @@ export function createProcTreeDriver(app: DriverApp, {
   drive = 'vfs',
   watches = [],
   attest = true,
+  only,
   now = () => Date.now(),
   onStep = null,
   onError = null,
@@ -718,10 +680,10 @@ export function createProcTreeDriver(app: DriverApp, {
       const observed = w.prefix && w.topic === drive
         ? await read(w.topic, { query: 'readdir', arguments: { path: w.prefix } })
         : await read(w.topic, null)
-      const digest = sha256Hex(JSON.stringify(observed ?? null))
+      const digest = await sha256Hex(JSON.stringify(observed ?? null))
       if (cursor?.digest === digest) continue
       const sequence = cursor?.sequence ?? -1
-      const operationId = 'watch.' + sha256Hex(JSON.stringify([topic, args, sequence, digest, proc.stateRoot ?? null]))
+      const operationId = 'watch.' + await sha256Hex(JSON.stringify([topic, args, sequence, digest, proc.stateRoot ?? null]))
       try {
         await submitProcAction(app, { topic, domain, attest, operationId,
           input: { command: 'watch', arguments: { ...args, sequence, digest } } })
@@ -770,7 +732,7 @@ export function createProcTreeDriver(app: DriverApp, {
     try {
       ticks++
       if (watches.length > 0) await processWatches(topicsFilter)
-      const { stepped, idle, deadline, needsFollowUp, errors } = await runQuantum(app, { topic, domain, nowMs: now(), attest, refusals, slices })
+      const { stepped, idle, deadline, needsFollowUp, errors } = await runQuantum(app, { topic, domain, nowMs: now(), attest, refusals, slices, only })
       totalSteps += stepped.length
       next = needsFollowUp ? 0 : deadline
       if (!idle && onStep) onStep(stepped)

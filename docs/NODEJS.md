@@ -92,7 +92,8 @@ A program has no network of its own. `lib/outside.js` ends a socket to an outsid
 Node's own, so `http`, `https`, `fetch` and what builds on them work unchanged. Each request becomes one exchange through
 `/dev/http`, which the kernel records.
 
-The device of the person who started the process serves it (`packages/wasm-os/src/outside.ts`): it asks the person, fetches, and
+The device of the person who started the process serves it (`packages/wasm-os/src/outside.ts`): it asks the person, unless the OS
+allows the site ([network access](AGENTIC_SANDBOX_GUIDE.md#give-a-sandbox-network-access)), fetches, and
 puts the answer on the log part by part, so every replica runs the program on the same bytes. TLS is the device's. A TLS socket in
 the program reports a verified connection.
 

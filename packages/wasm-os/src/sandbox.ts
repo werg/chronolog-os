@@ -31,6 +31,8 @@ import { stoppedCommands, stopSummary, takeBackCommand } from './stopped.ts'
 import { createProcessTemplatePool, DEFAULT_TEMPLATE_PROGRAMS, procTreeTemplateTransport, templatePidFor } from './proc-templates.ts'
 import { OS_PATH } from './accounts.ts'
 import { PYTHON_FUEL, pythonEnv } from './jobs.ts'
+import type { NetworkAccess } from './network.ts'
+import { networkForCommand, runOnline } from './run-online.ts'
 
 import type { OsApp, CasRef, RunResult, LogTopicUpdate, Session, VfsEntry } from './shapes.ts'
 import type { KernelName, KernelLiveStatus, KernelRun, KernelTransport, OnKernelProgress, CreateKernelSessionOptions } from './notebook-kernel.ts'
@@ -84,7 +86,9 @@ export interface SandboxFs {
 }
 
 /** Options of one command; the rest go to `runOnOs`. */
-export type SandboxExecOptions = { operationId?: string, maxOutputLines?: number, spillover?: boolean, cwd?: string, accountName?: string, ephemeral?: 'auto' | 'always' | 'never', maxFuel?: number, stdin?: string, env?: Record<string, string>, writes?: readonly string[], signal?: AbortSignal }
+export type SandboxExecOptions = { operationId?: string, maxOutputLines?: number, spillover?: boolean, cwd?: string, accountName?: string, ephemeral?: 'auto' | 'always' | 'never', maxFuel?: number, stdin?: string, env?: Record<string, string>, writes?: readonly string[], signal?: AbortSignal,
+  /** Let it use the network: any site, or these (network.ts). By default what the OS's policy lets everybody use. `false`: none. */
+  network?: NetworkAccess | false }
 export type SandboxError = { operation: string, forked: boolean, code: string | null, message: string, phase?: string, operationId?: string, reason?: string, outcome?: string, pid?: string }
 export interface SandboxExecResult {
   ok: boolean
@@ -741,13 +745,29 @@ function buildSandbox(target: SandboxApp, {
 
   /** Execute a command (`cmd` string or `argv` array) with telemetry, optional output spillover, repro handle, and recovery hints. */
   const exec = timed('exec', executeCommand)
+
+  /** Which sites this command uses, or null to run it without the network: a fork has none, as what it does may never happen. */
+  async function networkFor(cmdOrArgv: string | string[], opts: SandboxExecOptions): Promise<NetworkAccess | null> {
+    if (isFork || opts.network === false || opts.ephemeral === 'always') return null
+    if (opts.network !== undefined) return opts.network
+    return networkForCommand(rootApp, { name, ...(Array.isArray(cmdOrArgv) ? { argv: cmdOrArgv } : { cmd: cmdOrArgv }) })
+  }
+
+  /** The same command as a job that this device steps and fetches for. */
+  async function executeOnline(cmdOrArgv: string | string[], access: NetworkAccess, operationId: string, { cwd: at, env, stdin, writes, signal }: SandboxExecOptions): Promise<import('./shapes.ts').OsRun> {
+    const started = at ?? cwd
+    const ran = await runOnline(rootApp as Parameters<typeof runOnline>[0], { ...(Array.isArray(cmdOrArgv) ? { argv: cmdOrArgv } : { cmd: cmdOrArgv }), name, domain, cwd: started, access, operationId,
+      ...(env ? { env } : {}), ...(stdin !== undefined ? { stdin } : {}), ...(writes ? { writes } : {}), ...(signal ? { signal } : {}) })
+    return { operationId, ephemeral: false, modified: true, result: { exitCode: ran.exitCode, stdout: ran.output, stderr: '', cwd: started, usage: { wasmOps: ran.fuelUsed } } } as unknown as import('./shapes.ts').OsRun
+  }
   async function executeCommand(cmdOrArgv: string | string[], opts: SandboxExecOptions = {}): Promise<SandboxExecResult> {
     const isArgv = Array.isArray(cmdOrArgv)
     const operationId = opts.operationId ?? `sandbox.exec.${globalThis.crypto.randomUUID()}`
-    const { maxOutputLines = 0, spillover = true, ...runOpts } = opts
+    const { maxOutputLines = 0, spillover = true, network: _network, ...runOpts } = opts
     const effectiveCwd = runOpts.cwd ?? cwd
     const t0 = Date.now()
-    const run = (await runOnOs(target, {
+    const access = await networkFor(cmdOrArgv, opts)
+    const run = access !== null ? await executeOnline(cmdOrArgv, access, operationId, opts) : (await runOnOs(target, {
       name,
       domain,
       cwd: effectiveCwd,
@@ -1670,11 +1690,12 @@ function buildSandbox(target: SandboxApp, {
             cwd: { type: 'string', description: 'Working directory (default /mnt)' },
             stdin: { type: 'string', description: 'Optional UTF-8 stdin' },
             operationId: { type: 'string', description: 'Stable idempotency ID for retries' },
+            network: { description: 'Let the command use the network: "any", or a list of sites such as ["npm", "api.example.com"]', anyOf: [{ type: 'string', enum: ['any'] }, { type: 'array', items: { type: 'string' } }] },
           },
           required: ['cmd'],
           additionalProperties: false,
         },
-        execute: ({ cmd, cwd: dir, stdin, operationId }: { cmd: string, cwd?: string, stdin?: string, operationId?: string }) => exec(cmd, { maxOutputLines: 120, ...(dir ? { cwd: dir } : {}), ...(stdin !== undefined ? { stdin } : {}), ...(operationId ? { operationId } : {}) }),
+        execute: ({ cmd, cwd: dir, stdin, operationId, network }: { cmd: string, cwd?: string, stdin?: string, operationId?: string, network?: NetworkAccess }) => exec(cmd, { maxOutputLines: 120, ...(network !== undefined ? { network } : {}), ...(dir ? { cwd: dir } : {}), ...(stdin !== undefined ? { stdin } : {}), ...(operationId ? { operationId } : {}) }),
       },
       {
         name: 'sandbox_read_file',

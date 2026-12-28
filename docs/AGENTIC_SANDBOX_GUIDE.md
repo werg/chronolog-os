@@ -217,7 +217,7 @@ npm run chronolog -- env apply --session ./host.mjs --os dev --lock report.lock.
   An unchanged environment submits nothing.
 - An explicit `policy` replaces the policy. Inferred library paths alone merge
   into the existing policy. A manifest with `egress` is refused
-  (`ENV_EGRESS_REMOVED`): outbound HTTP is each owner's own decision, below. `writes` limits additional
+  (`ENV_EGRESS_REMOVED`): the sites its programs may use are `policy.network`, below. `writes` limits additional
   write topics such as `db` and `source`. The drive is separate.
 - A `daemons` entry names a resident process and a previously bound
   `descriptorRef`. New processes start paused. Handle conflicts with existing
@@ -596,13 +596,44 @@ if (spec.result.ok) await spec.publish()
 else await spec.discard()
 ```
 
+## Give a sandbox network access
+
+A program never reaches the network itself: the device that started it makes the request, and the log keeps the answer.
+One setting of the OS says which sites everybody's programs may use, one option says it for a single command.
+
+```js
+import { setNetwork } from '@chronolog/wasm-os/network'
+await setNetwork(app, 'any')                                  // any site of the internet, for everybody (an administrator)
+await setNetwork(app, ['npm', 'pypi', 'github', '*.a.test'])  // these sites; 'ask', the default, asks a person each time
+
+const sandbox = await openSandbox(app)
+await sandbox.exec('npm install')                       // goes online where the OS lets it
+await sandbox.exec('npm install', { network: 'any' })   // for this command, whatever the OS says; `false`: never
+```
+
+In an environment manifest it is `"policy": { "network": "any" }`, on the command line
+`chronolog os network any --session host.mjs`, and for an agent the `network` input of `sandbox_exec`. A command that goes
+online runs as a job (`runOnline`, `@chronolog/wasm-os/run-online`) and answers both output streams as one. In a fork there is
+no network. `any` leaves out `localhost` and machines of a private network, which must be named: the request leaves from
+somebody's own device. In a browser only sites that accept cross-origin requests answer; Node has no such limit.
+
+A page with programs that people start themselves serves them with one call, and asks where the OS says `ask`:
+
+```js
+import { serveNetwork } from '@chronolog/wasm-os/network'
+const network = serveNetwork(app, { ask: ({ origin, program }) => person.ask(origin, program) }) // 'once' | 'origin' | 'denied'
+// network.stop() on shutdown
+```
+
+What follows is how `serveNetwork` does it.
+
 ## Release a guest's HTTP request
 
 The account that owns a request releases it on its own device. A guest
 process asks with `chronolog_proc.await_http` and waits; `chronolog fetch`
 stages a request file in `/mnt/.chronolog/requests/`. Neither performs
-network I/O. There is no room-wide allowlist and no administrator gateway:
-the process tree accepts the response only from a device of the process
+network I/O. There is no administrator gateway: whatever the OS's setting says, the
+process tree accepts the response only from a device of the process
 owner's account, and a request file only from the device that wrote it.
 
 ```sh

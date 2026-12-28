@@ -33,7 +33,8 @@ function findNodeImports(entryFile: string, visited = new Set()) {
   visited.add(abs)
   const text = readFileSync(abs, 'utf8')
   const hits: string[] = []
-  for (const match of text.matchAll(/(?:import|export)\s+[^'"]*?\bfrom\s+['"]([^'"]+)['"]/gu)) {
+  // `import type` is gone in what a browser gets
+  for (const match of text.matchAll(/^(?:import|export)\s+(?!type\b)[^'"]*?\bfrom\s+['"]([^'"]+)['"]/gmu)) {
     const spec = match[1]
     if (!spec) continue
     if (spec.startsWith('node:')) hits.push(`${abs}: ${spec}`)

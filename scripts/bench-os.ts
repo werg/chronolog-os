@@ -290,7 +290,7 @@ export async function osGroup({ rounds = 9, shared = false, shellOnly = false }:
   // a TUI process spawned with its first quantum; then keystrokes into the first window while
   // all of them stay open (every process lives in the one `procs` topic state)
   {
-    const tuiProg = procTree.readInteractiveAppProgram('pi')
+    const tuiProg = (await import('../packages/wasm-os/src/interactive-apps.ts')).readInteractiveAppProgram('pi')
     assert.ok(tuiProg, 'no interactive app pi')
     const { descriptorRef: desc } = await procTree.bindProcTree(app, {
       programs: [{ name: 'pi', compiledProgram: tuiProg, maxMemoryBytes: tuiProg.maxMemoryBytes, maxFuel: 30_000_000 }],
