@@ -62,9 +62,10 @@ image ships done: run with `-n 2` and quote the second run (a benchmark loop 1.8
 - `port/test/stress.ts`: `bun build` with plugins and macros, and more that goes from JavaScript into Bun's crates and
   back, also with a collection of garbage at every 40th allocation.
 
-In a new OS made of the whole image the first `bun -e 1` takes 3.5 s and a second 0.4 s, with 6.5 G fuel each (2026-12-28, on
-an Arm machine). Of Bun's own tests in 390 files 9,942 pass and 663 fail; many fail because they write beside themselves,
-need what is left out, or take longer than 5 s here. `bun.wasm` has 112 MB. The first run pays 30 to 45 s for the host engine to prepare it, a second `console.log(1)` takes
+In a new OS made of the whole image the first `bun -e 1` takes 3.5 s and a second 0.4 s, with 6.5 M fuel each, so nearly
+all of it is loading the program, not running it (2026-12-28, on an Arm machine). Of Bun's own tests in 390 files 9,942
+pass and 663 fail; many fail because they write beside themselves, need what is left out, or take longer than 5 s here.
+`bun.wasm` has 112 MB. The first run pays 30 to 45 s for the host engine to prepare it, a second `console.log(1)` takes
 under 0.1 s. `link/bun.map` says where the bytes are. The cold crates (type checker, linter, formatter, installer,
 bundler, CSS) are built for size (`port/Cargo.toml` in `bun.patch`), as are SQLite and BoringSSL (`build-c.py`), and the
 AOT compiler isn't built. A panic says `bun panic at <file>:<line>: <message>` and ends with 134.
