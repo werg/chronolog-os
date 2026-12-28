@@ -60,7 +60,8 @@ image ships done: run with `-n 2` and quote the second run (a benchmark loop 1.8
 - `port/test/wrappers.ts`: 14 of 14, by the program that `bun.yml` built.
 - `port/test/compress.ts`: what native Bun compresses and what this one compresses are the same bytes, in each format at
   each level it tries.
-- **Known fault:** `bun build` with macros or with plugins in JavaScript can panic with `index out of bounds`.
+- `port/test/stress.ts`: `bun build` with plugins and macros, and more that goes from JavaScript into Bun's crates and
+  back, also with a collection of garbage at every 40th allocation.
 
 `bun.wasm` has 112 MB. The first run pays 30 to 45 s for the host engine to prepare it, a second `console.log(1)` takes
 under 0.1 s. `link/bun.map` says where the bytes are. The cold crates (type checker, linter, formatter, installer,
@@ -70,6 +71,46 @@ AOT compiler isn't built. A panic says `bun panic at <file>:<line>: <message>` a
 The C++ is built with vector instructions, but Clang doesn't make any of loops by itself: that is more code. Clang 23.1
 reads a comparison of half a vector as one of the whole vector, and Highway's table lookups used bytes that are out of
 range. `bun.patch` and `port/patches/highway/` go around both, and `compress.ts` fails without them.
+
+### Requests to other hosts
+
+A program in the OS has no network of its own: the device of the person who runs it makes its HTTPS requests, through
+`/dev/http` ([Network access](../../docs/AGENTIC_SANDBOX_GUIDE.md#give-a-sandbox-network-access)). `src/http/outside.rs`
+is a proxy inside the program, on a thread, that `fetch` and `bun install` use for every host but this one; TLS is the
+device's. `node:http`, `node:https` and packages with sockets of their own reach it by `src/js/internal/outside.ts`, as
+in our Node (`packages/nodejs/lib/outside.js`). Only HTTP goes out. `os.mts` runs `bun.wasm` as a job with a device that
+answers from a made-up site; `port/test/outside.ts` is the test with it.
+
+### A program that waits
+
+Each time a waiting program wakes is a step that somebody makes and signs. So nothing in Bun itself wakes one by the clock: `fs.watchFile` waits for the
+changes that the drive tells of (`src/js/internal/fs/watchfile.ts`, `port/test/watch-file.ts`), Bun's own collection timer is off
+(`BUN_GC_TIMER_DISABLE=0` turns it on; JavaScriptCore still collects by what was allocated), and a pool thread without work sleeps until there is some.
+
+### Programs that Bun compiled for Linux
+
+`bun build --compile` appends a program's JavaScript to a Linux build of Bun. `bun --chronolog-standalone FILE ARGS…`
+leaves the machine code alone and runs that JavaScript (`src/standalone_graph/linux_program.rs`, `port/test/standalone.ts`).
+A program compiled ahead of time (AOT) has none: it is refused with that reason. What the program loads by `bun:ffi` is
+machine code too, so it fails when it is reached.
+
+**Claude Code** (2026-12-28, against a made-up Messages API; not tried: its tools, a real model):
+
+| | Newest version | |
+|---|---|---|
+| `claude -p "say hello"` | 2.1.337 (Bun 1.4.6) | From 2.1.339 on its Linux binary has only machine code |
+| Its full-screen interface | 2.1.270 | From 2.1.271 on it draws with `Bun.ant.CellSegmenter`, which only Anthropic's own Bun has. It isn't imitated here |
+
+`-p` answers after 65 to 86 s on the dgx with Chronolog 0.11.0 and three changes of its main (`ae123fb35`, `977aa05c7`, `9c324b321`), and 54 G of
+fuel; on 0.9.0 alone it had not asked after 900 s. The interface
+takes typed text after 40 s, answers 25 s after Enter, and ends with code 0 three seconds after `/exit`: 78 s and 37 G of fuel in all. It ends only on
+Chronolog's main (`b4760606e`). While nobody types, a timer of its own wakes it every second, for some 30,000 of fuel.
+
+    node packages/bun/os.mts bun.wasm <prepared> -t 900 -s packages/bun/port/test/messages.mts \
+      -e ANTHROPIC_BASE_URL=https://api.test -e ANTHROPIC_AUTH_TOKEN=made-up -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+      -p cc=<directory of claude> -- --chronolog-standalone /pkg/cc/lib/claude -p "say hello"
+
+The interface is the same without `-p "say hello"`, with `-x <folder of @xterm/headless>`, which draws the screen, and what to type: `-u "?" -i "say hello" -i "\\r"`.
 
 ### Child processes
 

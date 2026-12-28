@@ -17,6 +17,7 @@ In `packages/nodejs/`:
   what that copy adds for native addons. The commit is `QUICKJS` in `build.sh`. The `src` step puts it there.
 - `patches/engine-*.py`: faults of the engine where it does something else than the language says, found with `test/random-programs.cjs`.
 - `lib/outside.js`: connections to other hosts.
+- `lib/stat-watcher.js`: `fs.watchFile` waits for the changes that the drive tells of, where Node.js looks at the file by a clock.
 - `programs/esbuild`: stands in for esbuild's program, which exists for processors only. The program sets `ESBUILD_BINARY_PATH` to it, and an
   unchanged `esbuild` package then runs the WebAssembly build of its version.
 - `programs/twins.cjs`: part of npm. Rollup and Lightning CSS have native parts for processors only, and WebAssembly under another package's name.
@@ -65,7 +66,7 @@ The workflow "OS image" runs `test/check.sh` on each build.
 
 ## What works
 
-The programs in `test/` cover: child processes and `fork` with IPC, signals, worker threads, the file system and `fs.watch`,
+The programs in `test/` cover: child processes and `fork` with IPC, signals, worker threads, the file system, `fs.watch` and `fs.watchFile`,
 compression, `crypto`, HTTP and HTTP/2, Unix sockets and UDP inside the sandbox, a terminal, ES modules and `import()`, `Intl`,
 `node:sqlite`, TypeScript files, npm installing and running packages, and requests to other hosts. Run one on the kernel with `run.mts`. All but
 `outside-gateway.cjs`, which needs the port's own module, also run on Node on Linux, where they must pass too.
@@ -73,8 +74,8 @@ compression, `crypto`, HTTP and HTTP/2, Unix sockets and UDP inside the sandbox,
 These run unchanged as well: npm, express, TypeScript, tsx, esbuild, Vite, webpack, Rollup, Jest, Vitest, Mocha, ESLint, Prettier and ink.
 
 Of the coding agents, these start their full-screen interface, take input and run shell commands: Gemini CLI 0.74, Pi 1.12 and Claude
-Code 2.1.112, the last version that is JavaScript. Later versions of Claude Code, opencode, Copilot, Cline and Amp are programs compiled
-with Bun, and Codex is a Rust program: npm installs executables for Linux on x86-64, which do not run here.
+Code 2.1.112, the last version that is a JavaScript package. Later versions of Claude Code, opencode, Copilot, Cline and Amp are programs
+compiled with Bun ([NEXT_WORK](NEXT_WORK.md#13-programs-compiled-with-bun) says which our Bun can run), and Codex is a Rust program: npm installs executables for Linux on x86-64, which do not run here.
 
 `suite.mts` runs Node's own tests. `WebAssembly` has its [own tests](../packages/nodejs/webassembly/README.md#tests).
 
@@ -92,7 +93,8 @@ A program has no network of its own. `lib/outside.js` ends a socket to an outsid
 Node's own, so `http`, `https`, `fetch` and what builds on them work unchanged. Each request becomes one exchange through
 `/dev/http`, which the kernel records.
 
-The device of the person who started the process serves it (`packages/wasm-os/src/outside.ts`): it asks the person, fetches, and
+The device of the person who started the process serves it (`packages/wasm-os/src/outside.ts`): it asks the person, unless the OS
+allows the site ([network access](AGENTIC_SANDBOX_GUIDE.md#give-a-sandbox-network-access)), fetches, and
 puts the answer on the log part by part, so every replica runs the program on the same bytes. TLS is the device's. A TLS socket in
 the program reports a verified connection.
 

@@ -8,7 +8,7 @@ did can be checked by somebody who wasn't there.
 
 | | Part | Comes after | Done when |
 |---|---|---|---|
-| 1 | [Bun in the image](#1-bun-in-the-image) | Bun's known faults are fixed | Current Claude Code and opencode start from `npm i -g` in the published image |
+| 1 | [Bun in the image](#1-bun-in-the-image) | Bun's known faults are fixed | Claude Code 2.1.337 and opencode start from `npm i -g` in the published image |
 | 2 | [Large programs](#2-large-programs) | Chronolog 0.11.0 on main | Installing Pi takes less than a minute |
 | 3 | [Terminal and network in browsers](#3-terminal-and-network-in-browsers) | an OS release for the Desktop | Every feature has passed in three browsers, with two people |
 | 4 | [Go, and the C parts of Podman](#4-go-and-the-c-parts-of-podman) | the kernel calls of 4.2 | An unmodified Go server and `os/exec` run; crun runs a container |
@@ -74,12 +74,14 @@ By part, in MB of linked code: JavaScriptCore 20.6, `bun_sema` 10.3, `bun_runtim
 Claude Code after 2.1.112, opencode, Copilot, Cline and Amp are Linux executables for x86-64 or ARM that carry their JavaScript in a
 section of the file. Our Bun can run that JavaScript itself.
 
-- **Linux has a table for this** (`binfmt_misc`): a file's first bytes name the program that starts it. From Chronolog 0.11.0 on
-  the kernel starts `#!` scripts itself, and it gets such a table from the OS image. It has one row at first: Linux executables go to a small launcher.
-- **The launcher** looks for Bun's section. If it is there, it starts our `bun` with that file, its arguments and environment. If not, it
-  starts the WebAssembly build of the same program from the OS's catalogue if there is one (ripgrep, fd, esbuild), at the version it
-  has, and says so once. Without one it ends with 126 and says which processor the file is for.
-- The table belongs to the image, so all replicas agree on it. A process can't change it.
+That holds as long as the JavaScript is in there. Claude Code has it up to 2.1.337 (4 December 2026). From 2.1.339 on its files hold only
+machine code (`bun build --compile --aot`), so 2.1.337 is the version to run here.
+
+- **The kernel** starts a Linux executable as `/bin/ld.so --argv0 NAME FILE ARGS…`, as Linux starts its loader (from Chronolog 0.12.0 on). There
+  is no table to configure, so all replicas agree.
+- **The launcher**, our `ld.so`, looks for Bun's section. If it is there, `bun --chronolog-standalone FILE ARGS…` takes its place. If not, the OS's
+  build of the same name does if there is one (ripgrep, fd). Without one it ends with 126 and says which processor the file is for.
+- **Requests to other hosts** go through the device, as Node's do: Bun's HTTP client gives them to a thread that uses `/dev/http`.
 - Compiled bytecode in the file is ignored, and the source beside it is used. A file with bytecode only is refused by name.
 - Native addons and helper programs inside the file are Linux binaries. For each of the five programs, list what it carries and what
   happens without it. ripgrep is in the OS already.
@@ -89,7 +91,7 @@ section of the file. Our Bun can run that JavaScript itself.
 - The published image has Bun, built by Nix on GitHub, and a second build gives the same bytes.
 - These pass in a whole OS: `bun run`, `bun test`, `bun install` of a project with 200 packages or more, `bun build` with a plugin and
   with a macro, `Bun.serve` with a client in the same job, `Bun.spawn` with live output, `bun:sqlite`.
-- Claude Code and opencode at their current versions show their first screen after `npm i -g`, take input and run a shell command.
+- Claude Code 2.1.337 and the current opencode show their first screen after `npm i -g`, take input and run a shell command.
 - *Target:* the first `bun -e 1` in a newly opened OS takes at most twice as long as the first `node -e 1`; later ones less than 100 ms.
 - The rerun sample has no failure without a named cause. Out by design: `bun:ffi`, machine code, `bun:internal-for-testing`, HTTP/3.
 - Refused cases: a Linux program without Bun's section; a truncated section; a compiled program that loads a Linux addon.

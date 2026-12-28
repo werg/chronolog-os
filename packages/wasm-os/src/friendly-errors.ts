@@ -818,7 +818,7 @@ export function suggestRecovery(failure: unknown, { stderr = '', code = null, mi
       action: 'approve_http_origin',
       origin,
       presets: HTTP_EGRESS_PRESETS,
-      suggestedFix: origin ? `Request owner HTTP egress approval for ${origin}` : 'Request owner HTTP egress approval (or apply HTTP_EGRESS_PRESETS["dev-registries"])',
+      suggestedFix: `Run it with network access: exec(cmd, { network: ${origin ? `['${origin}']` : "'any'"} })`,
     }
   }
   if (errCode === 'SIGXCPU' || /status 152|fuel|OS_FUEL/iu.test(errCode + ' ' + text)) {

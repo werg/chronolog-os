@@ -14,6 +14,7 @@ import { ENV_PRESETS, lockEnv, diffEnv, applyEnv, executionPolicy } from './env.
 import { nixSpecAttr } from './nix-catalogue.ts'
 import { checkProvable, checkRunProof, proveProcess, verifyProcessProof, type OpenRunFields } from './zk.ts'
 import { readStarterPackageBytes } from './packages.ts'
+import { networkOf, setNetwork } from './network.ts'
 import { stoppedCommands, stopSummary, takeBackCommand } from './stopped.ts'
 
 export type Session = import('./shapes.ts').Session
@@ -35,6 +36,8 @@ chronolog pkg publish --name starterMount --channel core --session host.mjs
 chronolog pkg convert <nixpkgs attr> [--target wasi|wasi-posix] [--channel core --session host.mjs]   (needs Nix)
 chronolog pkg check <nixpkgs attr>...                    (a guess without a build; needs Nix and a Chronolog OS checkout)
 chronolog pkg attest <release name> --channel core --session host.mjs   (rebuild, compare, say so)
+chronolog os network [ask | any | <site>...] --session host.mjs [--os dev]   (which sites everybody's programs may use: npm,
+  pypi, github, dev-registries, a host, *.a.host; ask: whoever started the program is asked; without one: what holds now)
 chronolog os stopped --session host.mjs                  the commands the page stands still at, and who may take them back
 chronolog os take-back <fact id> --session host.mjs [--yes]   (drops that command for everyone; cannot be undone)
 chronolog run export <operation id> --session host.mjs [--os dev] [--out run.json]   (all that one command's run needs)
@@ -148,17 +151,24 @@ export interface CliOwner {
   ociMirrors?: import('./env.ts').LockEnvOptions['ociMirrors']
   close?: () => unknown
 }
-/** Where a page stands still, and taking back the command it stands still at. */
+/** What an administrator says of a whole OS: its network access, and what to do where the page stands still. */
 async function runOs(args: string[], openSession?: OpenSession) {
-  const { values, positionals: [action, factId, ...more] } = parseArgs({
-    args, allowPositionals: true, options: { session: { type: 'string' }, yes: { type: 'boolean' } },
+  const { values, positionals: [action, ...rest] } = parseArgs({
+    args, allowPositionals: true, options: { session: { type: 'string' }, os: { type: 'string', default: 'dev' }, yes: { type: 'boolean' } },
   })
-  if (more.length || !(action === 'stopped' ? factId === undefined && !values.yes : action === 'take-back' && factId)) throw new Error(help)
+  const [factId, ...more] = rest
+  const known = action === 'network' ? !values.yes : more.length === 0 && (action === 'stopped' ? factId === undefined && !values.yes : action === 'take-back' && Boolean(factId))
+  if (!known) throw new Error(help)
   const owner = await (await sessionOpener(values.session, openSession))?.()
   try {
     if (!owner?.app) throw new Error(SESSION_REQUIRED)
     const { app } = owner
     await app.caughtUp()
+    if (action === 'network') {
+      const network = rest.length === 0 ? await networkOf(app, { name: values.os })
+        : await setNetwork(app, rest.length === 1 && (factId === 'ask' || factId === 'any') ? factId : rest, { name: values.os })
+      return { os: values.os, network }
+    }
     if (action === 'stopped') return stoppedCommands(app).map(stopSummary)
     if (!factId) throw new Error(help)
     const { stopped, ...taken } = await takeBackCommand(app, factId, { confirmed: values.yes === true }).catch(error => {

@@ -34,8 +34,11 @@ sub('src/edge_builtin_bytecode.cc',('  return EdgeGetProcessExecPath() + ".built
 # Where our package holds the library and ICU's data
 sub('src/edge_icu_data.cc',('"/usr/share/edge-icu"','"/pkg/node/lib/icu"'))
 sub('src/builtin_catalog.cc',('kFileModeDefaultLibRoot[] = "/node-lib"','kFileModeDefaultLibRoot[] = "/pkg/node/lib/node-lib"'),('fs::path("/node-lib")','fs::path("/pkg/node/lib/node-lib")'))
+# fs.watchFile without a clock: lib/stat-watcher.js
+os.makedirs('lib/internal/chronolog',exist_ok=True); shutil.copy2(os.path.join(HERE,'lib/stat-watcher.js'),'lib/internal/chronolog/stat-watcher.js')
+sub('lib/internal/fs/watchers.js',('  StatWatcher: _StatWatcher,\n',''),('new _StatWatcher(this[kUseBigint])',"new (require('internal/chronolog/stat-watcher').StatWatcher)(this[kUseBigint])"))
 # Other hosts: lib/outside.js
-os.makedirs('lib/internal/chronolog',exist_ok=True); shutil.copy2(os.path.join(HERE,'lib/outside.js'),'lib/internal/chronolog/outside.js')
+shutil.copy2(os.path.join(HERE,'lib/outside.js'),'lib/internal/chronolog/outside.js')
 sub('lib/net.js',('function lookupAndConnect(self, options) {\n','''function lookupAndConnect(self, options) {
   const outside = require('internal/chronolog/outside');
   if (outside.isOutside(options.host)) {

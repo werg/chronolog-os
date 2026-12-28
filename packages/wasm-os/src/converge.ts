@@ -33,7 +33,7 @@ export interface EnvDiff {
   task: import('./operation.ts').Operation | null // null when nothing changes
 }
 /** the OS topic's `environment` answer. `keepsRequiredBy`: it records why packages are there (one bound before that does not) */
-export type OsEnvironment = { packages?: Record<string, OsPackage>, policy?: EnvLock['policy'], drive: string, migration?: string | null, envRevision?: number, keepsRequiredBy?: boolean }
+export type OsEnvironment = { packages?: Record<string, OsPackage>, policy?: EnvLock['policy'], drive: string, migration?: string | null, envRevision?: number, keepsRequiredBy?: boolean, processes?: string }
 export interface DiffEnvOptions {
   lock: EnvLock
   osName?: string

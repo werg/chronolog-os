@@ -13,6 +13,8 @@ import { assertMount } from './converge.ts'
 import { applyEnv as applyLock } from './converge.ts'
 import { ASKED, joinRequiredBy } from './package-needs.ts'
 import { nixSpecAttr } from './nix-catalogue.ts'
+import { networkAccess } from './network.ts'
+import type { NetworkAccess } from './network.ts'
 export { diffEnv, mergeLocks } from './converge.ts'
 import { readStarterPackageBytes, STARTER_PACKAGES } from './packages.ts'
 import { putWasiToolPackage } from './registry.ts'
@@ -22,8 +24,8 @@ import type { OciMirrors } from './oci.ts'
 export type { OciMirrors }
 export type Session = import('./shapes.ts').Session
 
-/** The policy of an environment: the OS's ceilings (os-topic) and the environment variables of its runs. */
-export type EnvPolicy = Record<string, unknown> & { env?: Record<string, string>, egress?: unknown }
+/** The policy of an environment: the OS's ceilings (os-topic), the environment variables of its runs, and which sites its programs may use (`network`: `ask`, `any`, or names and hosts: network.ts). */
+export type EnvPolicy = Record<string, unknown> & { env?: Record<string, string>, network?: NetworkAccess, egress?: unknown }
 /** A `chronolog.env.json` manifest. Read from outside: `lockEnv` checks it. */
 export interface EnvManifest {
   format: string // `chronolog-env/v1`
@@ -542,9 +544,9 @@ export async function lockEnv(manifest: EnvManifest, {
     const existing = Object.hasOwn(lockedPackages, mount) ? lockedPackages[mount] : undefined
     if (requiredBy?.length && existing) lockedPackages[mount] = { ...existing, requiredBy }
   }
-  // Egress is the requesting owner's per-origin decision (`http.ts`), not an environment allowlist.
-  if (manifest.egress !== undefined || manifest.policy?.egress !== undefined) throw new Error('ENV_EGRESS_REMOVED')
+  if (manifest.egress !== undefined || manifest.policy?.egress !== undefined) throw new Error('ENV_EGRESS_REMOVED: say "policy": { "network": "any" } or a list of sites')
   const policy = { ...manifest.policy }
+  if (policy.network !== undefined) policy.network = networkAccess(policy.network)
   if (manifest.executionBackend !== undefined) policy.env = { ...policy.env, CHRONOLOG_EXECUTION_BACKEND: execution }
   if (Object.keys(modules).length) policy.env = { ...policy.env, CHRONOLOG_JS_MODULES: JSON.stringify(modules) }
   // Every run and job of the OS gets the lock's env (os-topic commandEnv): the libraries it mounts

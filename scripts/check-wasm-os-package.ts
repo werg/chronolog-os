@@ -89,7 +89,7 @@ export function checkInstalled(cwd: string) {
     import assert from 'node:assert/strict'
     import { readFileSync } from 'node:fs'
     import { osTopic, SHELL_WASM_PATH } from '@chronolog/wasm-os'
-    import { INTERACTIVE_APPS, readInteractiveAppProgram } from '@chronolog/wasm-os/proc-tree'
+    import { INTERACTIVE_APPS, readInteractiveAppProgram } from '@chronolog/wasm-os/procs'
     import { readStarterPackageBytes } from '@chronolog/wasm-os/packages'
     assert.equal(osTopic('dev'), 'os/dev')
     assert.ok(WebAssembly.validate(readFileSync(SHELL_WASM_PATH)))
@@ -154,7 +154,7 @@ function checkPackages(destination?: string) {
       import assert from 'node:assert/strict'
       import { readFileSync } from 'node:fs'
       import { SHELL_WASM_PATH, bindOsServices, bindOsVfs } from '@chronolog/wasm-os'
-      import { readInteractiveAppProgram } from '@chronolog/wasm-os/proc-tree'
+      import { readInteractiveAppProgram } from '@chronolog/wasm-os/procs'
       import { readStarterPackageBytes } from '@chronolog/wasm-os/packages'
     `
     smoke(imports + `

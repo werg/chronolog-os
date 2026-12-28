@@ -138,7 +138,7 @@ export function classifyEffectCommand(line: string, availableJobs: Set<string> |
         effects: ['http'],
         program: 'git-https',
         argv: ['git-https', ...rest],
-        reason: 'HTTPS Git remote requires owner-approved HTTP egress.',
+        reason: 'Git over HTTPS uses the network.',
       }
     }
     return { mode: 'oneshot', effects: [], program: prog, argv, reason: null }
@@ -164,7 +164,7 @@ export function classifyEffectCommand(line: string, availableJobs: Set<string> |
         effects: ['http', 'compute'],
         program: 'npm',
         argv,
-        reason: 'npm install fetches packages through owner-approved HTTP egress.',
+        reason: 'npm install uses the network.',
       }
     }
     return { mode: 'oneshot', effects: [], program: prog, argv, reason: null }
@@ -178,7 +178,7 @@ export function classifyEffectCommand(line: string, availableJobs: Set<string> |
         effects: ['http'],
         program: prog,
         argv,
-        reason: `${prog} fetches over owner-approved HTTP egress.`,
+        reason: `${prog} uses the network.`,
       }
     }
     return { mode: 'oneshot', effects: [], program: prog, argv, reason: null }
@@ -201,7 +201,7 @@ export function classifyEffectCommand(line: string, availableJobs: Set<string> |
       program: prog,
       argv,
       reason: effects.includes('http')
-        ? `${prog} can pause for owner-approved HTTP egress.`
+        ? `${prog} can ask for the network.`
         : `${prog} runs interactively on the terminal.`,
     }
   }
@@ -212,7 +212,7 @@ export function classifyEffectCommand(line: string, availableJobs: Set<string> |
 /** Short plain-language description of a job's effect requirements for UI status bars. */
 export function describeJobEffects(effects: readonly string[] = []) {
   const list = Array.isArray(effects) ? effects : []
-  if (list.includes('http')) return 'May request network access (asks the owner once per site with a signed receipt).'
+  if (list.includes('http')) return 'May use the network (you are asked per site, unless you allowed it).'
   if (list.includes('tty')) return 'Interactive terminal process (Ctrl+C or Back to shell to detach).'
   if (list.includes('compute')) return 'Cooperative multi-step process (interruptible with Ctrl+C).'
   return 'Background process.'

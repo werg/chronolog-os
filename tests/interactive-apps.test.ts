@@ -22,12 +22,12 @@ import {
   bindProcTree,
   deliverToProc,
   forkProc,
-  readInteractiveAppProgram,
   resizeProc,
   signalProc,
   stepProc,
   spawnProc,
 } from '../packages/wasm-os/src/proc-tree.ts'
+import { readInteractiveAppProgram } from '../packages/wasm-os/src/interactive-apps.ts'
 import { canvasFixtureProgram } from './canvas-fixture.ts'
 import { quickSettlement } from './helpers.ts'
 import { present } from './present.ts'

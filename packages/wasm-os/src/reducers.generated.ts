@@ -1154,11 +1154,14 @@ return {
 }
 }
 
+
+const SITE_RE = /^https?:\\/\\/(?:\\*\\.)?[^\\s/?#@*]{1,253}$/u
 function validPolicy(policy , limit = MEMBER_MAX_FUEL) {
-if (!isObject(policy) || Object.keys(policy).some(k => !['maxFuel', 'writes', 'env'].includes(k))) return false
-const { maxFuel, writes, env } = policy
+if (!isObject(policy) || Object.keys(policy).some(k => !['maxFuel', 'writes', 'env', 'network'].includes(k))) return false
+const { maxFuel, writes, env, network } = policy
 if (maxFuel !== undefined && (typeof maxFuel !== 'number' || !Number.isSafeInteger(maxFuel) || maxFuel < 1 || maxFuel > limit)) return false
 if (writesOf(writes, customWriteTopic) === null) return false
+if (network !== undefined && network !== 'ask' && network !== 'any' && !(Array.isArray(network) && network.length <= 256 && network.every(site => typeof site === 'string' && SITE_RE.test(site)))) return false
 if (env !== undefined && (!isStringMap(env) || Object.keys(env).some(k => !/^[A-Za-z_][A-Za-z_0-9]*$/u.test(k)))) return false
 return true
 }
@@ -1684,7 +1687,7 @@ return processesOf(Array.isArray(q.trees) ? q.trees : [], isObject(q.as) ? q.as 
 }
 if (q?.query === 'environment') {
 return { packages: state.packages, policy: state.policy ?? {}, drive: state.drive,
-migration: state.migration ?? null, envRevision: state.envRevision ?? 0, keepsRequiredBy: true }
+migration: state.migration ?? null, envRevision: state.envRevision ?? 0, keepsRequiredBy: true, processes: ctx.config?.procs ?? 'procs' }
 }
 if (q && typeof q === 'object' && q.query === 'result') {
 const kept = (runsKept(ctx) )

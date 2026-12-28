@@ -30,13 +30,19 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
-### Unreleased
+### After 0.18.0
 
 - Proofs of runs are Chronolog's own (`wasm-native`). Proofs by RISC Zero and SP1 are refused: prove again what was proved.
   `chronolog zk prove` needs no prover to be installed, and takes only programs that use their arguments, standard input
   and outputs ([what can be proved](../../docs/ZK_PROCESSES.md#what-can-be-proved)): no shell command of an OS yet.
   Gone: `zk prove-sp1`, `zk health`, `--jet`, `--prover`, `--work`, `--po2`, `--sp1`, `--jet-image` (`--trust`), proofs of
   several runs, of long runs' steps and of compilations, and `zk image` and `zk verify --vk` in the OS.
+- One setting says which sites programs may use without a question: `setNetwork(app, 'any')`, `policy.network` in an environment
+  manifest, or `chronolog os network any`. `sandbox.exec` runs `npm install` and the like online by it, or by its own `network`
+  option ([guide](../../docs/AGENTIC_SANDBOX_GUIDE.md#give-a-sandbox-network-access)).
+- `serveNetwork(app, { ask })` stands for `createOutside` and `createEgressGateway` over all process trees of an OS.
+- `readInteractiveAppProgram` and `INTERACTIVE_APPS` are exported by `./procs` alone; `./proc-tree` now runs in a browser too.
+- The `environment` query also says where the OS keeps its processes (`processes`).
 
 ### From 0.17.0 to 0.18.0
 
@@ -551,7 +557,7 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/provenance` | Browser-safe file and run provenance queries (`runProvenance`, `pathProvenance`, `fileHistory`) |
 | `@chronolog/wasm-os/fork` | O(1) `forkComputer` (VFS + SQL + Git + suspended `proc-tree`) |
 | `@chronolog/wasm-os/timeline` | The machine's moments (`machineMoments`), the machine at one of them (`openPast`), restoring a file or folder from it (`restoreFromPast`) and the difference between two machines (`diffMachines`) |
-| `@chronolog/wasm-os/procs` | Cohesive process-tree entrypoint re-exporting `proc-tree`, `start-ahead`, `proc-coprocessor`, `slice-fuel`, `proc-interactions`, `jobs`, `effect-jobs`, `typed-input`, `continuation-file`, `run-output`, `stopped`, `step-refusals`, `http`, `interaction`, `control-surface`, and `persistent-surface` |
+| `@chronolog/wasm-os/procs` | Cohesive process-tree entrypoint re-exporting `proc-tree`, `interactive-apps`, `start-ahead`, `proc-coprocessor`, `slice-fuel`, `proc-interactions`, `jobs`, `effect-jobs`, `typed-input`, `continuation-file`, `run-output`, `stopped`, `step-refusals`, `http`, `interaction`, `control-surface`, and `persistent-surface` |
 | `@chronolog/wasm-os/live-session` | A page's side of a process that runs live: `openLiveSession` (`onEnd`: the process ended, by a signal say), seats (`takeSeat`, `leaveSeat`), `openLiveProcessIn`, `liveTree` |
 | `@chronolog/wasm-os/live-lines` | The lines by which a game or a simulation is told its ticks and answers with pictures, events and digests: `liveLines` and what reads the answers |
 | `@chronolog/wasm-os/live-process` | The worker's side: `serveLiveProcesses()` runs the process between two commands of the log, with nothing signed or stored |
@@ -578,6 +584,8 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/preview` | Verify staged branch outputs and construct a preview tree (`readPreviewTree`) |
 | `@chronolog/wasm-os/friendly-errors` | Browser-safe plain words for every code the OS can surface (`explainFailure`), the time and memory limits, and real suggestions for a missing command or Python module |
 | `@chronolog/wasm-os/requests` | What programs ask a person to do with their own key: `openRequests` and `answerRequest` |
+| `@chronolog/wasm-os/network` | Which sites programs may use, and the serving of it: `setNetwork(app, 'any')` for everybody, `networkOf`, `serveNetwork(app, { ask })` for what this device started |
+| `@chronolog/wasm-os/run-online` | `runOnline(app, { cmd, access })`: one command with network access from start to end, as a job that this device steps and fetches for |
 | `@chronolog/wasm-os/outside` | HTTP for programs that ask for it through `/dev/http`, as real Node does: `createOutside(app, { owner, approve, vault, ... })` makes the requests on this device and writes the answers onto the log as they come. With a `vault` the program holds placeholders for keys and tokens, without one the values |
 | `@chronolog/wasm-os/vault` | Keys that programs use without having them: `keepSecret` gives a placeholder, and `outside` puts the key in its place for the sites it is for |
 | `@chronolog/wasm-os/device-store` | `deviceStore(name)`: what stays on this device, such as the vault, in IndexedDB |
