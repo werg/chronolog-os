@@ -12,6 +12,7 @@ on:
       - 'packages/image/**'
       - 'packages/nix-autoport/**'
       - 'packages/nodejs/**'
+      - 'packages/bun/**'
       - 'packages/wasi-posix/**'
       - 'packages/wasm-os/crates/**'
       - 'packages/wasm-os/src/*.py'
@@ -49,6 +50,9 @@ jobs:
           - name: Node.js
             build: nodejs
             test: packages/nodejs/test/check.sh "$(nix build --no-link --print-out-paths .#nodejs)" "$(nix build --no-link --print-out-paths .#nodejs.program)/engine"
+          # One step after the other, so that the cache has what was done when a later one fails
+          - name: Bun
+            build: bun.engine bun.generated bun.objects bun.library bun.program
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
@@ -59,6 +63,9 @@ jobs:
       - uses: ./.github/actions/nix
         with:
           cachix-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      # The sources, objects and archives do not fit beside what the machine comes with
+      - if: matrix.name == 'Bun'
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
       - name: Build
         env:
           PARTS: ${{ matrix.build }}
@@ -122,6 +129,9 @@ jobs:
             CPYTHON=$(nix build --no-link --print-out-paths .#autoport.python.cpython) tests/fixtures/python-extension/build.sh
           node scripts/test-strict.ts --group python-dynamic
           node scripts/test-strict.ts --group python-build
+      - name: Bun in the OS
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node scripts/test-strict.ts tests/bun-sandbox.test.ts
       - name: rustc and cargo in the OS
         if: ${{ !cancelled() && steps.build.outcome == 'success' }} # also after a failed catalogue: one run tells of all
         run: |

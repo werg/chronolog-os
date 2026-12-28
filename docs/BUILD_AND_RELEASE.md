@@ -12,7 +12,7 @@ Node 24, npm and Git are enough. The OS image comes as one archive from this rep
 
 ## The OS image
 
-The image is what an OS has below `/pkg`: the packages converted from nixpkgs, CPython with its wheelhouse, Node.js, Clang and Rust, and the prepared forms of their programs. `packages/image/image.json` names the archive and its SHA-256. Nothing else of it is in Git; its files and indexes land in `packages/nix-autoport`.
+The image is what an OS has below `/pkg`: the packages converted from nixpkgs, CPython with its wheelhouse, Node.js, Bun, Clang and Rust, and the prepared forms of their programs. `packages/image/image.json` names the archive and its SHA-256. Nothing else of it is in Git; its files and indexes land in `packages/nix-autoport`.
 
 | Command | What it does |
 |---|---|
@@ -21,7 +21,7 @@ The image is what an OS has below `/pkg`: the packages converted from nixpkgs, C
 | `npm run image use os-image-…` | Takes the image of that release and writes `image.json` and the package catalogue |
 | `npm run image use <folder>` | Takes what `nix build .#image` made elsewhere |
 
-`packages/image/default.nix` is the whole recipe. Each converted package, each prepared program, the interpreter, each wheel's extension modules, Node.js, Clang and Rust are derivations of their own, so a change makes anew only what depends on it. `nix build .#image.tested` runs each package's real uses in an OS. What was built before comes from `https://chronolog-os.cachix.org`; `flake.nix` names it with its key, and Nix asks once whether to trust it.
+`packages/image/default.nix` is the whole recipe. Each converted package, each prepared program, the interpreter, each wheel's extension modules, Node.js, Bun, Clang and Rust are derivations of their own, so a change makes anew only what depends on it. `nix build .#image.tested` runs each package's real uses in an OS. What was built before comes from `https://chronolog-os.cachix.org`; `flake.nix` names it with its key, and Nix asks once whether to trust it.
 
 The package catalogue, `packages/wasm-os/src/nix-catalogue.json`, lists what `nix shell` and `pkg add` find. It has the image's builds and a few more packages, so a new image needs a new one: the workflow makes both, and `node scripts/build-nix-catalogue.ts` makes it by hand.
 

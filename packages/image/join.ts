@@ -24,8 +24,8 @@ interface Parts {
   clang: string
   rust: string
   node: string
-  bun?: string
-  jobs: { sh: string, python3: string, node: string, bun?: string }
+  bun: string
+  jobs: { sh: string, python3: string, node: string, bun: string }
   tools: Record<string, string>
 }
 
@@ -72,7 +72,7 @@ const toolchains: Record<string, { index: { dir: string }, files: Map<string, Ui
   clang: clangImage(parts.clang),
   rust: rustImage(parts.rust),
   node: nodeImage(parts.node),
-  ...(parts.bun !== undefined ? { bun: bunImage(parts.bun) } : {}),
+  bun: bunImage(parts.bun),
 }
 for (const [name, made] of Object.entries(toolchains)) {
   for (const [path, file] of made.files) put(`artifacts/${made.index.dir}/${path}`, file)
@@ -83,8 +83,8 @@ const python = await buildPythonImage({ from: parts.python.image, wheelhouse: pa
 for (const [path, file] of python.files) put(`artifacts/${path}`, file)
 index('python.json', { ...python.index, ...pythonForms(parts.python, out) })
 
-for (const [name, file, named] of [['python3', 'jobs/cpython-python3.continuation.wasm', pythonJobs], ['sh', 'jobs/sh.continuation.wasm', shellJobs], ['node', 'jobs/node.continuation.wasm', nodeJobs], ...(parts.jobs.bun !== undefined ? [['bun', 'jobs/bun.continuation.wasm', bunJobs] as const] : [])] as const) {
-  const made = parts.jobs[name]!
+for (const [name, file, named] of [['python3', 'jobs/cpython-python3.continuation.wasm', pythonJobs], ['sh', 'jobs/sh.continuation.wasm', shellJobs], ['node', 'jobs/node.continuation.wasm', nodeJobs], ['bun', 'jobs/bun.continuation.wasm', bunJobs]] as const) {
+  const made = parts.jobs[name]
   copy(file, join(made, 'wasm'))
   copy(file.replace(/wasm$/u, 'json'), join(made, 'json'))
   Object.assign(jobs, named(file, read<{ sourceHash: string }>(made, 'json').sourceHash))

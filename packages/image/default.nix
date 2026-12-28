@@ -4,12 +4,12 @@
 #   nix build .#image                   image.archive: the archive, and image.json, which Git has of it
 #   image.packages.<attr>               a converted package of preinstall.json: its index entry, and its terminal programs as jobs
 #   image.tested.<attr>                 that package's real uses, run in an OS; `nix build .#image.tested` runs them all
-#   image.jobs.<name>                   the shell, Python and Node.js as jobs
+#   image.jobs.<name>                   the shell, Python, Node.js and Bun as jobs
 #   image.tools.<name>                  the programs that ship ready to run once
 #   image.python.modules.<name>         the extension modules of the interpreter and of each wheel, in both forms
 #   image.files                         all of it in the layout of packages/nix-autoport
 #   image.compiler                      Chronolog's compiler, as package-lock.json pins it
-{ pkgs, autoport, commands, c-tools, nodejs, bun ? null }:
+{ pkgs, autoport, commands, c-tools, nodejs, bun }:
 let
   inherit (pkgs) lib;
   compiler = import ./compiler.nix { inherit pkgs; };
@@ -60,7 +60,6 @@ in rec {
     sh = job "sh" "shell" "${commands}/chronolog-shell.wasm";
     python3 = job "python3" "python" "${python.interpreter}/python3.wasm";
     node = job "node" "node" "${nodejs}/build/edge";
-  } // lib.optionalAttrs (bun != null) {
     # As a job only: the form for single commands would add 82 MB
     bun = job "bun" "bun" "${bun.program}/bun.wasm";
   };
@@ -90,7 +89,8 @@ in rec {
       node = "${nodejs}";
       jobs = lib.mapAttrs (_: made: "${made}") jobs;
       tools = lib.mapAttrs (_: made: "${made}") tools;
-    } // lib.optionalAttrs (bun != null) { bun = "${bun.program}"; });
+      bun = "${bun.program}";
+    });
     passAsFile = [ "parts" ];
     CHRONOLOG_WHEEL_CACHE = libraries;
   } ''

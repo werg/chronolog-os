@@ -1,14 +1,13 @@
 # Bun for Chronolog OS
 
-Bun 1.5.0 as a program of the process kernel, on its own JavaScript engine (oven-sh/WebKit at Bun's commit). It is not
-in the OS image yet. How far it is: [below](#bun-port).
+Bun 1.5.0 as a program of the process kernel, on its own JavaScript engine (oven-sh/WebKit at Bun's commit). The OS
+image has it as `bun` and `bunx`. How far it is: [below](#bun-port).
 
 Each step is a derivation (`default.nix`), and every download is in `sources.json` with its hash:
 
     nix build .#bun.program    # result/bun.wasm; also engine, generated, objects, library
 
-The workflow `bun.yml` does that for each change here (35 minutes with nothing cached, 2026-12-27), and keeps `bun.wasm`
-with its run. The engine alone, with the shell `jsc`, without Nix:
+The workflow "OS image" does that before it makes the image (35 minutes with nothing cached, 2026-12-27). The engine alone, with the shell `jsc`, without Nix:
 
     BUN_BUILD=<folder> bash build-jsc.sh      # → $BUN_BUILD/jsc.wasm
 
@@ -57,7 +56,7 @@ image ships done: run with `-n 2` and quote the second run (a benchmark loop 1.8
 
 - Of Bun's own tests, a sample of 390 files: 9,547 pass, 881 fail, 672 are skipped. That was before the last fixes to
   `fs.cp` and to files as bodies. Most failures are in `Bun.spawn`, module resolution and TLS.
-- `port/test/wrappers.ts`: 14 of 14, by the program that `bun.yml` built.
+- `port/test/wrappers.ts`: 14 of 14, by the program that GitHub built.
 - `port/test/compress.ts`: what native Bun compresses and what this one compresses are the same bytes, in each format at
   each level it tries.
 - `port/test/stress.ts`: `bun build` with plugins and macros, and more that goes from JavaScript into Bun's crates and
