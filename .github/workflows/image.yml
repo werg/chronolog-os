@@ -14,6 +14,7 @@ on:
       - 'packages/nodejs/**'
       - 'packages/bun/**'
       - 'packages/wasi-posix/**'
+      - 'packages/specialty/**'
       - 'packages/wasm-os/crates/**'
       - 'packages/wasm-os/src/*.py'
       - 'packages/wasm-os/src/{program-forms,continuation-file,python-wasm,python-libs}.ts'
@@ -50,6 +51,8 @@ jobs:
           - name: Node.js
             build: nodejs
             test: packages/nodejs/test/check.sh "$(nix build --no-link --print-out-paths .#nodejs)" "$(nix build --no-link --print-out-paths .#nodejs.program)/engine"
+          - name: C compiler
+            build: wcc
           # One step after the other, so that the cache has what was done when a later one fails
           - name: Bun
             build: bun.engine bun.generated bun.objects bun.library bun.program
