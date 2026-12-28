@@ -33,11 +33,17 @@ export const SHOUT = assemble(`(module
     (i32.store (i32.const 4) (local.get $length))
     (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 12)))))`)
 
-/** Asks for its environment, which the prover has no proof of. */
+/** Asks for its environment, as a C program does when it begins. */
 export const ASKS_ENVIRONMENT = assemble(`(module
   (import "wasi_snapshot_preview1" "environ_sizes_get" (func $sizes (param i32 i32) (result i32)))
   (memory (export "memory") 1)
   (func (export "_start") (drop (call $sizes (i32.const 0) (i32.const 4)))))`)
+
+/** Asks for the time, which the prover has no proof of. */
+export const ASKS_TIME = assemble(`(module
+  (import "wasi_snapshot_preview1" "clock_time_get" (func $now (param i32 i64 i32) (result i32)))
+  (memory (export "memory") 1)
+  (func (export "_start") (drop (call $now (i32.const 0) (i64.const 1) (i32.const 0)))))`)
 
 /** A copy of a bundle with one of its blobs replaced, under the replacement's own reference. */
 export async function replaceBlob<T extends { certificate: object, blobs: Readonly<Record<string, string>> }>(bundle: T, ref: string, bytes: Uint8Array): Promise<T> {

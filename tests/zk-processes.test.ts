@@ -11,7 +11,7 @@ import {
   checkProvable, imageModuleRoots, proveProcess, verifyProcessProof, verifyProcessProofInProcess, ZK_PROOF_FORMAT, ZK_WASM_PATH, type DescribedRun,
 } from '../packages/wasm-os/src/zk.ts'
 import { ownedTempDir } from './temp-dir.ts'
-import { ASKS_ENVIRONMENT, flipped, replaceBlob, SHOUT } from './zk-fixture.ts'
+import { ASKS_ENVIRONMENT, ASKS_TIME, flipped, replaceBlob, SHOUT } from './zk-fixture.ts'
 
 const text = (value: string) => new TextEncoder().encode(value)
 const bytes = (hex: string) => new Uint8Array(Buffer.from(hex, 'hex'))
@@ -22,6 +22,7 @@ const dir = ownedTempDir('chronolog-zk-')
 const file = (name: string) => join(dir, name)
 await writeFile(file('shout.wasm'), SHOUT)
 await writeFile(file('asks.wasm'), ASKS_ENVIRONMENT)
+await writeFile(file('clock.wasm'), ASKS_TIME)
 await writeFile(file('in'), 'alpha, Beta 7\n')
 test.after(() => rm(dir, { force: true, recursive: true }))
 
@@ -113,8 +114,10 @@ test('chronolog zk check says what a proof of this run would state, or why there
   await assert.rejects(check('--place', 'xyz'), /ZK_CLI_INVALID_HEX/u)
   await assert.rejects(check('--fuel', 'NaN'), /ZK_CLI_INVALID_INT/u)
   await assert.rejects(check('--memory=-100'), /ZK_CLI_INVALID_INT/u)
-  await assert.rejects(runCli(['zk', 'check', '--', file('asks.wasm')]), /WASM_NATIVE_NO_PROOF: .*environ_sizes_get/u)
-  await assert.rejects(runCli(['zk', 'prove', '--out', file('none.json'), '--', file('asks.wasm')]), /WASM_NATIVE_NO_PROOF: .*environ_sizes_get/u)
+  // What a C program asks as it begins can be proved, the time can't
+  assert.equal(stdoutOf(await runCli(['zk', 'check', '--', file('asks.wasm')]) as DescribedRun), '')
+  await assert.rejects(runCli(['zk', 'check', '--', file('clock.wasm')]), /WASM_NATIVE_NO_PROOF: .*clock_time_get/u)
+  await assert.rejects(runCli(['zk', 'prove', '--out', file('none.json'), '--', file('clock.wasm')]), /WASM_NATIVE_NO_PROOF: .*clock_time_get/u)
 })
 
 test('with --prover a run goes to the machine\'s prover', async () => {

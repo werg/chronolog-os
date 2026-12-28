@@ -12,11 +12,11 @@ the run beside it, with the fields that its owner opens.
 
 ## What can be proved
 
-The prover that comes with Chronolog takes only a program that uses **its arguments, standard input, standard output,
-standard error and `proc_exit`**, and no other call. It is refused with `WASM_NATIVE_NO_PROOF` and the call it made.
-So the OS shell's commands, and most programs built with a C or Rust standard library, have no proof yet: they ask for
-their environment or their directory, or use files. `jq` and `wasm-tools` with their input on standard input are among
-those that the prover lets in.
+The prover that comes with Chronolog takes a program that uses **its arguments, environment, standard input, standard
+output, standard error and `proc_exit`**, with the calls by which a C program finds its directory and its own process.
+Any other call, such as for the time, random numbers or files outside its packages, is refused with
+`WASM_NATIVE_NO_PROOF` and the call it made. So programs that use files, the OS shell's commands among them, mostly
+have no proof yet.
 
 `chronolog zk check` says in seconds whether a run can be proved: it runs the command, without making the proof, and
 prints the run as a proof would show it. A run too long for the prover's memory (`WASM_NATIVE_TOO_LARGE`) shows only

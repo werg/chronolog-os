@@ -30,6 +30,19 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### From 0.19.0 to 0.20.0
+
+0.20.0 goes with `@chronolog/wasm-os-tools` 0.14.0, `@chronolog/wasm-os-apps` 0.10.0 and `@chronolog/wasm-os-nixpkgs` 0.10.0, on
+Chronolog 0.14.0.
+
+- **Breaking:** Chronolog 0.14.0 signs a host request by its hash: move a host and its clients together.
+- Converting a large program into the form that can be paused takes time in proportion to its functions, not to their square.
+  A start of Claude Code no longer freezes for over half a minute on it.
+- `preinstalledJobs` takes the jobs of the prepared image where there is one.
+- A run of a C program that uses only its arguments, environment and standard streams can be proved
+  ([what can be proved](../../docs/ZK_PROCESSES.md#what-can-be-proved)). `zk check` and `zk prove` take `--prover`, the machine's
+  native prover, for runs with files and processes.
+
 ### From 0.18.0 to 0.19.0
 
 0.19.0 goes with `@chronolog/wasm-os-tools` 0.14.0, `@chronolog/wasm-os-apps` 0.10.0 and `@chronolog/wasm-os-nixpkgs` 0.10.0, on
