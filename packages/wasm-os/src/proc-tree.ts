@@ -23,7 +23,7 @@ import {
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
 
-import type { CasRef, LogSession, OsApp, ProcCapabilities, ProcHalt, ProcPermissions, ProcRecord, ProcTreeState, Session, Tty } from './shapes.ts'
+import type { CasRef, LogSession, OsApp, ProcCapabilities, ProcFence, ProcHalt, ProcPermissions, ProcRecord, ProcTreeState, Session, Tty } from './shapes.ts'
 import type { WasmContinuationProgram } from '@chronolog/peer-session/kernel'
 export type BindApp = Pick<Session, 'cas' | 'sync'> & { session: Pick<LogSession, 'bindTopic' | 'setReducer'> }
 /** What every process call takes besides its own arguments. */
@@ -389,6 +389,9 @@ export interface ProcStepOptions {
   deadlineMs?: number | null
 }
 export type StepProcOptions = ProcCallOptions & ProcStepOptions
+/** What a step has to find, to go on from `at` and nothing else. The checkpoint's bare hash: a `cas:` reference would bring the process's memory along with each step. */
+export const stepFence = (at: NonNullable<ProcRecord['pendingContinuation']>): ProcFence =>
+  ({ incarnation: at.incarnation, checkpoint: String(at.checkpointRoot).slice('cas:sha256-'.length), consumedStepId: at.stepId })
 /** Step one fenced continuation quantum for `pid`. */
 export async function stepProc(app: OsApp, {
   topic = 'procs',
@@ -400,13 +403,7 @@ export async function stepProc(app: OsApp, {
 }: StepProcOptions = ({} as StepProcOptions)) {
   const cur = proc ?? (await app.query(topic, { query: 'get', arguments: { pid } }) as ProcRecord | null)
   if (!cur) throw new Error(`PROC_NOT_FOUND:${pid}`)
-  const fence = cur.pendingContinuation
-    ? {
-        incarnation: cur.pendingContinuation.incarnation,
-        expectedCheckpointRoot: cur.pendingContinuation.checkpointRoot,
-        consumedStepId: cur.pendingContinuation.stepId,
-      }
-    : undefined
+  const fence = cur.pendingContinuation ? stepFence(cur.pendingContinuation) : undefined
   await submitProcAction(app, {
     topic,
     operationId,

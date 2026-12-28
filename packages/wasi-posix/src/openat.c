@@ -32,6 +32,15 @@ __attribute__((weak)) void __chronolog_opened(int fd, int at, const char *path);
 #define READS (__WASI_RIGHTS_FD_READ | __WASI_RIGHTS_FD_READDIR)
 
 int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int flags) {
+#ifndef WASI_ALONE
+  if (flags & O_PATH) {
+    int32_t held;
+    int refused = __chronolog_ext_path_hold(fd, (flags & O_NOFOLLOW ? 0 : 1) | (flags & O_DIRECTORY ? 2 : 0) | (flags & O_CLOEXEC ? CHRONOLOG_CLOEXEC : 0), path, strlen(path), &held);
+    if (refused) { errno = refused; return -1; }
+    if (__chronolog_opened) __chronolog_opened(held, fd, path);
+    return held;
+  }
+#endif
   /* open(path, 0) reads: O_RDONLY is 0 elsewhere, and a bit of its own in wasi-libc */
   if (!(flags & O_ACCMODE)) flags |= O_RDONLY;
   __wasi_rights_t rights = ~(__wasi_rights_t)(WRITES | READS), given = ~(__wasi_rights_t)0;

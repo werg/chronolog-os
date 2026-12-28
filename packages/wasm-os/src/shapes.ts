@@ -238,7 +238,7 @@ export interface ProcTreeState {
   procs: ProcMap
   order?: string[]
 }
-export type ProcFence = { incarnation?: number, expectedCheckpointRoot?: CasRef, consumedStepId?: string }
+export type ProcFence = { incarnation?: number, checkpoint?: string, consumedStepId?: string }
 /** the exact process state a delivery was made for */
 export type ExpectedProcess = { stateRoot: string, incarnation: number }
 

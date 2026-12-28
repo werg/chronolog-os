@@ -79,6 +79,14 @@ int32_t __chronolog_ext_fifo_opened(int32_t fd) CHRONOLOG_EXT(fifo_opened);
 int32_t __chronolog_ext_watch_open(int32_t flags, int32_t *fd) CHRONOLOG_EXT(watch_open);
 int32_t __chronolog_ext_watch_add(int32_t fd, int32_t dir, const char *path, size_t len, int32_t mask, int32_t *wd) CHRONOLOG_EXT(watch_add);
 int32_t __chronolog_ext_watch_remove(int32_t fd, int32_t wd) CHRONOLOG_EXT(watch_remove);
+/* eventfd (flag 1: a semaphore), signalfd (`fd` -1: a new one) and epoll, whose events are `struct epoll_event`s. `flags` as above. */
+int32_t __chronolog_ext_event_open(uint32_t initial, int32_t flags, int32_t *fd) CHRONOLOG_EXT(event_open);
+int32_t __chronolog_ext_sig_open(int32_t fd, uint32_t low, uint32_t high, int32_t flags, int32_t *made) CHRONOLOG_EXT(sig_open);
+int32_t __chronolog_ext_epoll_open(int32_t flags, int32_t *fd) CHRONOLOG_EXT(epoll_open);
+int32_t __chronolog_ext_epoll_ctl(int32_t epfd, int32_t op, int32_t fd, uint32_t events, uint32_t low, uint32_t high) CHRONOLOG_EXT(epoll_ctl);
+int32_t __chronolog_ext_epoll_wait(int32_t epfd, void *events, int32_t most, int64_t ns, uint32_t *count) CHRONOLOG_EXT(epoll_wait);
+/* O_PATH. Flags: 1 follows a link at the end, 2 only a directory. */
+int32_t __chronolog_ext_path_hold(int32_t dir, int32_t flags, const char *path, size_t len, int32_t *fd) CHRONOLOG_EXT(path_hold);
 /* Sockets of this job: a Unix socket's address is a name, the other's 127.0.0.1:port. */
 /* What the file that a Unix socket is bound to has: a mark, how long the name is that the runtime knows it by, and that.
  * All are of one size. */
@@ -92,6 +100,7 @@ int32_t __chronolog_ext_sock_bind(int32_t fd, const char *address, size_t len) C
 int32_t __chronolog_ext_sock_connect(int32_t fd, const char *address, size_t len) CHRONOLOG_EXT(sock_connect);
 int32_t __chronolog_ext_sock_listen(int32_t fd, int32_t backlog) CHRONOLOG_EXT(sock_listen);
 int32_t __chronolog_ext_sock_accept(int32_t fd, int32_t *accepted, int32_t flags) CHRONOLOG_EXT(sock_accept);
+/* `how`: 1 reading, 2 writing; 4: the last close is to break the connection, 0: it is not; 8 answers with SO_ERROR. */
 int32_t __chronolog_ext_sock_shutdown(int32_t fd, int32_t how) CHRONOLOG_EXT(sock_shutdown);
 /* `name`: how long the address is, and the domain. */
 int32_t __chronolog_ext_sock_name(int32_t fd, int32_t peer, char *address, size_t cap, uint32_t name[2]) CHRONOLOG_EXT(sock_name);

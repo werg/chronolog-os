@@ -1,4 +1,5 @@
 mod http;
+mod ld_so;
 mod npm;
 mod zip;
 
@@ -34,8 +35,9 @@ fn main() {
         "unzip" => zip::run_unzip(rest, &cwd),
         "npm" => npm::run_npm(rest, &cwd),
         "npx" => npm::run_npx(rest, &cwd),
+        "ld.so" => ld_so::run(rest),
         _ => {
-            eprintln!("Usage: chronolog-tools <curl|wget|npm|npx|zip|unzip|git-https> [args...]");
+            eprintln!("Usage: chronolog-tools <curl|wget|npm|npx|zip|unzip|git-https|ld.so> [args...]");
             2
         }
     };

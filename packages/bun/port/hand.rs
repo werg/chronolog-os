@@ -48,7 +48,7 @@ pub const RTLD_DEFAULT: *mut c_void = core::ptr::null_mut();
 // <net/if.h>
 pub const IF_NAMESIZE: usize = 16;
 
-// <sys/epoll.h>: the kernel has no epoll. The port's uSockets layer makes it from `poll`, with Linux's numbers.
+// <sys/epoll.h>: the C library's, with Linux's numbers.
 #[repr(C)]
 #[derive(Copy, Clone, Debug)]
 pub struct epoll_event {
@@ -73,7 +73,7 @@ extern "C" {
     pub fn epoll_wait(epfd: c_int, events: *mut epoll_event, maxevents: c_int, timeout: c_int) -> c_int;
 }
 
-// <sys/eventfd.h>: from the port's uSockets layer too
+// <sys/eventfd.h>
 pub const EFD_CLOEXEC: c_int = crate::O_CLOEXEC;
 pub const EFD_NONBLOCK: c_int = crate::O_NONBLOCK;
 extern "C" {

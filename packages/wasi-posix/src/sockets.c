@@ -51,6 +51,8 @@ enum { DESCRIPTORS = 1024 };
 static unsigned char options[DESCRIPTORS];
 /* SO_RCVTIMEO and SO_SNDTIMEO in microseconds, one more than given: 0 is none. */
 static int64_t timeouts[DESCRIPTORS][2];
+/* SO_LINGER: its seconds and one more, 0 for none. */
+static int lingers[DESCRIPTORS];
 static int option_bit(int level, int option) {
   if (level == IPPROTO_TCP) return option == TCP_NODELAY ? 1 : 0;
   if (level != SOL_SOCKET) return 0;
@@ -68,7 +70,7 @@ static int option_bit(int level, int option) {
 
 /* A socket that has just been made. */
 static int with_flags(int fd, int type) {
-  if (fd < DESCRIPTORS) options[fd] = 0, timeouts[fd][0] = timeouts[fd][1] = 0;
+  if (fd < DESCRIPTORS) options[fd] = 0, lingers[fd] = 0, timeouts[fd][0] = timeouts[fd][1] = 0;
   if (type & SOCK_NONBLOCK) fcntl(fd, F_SETFL, O_RDWR | O_NONBLOCK);
   return fd;
 }
@@ -299,6 +301,7 @@ int accept4(int fd, struct sockaddr *restrict at, socklen_t *restrict len, int f
   with_flags(accepted, flags);
   if (fd < DESCRIPTORS && accepted < DESCRIPTORS) {
     options[accepted] = options[fd];
+    lingers[accepted] = lingers[fd];
     memcpy(timeouts[accepted], timeouts[fd], sizeof timeouts[fd]);
   }
   return accepted;
@@ -403,7 +406,16 @@ int setsockopt(int fd, int level, int option, const void *value, socklen_t len) 
   }
   if (level != SOL_SOCKET) return level == IPPROTO_TCP || level == IPPROTO_IP ? 0 : fail(ENOPROTOOPT);
   switch (option) {
-  case SO_SNDBUF: case SO_RCVBUF: case SO_LINGER: return 0;
+  case SO_SNDBUF: case SO_RCVBUF: return 0;
+  case SO_LINGER: {
+    struct linger l;
+    if (len < sizeof l) return fail(EINVAL);
+    memcpy(&l, value, sizeof l);
+    int rc = __chronolog_ext_sock_shutdown(fd, l.l_onoff && !l.l_linger ? 4 : 0);
+    if (rc) return fail(rc);
+    if (fd < DESCRIPTORS) lingers[fd] = l.l_onoff ? l.l_linger + 1 : 0;
+    return 0;
+  }
   case SO_RCVTIMEO: case SO_SNDTIMEO: {
     struct timeval t;
     if (len < sizeof t) return fail(EINVAL);
@@ -431,10 +443,14 @@ int getsockopt(int fd, int level, int option, void *restrict value, socklen_t *r
       __chronolog_ext_sock_name(fd, 0, none, 0, its);
       is = option == SO_DOMAIN ? its[1] == UNIX ? AF_UNIX : AF_INET : its[1] == UNIX ? 0 : type == SOCK_STREAM ? IPPROTO_TCP : IPPROTO_UDP;
       break;
-    case SO_ERROR: break;
-    case SO_LINGER:
-      memset(value, 0, *len);
+    case SO_ERROR: is = __chronolog_ext_sock_shutdown(fd, 8); break;
+    case SO_LINGER: {
+      int s = fd < DESCRIPTORS ? lingers[fd] : 0;
+      struct linger l = {.l_onoff = s != 0, .l_linger = s ? s - 1 : 0};
+      if (*len > sizeof l) *len = sizeof l;
+      memcpy(value, &l, *len);
       return 0;
+    }
     case SO_RCVTIMEO: case SO_SNDTIMEO: {
       int64_t us = fd < DESCRIPTORS && timeouts[fd][option == SO_SNDTIMEO] ? timeouts[fd][option == SO_SNDTIMEO] - 1 : 0;
       struct timeval t = {.tv_sec = us / 1000000, .tv_usec = us % 1000000};

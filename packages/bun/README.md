@@ -179,7 +179,7 @@ Linux-only arms of Bun need `wasi` added one by one.
   writes them all: memory corruption), `O_CLOEXEC` and `O_NOCTTY` were 0, `sigset_t` was one byte; Linux's names for
   the times in `stat`.
 - `gen-libc.py`, `used.txt`, `wrapper.h`: the rest of what Bun asks `libc` for, generated from our headers.
-  `hand.rs`: what is a macro or a function's address in C (`SIG_IGN` is one), and `epoll`/`eventfd`.
+  `hand.rs`: what is a macro or a function's address in C (`SIG_IGN` is one), and the declarations of `epoll`/`eventfd`.
 - `gen-verify.py`: 366 struct sizes and constants of `libc` checked against C at compile time.
 - `gen-errno.py`: `bun_errno`'s table with our numbers (the result is in `bun.patch`).
 - `gen-aot.ts`: the AOT compiler's generated tables without configuring a native build (which wants clang 23).
@@ -239,22 +239,6 @@ noted ([`packages/wasi-posix`](../wasi-posix/CONTRACT.md), `__chronolog_fd_path`
 closed descriptor, a pipe, a file removed or renamed since, and **a descriptor inherited through `exec` or
 `posix_spawn`**: the notes are the memory of the process that opened it (`fork` copies them).
 
-### `epoll` and `eventfd` (`port/epoll/`)
-
-The kernel has `poll` and neither of them. `epoll.c` makes both from `poll` and pipes, and is linked into the program
-with `--wrap` for `close`, `read`, `write` and their relatives. `test.sh` builds `test.c` for Linux and for the kernel
-and compares what each step observes: level and edge triggering, `EPOLLONESHOT`, closed and reused descriptors, errors,
-an `eventfd` at its maximum, semaphore mode, wakes from another thread. 2026-12-27, on the dgx: the 76 lines are the
-same but one, which is the first difference below.
-
-Known differences from Linux (also at the top of `epoll.c`):
-- `EPOLLET` is exact for an `eventfd`. For other descriptors an event comes again only after the program has read or
-  written, or the state was seen not ready: **bytes that arrive on top of unread ones raise no event**, and a read that
-  leaves bytes gives one event more. Exact edges need the kernel.
-- A registration goes when its descriptor number is closed, though a duplicate may still be open.
-- `EPOLLRDHUP` comes with `EPOLLHUP` only; `EPOLLEXCLUSIVE` does nothing.
-- Sets and counters are one process's memory: nothing across `fork` or `exec`.
-
 ### 32-bit pointers, 64-bit values
 
 - A cell is a pointer of 32 bits in C++ and the 64 bits of a `JSValue` in Rust. A WebAssembly call checks its
@@ -267,6 +251,4 @@ Known differences from Linux (also at the top of `epoll.c`):
 
 1. Messages between threads with a `Module` or a `Memory`.
 2. The faults and failing tests above; the functions of `absent.txt` that ordinary programs can reach.
-3. `epoll`: stays a shim over `poll`; a registration that needs an edge on top of unread bytes becomes level-triggered
-   (none found yet).
-4. Startup time: the host engine's preparation, which an OS image ships done.
+3. Startup time: the host engine's preparation, which an OS image ships done.

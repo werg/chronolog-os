@@ -149,7 +149,7 @@ function installedBunIndex(dir: string): BunImageIndex | null {
 const inflateWheelMember = (raw: Uint8Array, size: number) => inflateRawSync(raw, { maxOutputLength: Math.max(1, size) })
 
 const DEFAULT_CODING_STARTERS = Object.freeze([
-  'js', 'node', 'oxc', 'tendril-build', 'ast', 'fd', 'rg', 'tree-sitter', 'wasm-tools', 'wcc', 'rustc', 'cargo', 'zk', 'chronolog-tools', 'pkg-build',
+  'js', 'node', 'oxc', 'tendril-build', 'ast', 'fd', 'rg', 'tree-sitter', 'wasm-tools', 'wcc', 'rustc', 'cargo', 'zk', 'chronolog-tools', 'ld.so', 'pkg-build',
 ])
 
 function extractZipEntries(zipBytes: Uint8Array) {

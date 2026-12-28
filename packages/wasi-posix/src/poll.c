@@ -23,6 +23,9 @@ static int writes(int fd) {
 static int told(int fd, const __wasi_event_t *event) {
   int gone = event->fd_readwrite.flags & __WASI_EVENTRWFLAGS_FD_READWRITE_HANGUP;
   if (event->error == EBADF) return POLLNVAL;
+  /* The other side has broken the connection off */
+  if (event->error == ECONNRESET) return (event->type == __WASI_EVENTTYPE_FD_READ ? POLLIN : POLLOUT) | POLLERR | POLLHUP;
+  if (event->error == ENOTCONN) return event->type == __WASI_EVENTTYPE_FD_READ ? POLLHUP : POLLOUT | POLLHUP;
   if (event->type == __WASI_EVENTTYPE_FD_READ) {
     /* The end for writing, whose reader is gone */
     if (event->error) return POLLERR;

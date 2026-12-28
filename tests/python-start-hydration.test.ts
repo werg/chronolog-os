@@ -15,7 +15,7 @@ import { contentInStore } from '@chronolog/peer-session/log-service'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { createOs, jobDescriptors, osImageRoot, runOnOs } from '../packages/wasm-os/src/os.ts'
 import { execOnOs } from '../packages/wasm-os/src/jobs.ts'
-import { bindProcTree } from '../packages/wasm-os/src/proc-tree.ts'
+import { bindProcTree, stepFence } from '../packages/wasm-os/src/proc-tree.ts'
 import { applyEnv, importLibraryTreeToCas, lockEnv } from '../packages/wasm-os/src/env.ts'
 import type { OsConfig, OsRun, ProcRecord } from '../packages/wasm-os/src/shapes.ts'
 import { createOsTestSession } from './helpers.ts'
@@ -125,7 +125,7 @@ test('a Python job starts on the image\'s python3 and the library its lock names
     // Its slices, as the Desktop's scheduler wakes them
     for (let slice = 0; slice < 40 && (p?.status === 'yielded' || p?.status === 'ready'); slice++) {
       const c: NonNullable<ProcRecord['pendingContinuation']> = present(p.pendingContinuation)
-      const fence: { incarnation: unknown, expectedCheckpointRoot: unknown, consumedStepId: unknown } = { incarnation: c.incarnation, expectedCheckpointRoot: c.checkpointRoot, consumedStepId: c.stepId }
+      const fence = stepFence(c)
       const updates = [{ topic: 'procs', command: 'step', input: { command: 'step', arguments: { pid: 'py', fence } } }]
       const operationId: string = 'wake.' + createHash('sha256').update(JSON.stringify(['py', fence, p.stateRoot ?? null])).digest('hex')
       const done: { outcome: string, rejectionCode?: string | null } = await (await app.submit({ operationId, updates })).materialized()

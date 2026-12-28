@@ -17,6 +17,10 @@ test('Bun runs TypeScript, WebAssembly, child processes, a server and tests', { 
     return { status: end.status, exitCode: end.exitCode, stdout: plain(end.stdout).trim() }
   }
   const ended = (stdout: string) => ({ status: 'exited', exitCode: 0, stdout })
+  const sh = async (cmd: string) => {
+    const pid = `sh-${n++}`, end = present(await g.settle(pid, await g.exec(['sh', '-c', cmd], pid) as Awaited<ReturnType<typeof g.proc>> | null)) as unknown as Proc
+    return { exitCode: end.exitCode, stdout: plain(end.stdout).trim() }
+  }
 
   assert.deepEqual(await bun('-e', 'console.log(6 * 7)'), ended('42'))
 
@@ -39,4 +43,14 @@ console.log(new Greeting().hello(), (new WebAssembly.Instance(answer).exports.a 
   const failed = await bun('test', '/mnt/sum.test.ts')
   assert.deepEqual([failed.status, failed.exitCode], ['exited', 1])
   assert.match(failed.stdout, /\n 1 pass \n 1 fail \n/u)
+
+  // A Linux executable starts `ld.so`: machine code for x86-64 doesn't run, and the OS's build of the same name does
+  const elf = Buffer.alloc(64)
+  elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1])
+  elf.writeUInt16LE(0x3e, 18)
+  assert.equal((await bun('-e', `for (const to of ['/mnt/rg', '/mnt/tool']) await Bun.write(to, Buffer.from('${elf.toString('base64')}', 'base64'))`)).exitCode, 0)
+  const rg = await sh('chmod +x /mnt/rg /mnt/tool && /mnt/rg --version')
+  assert.equal(rg.exitCode, 0)
+  assert.match(rg.stdout, /^ripgrep /u)
+  assert.deepEqual(await sh('/mnt/tool 2>&1'), { exitCode: 126, stdout: "/mnt/tool: a Linux program for x86-64, which can't run here" })
 })

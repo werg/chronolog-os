@@ -80,9 +80,9 @@ pub fn copied(pairs: &[Copied], all: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// A Wasm program or a `#!` script.
+/// A Wasm program, a `#!` script or a Linux executable, which the command `ld.so` starts.
 pub fn looks_executable(head: &[u8]) -> bool {
-    head.starts_with(b"\0asm") || head.starts_with(b"#!")
+    [&b"\0asm"[..], b"#!", b"\x7fELF"].iter().any(|magic| head.starts_with(magic))
 }
 
 fn is_program(path: &str) -> io::Result<bool> {

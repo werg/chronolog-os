@@ -1119,6 +1119,17 @@ pub fn start_with(
     Ok(Running { pid, status: None, out, err, given })
 }
 
+/// Put the program at `path` in the place of this one, with all it has open. Comes back only with why it couldn't.
+pub fn exec(path: &str, args: &[String]) -> String {
+    let argv: Vec<u8> = args.iter().flat_map(|arg| arg.bytes().chain([0])).collect();
+    match unsafe { ext_proc_exec(path.as_ptr() as i32, path.len() as i32, argv.as_ptr() as i32, argv.len() as i32, 0, 0) } {
+        ERRNO_NOENT => "No such file or directory".into(),
+        ERRNO_ACCES => "Permission denied".into(),
+        ERRNO_NOEXEC => "not a program".into(),
+        rc => format!("errno:{rc}"),
+    }
+}
+
 /// Go on as two processes: the copy gets None. Its two outputs are the descriptors of this program that `shares` tells, or
 /// else files that the other one's `Running::wait` reads.
 pub fn fork(shares: [Option<i32>; 2]) -> Result<Option<Running>, String> {

@@ -25,7 +25,7 @@ common = target + [
 ]
 # Cold C/C++ libraries (SQLite, BoringSSL) are compiled for size; hot runtime/bindings/highway stay at -O2.
 common_size = ['-Os' if f == '-O2' else f for f in common]
-system = ['-isystem', f'{here}/epoll/include', '-isystem', env['POSIX_INCLUDE']]
+system = ['-isystem', env['POSIX_INCLUDE']]
 
 bun_defines = [
     '_HAS_EXCEPTIONS=0', 'STATICALLY_LINKED_WITH_JavaScriptCore=1', 'BUILDING_WITH_CMAKE=1', 'JSC_OBJC_API_ENABLED=0',

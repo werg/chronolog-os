@@ -84,7 +84,7 @@ let
     '';
   };
   generated = step "bun-generated" [ pkgs.rust-bindgen-unwrapped pkgs.rustfmt pkgs.perl ]
-    [ ./sources.json ./port/port.sh ./port/bun.patch ./port/patches ./port/libc.patch ./port/hand.rs ./port/wrapper.h ./port/used.txt ./port/gen-aot.ts ./port/gen-libc.py ./port/gen-verify.py ./port/epoll/include ] ''
+    [ ./sources.json ./port/port.sh ./port/bun.patch ./port/patches ./port/libc.patch ./port/hand.rs ./port/wrapper.h ./port/used.txt ./port/gen-aot.ts ./port/gen-libc.py ./port/gen-verify.py ] ''
       cp -r --no-preserve=mode ${bun} bun
       cp -r ${packages} cache; chmod -R u+w cache; export BUN_INSTALL_CACHE_DIR=$PWD/cache
       (cd bun && bun install --frozen-lockfile)
@@ -97,7 +97,7 @@ let
       rm -r work/port/{test,docs} bun/vendor/boringssl/{fuzz,third_party/wycheproof_testvectors}   # nothing compiled reads them
       mv bun/vendor "$out/vendor"; mv work/port work/rs "$out/"
     '';
-  objects = step "bun-objects" [ ] [ ./port/build-c.py ./port/epoll/include ./port/wasm ../nodejs/webassembly ] ''
+  objects = step "bun-objects" [ ] [ ./port/build-c.py ./port/wasm ../nodejs/webassembly ] ''
       mkdir bun work; cp -r --no-preserve=mode ${generated}/vendor bun/vendor; cp -r --no-preserve=mode ${generated}/port work/port
       python3 -I $PORT/build-c.py work bun wasm boringssl highway sqlite
       [ -s work/cc-errors.txt ] && { head -c 6000 work/cc-errors.txt; exit 1; }
@@ -121,7 +121,7 @@ let
       mkdir "$out"; cp work/target/wasm32-wasip1-threads/release/libbun_executable.a "$out/"
     '';
   # bun.names.wasm keeps the functions' names; bun.map says what each part takes
-  program = step "bun" [ ] [ ./spill.py ./port/link.sh ./port/link ./port/epoll ../nodejs/names.ts ../nix-autoport/python/image.mjs ../nix-autoport/python/collect.mjs ../nix-autoport/python/pyext-object.mjs ] ''
+  program = step "bun" [ ] [ ./spill.py ./port/link.sh ./port/link ../nodejs/names.ts ../nix-autoport/python/image.mjs ../nix-autoport/python/collect.mjs ../nix-autoport/python/pyext-object.mjs ] ''
       mkdir work; ln -s ${objects} work/obj; ln -s ${generated}/port work/port
       export RUST_LIB=${library}/libbun_executable.a
       bash $PORT/link.sh work

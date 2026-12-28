@@ -25,6 +25,9 @@
 /* A bit that wasi-libc has no use for. Without it, opening a pseudo-terminal makes it that of a session without one. */
 #undef O_NOCTTY
 #define O_NOCTTY 0x20000000
+/* A descriptor of what is at a path, which isn't opened. */
+#undef O_PATH
+#define O_PATH 0x00400000
 /* wasi-libc's drop the mode of a file they create (open.c). */
 #ifdef __cplusplus
 extern "C" {

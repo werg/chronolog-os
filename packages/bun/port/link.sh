@@ -17,7 +17,6 @@ mkdir -p "$W/link"
 python3 "$HERE/link/renames.py" "$POSIX/include" "$RUST_LIB" "$W/link/rust.a"
 "$SDK/bin/llvm-ranlib" "$W/link/rust.a"
 RUST_LIB=$W/link/rust.a
-"$SDK/bin/clang" $TARGET $DEFINES -O2 -I"$HERE/epoll/include" -isystem "$POSIX/include" -c "$HERE/epoll/epoll.c" -o "$W/link/epoll.o"
 C="$SDK/bin/clang $TARGET $DEFINES -O2 -isystem $POSIX/include"
 $C -c "$HERE/link/absent.c" -o "$W/link/absent.o"
 $C -c "$HERE/link/spawn.c" -o "$W/link/spawn.o"
@@ -32,13 +31,11 @@ printf 'dlopen\ndlsym\ndlclose\ndlerror\n' > "$W/link/dl.txt"
 "${NODE:-node}" "$HERE/../../nodejs/names.ts" "$SDK/bin/llvm-nm" "$SDK/share/wasi-sysroot" \
   "$(ls "$SDK"/lib/clang/*/lib/wasm32-unknown-wasip1-threads/libclang_rt.builtins.a)" "$POSIX/build/libchronolog-posix.a" \
   "$W/link/api" "$W/link/names.txt"
-WRAP=$(printf ',--wrap=%s' close dup2 read write readv writev recv recvfrom recvmsg send sendto sendmsg accept accept4)
-
 link() {
   "$SDK/bin/clang++" $TARGET $EH \
-    -Wl,--import-memory,--export-memory,--max-memory=4294967296,--export=__stack_pointer,-z,stack-size=8388608,--stack-first$WRAP \
+    -Wl,--import-memory,--export-memory,--max-memory=4294967296,--export=__stack_pointer,-z,stack-size=8388608,--stack-first \
     -Wl,--error-limit=0,--allow-undefined-file="$W/link/dl.txt",@"$W/link/names.txt" \
-    "$W"/obj/bun/*.o "$W"/obj/wasm/*.o "$W"/link/epoll.o "$W"/link/absent.o "$W"/link/spawn.o "$W"/link/data.o \
+    "$W"/obj/bun/*.o "$W"/obj/wasm/*.o "$W"/link/absent.o "$W"/link/spawn.o "$W"/link/data.o \
     "$RUST_LIB" "$W"/obj/boringssl/*.o "$W"/obj/highway/*.o "$W"/obj/sqlite/*.o \
     "$JSC_BUILD"/lib/libJavaScriptCore.a "$JSC_BUILD"/lib/libWTF.a "$JSC_BUILD"/lib/libbmalloc.a \
     "$ICU"/lib/libicui18n.a "$ICU"/lib/libicuuc.a "$ICU"/lib/libicudata.a \

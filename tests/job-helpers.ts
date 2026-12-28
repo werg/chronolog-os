@@ -13,7 +13,7 @@ import { osBuiltins } from '../packages/wasm-os/src/sql.ts'
 import { bindOsTopic } from '../packages/wasm-os/src/os-browser.ts'
 import { createOs, jobDescriptors, PREINSTALLED_DIR, preinstalledPython } from '../packages/wasm-os/src/os.ts'
 import { execOnOs } from '../packages/wasm-os/src/jobs.ts'
-import { bindProcTree } from '../packages/wasm-os/src/proc-tree.ts'
+import { bindProcTree, stepFence } from '../packages/wasm-os/src/proc-tree.ts'
 import { readContinuationFile } from '../packages/wasm-os/src/continuation-file.ts'
 import { jobProgram } from '../packages/image/program.ts'
 import { PYTHON_LIMITS } from '../packages/wasm-os/src/program-forms.ts'
@@ -179,7 +179,7 @@ export async function openJobOs(
     const deadlineMs = sleeping ? cur.nextDeadlineMs as number : undefined
     // A timer may end a millisecond before the clock says so
     while (deadlineMs !== undefined && Date.now() < deadlineMs) await new Promise(resolve => setTimeout(resolve, deadlineMs - Date.now()))
-    const fence = { incarnation: c.incarnation, expectedCheckpointRoot: c.checkpointRoot, consumedStepId: c.stepId }
+    const fence = stepFence(c)
     const deadline = deadlineMs !== undefined ? { deadlineMs } : {}
     const operationId = 'wake.' + createHash('sha256').update(JSON.stringify([pid, fence, cur.stateRoot ?? null, deadline])).digest('hex')
     return submitStep(pid, [{ topic: 'procs', command: 'step', input: { command: 'step', arguments: { pid, fence, ...deadline } } }], operationId)

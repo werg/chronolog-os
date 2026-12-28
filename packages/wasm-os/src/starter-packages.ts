@@ -93,6 +93,12 @@ export const STARTER_PACKAGES = Object.freeze(({
     wasmPath: toolArtifact('chronolog-tools.wasm'),
     description: 'Directly-compiled Rust WASI multicall developer suite (curl, wget, npm, npx, zip, unzip, HTTPS Git) over /dev/chronolog',
   }),
+  'ld.so': Object.freeze({
+    name: 'ld.so',
+    version: '0.1.0',
+    wasmPath: toolArtifact('chronolog-tools.wasm'),
+    description: 'Starts a Linux executable: with Bun what bun build --compile made, else the build of the OS by the same name',
+  }),
   'pkg-build': Object.freeze({
     name: 'pkg-build',
     version: '0.1.0',
