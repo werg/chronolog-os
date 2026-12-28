@@ -30,6 +30,15 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### From 0.20.0 to 0.21.0
+
+0.21.0 goes with `@chronolog/wasm-os-tools` 0.14.0, `@chronolog/wasm-os-apps` 0.10.0 and `@chronolog/wasm-os-nixpkgs` 0.10.0, on
+Chronolog 0.15.1.
+
+- **Breaking:** Chronolog 0.15 has a job's step send only its signer's writes, so a job that writes for someone else waits.
+- A device now steps a job that waits for its account: pass `account` to `processLiveStatus` and `createProcessCoprocessor`.
+- HTTP egress no longer needs a redirect for `canonicalJson`.
+
 ### From 0.19.0 to 0.20.0
 
 0.20.0 goes with `@chronolog/wasm-os-tools` 0.14.0, `@chronolog/wasm-os-apps` 0.10.0 and `@chronolog/wasm-os-nixpkgs` 0.10.0, on
