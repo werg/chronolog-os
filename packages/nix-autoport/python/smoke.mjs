@@ -6,13 +6,17 @@
 // The processes case spawns /pkg/sh (the OS shell) and /pkg/python3 itself through subprocess,
 // os.posix_spawn and os.system (libchronolog-posix; children run inside the spawn).
 //
+// Before that the interpreter compiles a file as the image's build has it do, under Node's own WASI (wasm-os/src/python-node.ts).
+//
 //   node packages/nix-autoport/python/smoke.mjs <image dir> [--case name ...] [--memory MiB] [--fuel N]
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
 import { SHELL_WASM_PATH } from '../../wasm-os/src/os.ts'
 import { putWasiToolPackage } from '../../wasm-os/src/wasi-package.ts'
+import { compilePython } from '../../wasm-os/src/python-node.ts'
 import { putPythonImage } from './package.ts'
 
 export const CASES = {
@@ -111,7 +115,11 @@ export async function smokeImage(dir, { cases = null, memoryMiB = 256, maxFuel =
 if (import.meta.main) {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     case: { type: 'string', multiple: true }, memory: { type: 'string', default: '256' }, fuel: { type: 'string', default: '20000000000' } } })
-  const report = await smokeImage(positionals[0], { cases: values.case ?? null, memoryMiB: Number(values.memory), maxFuel: Number(values.fuel) })
+  // The source differs each time, so that nothing kept from before answers
+  const source = Buffer.from(`made = ${Date.now()}\n`), dir = String(positionals[0])
+  const { '/pkg/smoke/made.py': made } = await compilePython({ '/pkg/smoke/made.py': source }, { home: dir, wasm: readFileSync(join(dir, 'bin/python3.wasm')) })
+  if (!made?.includes('made')) throw new Error('PYTHON_SMOKE_NOT_COMPILED')
+  const report = await smokeImage(dir, { cases: values.case ?? null, memoryMiB: Number(values.memory), maxFuel: Number(values.fuel) })
   process.stdout.write(JSON.stringify(report, null, 1) + '\n')
   process.exitCode = Object.values(report.cases).every(c => c.pass && c.deterministic) && Object.keys(report.cases).length ? 0 : 1
 }

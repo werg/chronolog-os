@@ -11,7 +11,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 import { isMainThread, Worker, workerData } from 'node:worker_threads'
 
 export interface PythonInterpreter {
@@ -40,26 +40,73 @@ export interface PythonJob {
   stderr: number // the file the run's standard error goes to
 }
 
+/** The directory of a process, as the port names it (wasi-posix internal.h). */
+const CWD = -100
+const EBADF = 8, ENOENT = 44, ERANGE = 68
+/** WASI's calls with a path: where their folder stands, and where the path, whose length follows it. */
+const PATHS = {
+  path_open: [[0, 2]], path_filestat_get: [[0, 2]], path_filestat_set_times: [[0, 2]], path_readlink: [[0, 1]], path_create_directory: [[0, 1]],
+  path_remove_directory: [[0, 1]], path_unlink_file: [[0, 1]], path_rename: [[0, 1], [3, 4]], path_symlink: [[2, 3]], path_link: [[0, 2], [4, 5]],
+} as const
+
 if (!isMainThread && workerData?.pythonRun) await interpret(workerData.pythonRun)
 
 /** The worker: run the interpreter. */
 async function interpret({ args, dirs, interpreter: { home, wasm }, stderr }: PythonJob) {
   process.removeAllListeners('warning') // node:wasi says it is experimental
   const { WASI } = await import('node:wasi')
+  const preopens = { '/pkg/python3': home, ...dirs }
   const wasi = new WASI({
     version: 'preview1', args: ['python3', ...args], stderr,
     env: { PYTHONHOME: '/pkg/python3', PYTHONHASHSEED: '0' },
-    preopens: { '/pkg/python3': home, ...dirs },
+    preopens,
   })
   const module = new WebAssembly.Module((wasm as Uint8Array<ArrayBuffer>))
   const preview1 = ((wasi.getImportObject() as Record<string, object>).wasi_snapshot_preview1 as Record<string, (...args: number[]) => number>)
   let memory: WebAssembly.Memory
+  // The port names every path from the process's directory (wasi-posix directory.c), which is `/` here and stays it. WASI wants the
+  // folder that it gave: the path loses that folder's name for the call, in its own place, where it always fits.
+  const folders = Object.keys(preopens).map((path, i) => ({ path, fd: 3 + i })).sort((a, b) => b.path.length - a.path.length)
+  const placed = (call: (...args: number[]) => number, pairs: readonly (readonly [fd: number, path: number])[]) => (...args: number[]) => {
+    const put: [at: number, was: Uint8Array][] = []
+    try {
+      for (const [fd, path] of pairs) {
+        if (args[fd] !== CWD) continue
+        const at = args[path]!, was = new Uint8Array(memory.buffer, at, args[path + 1]).slice()
+        const full = posix.normalize('/' + Buffer.from(was).toString()), folder = folders.find(f => `${full}/`.startsWith(`${f.path}/`))
+        if (folder === undefined) return ENOENT
+        const rest = Buffer.from(full.slice(folder.path.length + 1).replace(/\/$/u, '') || '.')
+        put.push([at, was])
+        new Uint8Array(memory.buffer).set(rest, at)
+        args[fd] = folder.fd
+        args[path + 1] = rest.length
+      }
+      return call(...args)
+    } finally {
+      for (const [at, was] of put.reverse()) new Uint8Array(memory.buffer).set(was, at)
+    }
+  }
+  // Every folder gives the same rights. WASI's flags end at bit 4: the port says further up that a file closes on exec
+  const { fd_fdstat_get, path_open } = preview1 as Record<'fd_fdstat_get' | 'path_open', (...args: number[]) => number>
+  preview1.fd_fdstat_get = (fd, out) => fd_fdstat_get(fd === CWD ? folders[0]!.fd : fd!, out!)
+  preview1.path_open = (...args) => path_open(...args.map((arg, i) => (i === 7 ? arg & 31 : arg)))
+  for (const [name, pairs] of Object.entries(PATHS)) preview1[name] = placed(preview1[name]!, pairs)
+  // wasi-libc looks for the folders at its first close, when files are open too, and takes any answer but EBADF for a fault
+  const { fd_prestat_get } = preview1 as Record<'fd_prestat_get', (...args: number[]) => number>
+  preview1.fd_prestat_get = (fd, out) => (folders.some(f => f.fd === fd) ? fd_prestat_get(fd!, out!) : EBADF)
   // The port's stat calls (wasi-posix stat.c): WASI's filestat followed by the permission bits.
   const withMode = (error: number, out: number) => {
     if (error === 0) new DataView(memory.buffer).setUint32(out + 64, 0o755, true)
     return error
   }
-  const posix = {
+  const port = {
+    proc_getcwd: (out: number, room: number, length: number) => {
+      const view = new DataView(memory.buffer)
+      view.setUint32(length, 1, true)
+      if (room < 1) return ERANGE
+      view.setUint8(out, 0x2f)
+      return 0
+    },
     fd_stat: (fd: number, out: number) => withMode(preview1.fd_filestat_get!(fd, out), out),
     path_stat: (fd: number, follow: number, path: number, length: number, out: number) =>
       withMode(preview1.path_filestat_get!(fd, follow, path, length, out), out),
@@ -73,7 +120,7 @@ async function interpret({ args, dirs, interpreter: { home, wasm }, stderr }: Py
   const imports: Record<string, Record<string, WebAssembly.ImportValue>> = { wasi_snapshot_preview1: preview1 as Record<string, WebAssembly.ImportValue>, env: { dl_param_counts: paramCounts, ...(mem ? { memory: mem } : {}) } }
   // Nothing else of the port is called by a build's script: ENOSYS
   for (const { module: from, name } of WebAssembly.Module.imports(module)) {
-    (imports[from] ??= {})[name] ??= from === 'wasi_ext' && name in posix ? posix[(name as keyof typeof posix)] : () => 52
+    (imports[from] ??= {})[name] ??= from === 'wasi_ext' && name in port ? port[(name as keyof typeof port)] : () => 52
   }
   const instance = new WebAssembly.Instance(module, imports)
   memory = (instance.exports.memory as WebAssembly.Memory)
