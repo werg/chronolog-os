@@ -20,6 +20,7 @@
     "./node.json": "./node.json",
     "./bun.json": "./bun.json",
     "./tool-builds.json": "./tool-builds.json",
+    "./module-roots.txt": "./module-roots.txt",
     "./artifacts/*": "./artifacts/*",
     "./jobs/*": "./jobs/*"
   },
@@ -32,6 +33,7 @@
     "node.json",
     "bun.json",
     "tool-builds.json",
+    "module-roots.txt",
     "artifacts/",
     "jobs/"
   ]
