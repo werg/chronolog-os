@@ -261,7 +261,7 @@
     "artifacts/chronolog-shell.wasm"
   ],
   "peerDependencies": {
-    "@chronolog/peer-session": ">=0.14.0 <1.0.0",
+    "@chronolog/peer-session": ">=0.15.1 <1.0.0",
     "binaryen": "123.0.0"
   },
   "peerDependenciesMeta": {
