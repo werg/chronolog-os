@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 // scripts/image.ts: the image arrives as one archive, checked by its sha256 and kept in a local cache. A tiny image stands for the real one.
 import assert from 'node:assert/strict'
+import { execFile, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { promisify } from 'node:util'
 import { zstdCompressSync } from 'node:zlib'
 import { fetchImage, IMAGE_FORMAT, imageFiles, packImage, readImagePin } from '../scripts/image.ts'
 import { requireImageFiles } from '../packages/wasm-os/src/os.ts'
@@ -103,6 +105,18 @@ test('files without the indexes are no image: an interrupted fetch is made good'
   writeFileSync(join(dir, readme), 'half\n')
   assert.equal((await fetchImage({ dir, pin, archive, cacheDir })).fetched, true)
   assert.equal(text(dir), 'hello\n')
+})
+
+test('processes that start together in a new checkout fetch the image once, also after one that was killed', async () => {
+  const { dir, archive, pin, cacheDir } = image('together')
+  const ended = spawnSync(process.execPath, ['--version']).pid
+  writeFileSync(join(dir, '.image.lock'), String(ended))
+  const code = `const { fetchImage } = await import(process.env.IMAGE_SCRIPT); console.log((await fetchImage(JSON.parse(process.env.OPTIONS))).fetched)`
+  const answers = await Promise.all(Array.from({ length: 4 }, () => promisify(execFile)(process.execPath,
+    ['--input-type=module', '-e', code], { env: { ...process.env, IMAGE_SCRIPT: join(import.meta.dirname, '../scripts/image.ts'), OPTIONS: JSON.stringify({ dir, pin, archive, cacheDir }) } })))
+  assert.deepEqual(answers.map(({ stdout }) => stdout.trim()).sort(), ['false', 'false', 'false', 'true'])
+  assert.deepEqual(readdirSync(dir).filter(name => name.startsWith('.image.')), [])
+  assert.deepEqual(imageFiles(dir), FILES.map(([path]) => path).sort())
 })
 
 test('what is packed is what is fetched, and the same files make the same archive', async () => {

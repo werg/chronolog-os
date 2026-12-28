@@ -16,6 +16,7 @@ import { chmodSync, copyFileSync, createReadStream, createWriteStream, existsSyn
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { createZstdDecompress } from 'node:zlib'
 import { readTar } from './tar.ts'
@@ -125,9 +126,34 @@ async function fileDigest(path: string) {
   return hash.digest('hex')
 }
 
+/** Runs `work` while no other process changes the image in `dir`; test files that start together in a new checkout all fetch it. */
+async function alone<T>(dir: string, work: () => Promise<T>): Promise<T> {
+  const lock = join(dir, '.image.lock')
+  mkdirSync(dir, { recursive: true })
+  for (;;) {
+    try { writeFileSync(lock, String(process.pid), { flag: 'wx' }); break } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+    if (abandoned(lock)) rmSync(lock, { force: true })
+    else await delay(200)
+  }
+  try { return await work() } finally { rmSync(lock, { force: true }) }
+}
+
+/** Whether the process that holds `lock` has ended. */
+function abandoned(lock: string) {
+  try {
+    const holder = Number(readFileSync(lock, 'utf8'))
+    if (Date.now() - statSync(lock).mtimeMs > 1_800_000) return true
+    if (holder > 0) process.kill(holder, 0)
+    return false
+  } catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH' }
+}
+
 /** Makes the image in `dir` the one that `pin` names: nothing to do, from the cache, or from its address. */
-export async function fetchImage({ dir = IMAGE_DIR, pin = readImagePin(), archive, verify = false, force = false, cacheDir = imageCacheDir() }: {
-  dir?: string, pin?: Pick<ImagePin, 'sha256' | 'url'>, archive?: string, verify?: boolean, force?: boolean, cacheDir?: string } = {}) {
+export const fetchImage = (options: FetchImageOptions = {}) => alone(options.dir ?? IMAGE_DIR, () => fetchAlone(options))
+export interface FetchImageOptions { dir?: string, pin?: Pick<ImagePin, 'sha256' | 'url'>, archive?: string, verify?: boolean, force?: boolean, cacheDir?: string }
+async function fetchAlone({ dir = IMAGE_DIR, pin = readImagePin(), archive, verify = false, force = false, cacheDir = imageCacheDir() }: FetchImageOptions) {
   const stamp = readStamp(dir)
   if (stamp?.sha256 === pin.sha256 && !force) {
     const missing = Object.keys(stamp.files).some(path => !existsSync(join(dir, path)))
