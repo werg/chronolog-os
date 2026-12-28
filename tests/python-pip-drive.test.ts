@@ -152,6 +152,10 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   // Reopened with an empty store by a peer that believes who submitted, as the desktop's devices do:
   // it reads the log afresh, takes the steps that were claimed, and imports numpy in a kernel of its own.
   open = false
+  // A device claims what it ran where somebody needs it, or after a while: now, as the last one there does once it is quiet.
+  // Left to the timer, the next peer may find nothing claimed
+  await g.app.session.publishAttestations()
+  await g.app.sync()
   // What a step came to can be 14 MB, which goes to the host after the write. Whoever finds only the claim runs the step, as
   // one that costs less to run than to bring: nobody claims that.
   await other.session.publishContent([...new Set(other.session.derivationAnswers().flatMap(answer => [answer.outputRoot, answer.readsRoot]).map(root => parseCasRef(root)))])
