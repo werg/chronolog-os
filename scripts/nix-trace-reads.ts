@@ -11,9 +11,10 @@ const stdout = openSync(join(work, 'out'), 'w')
 const stderr = openSync(join(work, 'err'), 'w')
 const wasi = new WASI({ version: 'preview1', args: ['nix', 'eval', '--no-eval-cache', '--json', '-f', '/mnt/usual.nix'],
   env: { PWD: '/mnt', NIX_TRACE_READS: '1' }, preopens: { '/pkg/nixpkgs': tree, '/mnt': work }, stdout, stderr, returnOnExit: true })
-/** Node starts no programs of an OS: every call answers ENOSYS. */
-const noPrograms = { posix_spawn: () => 52, waitpid: () => 52 }
-const instance = await WebAssembly.instantiate(await WebAssembly.compile(new Uint8Array(readFileSync(wasm))), ({ ...wasi.getImportObject(), wasi_ext: noPrograms } as WebAssembly.Imports))
+const program = await WebAssembly.compile(new Uint8Array(readFileSync(wasm)))
+/** Node is no kernel of an OS: whatever the program may ask of one answers ENOSYS (52), and it does without. */
+const noKernel = Object.fromEntries(WebAssembly.Module.imports(program).filter(wanted => wanted.module === 'wasi_ext').map(wanted => [wanted.name, () => 52]))
+const instance = await WebAssembly.instantiate(program, ({ ...wasi.getImportObject(), wasi_ext: noKernel } as WebAssembly.Imports))
 const exit = wasi.start(instance)
 closeSync(stdout)
 closeSync(stderr)

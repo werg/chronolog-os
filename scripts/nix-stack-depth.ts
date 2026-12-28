@@ -24,8 +24,10 @@ imports.wasi_snapshot_preview1.clock_res_get = (id: number, second: number) => {
   return 0
 }
 const program = wasiProcV3Build(new Uint8Array(readFileSync(file)), { maxMemoryBytes: 4 * 1024 ** 3, lowering: 'static' })
-const instance = await WebAssembly.instantiate(await WebAssembly.compile(new Uint8Array(program)),
-  (({ ...imports, wasi_ext: { posix_spawn: () => 52, waitpid: () => 52 } } as unknown) as WebAssembly.Imports))
+const compiled = await WebAssembly.compile(new Uint8Array(program))
+/** Node is no kernel of an OS: whatever the program may ask of one answers ENOSYS (52). */
+const noKernel = Object.fromEntries(WebAssembly.Module.imports(compiled).filter(wanted => wanted.module === 'wasi_ext').map(wanted => [wanted.name, () => 52]))
+const instance = await WebAssembly.instantiate(compiled, (({ ...imports, wasi_ext: noKernel } as unknown) as WebAssembly.Imports))
 depth = (instance.exports.__chronolog_depth as { value: number })
 const fuel = (instance.exports.__chronolog_fuel as { value: bigint })
 fuel.value = 1n << 60n
