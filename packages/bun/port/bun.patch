@@ -1,8 +1,16 @@
 diff --git a/Cargo.lock b/Cargo.lock
-index b720f8cc8..d0500868a 100644
+index b720f8cc8..5ffd78af1 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -2963,9 +2963,7 @@ checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
+@@ -794,6 +794,7 @@ dependencies = [
+  "bun_wyhash",
+  "bun_zlib",
+  "bun_zstd",
++ "libc",
+  "scopeguard",
+  "strum",
+  "thiserror",
+@@ -2963,9 +2964,7 @@ checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
  
  [[package]]
  name = "libc"
@@ -980,7 +988,7 @@ index 6edf9d786..0e02b6a8f 100644
      /// Borrowed-or-owned UTF-8: borrows when UTF-8-tagged or all-ASCII 8-bit,
      /// transcodes UTF-16 and Latin-1 with high bytes.
 diff --git a/src/bun_core/util.rs b/src/bun_core/util.rs
-index 1ae169142..c7d4586c8 100644
+index 1ae169142..24242e170 100644
 --- a/src/bun_core/util.rs
 +++ b/src/bun_core/util.rs
 @@ -539,7 +539,7 @@ impl<T: Default> Default for RwLock<T> {
@@ -1006,10 +1014,20 @@ index 1ae169142..c7d4586c8 100644
      {
          // getentropy caps at 256 bytes per call.
          bytes.chunks_mut(256).all(|chunk| {
-@@ -2271,7 +2276,27 @@ pub fn os_entropy(bytes: &mut [u8]) -> bool {
+@@ -2268,10 +2273,35 @@ pub fn os_entropy(bytes: &mut [u8]) -> bool {
+ // ── self_exe_path ─────────────────────────────────────────────────────────
+ // Memoized into a process-lifetime
+ // static buffer; thread-safe via `Once`. Returns a `&'static ZStr`.
++static SELF_EXE_PATH: Once<crate::CrateResult<ZBox>> = Once::new();
++/// The Linux executable that this Bun runs in its place. Before anything asks for the path.
++#[cfg(target_os = "wasi")]
++pub fn set_self_exe_path(path: ZBox) {
++    let _ = SELF_EXE_PATH.set(Ok(path));
++}
  pub fn self_exe_path() -> crate::CrateResult<&'static ZStr> {
-     static CELL: Once<crate::CrateResult<ZBox>> = Once::new();
-     let r = CELL.get_or_init(|| {
+-    static CELL: Once<crate::CrateResult<ZBox>> = Once::new();
+-    let r = CELL.get_or_init(|| {
++    let r = SELF_EXE_PATH.get_or_init(|| {
 +        #[cfg(not(target_os = "wasi"))]
          let path = std::env::current_exe().map_err(|_| crate::CrateError::Unexpected)?;
 +        // WASI names no executable: it is what `argv[0]` names, looked up as a shell does
@@ -1034,7 +1052,7 @@ index 1ae169142..c7d4586c8 100644
          // Symlink resolution: Rust's
          // `current_exe()` already resolves on Linux (`readlink /proc/self/exe`),
          // but on Darwin it returns the raw `_NSGetExecutablePath` result and on
-@@ -2287,7 +2312,10 @@ pub fn self_exe_path() -> crate::CrateResult<&'static ZStr> {
+@@ -2287,7 +2317,10 @@ pub fn self_exe_path() -> crate::CrateResult<&'static ZStr> {
          let path = path.canonicalize().unwrap_or(path);
          #[cfg(unix)]
          {
@@ -1045,7 +1063,7 @@ index 1ae169142..c7d4586c8 100644
              Ok(ZBox::from_vec_with_nul(path.into_os_string().into_vec()))
          }
          #[cfg(windows)]
-@@ -2904,11 +2932,10 @@ macro_rules! impl_integer {
+@@ -2904,11 +2937,10 @@ macro_rules! impl_integer {
  }
  impl_integer!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
  
@@ -1058,7 +1076,7 @@ index 1ae169142..c7d4586c8 100644
  macro_rules! impl_lossless_from {
      ($($from:ty => $to:ty),*) => { $(
          impl LosslessFrom<$from> for $to {
-@@ -2919,7 +2946,18 @@ macro_rules! impl_lossless_from {
+@@ -2919,7 +2951,18 @@ macro_rules! impl_lossless_from {
          }
      )* };
  }
@@ -1078,7 +1096,7 @@ index 1ae169142..c7d4586c8 100644
  
  /// Primitive integers transcodable as native-endian raw bytes.
  ///
-@@ -4501,7 +4539,7 @@ impl Timespec {
+@@ -4501,7 +4544,7 @@ impl Timespec {
              crate::ffi::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts);
              Timespec {
                  sec: ts.tv_sec,
@@ -2679,11 +2697,164 @@ index 7f08b0d25..cbc318849 100644
          }
      }
      Err(Error::Malformed)
+diff --git a/src/http/AsyncHTTP.rs b/src/http/AsyncHTTP.rs
+index 64ed418c2..20a901686 100644
+--- a/src/http/AsyncHTTP.rs
++++ b/src/http/AsyncHTTP.rs
+@@ -157,6 +157,8 @@ fn make_client<'a>(
+         pending_h2: None,
+         signals,
+         unix_socket_path: b"",
++        #[cfg(target_os = "wasi")]
++        gate: None,
+         compress: None,
+         compressed_request_body: Vec::new(),
+         compressed_body_len: 0,
+diff --git a/src/http/Cargo.toml b/src/http/Cargo.toml
+index b78505f75..e2f1443db 100644
+--- a/src/http/Cargo.toml
++++ b/src/http/Cargo.toml
+@@ -40,3 +40,4 @@ bun_uws.workspace = true
+ bun_wyhash.workspace = true
+ bun_zlib.workspace = true
+ bun_zstd.workspace = true
++libc.workspace = true
+diff --git a/src/http/HTTPContext.rs b/src/http/HTTPContext.rs
+index 5bac67d9a..775e5bf5f 100644
+--- a/src/http/HTTPContext.rs
++++ b/src/http/HTTPContext.rs
+@@ -1052,7 +1052,7 @@ impl<const SSL: bool> HTTPContext<SSL> {
+         client.flags.reused_socket_verification = PeerVerification::None;
+         if client.is_keep_alive_possible() {
+             let url = client.url.get();
+-            let want_tunnel = client.http_proxy().is_some() && url.is_https();
++            let want_tunnel = client.wants_tunnel();
+             let target_port: u16 = if want_tunnel { url.get_port_auto() } else { 0 };
+             let proxy_auth_hash: u64 = if want_tunnel {
+                 client.proxy_auth_hash()
+diff --git a/src/http/error.rs b/src/http/error.rs
+index 1bb6d06fb..16a0c0684 100644
+--- a/src/http/error.rs
++++ b/src/http/error.rs
+@@ -101,6 +101,10 @@ pub enum Error {
+     TLSHandshakeFailed,
+     #[error(transparent)]
+     Cert(#[from] CertError),
++    /// The device made no answer of the request
++    #[cfg(target_os = "wasi")]
++    #[error("{}", .0.code())]
++    Outside(crate::outside::Refusal),
+     #[error(transparent)]
+     Alloc(#[from] bun_alloc::AllocError),
+     #[error(transparent)]
+@@ -306,6 +310,8 @@ impl Error {
+             Self::ProxyConnectFailed => "ProxyConnectFailed",
+             Self::TLSHandshakeFailed => "TLSHandshakeFailed",
+             Self::Cert(e) => <&'static str>::from(e),
++            #[cfg(target_os = "wasi")]
++            Self::Outside(refusal) => refusal.code(),
+             Self::Alloc(_) => "OutOfMemory",
+             Self::Core(e) => e.name(),
+             Self::Sys(e) => <&'static str>::from(e),
 diff --git a/src/http/lib.rs b/src/http/lib.rs
-index cdb8692e6..7c0e677b6 100644
+index cdb8692e6..8af6096f5 100644
 --- a/src/http/lib.rs
 +++ b/src/http/lib.rs
-@@ -3212,8 +3212,8 @@ impl<'a> HTTPClient<'a> {
+@@ -51,6 +51,8 @@ pub mod session_cache;
+ pub mod signals;
+ #[path = "ThreadSafeStreamBuffer.rs"]
+ pub mod thread_safe_stream_buffer;
++#[cfg(target_os = "wasi")]
++pub mod outside;
+ mod verbose;
+ 
+ // ── crate-root re-exports ──
+@@ -814,6 +816,9 @@ pub struct HTTPClient<'a> {
+     pub(crate) pending_h2: Option<NonNull<h2::PendingConnect>>,
+     pub(crate) signals: Signals<'a>,
+     pub(crate) unix_socket_path: &'a [u8],
++    /// For this hop: the way to another host where there is no other (`outside.rs`).
++    #[cfg(target_os = "wasi")]
++    pub(crate) gate: Option<&'static URL<'static>>,
+     /// `fetch({ compress })` — when set, the body is compressed lazily at
+     /// write time (h1: `send_initial_request_payload`; h2/h3: at attach) so
+     /// the output can borrow `CompressorState::shared_buffer`. Persists across
+@@ -1213,8 +1218,8 @@ pub fn write_connect_request(
+ fn write_proxy_request(writer: &mut Vec<u8>, request: &Request<'_>, client: &HTTPClient) {
+     let url = client.url.get();
+     writer.extend_from_slice(request.method);
+-    // will always be http:// here, https:// needs CONNECT tunnel
+-    writer.extend_from_slice(b" http://");
++    // An https: address needs a CONNECT tunnel, but for the gate, which hands it on (outside.rs)
++    writer.extend_from_slice(if url.is_https() { b" https://" } else { b" http://" });
+     writer.extend_from_slice(url.hostname);
+     // Only include the port in the absolute-form request URI when the
+     // original URL had an explicit port. RFC 7230 §5.3.2 treats the default
+@@ -1792,7 +1797,7 @@ impl<'a> HTTPClient<'a> {
+                     .get()
+                     .filter(|_| crate::session_cache::eligible(self))
+                 {
+-                    let want_tunnel = self.http_proxy().is_some() && self.url.get().is_https();
++                    let want_tunnel = self.wants_tunnel();
+                     // SAFETY: `ssl` is pre-handshake (uSockets starts
+                     // the handshake when the open callback returns); `get_ssl_ctx`
+                     // returns the static `https_context` or the heap context this
+@@ -2252,10 +2257,27 @@ impl<'a> HTTPClient<'a> {
+     }
+ 
+     pub(crate) fn http_proxy(&self) -> Option<&URL<'_>> {
++        #[cfg(target_os = "wasi")]
++        if let Some(gate) = self.gate.filter(|_| self.unix_socket_path.is_empty()) {
++            return Some(gate);
++        }
++        self.configured_proxy()
++    }
++
++    fn configured_proxy(&self) -> Option<&URL<'_>> {
+         let proxy = self.proxy.as_ref()?.current.get();
+         (!proxy.href.is_empty()).then_some(proxy)
+     }
+ 
++    /// Whether the request goes through a proxy that must not read it.
++    pub(crate) fn wants_tunnel(&self) -> bool {
++        #[cfg(target_os = "wasi")]
++        if self.gate.is_some() {
++            return false;
++        }
++        self.http_proxy().is_some() && self.url.get().is_https()
++    }
++
+     /// The URL that the socket is connected to.
+     pub(crate) fn connected_url(&self) -> &URL<'_> {
+         self.http_proxy()
+@@ -2512,7 +2534,16 @@ impl<'a> HTTPClient<'a> {
+ 
+     /// Must not be called between `dial` and the release of the socket: `connected_url` is the pool key.
+     pub(crate) fn resolve_proxy(&mut self) -> bool {
+-        (self.proxy.as_mut()).is_some_and(|proxy| proxy.resolve(self.url.get()))
++        let changed = (self.proxy.as_mut()).is_some_and(|proxy| proxy.resolve(self.url.get()));
++        #[cfg(target_os = "wasi")]
++        {
++            let is_outside = outside::is_outside(self.url.get().hostname);
++            let needs_gate = is_outside && self.configured_proxy().is_none();
++            self.gate = needs_gate.then(outside::gate).and_then(Result::ok);
++            return changed || needs_gate;
++        }
++        #[cfg(not(target_os = "wasi"))]
++        changed
+     }
+ 
+     /// **Not thread safe while request is in-flight**
+@@ -2824,7 +2855,7 @@ impl<'a> HTTPClient<'a> {
+             let (request, this) = self.build_request(&mut buffer);
+ 
+             if this.http_proxy().is_some() {
+-                if this.url.get().is_https() {
++                if this.wants_tunnel() {
+                     bun_core::scoped_log!(fetch, "start proxy tunneling (https proxy)");
+                     // DO the tunneling!
+                     self.flags.proxy_tunneling = true;
+@@ -3212,8 +3243,8 @@ impl<'a> HTTPClient<'a> {
                          return self.flush_stream::<IS_SSL>(socket, lent_wrapper);
                      }
                      HTTPRequestBody::Sendfile(sendfile) => {
@@ -2694,6 +2865,594 @@ index cdb8692e6..7c0e677b6 100644
                          let status = if copy {
                              sendfile.write_copy(|chunk| write_to_socket::<IS_SSL>(socket, chunk))
                          } else {
+@@ -4328,6 +4359,15 @@ impl<'a> HTTPClient<'a> {
+             }
+             return Ok(HeaderResult::HasBody);
+         }
++        #[cfg(target_os = "wasi")]
++        if self.gate.is_some() {
++            let refused = (response.headers.iter())
++                .find(|header| header.name().eq_ignore_ascii_case(outside::REFUSED.as_bytes()));
++            if let Some(header) = refused {
++                let refusal = outside::Refusal::from_name(header.value());
++                return Err(crate::Error::Outside(refusal));
++            }
++        }
+         let mut location: &[u8] = b"";
+         let mut pretend_304 = false;
+         let mut has_content_coding = false;
+diff --git a/src/http/outside.rs b/src/http/outside.rs
+new file mode 100644
+index 000000000..361bcd900
+--- /dev/null
++++ b/src/http/outside.rs
+@@ -0,0 +1,566 @@
++//! Requests to other hosts. A program in Chronolog OS has no network of its own: the device of the person who runs it
++//! makes its HTTP requests, once that person allowed the site, and the program writes and reads them at `/dev/http`
++//! (docs/PROC_HTTP.md in Chronolog). TLS is the device's.
++//!
++//! So for each other host the client has a proxy here: a thread with a port on the loopback, which takes requests in
++//! the form for proxies, with their whole address, and makes an exchange of each. `CONNECT` is never sent to it.
++
++use core::ffi::c_int;
++use std::fs::File;
++use std::io::{self, ErrorKind, Read, Write};
++use std::os::fd::{AsRawFd, FromRawFd};
++use std::sync::OnceLock;
++
++use bun_url::URL;
++
++/// Why a request got no answer: `error` in what `/dev/http` says.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Refusal {
++    Denied,
++    Offline,
++    Blocked,
++    Network,
++    Timeout,
++    TooLarge,
++    Uncertain,
++    Invalid,
++}
++impl Refusal {
++    const ALL: [(&'static str, Refusal); 8] = [
++        ("denied", Refusal::Denied),
++        ("offline", Refusal::Offline),
++        ("blocked", Refusal::Blocked),
++        ("network", Refusal::Network),
++        ("timeout", Refusal::Timeout),
++        ("too_large", Refusal::TooLarge),
++        ("uncertain", Refusal::Uncertain),
++        ("invalid", Refusal::Invalid),
++    ];
++    pub fn from_name(name: &[u8]) -> Refusal {
++        let known = Self::ALL.iter().find(|(it, _)| it.as_bytes() == name);
++        known.map_or(Refusal::Uncertain, |&(_, refusal)| refusal)
++    }
++    /// What Node's `code` is, here as in the OS's Node.
++    pub fn code(self) -> &'static str {
++        match self {
++            Refusal::Denied | Refusal::Blocked => "EACCES",
++            Refusal::Offline => "ENETUNREACH",
++            Refusal::Network => "ECONNREFUSED",
++            Refusal::Timeout => "ETIMEDOUT",
++            Refusal::TooLarge => "EMSGSIZE",
++            Refusal::Uncertain => "ECONNRESET",
++            Refusal::Invalid => "EINVAL",
++        }
++    }
++    pub fn message(self) -> &'static str {
++        match self {
++            Refusal::Denied => "The person who runs this program did not allow the request",
++            Refusal::Offline => "This run is made again elsewhere, and has no network",
++            Refusal::Blocked => "The request goes to an address that programs here may not reach",
++            Refusal::Network => "Unable to connect. The host did not answer the device that made the request",
++            Refusal::Timeout => "The host gave no answer in time",
++            Refusal::TooLarge => "The request or its answer is larger than one of a program may be",
++            Refusal::Uncertain => "The request was sent, and the device that sent it went away before the answer came",
++            Refusal::Invalid => "No program here can make such a request",
++        }
++    }
++}
++
++/// The header of an answer that is none of the host's: it names the refusal.
++pub const REFUSED: &str = "x-chronolog-refused";
++
++/// Whether the device has to make a request to `host`, the name in a URL.
++pub fn is_outside(host: &[u8]) -> bool {
++    let host = host.strip_prefix(b"[").and_then(|it| it.strip_suffix(b"]")).unwrap_or(host).to_ascii_lowercase();
++    let is_local = matches!(&host[..], b"" | b"localhost" | b"::1" | b"::" | b"0.0.0.0")
++        || host.ends_with(b".localhost")
++        || host.starts_with(b"127.")
++        || host.starts_with(b"::ffff:127.")
++        || is_own_name(&host);
++    !is_local
++}
++fn is_own_name(host: &[u8]) -> bool {
++    let mut name = [0u8; 256];
++    // SAFETY: the call writes at most as many bytes as it is told
++    let found = unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len() - 1) } == 0;
++    found && name.split(|&byte| byte == 0).next().is_some_and(|name| name.eq_ignore_ascii_case(host))
++}
++
++/// The address of the gate, `http://127.0.0.1:<port>`; the first call opens it.
++pub fn gate() -> io::Result<&'static URL<'static>> {
++    static GATE: OnceLock<Result<URL<'static>, ErrorKind>> = OnceLock::new();
++    let gate = GATE.get_or_init(|| {
++        let (listener, port) = listen().map_err(|error| error.kind())?;
++        let open = || File::options().read(true).write(true).open("/dev/http");
++        std::thread::Builder::new()
++            .name("outside".into())
++            .stack_size(1 << 18)
++            .spawn(move || serve(&listener, open))
++            .map_err(|error| error.kind())?;
++        Ok(URL::parse_single_reader(format!("http://127.0.0.1:{port}").leak().as_bytes()))
++    });
++    gate.as_ref().map_err(|&kind| kind.into())
++}
++
++/// What the `libc` crate lacks for WebAssembly.
++mod c {
++    use core::ffi::c_int;
++    unsafe extern "C" {
++        pub(super) safe fn socket(domain: c_int, kind: c_int, protocol: c_int) -> c_int;
++        pub(super) safe fn listen(fd: c_int, backlog: c_int) -> c_int;
++        pub(super) fn accept(fd: c_int, address: *mut libc::sockaddr, length: *mut libc::socklen_t) -> c_int;
++    }
++}
++
++fn check(returned: c_int) -> io::Result<c_int> {
++    if returned < 0 { Err(io::Error::last_os_error()) } else { Ok(returned) }
++}
++
++fn listen() -> io::Result<(File, u16)> {
++    // SAFETY: plain calls on a descriptor of this function, and on an address that is all of its struct
++    unsafe {
++        let listener = File::from_raw_fd(check(c::socket(libc::AF_INET, libc::SOCK_STREAM, 0))?);
++        let fd = listener.as_raw_fd();
++        check(libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC))?;
++        let mut address: libc::sockaddr_in = core::mem::zeroed();
++        address.sin_family = libc::AF_INET as _;
++        address.sin_addr.s_addr = u32::from_ne_bytes([127, 0, 0, 1]);
++        let mut length = size_of_val(&address) as libc::socklen_t;
++        check(libc::bind(fd, (&raw const address).cast(), length))?;
++        check(c::listen(fd, 128))?;
++        check(libc::getsockname(fd, (&raw mut address).cast(), &raw mut length))?;
++        Ok((listener, u16::from_be(address.sin_port)))
++    }
++}
++
++fn accept(listener: &File) -> io::Result<File> {
++    // SAFETY: the descriptor that comes is nobody else's
++    unsafe {
++        let fd = check(c::accept(listener.as_raw_fd(), core::ptr::null_mut(), core::ptr::null_mut()))?;
++        let client = File::from_raw_fd(fd);
++        check(libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC))?;
++        check(libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK))?;
++        Ok(client)
++    }
++}
++
++fn serve(listener: &File, open: impl Fn() -> io::Result<File>) {
++    let mut connections: Vec<Connection> = Vec::new();
++    loop {
++        let watch = |fd: c_int, events: i16| libc::pollfd { fd, events: events as _, revents: 0 };
++        let mut watched = vec![watch(listener.as_raw_fd(), libc::POLLIN as i16)];
++        for it in &connections {
++            let writes = !it.output.is_empty();
++            watched.push(watch(it.client.as_raw_fd(), libc::POLLIN as i16 | if writes { libc::POLLOUT as i16 } else { 0 }));
++            // The next part of an answer only when the client has the last one. -1 watches nothing.
++            let answer = it.exchange.as_ref().filter(|_| !writes);
++            watched.push(watch(answer.map_or(-1, |it| it.file.as_raw_fd()), libc::POLLIN as i16));
++        }
++        // SAFETY: the array has as many entries as it is told
++        if unsafe { libc::poll(watched.as_mut_ptr(), watched.len() as _, -1) } < 0 {
++            if io::Error::last_os_error().kind() == ErrorKind::Interrupted { continue; }
++            return;
++        }
++        let mut ready = watched[1..].chunks_exact(2);
++        connections.retain_mut(|it| {
++            let [client, answer] = ready.next().unwrap() else { unreachable!() };
++            it.go_on(client.revents != 0, answer.revents != 0, &open).is_ok()
++        });
++        if watched[0].revents != 0 && let Ok(client) = accept(listener) {
++            connections.push(Connection { client, input: Vec::new(), output: Vec::new(), exchange: None, closes: false });
++        }
++    }
++}
++
++/// A connection of the client: one request after the other.
++struct Connection {
++    client: File,
++    input: Vec<u8>,
++    output: Vec<u8>,
++    exchange: Option<Exchange>,
++    /// With the last byte of `output`
++    closes: bool,
++}
++struct Exchange {
++    file: File,
++    /// The first line of the answer, until it is whole
++    line: Option<Vec<u8>>,
++    is_head: bool,
++    is_chunked: bool,
++}
++
++impl Connection {
++    /// An error ends the connection, and with it what is out.
++    fn go_on(&mut self, client: bool, answer: bool, open: impl Fn() -> io::Result<File>) -> io::Result<()> {
++        let mut room = [0u8; 1 << 15];
++        if client {
++            match self.client.read(&mut room) {
++                Ok(0) => return Err(ErrorKind::UnexpectedEof.into()),
++                Ok(length) => self.input.extend_from_slice(&room[..length]),
++                Err(error) if error.kind() == ErrorKind::WouldBlock => {}
++                Err(error) => return Err(error),
++            }
++        }
++        if answer { self.take_answer(&mut room)?; }
++        if self.exchange.is_none() && self.output.is_empty() && !self.closes && !self.input.is_empty() {
++            let input = core::mem::take(&mut self.input);
++            match Request::parse(&input) {
++                Ok(None) => self.input = input,
++                Ok(Some((request, length))) => {
++                    self.input = input[length..].to_vec();
++                    match request.send(&open) {
++                        Ok(file) => {
++                            let is_head = request.method == b"HEAD";
++                            self.exchange = Some(Exchange { file, line: Some(Vec::new()), is_head, is_chunked: false });
++                        }
++                        Err(_) => self.refuse(b"offline"),
++                    }
++                }
++                Err(Malformed) => self.refuse(b"invalid"),
++            }
++        }
++        while !self.output.is_empty() {
++            match self.client.write(&self.output) {
++                Ok(length) => { self.output.drain(..length); }
++                Err(error) if error.kind() == ErrorKind::WouldBlock => return Ok(()),
++                Err(error) => return Err(error),
++            }
++        }
++        if self.closes { Err(ErrorKind::ConnectionAborted.into()) } else { Ok(()) }
++    }
++
++    fn take_answer(&mut self, room: &mut [u8]) -> io::Result<()> {
++        let Some(exchange) = &mut self.exchange else { return Ok(()) };
++        let read = exchange.file.read(room);
++        let Some(line) = &mut exchange.line else {
++            // An answer that breaks off ends the connection before the end of its body
++            let length = read?;
++            if exchange.is_chunked {
++                self.output.extend_from_slice(format!("{length:x}\r\n").as_bytes());
++                self.output.extend_from_slice(&room[..length]);
++                self.output.extend_from_slice(b"\r\n");
++            } else if !exchange.is_head {
++                self.output.extend_from_slice(&room[..length]);
++            }
++            if length == 0 { self.exchange = None; }
++            return Ok(());
++        };
++        let Ok(length @ 1..) = read else {
++            self.refuse(b"uncertain");
++            return Ok(());
++        };
++        line.extend_from_slice(&room[..length]);
++        let Some(end) = line.iter().position(|&byte| byte == b'\n') else { return Ok(()) };
++        let mut line = exchange.line.take().unwrap_or_default();
++        let body = line.split_off(end + 1);
++        let answer = Answer::parse(&line);
++        if let Some(error) = answer.error {
++            self.refuse(error.as_bytes());
++            return Ok(());
++        }
++        self.output.extend_from_slice(format!("HTTP/1.1 {} \r\n", answer.status).as_bytes());
++        let mut has_length = false;
++        for (name, value) in &answer.headers {
++            let is_length = name.eq_ignore_ascii_case("content-length");
++            if is_length && !exchange.is_head || !is_length && (HOP.iter().any(|it| it.eq_ignore_ascii_case(name)) || name.eq_ignore_ascii_case(REFUSED)) { continue; }
++            has_length |= is_length;
++            self.output.extend_from_slice(&latin1(&format!("{name}: {value}\r\n")));
++        }
++        exchange.is_head |= matches!(answer.status, 204 | 304);
++        exchange.is_chunked = !exchange.is_head;
++        if exchange.is_chunked {
++            self.output.extend_from_slice(b"transfer-encoding: chunked\r\n");
++        } else if answer.status == 200 && !has_length {
++            self.output.extend_from_slice(b"content-length: 0\r\n");
++        }
++        self.output.extend_from_slice(b"\r\n");
++        if exchange.is_chunked && !body.is_empty() {
++            self.output.extend_from_slice(format!("{:x}\r\n", body.len()).as_bytes());
++            self.output.extend_from_slice(&body);
++            self.output.extend_from_slice(b"\r\n");
++        }
++        Ok(())
++    }
++
++    fn refuse(&mut self, name: &[u8]) {
++        self.exchange = None;
++        self.closes = true;
++        let name = String::from_utf8_lossy(name);
++        self.output = format!("HTTP/1.1 502 \r\n{REFUSED}: {name}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").into_bytes();
++    }
++}
++
++/// Fields of one connection, not of the request; the device sets its own.
++const HOP: [&str; 10] = [
++    "connection", "content-length", "expect", "host", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade",
++];
++
++struct Malformed;
++
++struct Request<'a> {
++    method: &'a [u8],
++    url: &'a [u8],
++    headers: Vec<(&'a [u8], &'a [u8])>,
++    body: Vec<&'a [u8]>,
++}
++
++/// The first line of `input`, and how long it is with its end.
++fn line_of(input: &[u8]) -> Option<(&[u8], usize)> {
++    let end = input.windows(2).position(|it| it == b"\r\n")?;
++    Some((&input[..end], end + 2))
++}
++
++impl<'a> Request<'a> {
++    /// The request that `input` begins with, and its length there. `None`: not all of it has come.
++    fn parse(input: &'a [u8]) -> Result<Option<(Self, usize)>, Malformed> {
++        let Some(head) = input.windows(4).position(|it| it == b"\r\n\r\n") else { return Ok(None) };
++        let mut lines = input[..head].split(|&byte| byte == b'\n').map(|line| line.trim_ascii_end());
++        let mut first = lines.next().ok_or(Malformed)?.split(|&byte| byte == b' ');
++        let (Some(method), Some(url)) = (first.next(), first.next()) else { return Err(Malformed) };
++        let mut headers = Vec::new();
++        for line in lines {
++            let colon = line.iter().position(|&byte| byte == b':').ok_or(Malformed)?;
++            headers.push((&line[..colon], line[colon + 1..].trim_ascii()));
++        }
++        let field = |name: &str| headers.iter().find(|(it, _)| it.eq_ignore_ascii_case(name.as_bytes())).map(|&(_, value)| value);
++        let number = |digits: &[u8], radix| core::str::from_utf8(digits).ok().and_then(|it| usize::from_str_radix(it.trim(), radix).ok()).ok_or(Malformed);
++        let (mut at, mut body) = (head + 4, Vec::new());
++        if field("transfer-encoding").is_some_and(|it| it.to_ascii_lowercase().ends_with(b"chunked")) {
++            loop {
++                let Some((size, length)) = line_of(&input[at..]) else { return Ok(None) };
++                let size = number(size.split(|&byte| byte == b';').next().unwrap_or(size), 16)?;
++                at += length;
++                if size == 0 { break; }
++                let end = at.checked_add(size).ok_or(Malformed)?;
++                if input.len() < end + 2 { return Ok(None); }
++                body.push(&input[at..end]);
++                at = end + 2;
++            }
++            // Fields after the body, which no exchange has
++            loop {
++                let Some((line, length)) = line_of(&input[at..]) else { return Ok(None) };
++                at += length;
++                if line.is_empty() { break; }
++            }
++        } else if let Some(length) = field("content-length") {
++            let end = at.checked_add(number(length, 10)?).ok_or(Malformed)?;
++            if input.len() < end { return Ok(None); }
++            body.push(&input[at..end]);
++            at = end;
++        }
++        headers.retain(|(name, _)| !HOP.iter().any(|it| it.as_bytes().eq_ignore_ascii_case(name)));
++        Ok(Some((Request { method, url, headers, body }, at)))
++    }
++
++    fn send(&self, open: impl Fn() -> io::Result<File>) -> io::Result<File> {
++        let length: usize = self.body.iter().map(|it| it.len()).sum();
++        let mut line = String::from("{\"method\":");
++        quote(&mut line, self.method);
++        line.push_str(",\"url\":");
++        quote(&mut line, self.url);
++        line.push_str(",\"headers\":[");
++        for (index, (name, value)) in self.headers.iter().enumerate() {
++            line.push_str(if index == 0 { "[" } else { ",[" });
++            quote(&mut line, name);
++            line.push(',');
++            quote(&mut line, value);
++            line.push(']');
++        }
++        line.push_str(&format!("],\"length\":{length}}}\n"));
++        let mut file = open()?;
++        // The device says why it doesn't take a request, so a write that fails is not the end of it
++        let _ = file.write_all(line.as_bytes()).and_then(|()| self.body.iter().try_for_each(|part| file.write_all(part)));
++        Ok(file)
++    }
++}
++
++/// Bytes of a header are characters of Latin 1, as `fetch` has them.
++fn quote(out: &mut String, bytes: &[u8]) {
++    out.push('"');
++    for &byte in bytes {
++        match byte {
++            b'"' | b'\\' => out.extend(['\\', char::from(byte)]),
++            0..0x20 => out.push_str(&format!("\\u{byte:04x}")),
++            _ => out.push(char::from(byte)),
++        }
++    }
++    out.push('"');
++}
++fn latin1(text: &str) -> Vec<u8> {
++    text.chars().map(|it| u8::try_from(it).unwrap_or(b'?')).collect()
++}
++
++/// The first line of an answer.
++#[derive(Default)]
++struct Answer {
++    status: u16,
++    headers: Vec<(String, String)>,
++    error: Option<String>,
++}
++impl Answer {
++    fn parse(line: &[u8]) -> Answer {
++        let mut answer = Answer::default();
++        let read = answer.read(&mut Json(line));
++        if read.is_none() || answer.error.is_none() && answer.status == 0 { answer.error = Some("uncertain".into()); }
++        answer
++    }
++    fn read(&mut self, json: &mut Json<'_>) -> Option<()> {
++        json.each(b'{', b'}', |json| {
++            let name = json.string()?;
++            json.takes(b':').then_some(())?;
++            match &name[..] {
++                "status" => self.status = u16::try_from(json.number()?).ok()?,
++                "error" => self.error = Some(json.string()?),
++                "headers" => json.each(b'[', b']', |json| {
++                    let mut pair = Vec::new();
++                    json.each(b'[', b']', |json| Some(pair.push(json.string()?)))?;
++                    let [name, value] = <[String; 2]>::try_from(pair).ok()?;
++                    Some(self.headers.push((name, value)))
++                })?,
++                _ => { json.string()?; }
++            }
++            Some(())
++        })
++    }
++}
++
++/// As much JSON as such a line has: canonical, so without spaces.
++struct Json<'a>(&'a [u8]);
++impl Json<'_> {
++    fn takes(&mut self, byte: u8) -> bool {
++        let Some(rest) = self.0.strip_prefix(&[byte]) else { return false };
++        self.0 = rest;
++        true
++    }
++    fn each(&mut self, open: u8, close: u8, mut read: impl FnMut(&mut Self) -> Option<()>) -> Option<()> {
++        self.takes(open).then_some(())?;
++        if self.takes(close) { return Some(()); }
++        loop {
++            read(self)?;
++            if self.takes(close) { return Some(()); }
++            self.takes(b',').then_some(())?;
++        }
++    }
++    fn number(&mut self) -> Option<u32> {
++        let length = self.0.iter().take_while(|it| it.is_ascii_digit()).count();
++        let (digits, rest) = self.0.split_at(length);
++        self.0 = rest;
++        core::str::from_utf8(digits).ok()?.parse().ok()
++    }
++    fn string(&mut self) -> Option<String> {
++        self.takes(b'"').then_some(())?;
++        let mut units: Vec<u8> = Vec::new();
++        loop {
++            let (&byte, rest) = self.0.split_first()?;
++            self.0 = rest;
++            match byte {
++                b'"' => return String::from_utf8(units).ok(),
++                b'\\' => {
++                    let (&escape, rest) = self.0.split_first()?;
++                    self.0 = rest;
++                    let it = match escape {
++                        b'n' => '\n',
++                        b't' => '\t',
++                        b'r' => '\r',
++                        b'b' => '\u{8}',
++                        b'f' => '\u{c}',
++                        b'u' => {
++                            let (digits, rest) = self.0.split_at_checked(4)?;
++                            self.0 = rest;
++                            // A half of a pair stands for no character of a header
++                            char::from_u32(u32::from_str_radix(core::str::from_utf8(digits).ok()?, 16).ok()?).unwrap_or('?')
++                        }
++                        other => char::from(other),
++                    };
++                    units.extend_from_slice(it.encode_utf8(&mut [0; 4]).as_bytes());
++                }
++                byte => units.push(byte),
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::net::TcpStream;
++    use std::os::fd::OwnedFd;
++    use std::os::unix::net::UnixStream;
++    use std::sync::mpsc;
++
++    /// A gate whose exchanges come out of the channel.
++    fn gate() -> (TcpStream, mpsc::Receiver<UnixStream>) {
++        let (listener, port) = listen().unwrap();
++        let (give, exchanges) = mpsc::channel();
++        std::thread::spawn(move || serve(&listener, || {
++            let (ours, theirs) = UnixStream::pair()?;
++            give.send(theirs).map_err(|_| ErrorKind::NotFound)?;
++            Ok(File::from(OwnedFd::from(ours)))
++        }));
++        (TcpStream::connect(("127.0.0.1", port)).unwrap(), exchanges)
++    }
++    fn expect(from: &mut impl Read, text: &str) {
++        let mut got = vec![0; latin1(text).len()];
++        from.read_exact(&mut got).unwrap();
++        assert_eq!(got, latin1(text), "{}", String::from_utf8_lossy(&got));
++    }
++
++    #[test]
++    fn passes_requests_on_and_answers_as_they_come() {
++        let (mut client, exchanges) = gate();
++        client.write_all(b"POST https://a.example/x?y HTTP/1.1\r\nHost: a.example\r\nX-A: \"\xfc\"\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r").unwrap();
++        client.write_all(b"\n2;z\r\nde\r\n0\r\n\r\n").unwrap();
++        let mut exchange = exchanges.recv().unwrap();
++        exchange.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
++        let mut line = String::from("{\"method\":\"POST\",\"url\":\"https://a.example/x?y\",\"headers\":[[\"X-A\",\"\\\"\u{fc}\\\"\"]],\"length\":5}\nabcde");
++        let mut got = vec![0; line.len()];
++        exchange.read_exact(&mut got).unwrap();
++        assert_eq!(String::from_utf8(got).unwrap(), line);
++        exchange.write_all("{\"headers\":[[\"content-type\",\"a\\\\b\u{fc}\"],[\"connection\",\"x\"]],\"stat".as_bytes()).unwrap();
++        exchange.write_all(b"us\":201,\"url\":\"https://a.example/x?y\"}\none").unwrap();
++        expect(&mut client, "HTTP/1.1 201 \r\ncontent-type: a\\b\u{fc}\r\ntransfer-encoding: chunked\r\n\r\n3\r\none\r\n");
++        exchange.write_all(b"second").unwrap();
++        expect(&mut client, "6\r\nsecond\r\n");
++        drop(exchange);
++        expect(&mut client, "0\r\n\r\n");
++        // The same connection again
++        client.write_all(b"HEAD http://b.example/ HTTP/1.1\r\n\r\n").unwrap();
++        exchange = exchanges.recv().unwrap();
++        line = "{\"method\":\"HEAD\",\"url\":\"http://b.example/\",\"headers\":[],\"length\":0}\n".into();
++        expect(&mut exchange, &line);
++        exchange.write_all(b"{\"headers\":[[\"content-length\",\"70\"]],\"status\":200,\"url\":\"http://b.example/\"}\n").unwrap();
++        expect(&mut client, "HTTP/1.1 200 \r\ncontent-length: 70\r\n\r\n");
++    }
++
++    #[test]
++    fn says_why_there_is_no_answer() {
++        for (answer, name) in [(&b"{\"detail\":\"no\",\"error\":\"denied\"}\n"[..], "denied"), (b"", "uncertain"), (b"{\"status\"\n", "uncertain")] {
++            let (mut client, exchanges) = gate();
++            client.write_all(b"GET https://a.example/ HTTP/1.1\r\n\r\n").unwrap();
++            exchanges.recv().unwrap().write_all(answer).unwrap();
++            let mut got = String::new();
++            client.read_to_string(&mut got).unwrap();
++            assert!(got.contains(&format!("\r\n{REFUSED}: {name}\r\n")), "{got}");
++        }
++    }
++
++    #[test]
++    fn ends_with_the_side_that_ends() {
++        let (mut client, exchanges) = gate();
++        client.write_all(b"GET https://a.example/ HTTP/1.1\r\n\r\n").unwrap();
++        let mut exchange = exchanges.recv().unwrap();
++        exchange.write_all(b"{\"headers\":[],\"status\":200,\"url\":\"\"}\n").unwrap();
++        expect(&mut client, "HTTP/1.1 200 \r\ntransfer-encoding: chunked\r\n\r\n");
++        drop(client);
++        // The request, then the end: the device stops
++        let mut rest = Vec::new();
++        exchange.read_to_end(&mut rest).unwrap();
++        assert!(rest.ends_with(b"}\n"));
++    }
++
++    #[test]
++    fn knows_who_is_here() {
++        for host in ["localhost", "LOCALHOST", "x.localhost", "127.0.0.1", "[::1]", "0.0.0.0", ""] { assert!(!is_outside(host.as_bytes()), "{host}"); }
++        for host in ["api.example", "localhost.example", "10.0.0.1", "[2001:db8::1]"] { assert!(is_outside(host.as_bytes()), "{host}"); }
++    }
++}
 diff --git a/src/icu/common/putil.rs b/src/icu/common/putil.rs
 index c1142a156..2a929a9f0 100644
 --- a/src/icu/common/putil.rs
@@ -3165,6 +3924,175 @@ index cb1b92bfc..c72c35fbc 100644
      macro(isUntransferable) \
      macro(join) \
      macro(json) \
+diff --git a/src/js/internal/outside.ts b/src/js/internal/outside.ts
+new file mode 100644
+index 000000000..94f746e78
+--- /dev/null
++++ b/src/js/internal/outside.ts
+@@ -0,0 +1,133 @@
++// Sockets to other hosts, for node:net and node:tls. A program here has no network of its own: the device of the person who runs
++// it makes its requests (`src/http/outside.rs`, which `fetch` goes through). So such a socket ends in this process, at a server
++// that makes a `fetch` of each request on it. TLS is the device's, and a client's TLS socket is the plain one with the answers
++// that a verified connection gives. The HTTP clients that work on sockets need nothing else: node:http, node:https and packages.
++const LOCAL = new Set(["", "localhost", "::1", "::", "0.0.0.0", "[::1]"]);
++function isOutside(host: unknown): boolean {
++  if (typeof host !== "string") return false;
++  const name = host.toLowerCase();
++  return (
++    !LOCAL.has(name) &&
++    !name.endsWith(".localhost") &&
++    !name.startsWith("127.") &&
++    !name.startsWith("::ffff:127.") &&
++    name !== require("node:os").hostname().toLowerCase()
++  );
++}
++
++const kPlace = Symbol("kPlace");
++const kOutside = Symbol("kOutside");
++const doors = new Map<string, number>(); // "host:port" -> the port here that stands for it
++const clients = new Map<number, any>(); // the port of a client's end -> its socket, which is told in words what went wrong
++// What belongs to a connection and not to the request, or what `fetch` says itself
++const HOP = new Set(["host", "connection", "keep-alive", "proxy-connection", "transfer-encoding", "te", "trailer", "upgrade", "expect", "content-length"]);
++
++async function answer(request: Request, host: string, port: number, from: number): Promise<Response> {
++  const client = clients.get(from);
++  const secure = port === 443 || client?.encrypted === true;
++  const { pathname, search } = new URL(request.url);
++  const url = `${secure ? "https" : "http"}://${host}${port === (secure ? 443 : 80) ? "" : `:${port}`}${pathname}${search}`;
++  const headers = new Headers();
++  for (const [name, value] of request.headers) if (!HOP.has(name)) headers.append(name, value);
++  // `fetch` would name kinds of its own, and take the answer apart
++  if (!headers.has("accept-encoding")) headers.set("accept-encoding", "identity");
++  try {
++    const { method, body } = request;
++    const got = await Bun.fetch(url, { method, headers, body, redirect: "manual", decompress: false, signal: request.signal, duplex: "half" } as any);
++    const given = new Headers();
++    for (const [name, value] of got.headers) if (!HOP.has(name) || name === "content-length") given.append(name, value);
++    return new Response(got.body, { status: got.status, statusText: got.statusText, headers: given });
++  } catch (error: any) {
++    // The program sees this error itself, in place of a connection that just broke off
++    const failed: any = new Error(`${request.method} ${url}: ${error?.message ?? error}`);
++    failed.code = error?.code ?? "ECONNRESET";
++    failed.syscall = "connect";
++    if (client && !client.destroyed) client.destroy(failed);
++    return Response.error();
++  }
++}
++
++/** The port here that stands for `host:port` there. */
++function door(host: string, port: number): number {
++  const key = `${host}:${port}`;
++  let at = doors.get(key);
++  if (at === undefined) {
++    const server = Bun.serve({
++      port: 0,
++      hostname: "127.0.0.1",
++      idleTimeout: 0,
++      maxRequestBodySize: Number.MAX_SAFE_INTEGER,
++      fetch: (request, server) => answer(request, host, port, server.requestIP(request)?.port ?? 0),
++    });
++    server.unref();
++    doors.set(key, (at = server.port as number));
++  }
++  return at;
++}
++
++/** For node:net: the options that lead `socket` to the door of the host it asked for. */
++function through(socket: any, options: any): any {
++  const host = options.host.toLowerCase(), port = Number(options.port);
++  socket[kPlace] = { host, port };
++  socket.prependOnceListener("connect", () => {
++    const mine = socket.localPort;
++    clients.set(mine, socket);
++    socket.once("close", () => clients.delete(mine));
++  });
++  return { ...options, host: "127.0.0.1", port: door(host, port), lookup: undefined, family: 4, localAddress: undefined, localPort: undefined, autoSelectFamily: false };
++}
++
++let OutsideTLSSocket: any;
++function secureSocket(): any {
++  if (OutsideTLSSocket) return OutsideTLSSocket;
++  const { TLSSocket } = require("node:tls");
++  const cipher = "TLS_AES_128_GCM_SHA256";
++  const answers = {
++    // node:net asks this whether the socket makes TLS itself
++    [Symbol.for("::buntls::")]: undefined,
++    getPeerCertificate(this: any) {
++      const host = this.servername || this[kPlace]?.host, until = new Date(Date.now() + 365 * 86400e3);
++      return { subject: { CN: host }, issuer: { CN: "verified by the device" }, subjectaltname: `DNS:${host}`, valid_from: new Date(0).toUTCString(), valid_to: until.toUTCString() };
++    },
++    getPeerX509Certificate() {}, getX509Certificate() {}, getCertificate: () => ({}),
++    getCipher: () => ({ name: cipher, standardName: cipher, version: "TLSv1.3" }),
++    getProtocol: () => "TLSv1.3", getEphemeralKeyInfo: () => ({}), getFinished() {}, getPeerFinished() {}, getSession() {}, getTLSTicket() {},
++    getSharedSigalgs: () => [], isSessionReused: () => false, setSession() {}, setKeyCert() {}, enableTrace() {}, disableRenegotiation() {},
++    setServername(this: any, name: string) { this.servername = name; },
++    setMaxSendFragment: () => true,
++    renegotiate(_: unknown, done?: (error: null) => void) { if (done) process.nextTick(done, null); return true; },
++    exportKeyingMaterial: (length: number) => Buffer.alloc(Math.min(length, 1 << 16)),
++  };
++  // A socket of node:net in all it does, a TLSSocket to `instanceof`
++  const plain = require("node:net").Socket.prototype;
++  const properties: PropertyDescriptorMap = Object.getOwnPropertyDescriptors(answers);
++  for (const key of Reflect.ownKeys(plain)) if (!(key in properties) && key !== "constructor") properties[key as string] = Object.getOwnPropertyDescriptor(plain, key)!;
++  OutsideTLSSocket = { prototype: Object.create(TLSSocket.prototype, properties) };
++  return OutsideTLSSocket;
++}
++
++/** For tls.connect: the socket if it goes to another host, else undefined. */
++function secure(options: any, done?: () => void): any {
++  const given = options.socket;
++  if (given ? !given[kPlace] && !given[kOutside] : options.path || !isOutside(options.host)) return undefined;
++  const socket = given ?? new (require("node:net").Socket)({ allowHalfOpen: options.allowHalfOpen, highWaterMark: options.highWaterMark, onread: options.onread, signal: options.signal });
++  Object.setPrototypeOf(socket, secureSocket().prototype);
++  const offered = options.ALPNProtocols;
++  Object.assign(socket, { encrypted: true, servername: options.servername || options.host, authorizationError: null, alpnProtocol: Array.isArray(offered) && offered.includes("http/1.1") ? "http/1.1" : false, secureConnecting: true });
++  if (done) socket.once("secureConnect", done);
++  const up = () => {
++    socket.authorized = true;
++    socket.secureConnecting = false;
++    socket.emit("secure");
++    socket.emit("secureConnect");
++  };
++  if (given && !given.connecting) process.nextTick(up);
++  else socket.once("connect", up);
++  if (!given) {
++    if (options.timeout) socket.setTimeout(options.timeout);
++    socket.connect(options);
++  }
++  return socket;
++}
++
++export default { isOutside, through, secure, kOutside };
+diff --git a/src/js/node/net.ts b/src/js/node/net.ts
+index 7b3dab913..b170428c1 100644
+--- a/src/js/node/net.ts
++++ b/src/js/node/net.ts
+@@ -2819,6 +2819,11 @@ function createConnection(...args) {
+ }
+ 
+ function lookupAndConnect(self, options) {
++  const outside = require("internal/outside");
++  if (outside.isOutside(options.host)) {
++    self[outside.kOutside] = true;
++    options = outside.through(self, options);
++  }
+   const { localAddress, localPort } = options;
+   const host = options.host || "localhost";
+   let { port, autoSelectFamilyAttemptTimeout, autoSelectFamily } = options;
+diff --git a/src/js/node/tls.ts b/src/js/node/tls.ts
+index 388288e72..9200a8485 100644
+--- a/src/js/node/tls.ts
++++ b/src/js/node/tls.ts
+@@ -1305,6 +1305,9 @@ function connect(...args) {
+     connectOptions.secureContext = createContext(connectOptions);
+   }
+ 
++  const reached = require("internal/outside").secure(connectOptions, normal[1]);
++  if (reached) return reached;
++
+   const tlssock = new TLSSocket(connectOptions);
+   // A client socket is the caller's from the start, so its errors are theirs
+   // to handle: node releases control before the connection is even started.
 diff --git a/src/js_parser/p.rs b/src/js_parser/p.rs
 index d8d2dd8b9..bef163547 100644
 --- a/src/js_parser/p.rs
@@ -7768,7 +8696,7 @@ index 88a0e2cee..9b7671e89 100644
 +pub use system::patient;
 diff --git a/src/malloc/system.rs b/src/malloc/system.rs
 new file mode 100644
-index 000000000..026ff0b0b
+index 000000000..0b4ebd5c8
 --- /dev/null
 +++ b/src/malloc/system.rs
 @@ -0,0 +1,511 @@
@@ -8532,6 +9460,49 @@ index 595af68c7..18aa3d137 100644
      }
  
      // Windows-only startup. Must run before anything reads
+diff --git a/src/runtime/cli/Arguments.rs b/src/runtime/cli/Arguments.rs
+index be24b19ce..3a02da756 100644
+--- a/src/runtime/cli/Arguments.rs
++++ b/src/runtime/cli/Arguments.rs
+@@ -350,6 +350,10 @@ const RUNTIME_PARAMS_: &[ParamType] = &[
+     parse_param!("--tls-min-v1.3                    Set the default TLS minimum to TLSv1.3"),
+     parse_param!("--tls-max-v1.2                    Set the default TLS maximum to TLSv1.2"),
+     parse_param!("--tls-max-v1.3                    Set the default TLS maximum to TLSv1.3"),
++    // Of versions after this one, which executables have in them. There are no crash reports here (`crash_handler`), and
++    // connections to other hosts are made by the device, which judges their certificates (`src/http/outside.rs`).
++    parse_param!("--no-crash-report-upload"),
++    parse_param!("--tls-extra-distrusted-keys <STR>"),
+     parse_param!("--redis-preconnect                Preconnect to $REDIS_URL at startup"),
+     parse_param!("--sql-preconnect                  Preconnect to PostgreSQL at startup"),
+     parse_param!(
+@@ -573,6 +577,8 @@ pub(crate) const AUTO_REQUIREMENT_ROWS: &[RequirementRow] = {
+         (Long(b"tls-min-v1.3"), Nothing),
+         (Long(b"tls-max-v1.2"), Nothing),
+         (Long(b"tls-max-v1.3"), Nothing),
++        (Long(b"no-crash-report-upload"), Nothing),
++        (Long(b"tls-extra-distrusted-keys"), Nothing),
+         (
+             Long(b"network-family-autoselection-attempt-timeout"),
+             Nothing,
+diff --git a/src/runtime/cli/mod.rs b/src/runtime/cli/mod.rs
+index 46061b6c3..d64a69733 100644
+--- a/src/runtime/cli/mod.rs
++++ b/src/runtime/cli/mod.rs
+@@ -985,6 +985,14 @@ pub(crate) mod command {
+             }
+         }
+ 
++        // Such a file for Linux, which the OS starts with this Bun
++        #[cfg(target_os = "wasi")]
++        if let Some(path) = bun_standalone_graph::linux_program::take_path()
++            && !bun_core::env_var::feature_flag::BUN_BE_BUN::get().unwrap_or(false)
++        {
++            return boot_standalone(bun_standalone_graph::linux_program::load(path), uninit);
++        }
++
+         // bun build --compile entry point
+         if !bun_core::env_var::feature_flag::BUN_BE_BUN::get().unwrap_or(false) {
+             if let Some(graph) = bun_standalone_graph::Graph::from_executable() {
 diff --git a/src/runtime/cli/run_compiled.rs b/src/runtime/cli/run_compiled.rs
 index 2e0df5583..856542ff9 100644
 --- a/src/runtime/cli/run_compiled.rs
@@ -9555,6 +10526,30 @@ index c5f2c2cbb..1d55bafa7 100644
              read_write_loop(src, dest, 0, &mut copied)?;
              Ok(copied)
          }
+diff --git a/src/runtime/webcore/fetch/FetchTasklet.rs b/src/runtime/webcore/fetch/FetchTasklet.rs
+index c8a0d8ad4..842b91d68 100644
+--- a/src/runtime/webcore/fetch/FetchTasklet.rs
++++ b/src/runtime/webcore/fetch/FetchTasklet.rs
+@@ -1347,6 +1347,8 @@ impl FetchTasklet {
+                 progress.connect_errno_name().unwrap_or_else(|| fail.name())
+             }
+             http::Error::TLSHandshakeFailed => "EPROTO",
++            #[cfg(target_os = "wasi")]
++            http::Error::Outside(refusal) => refusal.code(),
+             _ => fail.name(),
+         };
+ 
+@@ -1374,6 +1376,10 @@ impl FetchTasklet {
+             http::Error::TLSHandshakeFailed => BunString::create_format(format_args!(
+                 "{code}: The TLS handshake failed. Does the server speak TLS on this port?"
+             )),
++            #[cfg(target_os = "wasi")]
++            http::Error::Outside(refusal) => {
++                BunString::create_format(format_args!("{code}: {}", refusal.message()))
++            }
+             http::Error::RedirectURLInvalid => BunString::create_format(format_args!(
+                 "{code}: Redirect URL in Location header is invalid."
+             )),
 diff --git a/src/s3_signing/credentials.rs b/src/s3_signing/credentials.rs
 index 6a3660828..3b8adda56 100644
 --- a/src/s3_signing/credentials.rs
@@ -9787,6 +10782,294 @@ index 7aa47f502..9563d3ea3 100644
 -[target.'cfg(unix)'.dependencies]
 +[target.'cfg(any(unix, target_family = "wasm"))'.dependencies]
  bun_analytics.workspace = true
+diff --git a/src/standalone_graph/StandaloneModuleGraph.rs b/src/standalone_graph/StandaloneModuleGraph.rs
+index eceb06974..38bf22831 100644
+--- a/src/standalone_graph/StandaloneModuleGraph.rs
++++ b/src/standalone_graph/StandaloneModuleGraph.rs
+@@ -1240,7 +1240,7 @@ bitflags::bitflags! {
+     }
+ }
+ 
+-const TRAILER: &[u8] = b"\n---- Bun! ----\n";
++pub(crate) const TRAILER: &[u8] = b"\n---- Bun! ----\n";
+ 
+ unsafe extern "C" {
+     fn Bun__WTFStringHashLatin1(ptr: *const u8, len: usize) -> u32;
+diff --git a/src/standalone_graph/lib.rs b/src/standalone_graph/lib.rs
+index 1882f72dd..4f4357206 100644
+--- a/src/standalone_graph/lib.rs
++++ b/src/standalone_graph/lib.rs
+@@ -20,6 +20,8 @@ pub use error::{Error, Result};
+ pub mod StandaloneModuleGraph;
+ pub mod compiled_program;
+ mod executable_file;
++#[cfg(target_os = "wasi")]
++pub mod linux_program;
+ pub mod executable_request;
+ pub mod program_file;
+ pub use compiled_program::{
+diff --git a/src/standalone_graph/linux_program.rs b/src/standalone_graph/linux_program.rs
+new file mode 100644
+index 000000000..2d85a52b8
+--- /dev/null
++++ b/src/standalone_graph/linux_program.rs
+@@ -0,0 +1,256 @@
++//! A Linux executable that `bun build --compile` made, run by this Bun: the file has machine code for another processor,
++//! and its JavaScript in the section `.bun`. What it holds is laid out for 64 bits, with bytecode that only the Bun in
++//! the file reads, so a graph of this Bun is made of the names, the sources and the embedded files.
++
++use bun_core::{Global, StringPointer, ZBox};
++use bun_sys::{Fd, File, O};
++
++use crate::StandaloneModuleGraph::{
++    CompiledModuleGraphFile, Encoding, FileSide, Flags, ModuleFormat, Offsets,
++    StandaloneModuleGraph, TRAILER,
++};
++
++/// `Offsets` where `usize` has 64 bits.
++const OFFSETS_SIZE: usize = 32;
++const RECORD_SIZE: usize = size_of::<CompiledModuleGraphFile>();
++/// The pairs of place and length in a record that go into the graph: name, contents, source map. Then come bytecode,
++/// module info and the path that the bytecode is for.
++const KEPT_PAIRS: usize = 3;
++const PAIRS: usize = 6;
++const _: () = assert!(RECORD_SIZE == PAIRS * 8 + 4);
++/// Of the flags: those that say what the program loads by itself. The others are about records that are left out.
++const KEPT_FLAGS: u32 = Flags::DISABLE_DEFAULT_ENV_FILES.bits()
++    | Flags::DISABLE_AUTOLOAD_BUNFIG.bits()
++    | Flags::DISABLE_AUTOLOAD_TSCONFIG.bits()
++    | Flags::DISABLE_AUTOLOAD_PACKAGE_JSON.bits();
++
++enum Failure {
++    Read(bun_sys::Error),
++    Damaged,
++    NotOfBun,
++    NoSource,
++}
++impl From<bun_sys::Error> for Failure {
++    fn from(error: bun_sys::Error) -> Failure {
++        Failure::Read(error)
++    }
++}
++
++fn u16_at(bytes: &[u8], at: usize) -> usize {
++    usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]))
++}
++fn u32_at(bytes: &[u8], at: usize) -> u32 {
++    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
++}
++fn u64_at(bytes: &[u8], at: usize) -> u64 {
++    u64::from(u32_at(bytes, at)) | u64::from(u32_at(bytes, at + 4)) << 32
++}
++fn pointer_at(bytes: &[u8], at: usize) -> StringPointer {
++    StringPointer {
++        offset: u32_at(bytes, at),
++        length: u32_at(bytes, at + 4),
++    }
++}
++
++fn fill(file: &File, at: u64, bytes: &mut [u8]) -> Result<(), Failure> {
++    match file.pread_all(bytes, at)? == bytes.len() {
++        true => Ok(()),
++        false => Err(Failure::Damaged),
++    }
++}
++fn read(file: &File, at: u64, length: usize) -> Result<Vec<u8>, Failure> {
++    let mut bytes = vec![0; length];
++    fill(file, at, &mut bytes)?;
++    Ok(bytes)
++}
++
++/// Where the section `.bun` begins, and its size.
++fn find_section(file: &File) -> Result<(u64, u64), Failure> {
++    let head = read(file, 0, 64)?;
++    // 64 bits, little endian: Bun makes no others
++    if head[..6] != *b"\x7fELF\x02\x01" {
++        return Err(Failure::NotOfBun);
++    }
++    let [size, count, names] = [0x3a, 0x3c, 0x3e].map(|at| u16_at(&head, at));
++    if size < 64 || names >= count {
++        return Err(Failure::NotOfBun);
++    }
++    let sections = read(file, u64_at(&head, 0x28), size * count)?;
++    let names = &sections[names * size..];
++    let names_length = u64_at(names, 32).min(1 << 20) as usize;
++    let names = read(file, u64_at(names, 24), names_length)?;
++    (sections.chunks_exact(size))
++        .find(|section| {
++            let name = names.get(u32_at(section, 0) as usize..);
++            name.is_some_and(|name| name.starts_with(b".bun\0"))
++        })
++        .map(|section| (u64_at(section, 24), u64_at(section, 32)))
++        .ok_or(Failure::NotOfBun)
++}
++
++struct Copy {
++    from: StringPointer,
++    to: usize,
++}
++
++fn read_graph(file: &File) -> Result<Vec<u8>, Failure> {
++    let (section, size) = find_section(file)?;
++    // The length of what follows, which ends with `Offsets` and `TRAILER`
++    let length = u64_at(&read(file, section, 8)?, 0);
++    let end_size = OFFSETS_SIZE + TRAILER.len();
++    let held = length
++        .checked_sub(end_size as u64)
++        .filter(|_| length <= size.saturating_sub(8))
++        .ok_or(Failure::Damaged)?;
++    let payload = section + 8;
++    let end = read(file, payload + held, end_size)?;
++    let table_at = pointer_at(&end, 8);
++    let entry_point_id = u32_at(&end, 16);
++    let arguments = pointer_at(&end, 20);
++    let flags = Flags::from_bits_truncate(u32_at(&end, 28));
++    let is_inside = |it: StringPointer| u64::from(it.offset) + u64::from(it.length) <= held;
++    if !end.ends_with(TRAILER)
++        || !is_inside(table_at)
++        || !is_inside(arguments)
++        || table_at.length as usize % RECORD_SIZE != 0
++        || entry_point_id as usize >= table_at.length as usize / RECORD_SIZE
++    {
++        return Err(Failure::Damaged);
++    }
++    let mut table = read(file, payload + u64::from(table_at.offset), table_at.length as usize)?;
++
++    // First where everything goes, so that the large parts are read once and to where they stay.
++    let (mut copies, mut total) = (Vec::new(), 0usize);
++    let mut place = |from: StringPointer| -> StringPointer {
++        if from.length == 0 {
++            return StringPointer::default();
++        }
++        let to = total;
++        copies.push(Copy { from, to });
++        // A NUL behind it, and an even place for UTF-16
++        total = (to + from.length as usize + 1).next_multiple_of(8);
++        StringPointer {
++            offset: to as u32,
++            length: from.length,
++        }
++    };
++    for (index, record) in table.chunks_exact_mut(RECORD_SIZE).enumerate() {
++        let pairs: [StringPointer; PAIRS] = core::array::from_fn(|n| pointer_at(record, n * 8));
++        let [encoding, loader, format, side] = [48, 49, 50, 51].map(|at| record[at]);
++        if !pairs[..KEPT_PAIRS].iter().all(|&pair| is_inside(pair))
++            || encoding > Encoding::Utf16 as u8
++            || loader > bun_ast::Loader::GlobalCss as u8
++            || format > ModuleFormat::Cjs as u8
++            || side > FileSide::Client as u8
++        {
++            return Err(Failure::Damaged);
++        }
++        // Compiled ahead of time, or of bytecode alone
++        let is_entry_point = index == entry_point_id as usize;
++        if pairs[1].length == 0 && (is_entry_point || pairs[3].length != 0) {
++            return Err(Failure::NoSource);
++        }
++        for (n, pair) in pairs.into_iter().enumerate() {
++            let pair = match n < KEPT_PAIRS {
++                true => place(pair),
++                false => StringPointer::default(),
++            };
++            record[n * 8..][..4].copy_from_slice(&pair.offset.to_le_bytes());
++            record[n * 8 + 4..][..4].copy_from_slice(&pair.length.to_le_bytes());
++        }
++    }
++    let compile_exec_argv_ptr = place(arguments);
++    let modules_ptr = StringPointer {
++        offset: total as u32,
++        length: table.len() as u32,
++    };
++    let byte_count = total + table.len();
++    let offsets = Offsets {
++        byte_count,
++        modules_ptr,
++        entry_point_id,
++        compile_exec_argv_ptr,
++        flags: Flags::from_bits_truncate(flags.bits() & KEPT_FLAGS),
++    };
++    let mut graph = vec![0; byte_count + size_of::<Offsets>() + TRAILER.len()];
++    for Copy { from, to } in copies {
++        fill(
++            file,
++            payload + u64::from(from.offset),
++            &mut graph[to..][..from.length as usize],
++        )?;
++    }
++    let end = [&table[..], bun_core::bytes_of(&offsets), TRAILER].concat();
++    graph[total..].copy_from_slice(&end);
++    Ok(graph)
++}
++
++/// The program in the file at `path`. Exits where there is none that can run here.
++#[cold]
++#[inline(never)]
++pub fn load(path: &[u8]) -> &'static StandaloneModuleGraph {
++    let graph = File::openat(Fd::cwd(), path, O::RDONLY | O::CLOEXEC, 0)
++        .map_err(Failure::Read)
++        .and_then(|file| read_graph(&file))
++        .and_then(|graph| {
++            let graph = graph.leak();
++            match StandaloneModuleGraph::from_payload(graph.as_mut_ptr(), graph.len(), None) {
++                Ok(Some(graph)) => Ok(graph),
++                _ => Err(Failure::Damaged),
++            }
++        });
++    let failure = match graph {
++        Ok(graph) => return graph,
++        Err(failure) => failure,
++    };
++    let path = bun_core::fmt::quote(path);
++    match failure {
++        Failure::Read(error) => {
++            bun_core::output::err(error, "could not read {}", (path,));
++        }
++        Failure::Damaged => {
++            bun_core::err_generic!(
++                "{} is damaged, or made by a version of Bun whose programs this one can't read",
++                path
++            );
++        }
++        Failure::NotOfBun => bun_core::err_generic!("{} is no program made by Bun", path),
++        Failure::NoSource => {
++            bun_core::err_generic!(
++                "{} has only machine code for another processor, and no JavaScript to run in its place",
++                path
++            );
++            bun_core::note!("a version from before its maker compiled it ahead of time may have");
++        }
++    }
++    Global::exit(126)
++}
++
++/// `bun --chronolog-standalone FILE ARGS…`: `argv` without the two, and `FILE` as the executable. `None`: not asked for.
++#[must_use]
++pub fn take_path() -> Option<&'static [u8]> {
++    const FLAG: &[u8] = b"--chronolog-standalone";
++    let mut argv = bun_core::argv().to_vec();
++    let place = 1 + bun_core::bun_options_argc();
++    if argv.get(place)?.as_bytes() != FLAG {
++        return None;
++    }
++    argv.remove(place);
++    if place == argv.len() {
++        bun_core::err_generic!("--chronolog-standalone requires a path");
++        Global::exit(1);
++    }
++    let path = argv.remove(place).as_bytes();
++    let absolute = match path {
++        [b'/', ..] => ZBox::from_bytes(path),
++        _ => {
++            let folder = bun_sys::getcwd_alloc().ok();
++            let folder = folder.as_ref().map_or(&b"/"[..], |it| it.as_bytes());
++            bun_paths::Path::resolve(&[folder, path]).to_zbox()
++        }
++    };
++    bun_core::set_self_exe_path(absolute);
++    static ARGV: bun_core::Once<&[&bun_core::ZStr]> = bun_core::Once::new();
++    bun_core::set_argv(ARGV.get_or_init(|| argv.leak()));
++    Some(path)
++}
 diff --git a/src/sys/Error.rs b/src/sys/Error.rs
 index 747526734..766693890 100644
 --- a/src/sys/Error.rs

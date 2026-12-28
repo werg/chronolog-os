@@ -72,6 +72,22 @@ The C++ is built with vector instructions, but Clang doesn't make any of loops b
 reads a comparison of half a vector as one of the whole vector, and Highway's table lookups used bytes that are out of
 range. `bun.patch` and `port/patches/highway/` go around both, and `compress.ts` fails without them.
 
+### Requests to other hosts
+
+A program in the OS has no network of its own: the device of the person who runs it makes its HTTPS requests, through
+`/dev/http` ([Network access](../../docs/AGENTIC_SANDBOX_GUIDE.md#give-a-sandbox-network-access)). `src/http/outside.rs`
+is a proxy inside the program, on a thread, that `fetch` and `bun install` use for every host but this one; TLS is the
+device's. `node:http`, `node:https` and packages with sockets of their own reach it by `src/js/internal/outside.ts`, as
+in our Node (`packages/nodejs/lib/outside.js`). Only HTTP goes out. `os.mts` runs `bun.wasm` as a job with a device that
+answers from a made-up site; `port/test/outside.ts` is the test with it.
+
+### Programs that Bun compiled for Linux
+
+`bun build --compile` appends a program's JavaScript to a Linux build of Bun. `bun --chronolog-standalone FILE ARGS…`
+leaves the machine code alone and runs that JavaScript (`src/standalone_graph/linux_program.rs`, `port/test/standalone.ts`).
+A program compiled ahead of time (AOT) has none: it is refused with that reason. What the program loads by `bun:ffi` is
+machine code too, so it fails when it is reached.
+
 ### Child processes
 
 `Bun.spawn`, `spawnSync`, `Bun.$` and `node:child_process` are Bun's own code over `link/spawn.c`: the C library's
