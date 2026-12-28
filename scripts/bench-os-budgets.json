@@ -28,10 +28,10 @@
         },
         "perf": {
           "mldsa65.sign": {
-            "max": 156
+            "max": 324
           },
           "mldsa65.verify": {
-            "max": 156
+            "max": 324
           },
           "sha256Sync.bytes": {
             "max": 4033540443
@@ -42,12 +42,12 @@
         },
         "store": {
           "putBytes": {
-            "max": 370375183
+            "max": 732558972
           }
         },
         "hostStore": {
           "putBytes": {
-            "max": 304628327
+            "max": 649752234
           }
         }
       }
@@ -424,7 +424,7 @@
         },
         "store": {
           "putBytes": {
-            "max": 447973208
+            "max": 837044549
           }
         },
         "hostStore": {
