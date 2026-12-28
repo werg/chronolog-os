@@ -533,6 +533,7 @@ fn rg_follows_links_only_with_l_and_searches_what_a_rule_takes_back() {
     };
     check("-l hit", 0, ".env.example\n.github/ci\nd/in\n", "");
     check("--sortr path -l hit", 0, "d/in\n.github/ci\n.env.example\n", "");
+    check("-L --no-follow --hidden --no-hidden --no-ignore --ignore --json --no-json -F --no-fixed-strings -l 'h.t'", 0, ".env.example\n.github/ci\nd/in\n", "");
     // By time, the oldest first; those of one time by their paths
     for (at, file) in [(3, ".env.example"), (1, "d/in"), (3, ".github/ci")] {
         std::fs::File::options().write(true).open(root.join(file)).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at)).unwrap();

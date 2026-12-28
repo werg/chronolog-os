@@ -134,8 +134,23 @@ impl Options {
             "replace" => self.replace = Some(value.to_string()),
             "file" => self.pattern_files.push(value.to_string()),
             "follow" => self.walk.follow = true,
+            // Each takes back what the flag without `no-` asked for, or the one with it
+            "no-follow" => self.walk.follow = false,
+            "no-hidden" => self.walk.hidden = false,
+            "ignore" | "ignore-vcs" => self.walk.no_ignore = false,
+            "ignore-parent" => self.walk.no_ignore_parent = false,
+            "no-fixed-strings" => self.fixed = false,
+            "no-invert-match" => self.invert = false,
+            "no-multiline" => self.multiline = false,
+            "no-multiline-dotall" => self.dotall = false,
+            "no-binary" => self.binary = false,
+            "no-text" => self.text = false,
+            "no-trim" => self.trim = false,
+            "no-stats" => self.stats = false,
+            "messages" => self.messages = true,
+            "no-json" => if self.mode == Mode::Json { self.mode = Mode::Lines },
             // What these ask for is what happens anyway
-            "no-config" => {}
+            "no-config" | "no-sort-files" | "no-pre" | "no-encoding" | "no-search-zip" | "no-pcre2" => {}
             "threads" => {
                 number()?;
             }
