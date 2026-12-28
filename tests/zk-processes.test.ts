@@ -8,7 +8,7 @@ import test from 'node:test'
 import { casRef, ContentAddressedStore, MemoryBytesStore, putBlobDag } from '@chronolog/peer-session/kernel'
 import { runCli } from '../packages/wasm-os/src/cli.ts'
 import {
-  checkProvable, proveProcess, verifyProcessProof, verifyProcessProofInProcess, ZK_PROOF_FORMAT, ZK_WASM_PATH, type DescribedRun,
+  checkProvable, imageModuleRoots, proveProcess, verifyProcessProof, verifyProcessProofInProcess, ZK_PROOF_FORMAT, ZK_WASM_PATH, type DescribedRun,
 } from '../packages/wasm-os/src/zk.ts'
 import { ownedTempDir } from './temp-dir.ts'
 import { ASKS_ENVIRONMENT, flipped, replaceBlob, SHOUT } from './zk-fixture.ts'
@@ -115,6 +115,20 @@ test('chronolog zk check says what a proof of this run would state, or why there
   await assert.rejects(check('--memory=-100'), /ZK_CLI_INVALID_INT/u)
   await assert.rejects(runCli(['zk', 'check', '--', file('asks.wasm')]), /WASM_NATIVE_NO_PROOF: .*environ_sizes_get/u)
   await assert.rejects(runCli(['zk', 'prove', '--out', file('none.json'), '--', file('asks.wasm')]), /WASM_NATIVE_NO_PROOF: .*environ_sizes_get/u)
+})
+
+test('with --prover a run goes to the machine\'s prover', async () => {
+  await assert.rejects(runCli(['zk', 'check', '--prover', file('no-prover'), '--', file('shout.wasm')]), /WASM_NATIVE_PROVER_FAILED: .*ENOENT/u)
+  await assert.rejects(runCli(['zk', 'prove', '--prover', file('no-prover'), '--out', file('none.json'), '--', file('shout.wasm')]), /WASM_NATIVE_PROVER_FAILED: .*ENOENT/u)
+})
+
+test('the image\'s list of module roots is read from its folder, where it has one', async () => {
+  assert.equal(imageModuleRoots(dir), undefined)
+  await writeFile(file('module-roots.txt'), `${'ab'.repeat(32)} 0 ${'cd'.repeat(35)}\n`)
+  assert.deepEqual([...imageModuleRoots(dir)!.keys()], [`${'ab'.repeat(32)} 0 205`])
+  await writeFile(file('module-roots.txt'), 'no line of a list\n')
+  assert.throws(() => imageModuleRoots(dir), /MODULE_ROOTS_INVALID/u)
+  await rm(file('module-roots.txt'))
 })
 
 test('a run that checks a proof of a public program has no proof itself', async () => {

@@ -2,10 +2,11 @@
 //! Proofs of `wasi-proc-v3` command runs (docs/ZK_PROCESSES.md).
 //!
 //! `proveProcess` runs a command once with Chronolog's runtime (`runWasiProcessForProof`) and proves
-//! that run with Chronolog's Wasm-native prover, on this thread. The result is a self-contained
+//! that run with Chronolog's Wasm-native prover. The result is a self-contained
 //! `chronolog-wasi-process-proof/v3` bundle: the certificate, its proof, and the run, of which the
-//! proof shows only the name. The prover takes only programs that use their arguments, standard input
-//! and the two outputs.
+//! proof shows only the name. The prover on this thread takes only programs that use their arguments,
+//! standard input and the two outputs. With the machine's own prover (`prover`) a run may use files,
+//! packages and processes.
 //!
 //! `verifyProcessProof` checks a bundle with Chronolog's pinned checker. `verifyProcessProofInProcess`
 //! runs the `zk` WASI command, the same bytes the shell's `/pkg/zk` runs, as a `wasi-proc-v3` process
@@ -13,9 +14,13 @@
 
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   adoptWasiProcessProof,
+  checkWasmNative,
   executeWasiProcV3,
+  parseModuleRoots,
   proveWasmNative,
   putWasiProcessProof,
   readWasiProcV3Descriptor,
@@ -31,14 +36,17 @@ import {
   wasiProcessProofBundle,
   wasiProcessReads,
   wasmNativeAsk,
+  type ModuleRoots,
   type OpenFields,
   type WasiProcessProof,
   type WasiProcessRun,
 } from '@chronolog/materializer'
+import { checkWasmNativeWith, proveWasmNativeWith } from '@chronolog/materializer/native-prover'
 import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import type { ContentAddressedStore as KernelCas } from '@chronolog/peer-session/kernel'
 import { optionalArtifactPath } from './optional-artifacts.ts'
+import { PREINSTALLED_DIR } from './os.ts'
 import { answersOfRecord, outputRootOf, putBundleContent, readRunBundle, storeOfBundle, verdictOn, type RunCheck } from './run-record.ts'
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -131,6 +139,11 @@ export interface RunSpec {
   place?: Uint8Array
   context?: Parameters<typeof runWasiProcessForProof>[0]['context']
   partition?: Parameters<typeof runWasiProcessForProof>[0]['partition']
+  /**
+   * The path of this machine's `chronolog-wasm-native-prover` (Chronolog's `proofs/wasm-native/native`, built with
+   * cargo). Without it the prover on this thread is asked, which takes less.
+   */
+  prover?: string
 }
 
 /** Runs a command, or a recorded run again, with Chronolog's runtime: the run its proof must name. */
@@ -163,19 +176,14 @@ const moduleOf = (run: WasiProcessRun) => new Uint8Array(Buffer.from(run.input.m
 
 /**
  * Whether this run can be proved, in seconds: runs it, and has the prover run it too without making
- * the proof. Returns the run as a proof would show it, or throws `WASI_PROCESS_NOT_PROVABLE` or
- * `WASM_NATIVE_NO_PROOF` with the reason. A run too long for the prover's memory shows only when it is proved.
+ * the proof. Returns the run as a proof would show it, or throws `WASI_PROCESS_NOT_PROVABLE`,
+ * `WASM_NATIVE_NO_PROOF` or `WASM_NATIVE_TOO_LARGE` with the reason.
  */
 export async function checkProvable(spec: RunSpec): Promise<DescribedRun> {
   const { cas, matCas } = createMaterializerCas()
   const recorded = await recordRun(cas, matCas, spec)
-  // The prover has no call for this. Asked with a salt and no memory to prove in, it stops after the run with this reason
-  const salted = { ...recorded, input: { ...recorded.input, saltHex: '01'.repeat(32) } }
-  try {
-    await proveWasmNative(wasmNativeAsk(salted, moduleOf(recorded)), 0)
-  } catch (error) {
-    if (!(error as Error).message.endsWith('less room than the smallest proof takes')) throw error
-  }
+  if (spec.prover === undefined) await checkWasmNative(wasmNativeAsk(recorded, moduleOf(recorded)))
+  else await checkWasmNativeWith(spec.prover, recorded, { workDir: tmpdir() })
   return describeRun(recorded.stated.run, recorded.fields)
 }
 
@@ -186,22 +194,30 @@ export interface ProveProcessOptions extends RunSpec {
 
 /**
  * Prove one command run. Returns the `chronolog-wasi-process-proof/v3` bundle (certificate and
- * blobs, what `zk verify` reads) and the run as the bundle's owner knows it. Proving takes this
- * thread, seconds to a minute, and up to 3 GB of memory.
+ * blobs, what `zk verify` reads) and the run as the bundle's owner knows it. On this thread proving
+ * takes seconds to a minute and up to 3 GB of memory; with `prover` up to many minutes and more.
  */
 export async function proveProcess({ open, ...spec }: ProveProcessOptions) {
   const { cas, matCas } = createMaterializerCas()
   const recorded = await recordRun(cas, matCas, spec)
-  const certify = (proof: Uint8Array) => putWasiProcessProof(matCas, { proof, run: recorded, ...(open === undefined ? {} : { open }) })
+  const certify = ({ proof, modules }: { proof: Uint8Array, modules?: Parameters<typeof putWasiProcessProof>[1]['modules'] }) =>
+    putWasiProcessProof(matCas, { proof, run: recorded, ...(modules === undefined ? {} : { modules }), ...(open === undefined ? {} : { open }) })
   // A certificate that cannot be made is refused here, not after the proving
-  await certify(new Uint8Array())
+  await certify({ proof: new Uint8Array() })
+  const proved = spec.prover === undefined
+    ? await proveHere(recorded)
+    : await proveWasmNativeWith(spec.prover, recorded, matCas, { workDir: tmpdir() })
+  return {
+    bundle: await wasiProcessProofBundle(matCas, await certify(proved)),
+    run: describeRun(recorded.stated.run, recorded.fields),
+  }
+}
+
+async function proveHere(recorded: WasiProcessRun): Promise<{ proof: Uint8Array }> {
   const proved = await proveWasmNative(wasmNativeAsk(recorded, moduleOf(recorded)))
   // The prover ran the program itself
   if (!Buffer.from(proved.run).equals(recorded.stated.run)) throw new Error('ZK_PROOF_RUN_MISMATCH: the prover proved another run')
-  return {
-    bundle: await wasiProcessProofBundle(matCas, await certify(proved.proof)),
-    run: describeRun(recorded.stated.run, recorded.fields),
-  }
+  return { proof: proved.proof }
 }
 
 /** Parse a bundle and load every blob into a fresh store, checking each against its CAS ref. */
@@ -240,6 +256,23 @@ type LibraryProofOptions = NonNullable<Parameters<typeof verifyWasiProcessProof>
 
 /** What a caller trusts beside the checker: hidden programs, and roots of modules too large for it. */
 export type ProofTrust = Pick<LibraryProofOptions, 'hiddenPrograms' | 'moduleRoots'>
+/**
+ * The list by which a device knows the image's larger programs and libraries when it checks a proof (Chronolog's
+ * `moduleRoots`), from the image in `dir`: without it a proof of a shell, Node.js or CPython is refused. It is trusted
+ * like the checker, so it comes with the image and never from a log. A session takes it as
+ * `derive.processProofs.moduleRoots`. Undefined where the image has none.
+ */
+export function imageModuleRoots(dir = PREINSTALLED_DIR): ModuleRoots | undefined {
+  const path = join(dir, 'module-roots.txt')
+  return existsSync(path) ? parseModuleRoots(readFileSync(path, 'utf8')) : undefined
+}
+
+/** What the caller trusts, and the image's list where they name none. */
+function withImageRoots<T extends ProofTrust>(trust: T): T {
+  const moduleRoots = trust.moduleRoots ?? imageModuleRoots()
+  return moduleRoots === undefined ? trust : { ...trust, moduleRoots }
+}
+
 /** `expect`: fields the run has to have, byte for byte (`wasiProcessQuestion` makes those of a command). `place`: what the proof has to be for. */
 export interface VerifyProcessProofOptions extends Pick<LibraryProofOptions, 'hiddenPrograms' | 'moduleRoots' | 'expect' | 'place'> {}
 
@@ -254,7 +287,7 @@ export async function checkRunProof(value: unknown, proof: string | object, { kn
   const { cas: matCas, certificate } = await loadBundle(proof, cas as unknown as ContentAddressedStore)
   return verdictOn(bundle, async () => {
     const descriptor = await readWasiProcV3Descriptor(matCas, record.fn, 'any')
-    const { output, observed } = await adoptWasiProcessProof(matCas, 'any', descriptor, record.inputs, certificate, trust)
+    const { output, observed } = await adoptWasiProcessProof(matCas, 'any', descriptor, record.inputs, certificate, withImageRoots(trust))
     // The proof names what the run read: that has to be what this record's drive and answers hold
     const answers = answersOfRecord(record)
     const same = await validateWasiProcV3Reads(matCas, 'any', record.context, observed as unknown as Parameters<typeof validateWasiProcV3Reads>[3], answers.queryTopic)
@@ -271,7 +304,7 @@ export async function checkRunProof(value: unknown, proof: string | object, { kn
  */
 export async function verifyProcessProof(bundle: string | object, options: VerifyProcessProofOptions = {}): Promise<DescribedRun & { readonly open: OpenFields }> {
   const { cas, certificate } = await loadBundle(bundle)
-  const { run, open } = await verifyWasiProcessProof(cas, certificate, options).catch((error: unknown) => {
+  const { run, open } = await verifyWasiProcessProof(cas, certificate, withImageRoots(options)).catch((error: unknown) => {
     throw new Error(`ZK_PROOF_INVALID: ${(error as Error).message}`, { cause: error })
   })
   return { ...describeRun(run.run, open), open }

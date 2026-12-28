@@ -26,7 +26,7 @@ export const IMAGE_DIR = join(repo, 'packages/nix-autoport')
 export const IMAGE_PIN = join(repo, 'packages/image/image.json')
 export const IMAGE_FORMAT = 'chronolog-os-image/v2'
 /** What the image has at its top besides artifacts/ and jobs/. */
-export const IMAGE_INDEXES = ['preinstalled.json', 'jobs.json', 'python.json', 'clang.json', 'rust.json', 'node.json', 'bun.json', 'tool-builds.json']
+export const IMAGE_INDEXES = ['preinstalled.json', 'jobs.json', 'python.json', 'clang.json', 'rust.json', 'node.json', 'bun.json', 'tool-builds.json', 'module-roots.txt']
 /** Which image is in a folder, and the digest of each of its files. */
 export const IMAGE_STAMP = '.image-fetched'
 /** The packages that `nix shell` finds, which are those of the image and a few more: scripts/build-nix-catalogue.ts makes it. */

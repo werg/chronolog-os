@@ -49,7 +49,8 @@ chronolog zk prove [--stdin file] [--env K=V]... [--fuel N] [--memory N] [--plac
   (--salt, 32 random bytes, hides the run but for the fields that --open names)
 chronolog zk verify <bundle.json> [--place hex] [--trust hex]
   [--run run.json]                                       (whether it proves what this recorded run claims)
-  (check and prove also take --run run.json, from "chronolog run export", in place of a program)
+  (check and prove also take --run run.json, from "chronolog run export", in place of a program, and --prover <path>
+  to the machine's chronolog-wasm-native-prover for runs that use files, packages or processes; else CHRONOLOG_WASM_NATIVE_PROVER)
 Options: --manifest path --lock path --store path`
 const encode = (value: unknown) => JSON.stringify(value, null, 2) + '\n'
 const json = async (path: string) => JSON.parse(await readFile(path, 'utf8'))
@@ -106,7 +107,7 @@ async function runZk(args: string[]) {
       fuel: { type: 'string', default: '1000000000' }, memory: { type: 'string', default: String(16 * 1024 * 1024) },
       out: { type: 'string', default: 'proof.json' }, trust: { type: 'string' },
       salt: { type: 'string' }, open: { type: 'string', multiple: true }, place: { type: 'string' }, run: { type: 'string' },
-      store: { type: 'string', default: '.chronolog/packages.sqlite' },
+      store: { type: 'string', default: '.chronolog/packages.sqlite' }, prover: { type: 'string' },
     },
   })
   const [action, ...rest] = positionals
@@ -122,6 +123,7 @@ async function runZk(args: string[]) {
     return run
   }
   const [command, ...commandArgs] = rest
+  const prover = values.prover ?? process.env.CHRONOLOG_WASM_NATIVE_PROVER
   if (action !== 'check' && action !== 'prove' || (command === undefined) === (values.run === undefined)) throw new Error(help)
   const spec = {
     ...(command === undefined ? { run: JSON.parse(await readFile(values.run!, 'utf8')) } : {
@@ -131,6 +133,7 @@ async function runZk(args: string[]) {
     }),
     ...(values.salt === undefined ? {} : { salt: wasiProcessSaltFromHex(values.salt) }),
     ...place,
+    ...(prover === undefined ? {} : { prover }),
   }
   if (action === 'check') return checkProvable(spec)
   const { bundle, run } = await proveProcess({ ...spec, ...(values.open === undefined ? {} : { open: values.open as unknown as OpenRunFields }) })

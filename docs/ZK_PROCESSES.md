@@ -72,7 +72,14 @@ adds the proven stdout and stderr, so a pipeline can take a proven result instea
 `--trust` names a hidden program that you have checked yourself. No certificate made here hides its program.
 
 Programmatically, `packages/wasm-os/src/zk.ts` offers:
-- `checkProvable(spec)` and `proveProcess(spec)`;
+- `checkProvable(spec)` and `proveProcess(spec)`. The prover that runs on the calling thread takes a program that uses
+  its arguments, standard input and the two outputs. A run that uses files, packages or other processes, such as a
+  recorded command of an OS (`spec.run`), needs the machine's prover: `spec.prover`, `--prover` or
+  `CHRONOLOG_WASM_NATIVE_PROVER` is the path of `chronolog-wasm-native-prover`, which `cargo build --release` makes in
+  Chronolog's `proofs/wasm-native/native`;
+- `imageModuleRoots()`: the list by which a device knows the image's programs over 1,000,000 bytes (shell, Node.js,
+  CPython). `verifyProcessProof` and `checkRunProof` use it unless `moduleRoots` is given; a session that checks proofs
+  takes it as `derive.processProofs.moduleRoots`;
 - `verifyProcessProof(bundle, { expect, place, hiddenPrograms, moduleRoots })`, which runs Chronolog's
   `verifyWasiProcessProof`. `expect` has fields the run must have, as bytes: Chronolog's `wasiProcessQuestion` makes those
   of a command;
