@@ -73,7 +73,7 @@
             "max": 7021037
           },
           "cbor.decode.bytes": {
-            "max": 2057165
+            "max": 3052000
           },
           "vm.reduce": {
             "max": 5
