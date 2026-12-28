@@ -236,7 +236,7 @@ export const ERROR_MESSAGES = Object.freeze(({
   'proc:not_running': conflict('That program is not running.', 'Start it again.'),
   'proc:input_moved': conflict('The program received other input first.', 'Check the terminal before typing again.'),
   'proc:invalid_input_position': invalid('The terminal sent an invalid input position.', 'Reopen the terminal and try again.'),
-  'proc:input_pending': conflict('This program has not read your last input yet.', 'Wait a moment, then type again.'),
+  'proc:input_pending': conflict('This program waits for input, and there is none for it now.', 'Look at its current state, then type.'),
   'proc:http_pending': conflict('This program is waiting for a network answer.', 'Wait for it, or press Ctrl-C to stop it.'),
   'proc:deadline_not_due': conflict('This program is still waiting for its timer.', 'Wait a moment.'),
   'proc:clock_regression': conflict('This device’s clock is behind the page’s.', 'Check your device’s clock, then try again.'),

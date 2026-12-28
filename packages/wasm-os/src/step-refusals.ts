@@ -29,6 +29,15 @@ function wasRefused(error: unknown) {
   return outcome === 'rejected' || refused === true || [code, reason].some(text => typeof text === 'string' && text.startsWith('proc:'))
 }
 
+/**
+ * Whether the log refused this because the process is no longer where it was: another device stepped it, an answer from outside
+ * did (then its input is read already), or it ended.
+ */
+export function movedOn(error: unknown): boolean {
+  const { outcome, reason } = ((error ?? {}) as { outcome?: unknown, reason?: unknown })
+  return outcome === 'rejected' && /^proc:(?:continuation_fenced|input_pending|terminated|already_terminated|unknown_pid)$/u.test(String(reason))
+}
+
 /** What a step of `proc` starts from: a refused step is the same step while this is the same. */
 export function stepBasis(proc: object) {
   const { incarnation, step, checkpointRoot, stateRoot, status, pendingContinuation, nextDeadlineMs } = (proc as Partial<import('./shapes.ts').ProcRecord>)

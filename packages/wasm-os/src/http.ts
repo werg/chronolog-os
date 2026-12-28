@@ -15,7 +15,7 @@ import { canonicalJson } from '@chronolog/peer-session/browser'
 import { casRefPattern, checkHttpRequest, credentialHeaders, httpRequestOrigin, validId } from './http-policy.ts'
 import { readDriveRange } from './drive-read.ts'
 import { base64ToBytes, bytesToBase64 } from './base64.ts'
-import { failsAlways, stepRefusals } from './step-refusals.ts'
+import { failsAlways, movedOn, stepRefusals } from './step-refusals.ts'
 
 export { httpRequestOrigin } from './http-policy.ts'
 
@@ -608,8 +608,7 @@ export function createEgressGateway(app: GatewayApp, {
   async function writeProc(operationId: string, command: string, args: Record<string, unknown>) {
     const updates: LogTopicUpdate[] = [{ topic: procTopic, input: { command, arguments: args } }]
     try { await write({ operationId, updates }) } catch (error) {
-      const refused = (error as { outcome?: string, reason: string })
-      if (refused.outcome !== 'rejected' || !/^proc:(continuation_fenced|terminated|already_terminated|unknown_pid)$/u.test(refused.reason)) throw error
+      if (!movedOn(error)) throw error
     }
   }
 

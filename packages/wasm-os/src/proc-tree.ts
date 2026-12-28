@@ -9,7 +9,7 @@ import { observeOperation, write } from './operation.ts'
 import { sha256Hex } from './internal/util.ts'
 import { COMMAND_SENDERS, isProcessTreeTopic, PROCESS_TREE_PREFIX, processTreeTopic, RUN_CLOCK } from './jobs.ts'
 import { REDUCERS } from './reducers.generated.ts'
-import { overBudget, stepBasis, stepRefusals } from './step-refusals.ts'
+import { movedOn, overBudget, stepBasis, stepRefusals } from './step-refusals.ts'
 import { sliceFuel } from './slice-fuel.ts'
 import { processRefusal } from './proc-interactions.ts'
 import { createTypedInput, isLongInput } from './typed-input.ts'
@@ -462,8 +462,6 @@ async function inspectSchedule(app: Pick<OsApp, 'query'>, topic: string, nowMs: 
   return { due, deadline }
 }
 
-/** Refusals that say that the process is not where it was. */
-const MOVED_ON = /^proc:(?:continuation_fenced|terminated|already_terminated|unknown_pid)$/u
 /**
  * End a process whose step writes more than the page takes at once, as a crash ends a program: every
  * device refuses that step, so it would wait for ever. Only while it still is where that step began.
@@ -477,8 +475,7 @@ async function endOverBudget(app: OsApp, { topic, proc: { pid, incarnation, stat
     })
   } catch (error) {
     // Another device was faster, or the process moved on
-    const { outcome, reason } = (error as { outcome?: unknown, reason?: unknown })
-    if (outcome !== 'rejected' || !MOVED_ON.test(String(reason))) throw error
+    if (!movedOn(error)) throw error
   }
 }
 
@@ -523,7 +520,7 @@ async function runQuantum(app: DriverApp, {
     } catch (error) {
       if (slices.less(item.proc, error)) { needsFollowUp = true; continue }
       // Another device's step or an answer from outside came first: look again at once, and only if nothing changed wait
-      if (tried === 0 && MOVED_ON.test(String((error as { reason?: unknown }).reason))) { refusals.note(item.pid, from, error, { moved: true }); needsFollowUp = true; continue }
+      if (tried === 0 && movedOn(error)) { refusals.note(item.pid, from, error, { moved: true }); needsFollowUp = true; continue }
       // The other processes go on: one refused step says nothing of theirs.
       nextDeadline = Math.min(nextDeadline, refusals.note(item.pid, from, error))
       errors.push(error)

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 // A log with an OS `os/dev`, its drive and a process tree, for foreground job tests.
 import assert from 'node:assert/strict'
+import { fork } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
-import { contentInStore } from '@chronolog/peer-session/log-service'
+import { connectLogService, contentInStore } from '@chronolog/peer-session/log-service'
 import { MemoryBytesStore } from '@chronolog/records'
 import { ContentAddressedStore, parseCasRef, readWasiProcV3Descriptor } from '@chronolog/peer-session/kernel'
 import { osBuiltins } from '../packages/wasm-os/src/sql.ts'
@@ -107,6 +108,16 @@ export async function sharedImageContent(store: import('@chronolog/records').Byt
   return contentInStore({ store, whole: async hashes => hashes.map(hash => held.has(hash)) })
 }
 
+class PackingStore extends MemoryBytesStore { readonly packsValues = true }
+async function logServer(t: { after(run: () => unknown): void }) {
+  const child = fork(new URL('./log-server.ts', import.meta.url), { execArgv: [] })
+  t.after(() => { child.disconnect() })
+  const { url, info } = await new Promise<{ url: string, info: ReturnType<LogService['info']> }>((resolve, reject) => {
+    child.once('message', message => { resolve(message as { url: string, info: ReturnType<LogService['info']> }) }).once('exit', code => { reject(new Error(`LOG_SERVER_ENDED:${code}`)) })
+  })
+  return { host: connectLogService(url, { signals: false }), info: () => info }
+}
+
 /**
  * `jobs(cas)` returns the OS `jobs` map (command -> descriptor ref or launcher entry); the process
  * tree admits their descriptors. `os` is the rest of createOs's options: by default a bare image
@@ -120,21 +131,24 @@ export async function openJobOs(
     os: osOptions = { packages: {} },
     factFuel,
     shared,
+    apart = false,
   }: {
     os?: Partial<Parameters<typeof createOs>[1]>
     /** The most fuel that one write may use. */
     factFuel?: number
     shared?: import('@chronolog/peer-session/log-service').ContentHost
-    /** The first session claims steps too whose result is larger than what running them again costs. */
+    /** The log's service in a process of its own, and a store that packs what it sends, as a page has them: for measuring. */
+    apart?: boolean
   } = {},
 ) {
-  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), ...(shared === undefined ? {} : { content: [shared] }) })
+  const far = apart ? await logServer(t) : null
+  const host = far?.host ?? new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), ...(shared === undefined ? {} : { content: [shared] }) })
   const identity = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'alice',
+  const genesis = await createLog(host, { finality: quickSettlement(far ?? host as LogService), creator: identity, creatorAccountId: 'alice',
     ...(factFuel === undefined ? {} : { settings: { '/': { limits: { fuel: factFuel } } } }) })
   /** `reducerHost`: the session makes its steps in this host's workers. */
   const open = (derive: import('./helpers.ts').DeriveOptions, { reducerHost }: { reducerHost?: ReturnType<typeof import('@chronolog/peer-session/native').createNodeReducerHostAt> } = {}) =>
-    LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0, builtins: osBuiltins(), derive, ...(reducerHost === undefined ? {} : { reducerHost }) })
+    LogApplicationSession.open({ genesis, identity, host, store: apart ? new PackingStore() : new MemoryBytesStore(), syncIntervalMs: 0, builtins: osBuiltins(), derive, ...(reducerHost === undefined ? {} : { reducerHost }) })
   const app = await open({ policy: { mode: 'execute' } })
   assert.ok(app.session.authority)
   t.after(() => app.close())

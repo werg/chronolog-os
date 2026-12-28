@@ -19,7 +19,7 @@
 //     submitted again until the process moves; another waits, twice as long each time
 //     (step-refusals.ts).
 
-import { stepBasis, stepRefusals } from './step-refusals.ts'
+import { movedOn, stepBasis, stepRefusals } from './step-refusals.ts'
 import { sliceFuel, type Sliced } from './slice-fuel.ts'
 
 const PID_RE = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,64}$/u
@@ -146,7 +146,7 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
   now = () => Date.now(),
   onStatus = null,
   onError = (error, operation) => console.warn(operation, error),
-  isStaleError = error => error?.code === 'proc:stale' || error?.code === 'kernel:stale' ||
+  isStaleError = error => movedOn(error) || error?.code === 'proc:stale' || error?.code === 'kernel:stale' ||
     String(error?.message ?? '').includes('proc:continuation_fenced') ||
     String(error?.message ?? '').includes('proc:state_moved'),
   isAbortedError = error => error?.name === 'AbortError' || error?.code === 'kernel:interrupted' || error?.code === 'proc:interrupted',

@@ -87,7 +87,8 @@ test('a driver submits a step its program makes fail once, however often the pag
 test('a driver whose step came after another change of the process looks again at once, and waits where nothing changed', async () => {
   const G = 1_000_000_000
   // `moves`: an answer of the owner's device or another device's step comes first, before each of the driver's first two tries
-  for (const moves of [true, false]) {
+  // An answer that steps the process has its input read: the driver's step finds none
+  for (const [moves, reason] of [[true, 'proc:continuation_fenced'], [true, 'proc:input_pending'], [false, 'proc:continuation_fenced']] as const) {
     const proc = { pid: 'n', status: 'yielded', step: 0, incarnation: 1, checkpointRoot: 'c0', stateRoot: 's0', inbox: [], fuelUsed: 0, halt: { quantumFuel: G },
       pendingContinuation: { incarnation: 1, checkpointRoot: 'c0', stepId: 'i0' } }
     const move = () => { proc.step++; proc.checkpointRoot = `c${proc.step}`; proc.stateRoot = `s${proc.step}`; proc.fuelUsed += G; proc.pendingContinuation = { incarnation: 1, checkpointRoot: proc.checkpointRoot, stepId: `i${proc.step}` } }
@@ -100,7 +101,7 @@ test('a driver whose step came after another change of the process looks again a
         await sleep(5) // a step takes its time, so the clock is past the look that it began with
         if (moves ? asked.length === 1 || asked.length === 3 : true) {
           if (moves) move()
-          return { stored: false, outcomes: [{ outcome: 'rejected', reason: 'proc:continuation_fenced' }] }
+          return { stored: false, outcomes: [{ outcome: 'rejected', reason }] }
         }
         move()
         if (proc.step >= 4) proc.status = 'exited'
