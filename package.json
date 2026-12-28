@@ -60,5 +60,11 @@
     "cm-chessboard": "8.15.8",
     "tla-ts": "0.0.10",
     "typescript": "5.9.3"
+  },
+  "localPackages": {
+    "@chronolog/wasm-os": "npm run -s build:types && npm pack --ignore-scripts --pack-destination $OUT ./packages/wasm-os",
+    "@chronolog/wasm-os-tools": "npm pack --ignore-scripts --pack-destination $OUT ./packages/wasm-os-tools",
+    "@chronolog/wasm-os-apps": "npm pack --ignore-scripts --pack-destination $OUT ./packages/wasm-os-apps",
+    "@chronolog/wasm-os-nixpkgs": "npm pack --ignore-scripts --pack-destination $OUT ./packages/nix-autoport"
   }
 }

@@ -115,7 +115,7 @@ npm run test:rust   # for Rust changes
 
 Before you change behavior, read [AGENTS.md](AGENTS.md) and the [verification guide](docs/VERIFICATION.md). They list what must stay identical across execution paths and which checks each kind of change needs.
 
-**Chronolog pin.** The `@chronolog/*` packages come from npm at the exact version in `package.json`; `package-lock.json` has their digests. `npm run chronolog:check` validates them. `npm run chronolog:pin -- --from-local ../chronolog` installs the packages of a local commit to try the OS on it (`npm ci` goes back), and `npm run verify:upstream` runs the tests on a different revision. Neither changes the pin.
+**Chronolog pin.** The `@chronolog/*` packages come from npm at the exact version in `package.json`; `package-lock.json` has their digests. `npm run chronolog:check` validates them. `node ../chronolog/tools/local.ts .` puts the packages of the Chronolog beside this repository into `node_modules`, as its files are now (`npm ci` goes back), and `npm run verify:upstream` runs the tests on a different revision. Neither changes the pin.
 
 ### Wasm sandbox
 

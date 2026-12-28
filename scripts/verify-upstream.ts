@@ -17,7 +17,7 @@ const sha = isNpmVersion
   : execFileSync('git', ['rev-parse', '--verify', '--end-of-options', revision + '^{commit}'],
     { cwd: resolve(target), encoding: 'utf8' }).trim()
 if (sha !== null) assert.match(sha, /^[a-f0-9]{40}$/)
-const work = ownedTempDir('chronolog-os-compat-')
+const work = ownedTempDir('chronolog-os-compat-'), upstream = ownedTempDir('chronolog-upstream-')
 const node = (...args: string[]) => execFileSync(process.execPath, args, {
   cwd: work, stdio: 'inherit', env: { ...process.env, npm_config_ignore_scripts: 'true' },
 })
@@ -38,12 +38,17 @@ try {
     node('scripts/chronolog-pin.ts', '--check', '--allow-canary')
     console.log('Testing published Chronolog packages at', target)
   } else {
-    node('scripts/chronolog-pin.ts', '--from-local', resolve(target), '--rev', sha)
+    // Its packages, made from that commit alone, in the place of the pinned ones
+    execFileSync('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: work, stdio: 'inherit' })
+    execFileSync('git', ['clone', '--quiet', '--shared', '--no-checkout', resolve(target), upstream])
+    execFileSync('git', ['checkout', '--quiet', '--detach', sha], { cwd: upstream })
+    execFileSync('pnpm', ['install', '--frozen-lockfile', '--prefer-offline', '--ignore-scripts'], { cwd: upstream, stdio: 'inherit' })
+    node(join(upstream, 'tools/local.ts'), work)
     console.log('Testing freshly built Chronolog packages at', sha)
   }
   node('scripts/verify-models.ts')
   for (const group of ['portable', 'chaos']) node('scripts/test-strict.ts', '--group', group)
   console.log('Verified OS compatibility at', target)
 } finally {
-  rmSync(work, { recursive: true, force: true })
+  for (const dir of [work, upstream]) rmSync(dir, { recursive: true, force: true })
 }
