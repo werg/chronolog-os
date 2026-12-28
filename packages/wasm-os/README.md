@@ -30,8 +30,16 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
-### After 0.18.0
+### From 0.18.0 to 0.19.0
 
+0.19.0 goes with `@chronolog/wasm-os-tools` 0.14.0, `@chronolog/wasm-os-apps` 0.10.0 and `@chronolog/wasm-os-nixpkgs` 0.10.0, on
+Chronolog 0.13.2.
+
+- Bun is in the image, as `bun` and `bunx` in a terminal. A Linux executable built with Bun, such as Claude Code, is run by it
+  ([Linux target](../../docs/LINUX_TARGET.md)).
+- A process's directory, umask and signal masks are the kernel's, and what a script starts gets them.
+- A program is started ahead by its own launch, and every start of one shares an answer.
+- What somebody types into a process is a draft of the log until it ends.
 - Proofs of runs are Chronolog's own (`wasm-native`). Proofs by RISC Zero and SP1 are refused: prove again what was proved.
   `chronolog zk prove` needs no prover to be installed, and takes only programs that use their arguments, standard input
   and outputs ([what can be proved](../../docs/ZK_PROCESSES.md#what-can-be-proved)): no shell command of an OS yet.
