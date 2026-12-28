@@ -13,7 +13,8 @@ int32_t chronolog_ext_ids(int32_t ids[2]) EXT(proc_ids);
 int32_t chronolog_ext_chdir(int32_t dir, const char *path, size_t len) EXT(proc_chdir);
 int32_t chronolog_ext_getcwd(char *path, size_t room, uint32_t *len) EXT(proc_getcwd);
 
-__attribute__((constructor)) void chronolog_start_directory(void) {
+/* `used`: from an archive the linker takes this by its name (-u), and runs the constructors only of files with something it keeps */
+__attribute__((constructor, used)) void chronolog_start_directory(void) {
   char at[4097];
   uint32_t n = 0;
   int32_t ids[2] = {0, 0};
