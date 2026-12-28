@@ -94,7 +94,7 @@ leaves the machine code alone and runs that JavaScript (`src/standalone_graph/li
 A program compiled ahead of time (AOT) has none: it is refused with that reason. What the program loads by `bun:ffi` is
 machine code too, so it fails when it is reached.
 
-**Claude Code** (2026-12-28, against a made-up Messages API; not tried: its tools, a real model):
+**Claude Code** (2026-12-28, against a made-up Messages API; not tried: a real model):
 
 | | Newest version | |
 |---|---|---|
@@ -105,6 +105,11 @@ machine code too, so it fails when it is reached.
 fuel; on 0.9.0 alone it had not asked after 900 s. The interface
 takes typed text after 40 s, answers 25 s after Enter, and ends with code 0 three seconds after `/exit`: 78 s and 37 G of fuel in all. It ends only on
 Chronolog's main (`b4760606e`). While nobody types, a timer of its own wakes it every second, for some 30,000 of fuel.
+
+Its tools `Bash`, `Read`, `Edit`, `Write`, `Grep` and `Glob` work with the OS's shell and drive, from Chronolog 0.12 on: before, a file couldn't be reached through a held
+directory (`/proc/self/fd/<n>/…`). `USE_BUILTIN_RIPGREP=0`, a setting of its own, makes it search with the OS's `rg`: by itself it starts its own file under the name `rg`, for a
+program that is built into Anthropic's Bun, with a flag that `rg` doesn't have. A line `call Bash {"command":"ls"}` in the question makes the made-up model call that tool.
+As an installed command (`-b claude=<file>`) it is started by the OS's `ld.so` (`-b ld.so=<chronolog-tools.wasm>`), which hands what Bun compiled to `/bin/bun`.
 
     node packages/bun/os.mts bun.wasm <prepared> -t 900 -s packages/bun/port/test/messages.mts \
       -e ANTHROPIC_BASE_URL=https://api.test -e ANTHROPIC_AUTH_TOKEN=made-up -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
