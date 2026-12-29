@@ -30,6 +30,13 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### 0.21.3
+
+- A page that imports the job and process-reading modules no longer loads the session library with them. A Desktop
+  shows its shell sooner.
+- Text typed into a raw terminal after the window was resized was refused every time (`proc:input_moved`). It lands.
+- A program started on a terminal has `TERM` (`xterm-256color`), so `clear`, `tput` and curses programs draw.
+
 ### 0.21.2
 
 - A checked answer to a program (`processInput`'s `steps`: an editor's save or discard) was refused since typed input
