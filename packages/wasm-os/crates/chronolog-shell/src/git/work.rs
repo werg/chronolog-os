@@ -2,7 +2,7 @@
 
 use super::diff::{self, Change, Format};
 use super::repo::{self, clean_message, config_key, norm_abs, same, signature, Context, Entry, Paths, Repo, RepoMeta, Tree};
-use super::{history, note, out, parse, Fail, Io, Res};
+use super::{history, note, out, parse, worktree, Fail, Io, Res};
 use std::collections::{BTreeMap, BTreeSet};
 use crate::files as fs;
 use std::io::Write;
@@ -17,8 +17,8 @@ pub fn init(io: &mut Io, args: &[String]) -> Res {
     let target = o.all().first().map_or_else(|| io.ctx.cwd.clone(), |d| norm_abs(&io.ctx.cwd, d));
     fs::create_dir_all(&target).map_err(|e| Fail::fatal(format!("cannot mkdir {target}: {e}")))?;
     let top = target.trim_end_matches('/');
-    let exists = Path::new(&format!("{top}/.git/chronolog.json")).exists();
-    if !exists {
+    let existing = repo::git_dirs(&target).map(|dirs| dirs.0);
+    if existing.is_none() {
         let configured = Repo::create(&target, io.ctx.clone(), RepoMeta::new("main")).config("init.defaultBranch");
         let branch = o.value("initial-branch").map(str::to_string).or(configured).unwrap_or_else(|| "main".into());
         check_ref_name(&branch)?;
@@ -27,8 +27,10 @@ pub fn init(io: &mut Io, args: &[String]) -> Res {
         note!(io, "warning: re-init: ignored --initial-branch={branch}");
     }
     if !o.has("quiet") {
-        let what = if exists { "Reinitialized existing" } else { "Initialized empty" };
-        out!(io, "{what} Git repository in {top}/.git/");
+        match existing {
+            Some(git_dir) => out!(io, "Reinitialized existing Git repository in {git_dir}/"),
+            None => out!(io, "Initialized empty Git repository in {top}/.git/"),
+        }
     }
     Ok(())
 }
@@ -788,8 +790,8 @@ pub fn branch(io: &mut Io, args: &[String]) -> Res {
                 failed = true;
                 continue;
             };
-            if full == repo.meta.head_ref && repo.meta.detached.is_none() {
-                note!(io, "error: cannot delete branch '{name}' used by worktree at '{}'", repo.root);
+            if let Some(at) = worktree::holder(&repo, &full, true) {
+                note!(io, "error: cannot delete branch '{name}' used by worktree at '{at}'");
                 failed = true;
                 continue;
             }
@@ -820,9 +822,13 @@ pub fn branch(io: &mut Io, args: &[String]) -> Res {
         let current = repo.meta.detached.is_none() && repo.meta.head_ref == a;
         let sha = repo.meta.branches.get(&a).cloned();
         if sha.is_none() && !current { return Err(Fail::fatal(format!("no branch named '{from}'"))); }
+        if let Some(at) = worktree::holder(&repo, &b, false).filter(|_| a != b) {
+            return Err(Fail::fatal(format!("cannot force update the branch '{to}' used by worktree at '{at}'")));
+        }
         if !o.has("copy") {
             repo.meta.branches.remove(&a);
             if current { repo.meta.head_ref = b.clone(); }
+            worktree::renamed(&mut repo, &a, &b)?;
         }
         if let Some(sha) = sha { repo.meta.branches.insert(b, sha); }
         return repo.save();
@@ -847,6 +853,9 @@ pub fn branch(io: &mut Io, args: &[String]) -> Res {
         let full = format!("refs/heads/{name}");
         if repo.meta.branches.contains_key(&full) && !o.has("force") {
             return Err(Fail::fatal(format!("a branch named '{name}' already exists")));
+        }
+        if let Some(at) = worktree::holder(&repo, &full, true) {
+            return Err(Fail::fatal(format!("cannot force update the branch '{name}' used by worktree at '{at}'")));
         }
         repo.meta.branches.insert(full, sha);
         return repo.save();
@@ -896,8 +905,12 @@ pub fn branch(io: &mut Io, args: &[String]) -> Res {
         rows.insert(0, (true, what, head.clone()));
     }
     let width = rows.iter().map(|r| r.1.len()).max().unwrap_or(0);
+    let elsewhere: Vec<String> = worktree::all(&repo).into_iter()
+        .filter(|w| w.git_dir != repo.git_dir && w.own.detached.is_none() && !o.has("remotes"))
+        .map(|w| w.own.head_ref.trim_start_matches("refs/heads/").to_string())
+        .collect();
     for (current, name, sha) in rows {
-        let mark = if current { '*' } else { ' ' };
+        let mark = if current { '*' } else if elsewhere.contains(&name) { '+' } else { ' ' };
         match sha.filter(|_| o.has("verbose")) {
             Some(sha) => out!(io, "{mark} {name:<width$} {} {}", short(&sha), repo.commit(&sha)?.subject()),
             None => out!(io, "{mark} {name}"),
@@ -941,6 +954,11 @@ pub fn switch_to(io: &mut Io, repo: &mut Repo, s: Switch) -> Res {
         if repo.meta.branches.contains_key(&format!("refs/heads/{name}")) && !force {
             return Err(Fail::fatal(format!("a branch named '{name}' already exists")));
         }
+    }
+    match &s.create {
+        Some((name, _)) => worktree::claim(repo, name)?,
+        None if on_branch => worktree::claim(repo, &s.start)?,
+        None => {}
     }
     if let Some(sha) = &target {
         let to = repo.tree(sha)?;
@@ -1332,6 +1350,9 @@ pub fn clean(io: &mut Io, args: &[String]) -> Res {
     for rel in chosen {
         let dir = rel.ends_with('/');
         if (dir && !o.has("d")) || !paths.matches(rel.trim_end_matches('/')) { continue; }
+        // Another working tree, or a folder that holds one, stays
+        let at = repo.full(&rel);
+        if dir && (repo::linked_git_dir(&at).is_some() || worktree::all(&repo).iter().any(|w| w.path.starts_with(&at))) { continue; }
         if !o.has("quiet") {
             out!(io, "{} {}", if dry { "Would remove" } else { "Removing" }, repo.shown(&rel));
         }
@@ -1425,13 +1446,15 @@ pub fn check_ignore(io: &mut Io, args: &[String]) -> Res {
 fn rule_for(repo: &Repo, rel: &str) -> Option<(String, usize, String)> {
     let parts: Vec<&str> = rel.split('/').collect();
     let read = |file: &str, scope: &str| -> Vec<(String, usize, String, crate::ignore::Scoped)> {
-        let text = fs::read_to_string(repo.full(file)).unwrap_or_default();
+        let text = fs::read_to_string(norm_abs(&repo.root, file)).unwrap_or_default();
         text.lines().enumerate()
             .filter_map(|(i, line)| crate::ignore::parse_gitignore_rule(line).map(|r| (file.to_string(), i + 1, line.to_string(), (scope.to_string(), r))))
             .collect()
     };
     let top = repo.root.trim_end_matches('/').to_string();
-    let mut rules = read(".git/info/exclude", &top);
+    // Named from the top of the tree where it lies there
+    let exclude = format!("{}/info/exclude", repo.common);
+    let mut rules = read(exclude.strip_prefix(&format!("{top}/")).unwrap_or(&exclude), &top);
     let mut dir = String::new();
     for (i, part) in parts.iter().enumerate() {
         let scope = if dir.is_empty() { top.clone() } else { repo.full(dir.trim_end_matches('/')) };

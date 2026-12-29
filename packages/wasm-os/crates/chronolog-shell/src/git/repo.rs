@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const SOURCE_TREE_FORMAT: &str = "chronolog-source-tree/v2";
-const REPO_META_FILE: &str = ".git/chronolog.json";
+const META_NAME: &str = "chronolog.json";
 /// Reflog entries kept.
 const REFLOG_LIMIT: usize = 500;
 
@@ -216,8 +216,33 @@ impl RepoMeta {
         }
     }
 
-    fn to_json_bytes(&self) -> Result<Vec<u8>, String> {
-        let mut out = Vec::with_capacity(256 + self.index.len() * 160 + self.commits.len() * 512);
+    /// What each working tree has for itself, the rest left empty.
+    pub fn own(&self) -> RepoMeta {
+        RepoMeta {
+            head_ref: self.head_ref.clone(),
+            detached: self.detached.clone(),
+            index: self.index.clone(),
+            unmerged: self.unmerged.clone(),
+            reflog: self.reflog.clone(),
+            orig_head: self.orig_head.clone(),
+            op: self.op.clone(),
+            ..RepoMeta::new("main")
+        }
+    }
+
+    fn swap_own(&mut self, other: &mut RepoMeta) {
+        std::mem::swap(&mut self.head_ref, &mut other.head_ref);
+        std::mem::swap(&mut self.detached, &mut other.detached);
+        std::mem::swap(&mut self.index, &mut other.index);
+        std::mem::swap(&mut self.unmerged, &mut other.unmerged);
+        std::mem::swap(&mut self.reflog, &mut other.reflog);
+        std::mem::swap(&mut self.orig_head, &mut other.orig_head);
+        std::mem::swap(&mut self.op, &mut other.op);
+    }
+
+    /// The file of these, with a working tree's own part taken from `own`.
+    fn to_json_bytes(&self, own: &RepoMeta) -> Result<Vec<u8>, String> {
+        let mut out = Vec::with_capacity(256 + own.index.len() * 160 + self.commits.len() * 512);
         fn put<T: serde::Serialize + ?Sized>(out: &mut Vec<u8>, v: &T) -> Result<(), String> {
             serde_json::to_writer(out, v).map_err(|e| e.to_string())
         }
@@ -246,9 +271,9 @@ impl RepoMeta {
         out.extend_from_slice(br#"},"config":"#);
         put(&mut out, &self.config)?;
         out.extend_from_slice(br#","format":"chronolog-git-repo/v1","headRef":"#);
-        put(&mut out, &self.head_ref)?;
+        put(&mut out, &own.head_ref)?;
         out.extend_from_slice(br#","index":{"#);
-        for (i, (path, e)) in self.index.iter().enumerate() {
+        for (i, (path, e)) in own.index.iter().enumerate() {
             if i > 0 { out.push(b','); }
             put(&mut out, path)?;
             let _ = write!(&mut out, r#":{{"bytes":{},"casHash":"#, e.bytes);
@@ -262,19 +287,19 @@ impl RepoMeta {
         out.extend_from_slice(br#"},"remotes":"#);
         put(&mut out, &self.remotes)?;
         let mut rest = serde_json::Map::new();
-        if let Some(sha) = &self.detached { rest.insert("detached".into(), json!(sha)); }
-        if !self.unmerged.is_empty() {
-            let unmerged: serde_json::Map<String, Value> = self.unmerged.iter()
+        if let Some(sha) = &own.detached { rest.insert("detached".into(), json!(sha)); }
+        if !own.unmerged.is_empty() {
+            let unmerged: serde_json::Map<String, Value> = own.unmerged.iter()
                 .map(|(p, stages)| (p.clone(), Value::Array(stages.iter().map(|s| s.as_ref().map_or(Value::Null, entry_json)).collect())))
                 .collect();
             rest.insert("unmerged".into(), Value::Object(unmerged));
         }
         if !self.tags.is_empty() { rest.insert("tags".into(), json!(self.tags)); }
         if !self.partial.is_empty() { rest.insert("partial".into(), json!(self.partial)); }
-        if !self.reflog.is_empty() { rest.insert("reflog".into(), json!(self.reflog)); }
+        if !own.reflog.is_empty() { rest.insert("reflog".into(), json!(own.reflog)); }
         if !self.stashes.is_empty() { rest.insert("stashes".into(), json!(self.stashes)); }
-        if let Some(sha) = &self.orig_head { rest.insert("origHead".into(), json!(sha)); }
-        if !self.op.is_null() { rest.insert("op".into(), self.op.clone()); }
+        if let Some(sha) = &own.orig_head { rest.insert("origHead".into(), json!(sha)); }
+        if !own.op.is_null() { rest.insert("op".into(), own.op.clone()); }
         for (key, value) in rest {
             out.push(b',');
             put(&mut out, &key)?;
@@ -321,10 +346,50 @@ pub fn norm_abs(cwd: &str, p: &str) -> String {
     ignore::resolve_path(cwd, p)
 }
 
+/// The folder that the `.git` file of a linked tree names.
+pub fn linked_git_dir(root: &str) -> Option<String> {
+    let text = fs::read_to_string(format!("{}/.git", root.trim_end_matches('/'))).ok()?;
+    Some(norm_abs(root, text.strip_prefix("gitdir: ")?.trim_end()))
+}
+
+/// Where the tree at `root` keeps what is its own, and where the repository is.
+pub fn git_dirs(root: &str) -> Option<(String, String)> {
+    let dot = format!("{}/.git", root.trim_end_matches('/'));
+    let (git_dir, common) = match linked_git_dir(root) {
+        Some(git_dir) => {
+            let common = norm_abs(&git_dir, fs::read_to_string(format!("{git_dir}/commondir")).ok()?.trim_end());
+            (git_dir, common)
+        }
+        None => (dot.clone(), dot),
+    };
+    Path::new(&format!("{common}/{META_NAME}")).is_file().then_some((git_dir, common))
+}
+
+/// The metadata file in `dir`.
+pub fn read_meta(dir: &str) -> Result<RepoMeta, Fail> {
+    let path = format!("{dir}/{META_NAME}");
+    let bytes = fs::read(&path).map_err(|e| Fail::fatal(format!("not a git repository ({path}): {e}")))?;
+    let value: Value = serde_json::from_slice(&bytes).map_err(|e| Fail::fatal(format!("corrupt git metadata: {e}")))?;
+    Ok(RepoMeta::from_json(&value))
+}
+
+fn write_meta(dir: &str, bytes: Vec<u8>) -> Res {
+    fs::create_dir_all(dir).map_err(|e| Fail::fatal(format!("mkdir {dir}: {e}")))?;
+    let path = format!("{dir}/{META_NAME}");
+    fs::write(&path, bytes).map_err(|e| Fail::fatal(format!("write {path}: {e}")))
+}
+
+/// Keep what a linked tree has for itself, with HEAD as Git writes it.
+pub fn write_worktree(git_dir: &str, own: &RepoMeta) -> Res {
+    write_meta(git_dir, RepoMeta::new("main").to_json_bytes(own)?)?;
+    let head = own.detached.clone().unwrap_or_else(|| format!("ref: {}", own.head_ref));
+    fs::write(format!("{git_dir}/HEAD"), format!("{head}\n")).map_err(|e| Fail::fatal(format!("write {git_dir}/HEAD: {e}")))
+}
+
 fn find_repo_root(cwd: &str) -> Option<String> {
     let mut cur = norm_abs(cwd, ".");
     loop {
-        if Path::new(&format!("{}/{REPO_META_FILE}", cur.trim_end_matches('/'))).exists() {
+        if Path::new(&format!("{}/.git/{META_NAME}", cur.trim_end_matches('/'))).exists() || linked_git_dir(&cur).is_some() {
             return Some(cur);
         }
         if cur == "/" {
@@ -461,6 +526,11 @@ pub struct Repo {
     pub root: String,
     pub ctx: Context,
     pub meta: RepoMeta,
+    /// This tree's own folder, and the repository's `.git`; the same in the main tree.
+    pub git_dir: String,
+    pub common: String,
+    /// In a linked tree, what the main one has for itself.
+    main_own: Option<Box<RepoMeta>>,
     global: Vec<(String, String)>,
     trees: RefCell<HashMap<String, Rc<Tree>>>,
     /// Read an object's copy in the drive before the content store's.
@@ -469,23 +539,41 @@ pub struct Repo {
 
 impl Repo {
     pub fn open(root: &str, ctx: Context) -> Result<Repo, Fail> {
-        let meta_path = format!("{}/{REPO_META_FILE}", root.trim_end_matches('/'));
-        let bytes = fs::read(&meta_path).map_err(|e| Fail::fatal(format!("not a git repository ({meta_path}): {e}")))?;
-        let val: Value = serde_json::from_slice(&bytes).map_err(|e| Fail::fatal(format!("corrupt git metadata: {e}")))?;
+        let gone = || Fail::fatal(format!("not a git repository: {}", linked_git_dir(root).unwrap_or_else(|| root.to_string())));
+        let (git_dir, common) = git_dirs(root).ok_or_else(gone)?;
+        let mut meta = read_meta(&common)?;
+        let main_own = if git_dir == common {
+            None
+        } else {
+            let mut own = read_meta(&git_dir)?;
+            meta.swap_own(&mut own);
+            Some(Box::new(own))
+        };
         let global = ctx.global_config();
-        Ok(Repo { root: root.to_string(), ctx, meta: RepoMeta::from_json(&val), global, trees: Default::default(), drive_first: false })
+        Ok(Repo { root: root.to_string(), ctx, meta, git_dir, common, main_own, global, trees: Default::default(), drive_first: false })
     }
 
     pub fn create(root: &str, ctx: Context, meta: RepoMeta) -> Repo {
         let global = ctx.global_config();
-        Repo { root: root.to_string(), ctx, meta, global, trees: Default::default(), drive_first: false }
+        let dot = format!("{}/.git", root.trim_end_matches('/'));
+        Repo { root: root.to_string(), ctx, meta, git_dir: dot.clone(), common: dot, main_own: None, global, trees: Default::default(), drive_first: false }
+    }
+
+    /// What the main tree has for itself.
+    pub fn main_own(&self) -> &RepoMeta {
+        self.main_own.as_deref().unwrap_or(&self.meta)
+    }
+
+    pub fn main_own_mut(&mut self) -> &mut RepoMeta {
+        self.main_own.as_deref_mut().unwrap_or(&mut self.meta)
     }
 
     pub fn save(&self) -> Res {
-        let git_dir = format!("{}/.git", self.root.trim_end_matches('/'));
-        fs::create_dir_all(&git_dir).map_err(|e| Fail::fatal(format!("mkdir {git_dir}: {e}")))?;
-        let meta_path = format!("{}/{REPO_META_FILE}", self.root.trim_end_matches('/'));
-        fs::write(&meta_path, self.meta.to_json_bytes()?).map_err(|e| Fail::fatal(format!("write {meta_path}: {e}")))
+        write_meta(&self.common, self.meta.to_json_bytes(self.main_own())?)?;
+        if self.main_own.is_some() {
+            write_worktree(&self.git_dir, &self.meta)?;
+        }
+        Ok(())
     }
 
     pub fn config(&self, key: &str) -> Option<String> {
@@ -554,14 +642,19 @@ impl Repo {
 
     // --- Objects -------------------------------------------------------------------------------
 
+    /// The drive's copies of objects.
+    pub fn cas_dir(&self) -> String {
+        format!("{}/cas", self.common)
+    }
+
     fn cas_cache_path(&self, hash: &str) -> String {
-        self.full(&format!(".git/cas/{hash}"))
+        format!("{}/{hash}", self.cas_dir())
     }
 
     pub fn cache_cas(&self, hash: &str, bytes: &[u8]) {
         let path = self.cas_cache_path(hash);
         if !Path::new(&path).is_file() {
-            let _ = fs::create_dir_all(self.full(".git/cas"));
+            let _ = fs::create_dir_all(self.cas_dir());
             let _ = fs::write(&path, bytes);
         }
     }
@@ -1019,7 +1112,7 @@ impl Repo {
             };
             read(norm_abs(&self.root, &path));
         }
-        read(self.full(".git/info/exclude"));
+        read(format!("{}/info/exclude", self.common));
         rules
     }
 
@@ -1060,7 +1153,9 @@ impl Repo {
             let rel = if dir.is_empty() { name } else { format!("{dir}/{name}") };
             let tracked = self.meta.index.contains_key(&rel) || self.meta.unmerged.contains_key(&rel);
             let is_ignored = ignore::is_ignored(rules, &self.full(&rel), is_dir) == Some(true);
-            if is_dir {
+            if is_dir && !tracked_dirs.contains(&rel) && linked_git_dir(&self.full(&rel)).is_some() {
+                if !is_ignored { untracked.push(format!("{rel}/")); }
+            } else if is_dir {
                 if tracked_dirs.contains(&rel) {
                     self.scan(&rel, rules, tracked_dirs, collapse, untracked, ignored);
                 } else if is_ignored {

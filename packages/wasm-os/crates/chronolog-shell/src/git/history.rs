@@ -897,7 +897,7 @@ pub fn rev_list(io: &mut Io, args: &[String]) -> Res {
 }
 
 pub fn rev_parse(io: &mut Io, args: &[String]) -> Res {
-    let o = parse("rev-parse", "abbrev-ref symbolic-full-name short=? show-toplevel git-dir is-inside-work-tree is-inside-git-dir is-bare-repository show-prefix show-cdup verify q|quiet", args)?;
+    let o = parse("rev-parse", "abbrev-ref symbolic-full-name short=? show-toplevel git-dir git-common-dir is-inside-work-tree is-inside-git-dir is-bare-repository show-prefix show-cdup verify q|quiet", args)?;
     if o.has("is-inside-work-tree") && io.ctx.repo().is_err() {
         return io.ctx.repo().map(|_| ());
     }
@@ -909,8 +909,11 @@ pub fn rev_parse(io: &mut Io, args: &[String]) -> Res {
     for arg in args {
         match arg.as_str() {
             "--show-toplevel" => out!(io, "{}", repo.root),
-            "--git-dir" => {
-                if repo.ctx.cwd == repo.root { out!(io, ".git"); } else { out!(io, "{}/.git", repo.root.trim_end_matches('/')); }
+            "--git-dir" | "--git-common-dir" => {
+                let dir = if arg == "--git-dir" { &repo.git_dir } else { &repo.common };
+                // Git names the main tree's from where it is asked for the common one, and at its top
+                let main = repo.git_dir == repo.common;
+                if main && (repo.ctx.cwd == repo.root || arg == "--git-common-dir") { out!(io, "{}.git", "../".repeat(repo.prefix().matches('/').count())); } else { out!(io, "{dir}"); }
             }
             "--is-inside-work-tree" => out!(io, "true"),
             "--is-inside-git-dir" | "--is-bare-repository" => out!(io, "false"),

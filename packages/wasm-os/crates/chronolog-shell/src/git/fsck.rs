@@ -3,7 +3,7 @@
 //! content store and `.git/cas`; what is said of them is what Git says of its own objects.
 
 use super::repo::{git_object_sha, Entry, Repo};
-use super::{note, out, parse, Fail, Io, Res};
+use super::{note, out, parse, worktree, Fail, Io, Res};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::io::Write;
@@ -131,16 +131,29 @@ pub fn fsck(io: &mut Io, args: &[String]) -> Res {
     for (name, sha) in &repo.meta.branches {
         named |= root(io, sha, name, "sha1 pointer", &mut code);
     }
-    if let Some(sha) = repo.head() {
-        root(io, &sha, "HEAD", "sha1 pointer", &mut code);
+    // Each working tree has its own HEAD, reflog and index
+    let trees: Vec<(String, _)> = worktree::all(&repo).into_iter().map(|tree| {
+        let head = match &tree.name {
+            _ if tree.git_dir == repo.git_dir => "HEAD".to_string(),
+            Some(name) => format!("worktrees/{name}/HEAD"),
+            None => "main-worktree/HEAD".to_string(),
+        };
+        (head, tree.own)
+    }).collect();
+    for (head, own) in &trees {
+        if let Some(sha) = own.detached.as_ref().or_else(|| repo.meta.branches.get(&own.head_ref)) {
+            root(io, sha, head, "sha1 pointer", &mut code);
+        }
     }
     for (sha, _) in repo.meta.stashes.iter().take(if reflogs { usize::MAX } else { 1 }) {
         root(io, sha, "refs/stash", "sha1 pointer", &mut code);
     }
-    for (sha, _) in repo.meta.reflog.iter().filter(|_| reflogs) {
-        root(io, sha, "HEAD", "reflog entry", &mut code);
+    for (head, own) in trees.iter().filter(|_| reflogs) {
+        for (sha, _) in &own.reflog {
+            root(io, sha, head, "reflog entry", &mut code);
+        }
     }
-    let staged = repo.meta.index.values().chain(repo.meta.unmerged.values().flatten().flatten());
+    let staged = trees.iter().flat_map(|(_, own)| own.index.values().chain(own.unmerged.values().flatten().flatten()));
     for entry in staged.filter(|e| e.mode != "160000") {
         roots.push_back(Link { sha: entry.sha.clone(), object: Object::Blob(entry.clone()), from: None });
     }

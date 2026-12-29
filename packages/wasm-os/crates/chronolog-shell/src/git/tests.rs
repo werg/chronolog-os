@@ -896,9 +896,9 @@ fn the_version_is_told_outside_a_repository_and_another_word_is_refused() {
 fn an_option_that_is_not_supported_is_refused_and_nothing_happens() {
     let ran = session("unsupported", "git init -q -b main; printf 'a\n' > a; git add a; git commit -qm one; printf 'b\n' > a; printf 'n\n' > n
 git commit -a --fixup=HEAD; echo $?; git add --patch; echo $?; git reset --hard --recurse-submodules; echo $?; git clean -fi; echo $?; git rebase -i HEAD~1; echo $?; git revert -q HEAD; echo $?
-git worktree add ../wt; echo $?; git status --short; git log --format=%s; cat a");
+git submodule add ../wt; echo $?; git status --short; git log --format=%s; cat a");
     assert_eq!(ran.out, "129\n129\n129\n129\n129\n129\n1\n M a\n?? n\none\nb\n", "{}", ran.err);
-    for said in ["unknown option `fixup'", "unknown option `patch'", "unknown option `recurse-submodules'", "unknown switch `i'", "unknown switch `q'", "does not support it", "'worktree' is not a command this built-in git supports"] {
+    for said in ["unknown option `fixup'", "unknown option `patch'", "unknown option `recurse-submodules'", "unknown switch `i'", "unknown switch `q'", "does not support it", "'submodule' is not a command this built-in git supports"] {
         assert!(ran.err.contains(said), "{said}: {}", ran.err);
     }
 }
@@ -982,4 +982,113 @@ dangling commit aa868b8c566e5267a789cfe2723730e920b6e609
         error: HEAD: invalid reflog entry 312771f707c10dcd25427b36b04c9ca8b0130fe9\n\
         error: refs/heads/broken: invalid sha1 pointer 1111111111111111111111111111111111111111\n\
         error: 0918a95c11ec002282557ea4bf514444d7bfb3f6: hash-path mismatch, found at: .git/chronolog.json\n");
+}
+
+/// Linked working trees share branches and commits and have their own HEAD and index, laid out as
+/// real Git lays them out.
+#[test]
+fn linked_worktrees_work_as_gits_do() {
+    let script = r##"git init -q -b main . && printf 'hello\n' > a && git add a && git commit -qm first && git branch topic
+git worktree add ../w1 topic; git worktree add ../w2; git worktree add -b nb ../w3 main; git worktree add ../w4 HEAD
+B=$(dirname "$PWD")
+git worktree list | sed "s,$B,B,g"
+git worktree list --porcelain | sed "s,$B,B,g" | tail -n 9
+cat ../w1/.git .git/worktrees/w1/HEAD .git/worktrees/w1/commondir .git/worktrees/w1/gitdir | sed "s,$B,B,g"
+cd ../w1; git status; printf 'more\n' >> a; git commit -qam 'from w1'; git log --format=%s; git rev-parse --git-dir --git-common-dir --show-toplevel | sed "s,$B,B,g"; git branch; cd ../w
+cat a; git log --format=%s -1 topic; git status --short; git branch
+git clone -q ../w1 ../cl && git -C ../cl log --format=%s && git -C ../cl branch
+git checkout topic 2>&1 | sed "s,$B,B,g"; git switch -C w2 2>&1 | sed "s,$B,B,g"; git branch -D topic 2>&1 | sed "s,$B,B,g"
+git worktree add ../x main 2>&1 | sed "s,$B,B,g"; git worktree add ../x topic 2>&1 | sed "s,$B,B,g"
+git worktree add -b topic ../x 2>&1; git worktree add ../x nosuch 2>&1; git worktree add ../w1 nb 2>&1
+printf 'dirty\n' >> ../w1/a; git worktree remove ../w1 2>&1; echo $?; git worktree remove --force ../w1; echo $?; test -e ../w1 || echo gone
+touch ../w2/new; git worktree remove w2 2>&1; echo $?; rm ../w2/new; git worktree remove w2; echo $?
+rm -rf ../w3; git worktree list | sed "s,$B,B,g"; git worktree list --porcelain | sed "s,$B,B,g" | grep prunable; git worktree prune -v 2>&1; ls .git/worktrees
+git worktree remove . 2>&1; git worktree remove ../nothing 2>&1; echo $?
+git worktree add -q inner; git status --short; git add -A; git ls-files; git clean -fdx; ls inner
+mkdir sub; cd sub; git rev-parse --git-common-dir; cd ..; rmdir sub
+cd ../w4; printf 'staged\n' > s; git add s; git worktree list | sed "s,$B,B,g" | head -n 1; cd ../w
+git fsck; echo $?; rm .git/cas/bb9d9839e06f1d695ddaf22028485d249d1883e3000000000000000000000000; git fsck; echo $?
+"##;
+    let ran = session("linked_worktrees_work_as_gits_do", script);
+    assert_eq!(ran.err, "Preparing worktree (checking out 'topic')\nPreparing worktree (new branch 'w2')\n\
+        Preparing worktree (new branch 'nb')\nPreparing worktree (detached HEAD 5466f61)\n");
+    assert_eq!(ran.out, r##"HEAD is now at 5466f61 first
+HEAD is now at 5466f61 first
+HEAD is now at 5466f61 first
+HEAD is now at 5466f61 first
+B/w  5466f61 [main]
+B/w1 5466f61 [topic]
+B/w2 5466f61 [w2]
+B/w3 5466f61 [nb]
+B/w4 5466f61 (detached HEAD)
+
+worktree B/w3
+HEAD 5466f61ba048fc0acb3c669d21e0c5ffa9c122cc
+branch refs/heads/nb
+
+worktree B/w4
+HEAD 5466f61ba048fc0acb3c669d21e0c5ffa9c122cc
+detached
+
+gitdir: B/w/.git/worktrees/w1
+ref: refs/heads/topic
+../..
+B/w1/.git
+On branch topic
+nothing to commit, working tree clean
+from w1
+first
+B/w/.git/worktrees/w1
+B/w/.git
+B/w1
++ main
++ nb
+* topic
++ w2
+hello
+from w1
+* main
++ nb
++ topic
++ w2
+from w1
+first
+* topic
+fatal: 'topic' is already used by worktree at 'B/w1'
+fatal: 'w2' is already used by worktree at 'B/w2'
+error: cannot delete branch 'topic' used by worktree at 'B/w1'
+Preparing worktree (checking out 'main')
+fatal: 'main' is already used by worktree at 'B/w'
+Preparing worktree (checking out 'topic')
+fatal: 'topic' is already used by worktree at 'B/w1'
+Preparing worktree (new branch 'topic')
+fatal: a branch named 'topic' already exists
+fatal: invalid reference: nosuch
+Preparing worktree (checking out 'nb')
+fatal: '../w1' already exists
+fatal: '../w1' contains modified or untracked files, use --force to delete it
+128
+0
+gone
+fatal: 'w2' contains modified or untracked files, use --force to delete it
+128
+0
+B/w  5466f61 [main]
+B/w3 5466f61 [nb] prunable
+B/w4 5466f61 (detached HEAD)
+prunable gitdir file points to non-existent location
+Removing worktrees/w3: gitdir file points to non-existent location
+w4
+fatal: '.' is a main working tree
+fatal: '../nothing' is not a working tree
+128
+?? inner/
+a
+a
+../.git
+B/w       5466f61 [main]
+0
+missing blob 19d9cc8584ac2c7dcf57d2680375e80f099dc481
+2
+"##, "{}", ran.err);
 }

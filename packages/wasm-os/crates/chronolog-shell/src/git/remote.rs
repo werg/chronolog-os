@@ -2,7 +2,7 @@
 
 use super::repo::{commit_of, norm_abs, Commit, Repo};
 use super::sequence::{self, MergeHow};
-use super::{history, note, out, parse, work, Fail, Io, Res};
+use super::{history, note, out, parse, work, worktree, Fail, Io, Res};
 use chronolog_proc_sdk as sdk;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -27,7 +27,7 @@ fn topic_from_url(url: &str) -> String {
 fn local_path(base: &str, url: &str) -> Option<String> {
     if url.contains("::") || url.contains("://") { return None; }
     let path = norm_abs(base, url.strip_suffix("/.git").unwrap_or(url));
-    Path::new(&format!("{}/.git/chronolog.json", path.trim_end_matches('/'))).is_file().then_some(path)
+    super::repo::git_dirs(&path).is_some().then_some(path)
 }
 
 enum Remote {
@@ -69,11 +69,10 @@ impl Remote {
     fn fetch(&self, into: &mut Repo, tip: &str) -> Res {
         match self {
             Remote::Local(from) => {
-                let cache = from.full(".git/cas");
-                if let Ok(entries) = fs::read_dir(&cache) {
-                    let _ = fs::create_dir_all(into.full(".git/cas"));
+                if let Ok(entries) = fs::read_dir(from.cas_dir()) {
+                    let _ = fs::create_dir_all(into.cas_dir());
                     for entry in entries.flatten() {
-                        let to = into.full(&format!(".git/cas/{}", entry.file_name().to_string_lossy()));
+                        let to = format!("{}/{}", into.cas_dir(), entry.file_name().to_string_lossy());
                         if !Path::new(&to).exists() {
                             fs::copy(entry.path(), &to).map_err(|e| Fail::fatal(format!("could not copy objects: {e}")))?;
                         }
@@ -262,7 +261,7 @@ pub fn push(io: &mut Io, args: &[String]) -> Res {
             }
             match &mut remote {
                 Remote::Local(there) => {
-                    if there.meta.detached.is_none() && there.meta.head_ref == ref_name && there.meta.branches.contains_key(&ref_name) {
+                    if there.meta.branches.contains_key(&ref_name) && worktree::holder(there, &ref_name, true).is_some() {
                         note!(io, "To {url}\n ! [remote rejected] {source_name} -> {name} (branch is currently checked out)\nerror: failed to push some refs to '{url}'");
                         rejected = true;
                         continue;
