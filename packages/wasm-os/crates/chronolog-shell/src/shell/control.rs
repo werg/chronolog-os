@@ -52,8 +52,6 @@ pub(super) struct Control {
     pub exits: Cell<bool>,
     /// This process is one of a job: it has no job control of its own.
     pub forked: Cell<bool>,
-    /// `$!`
-    pub last: Cell<Option<i32>>,
     pub jobs: Rc<RefCell<Jobs>>,
     /// The processes of other jobs that it sent SIGKILL.
     pub killed: Rc<RefCell<std::collections::BTreeSet<i32>>>,
@@ -160,6 +158,8 @@ pub(super) struct Job {
     told: State,
     /// Where what its members wrote into files of the run goes.
     to: [Rc<fds::OpenFile>; 2],
+    /// The shell that added it (`Shell::part`).
+    owner: u32,
 }
 
 impl Job {
@@ -428,6 +428,7 @@ impl Shell {
         child.apart = false;
         child.own_input = None;
         child.of = Some(self.ids());
+        child.own_process();
         child
     }
 
@@ -480,6 +481,7 @@ impl Shell {
             mode: None,
             told: State::Running,
             to: self.to.clone(),
+            owner: self.part,
         };
         let mut before: Option<fs::File> = None;
         for (index, stage) in stages.iter().enumerate() {
@@ -603,6 +605,7 @@ impl Shell {
                     mode: None,
                     told: State::Running,
                     to,
+                    owner: self.part,
                 }),
                 // Nothing was started: it failed before
                 None => return status,
@@ -613,7 +616,7 @@ impl Shell {
         match job {
             Ok(job) => {
                 let pid = job.pid();
-                self.ctl.last.set(Some(pid));
+                self.last_job = Some(pid);
                 let number = self.ctl.jobs.borrow_mut().add(job);
                 if self.ctl.interactive.get() { let _ = writeln!(stderr, "[{number}] {pid}"); }
                 0
@@ -664,7 +667,7 @@ impl Shell {
             let group = running.pid();
             sdk::set_process_group(group, group);
             let text = if self.job_text.is_empty() { argv.join(" ") } else { self.job_text.clone() };
-            let job = Job { number: 0, group, members: vec![Member::new(running)], text, mode: None, told: State::Running, to: self.to.clone() };
+            let job = Job { number: 0, group, members: vec![Member::new(running)], text, mode: None, told: State::Running, owner: self.part, to: self.to.clone() };
             stdin.read_by_program(None);
             return Ok(self.foreground(job, stdout, stderr));
         }
@@ -722,6 +725,7 @@ impl Shell {
             }
         }
         for mut job in ended { self.deliver_job(&mut job, stdout, stderr); }
+        self.settle_ended_left(stdout, stderr);
     }
 
     pub(super) fn has_stopped_jobs(&mut self) -> bool {
@@ -729,9 +733,29 @@ impl Shell {
         self.ctl.jobs.borrow().list.iter().any(|job| matches!(job.state(), State::Stopped(_)))
     }
 
+    /// Whether a shell that ends waits for the jobs of `set -m`: a script does.
+    fn waits_for_jobs(&self) -> bool { !(self.ctl.interactive.get() || self.ctl.seen.get() || self.ctl.forked.get()) }
+
+    /// Take the jobs that this shell added off the list, which the shell around it has, and leave their programs
+    /// to the process.
+    pub(super) fn leave_jobs(&mut self) {
+        let awaited = self.waits_for_jobs();
+        loop {
+            let job = {
+                let mut jobs = self.ctl.jobs.borrow_mut();
+                let Some(index) = jobs.list.iter().position(|job| job.owner == self.part && !matches!(job.state(), State::Stopped(_))) else { return };
+                jobs.remove(index)
+            };
+            for member in job.members {
+                let Some(running) = member.running else { continue };
+                self.leave_behind(Rc::new(super::beside::Beside::of(running, &job.text, job.to.clone())), awaited);
+            }
+        }
+    }
+
     /// A shell that is a script waits at its end for what it started, whose output is in files of the run.
     pub(super) fn settle_controlled(&mut self, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
-        if self.ctl.interactive.get() || self.ctl.seen.get() || self.ctl.forked.get() { return; }
+        if !self.waits_for_jobs() { return; }
         loop {
             let job = {
                 let mut jobs = self.ctl.jobs.borrow_mut();
@@ -832,7 +856,7 @@ impl Shell {
                 let _ = writeln!(stdout, "[{number}]{mark} {} &", job.text);
                 job.kill(SIGCONT);
                 let pid = job.pid();
-                self.ctl.last.set(Some(pid));
+                self.last_job = Some(pid);
                 continue;
             }
             let mut job = self.ctl.jobs.borrow_mut().remove(index);
@@ -1035,6 +1059,7 @@ mod tests {
             mode: None,
             told: State::Running,
             to: [fds::OpenFile::stream(), fds::OpenFile::stream()],
+            owner: 0,
         }
     }
 

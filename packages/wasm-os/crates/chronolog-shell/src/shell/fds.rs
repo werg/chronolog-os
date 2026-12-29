@@ -159,6 +159,7 @@ impl Shell {
         self.captured = true;
         self.to[0] = OpenFile::stream();
         self.streams[0] = self.to[0].id;
+        self.collects = Some(self.streams[0]);
     }
 
     pub(super) fn reader(&self, fd: u8) -> Option<Rc<Input>> {

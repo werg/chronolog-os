@@ -393,7 +393,7 @@ impl Shell {
             "#" => one(self.pos_args.len().to_string()),
             "$" => one(self.ids()[0].to_string()),
             "PPID" => one(self.ids()[1].to_string()),
-            "!" => Value::One(self.ctl.last.get().filter(|_| self.monitor).or_else(|| self.background.last().map(|job| job.pid)).map(|pid| pid.to_string())),
+            "!" => Value::One(self.last_job.filter(|_| self.monitor).or_else(|| self.background.last().map(|job| job.pid)).map(|pid| pid.to_string())),
             "-" => one(self.flags()),
             "_" => one(self.last_word.clone()),
             "0" => one(self.arg0.clone()),
