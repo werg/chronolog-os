@@ -37,6 +37,12 @@ pub fn set_time(path: &str, time: SystemTime) -> io::Result<()> {
     fs::File::open(path)?.set_modified(time)
 }
 
+/// The size that `stat` gives for `path`, whose metadata this is. A link's is the length of what
+/// it says, which the OS's `lstat` leaves at zero.
+pub fn size(meta: &fs::Metadata, path: &str) -> u64 {
+    if meta.is_symlink() && meta.len() == 0 { fs::read_link(path).map_or(0, |to| to.as_os_str().len() as u64) } else { meta.len() }
+}
+
 /// Whether anything is at `path`, a link that leads nowhere too.
 pub fn is_there(path: &str) -> bool {
     fs::symlink_metadata(path).is_ok()

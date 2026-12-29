@@ -597,7 +597,7 @@ fn cmd_ls(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &m
         if has('U') { return; }
         items.sort_by(|a, b| a.0.cmp(&b.0));
         if has('t') { items.sort_by_key(|i| std::cmp::Reverse(i.2.as_ref().and_then(|m| m.modified().ok()))); }
-        if has('S') { items.sort_by_key(|i| std::cmp::Reverse(i.2.as_ref().map_or(0, fs::Metadata::len))); }
+        if has('S') { items.sort_by_key(|i| std::cmp::Reverse(i.2.as_ref().map_or(0, |meta| crate::links::size(meta, &i.1)))); }
         if has('r') { items.reverse(); }
     };
     let now = if long_fmt {
@@ -616,8 +616,11 @@ fn cmd_ls(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &m
             return;
         }
         let modes = if long_fmt || has('F') || colors.is_some() { access::modes(&items.iter().map(|i| i.1.clone()).collect::<Vec<_>>()) } else { Vec::new() };
-        let size = |meta: &fs::Metadata| if has('h') { human(meta.len()) } else { meta.len().to_string() };
-        let size_width = if long_fmt { items.iter().filter_map(|i| i.2.as_ref()).map(|m| size(m).len()).max().unwrap_or(0) } else { 0 };
+        let size = |meta: &fs::Metadata, path: &str| {
+            let bytes = crate::links::size(meta, path);
+            if has('h') { human(bytes) } else { bytes.to_string() }
+        };
+        let size_width = if long_fmt { items.iter().filter_map(|i| i.2.as_ref().map(|m| size(m, &i.1).len())).max().unwrap_or(0) } else { 0 };
         let blocks = |meta: &fs::Metadata| if has('h') { human(meta.len().div_ceil(512) * 512) } else { meta.len().div_ceil(1024).to_string() };
         let room = if has('s') && !commas { items.iter().filter_map(|i| i.2.as_ref()).map(|m| blocks(m).len()).max().unwrap_or(0) } else { 0 };
         let owner = match (given.has('g'), given.has('o')) { (true, true) => "", (false, false) => "chronolog chronolog ", _ => "chronolog " };
@@ -665,7 +668,7 @@ fn cmd_ls(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &m
                 let at = seconds(meta).as_secs() as i64;
                 // Half a year back the year says more than the hour
                 let format = if at > now - 15_778_476 && at <= now { "%b %e %R" } else { "%b %e  %Y" };
-                let _ = writeln!(stdout, "{line}{kind}{} 1 {owner}{:>size_width$} {} {name}{mark}{leads}", mode_text(mode), size(meta), crate::text::date_text(format, at, 0, zone.as_ref().expect("zone loaded for -l")));
+                let _ = writeln!(stdout, "{line}{kind}{} 1 {owner}{:>size_width$} {} {name}{mark}{leads}", mode_text(mode), size(meta, path), crate::text::date_text(format, at, 0, zone.as_ref().expect("zone loaded for -l")));
             } else if commas {
                 let _ = write!(line, "{name}{mark}");
                 // A line holds less than the width
@@ -1217,9 +1220,10 @@ fn cmd_stat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: 
             }
         };
         let is_fifo = access::is_fifo(&meta, &path);
-        let kind = if meta.is_symlink() { "symbolic link" } else if meta.is_dir() { "directory" } else if is_fifo { "fifo" } else if meta.len() == 0 { "regular empty file" } else { "regular file" };
+        let size = crate::links::size(&meta, &path);
+        let kind = if meta.is_symlink() { "symbolic link" } else if meta.is_dir() { "directory" } else if is_fifo { "fifo" } else if size == 0 { "regular empty file" } else { "regular file" };
         let Some(format) = format else {
-            let _ = writeln!(stdout, "  File: {name}\n  Size: {}\tType: {kind}", meta.len());
+            let _ = writeln!(stdout, "  File: {name}\n  Size: {size}\tType: {kind}");
             continue;
         };
         let mode = if meta.is_symlink() { 0o777 } else if format.contains(['a', 'A', 'f']) {
@@ -1233,7 +1237,7 @@ fn cmd_stat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: 
             }
             let _ = match chars.next() {
                 Some('n') => write!(stdout, "{name}"),
-                Some('s') => write!(stdout, "{}", meta.len()),
+                Some('s') => write!(stdout, "{size}"),
                 Some('a') => write!(stdout, "{mode:o}"),
                 Some('A') => write!(stdout, "{}{}", if meta.is_symlink() { 'l' } else if meta.is_dir() { 'd' } else if is_fifo { 'p' } else { '-' }, mode_text(mode)),
                 Some('F') => write!(stdout, "{kind}"),

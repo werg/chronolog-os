@@ -992,7 +992,7 @@ impl Usage {
                 }
             }
         } else {
-            total = meta.len();
+            total = crate::links::size(&meta, &path.to_string_lossy());
         }
         if depth == 0 || (depth <= self.depth && (self.all || meta.is_dir())) {
             let _ = writeln!(stdout, "{}\t{shown}", self.size(total));

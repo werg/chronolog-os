@@ -291,7 +291,7 @@ fn described(item: &Item, letter: char, walk: &Walk) -> String {
         'H' => item.start.into(),
         'f' => item.shown.trim_end_matches('/').rsplit('/').next().unwrap_or(item.shown).into(),
         'h' => item.shown.rsplit_once('/').map_or(".", |(dir, _)| dir).into(),
-        's' => item.meta.len().to_string(),
+        's' => links::size(item.meta, item.path).to_string(),
         'd' => item.depth.to_string(),
         'm' => format!("{:o}", if item.meta.is_symlink() { 0o777 } else { walk.mode(item.path) }),
         'y' => kind_of(item.meta, item.path).into(),
@@ -405,9 +405,10 @@ impl Shell {
                 let behind = fs::metadata(item.path);
                 kinds.contains(&kind_of(behind.as_ref().unwrap_or(item.meta), item.path))
             }
-            Rule::Size(order, n, unit) => item.meta.len().div_ceil(*unit).cmp(n) == *order,
+            Rule::Size(order, n, unit) => links::size(item.meta, item.path).div_ceil(*unit).cmp(n) == *order,
             Rule::Empty if item.meta.is_dir() => fs::read_dir(item.path).is_ok_and(|mut d| d.next().is_none()),
-            Rule::Empty => item.meta.len() == 0,
+            // Only a file or a folder can be empty
+            Rule::Empty => !item.meta.is_symlink() && item.meta.len() == 0,
             Rule::Newer(time) => item.meta.modified().is_ok_and(|t| t > *time),
             Rule::Executable => walk.mode(item.path) & 0o111 != 0,
             Rule::Print(end) => {

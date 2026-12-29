@@ -118,6 +118,19 @@ fn names_under_the_directory_asked_for() {
     ]);
 }
 
+/// A link's size is the length of what it says. The OS's `lstat` gives links none, as Linux's
+/// gives none to those of `/proc`, which stand in for them here.
+#[test]
+#[cfg(target_os = "linux")]
+fn links_have_the_size_of_what_they_say() {
+    table(&[
+        ("mkdir d; ln -s d/target l; stat -c '%s %F' l; ls -l l | awk '{print $5}'; find l -printf '%s\\n'; du -b l; find l -empty", 0,
+            "8 symbolic link\n8\n8\n8\tl\n"),
+        ("l=/proc/self/root; stat -c '%s %F' $l; stat --printf '%s\\n' $l; ls -l $l | awk '{print $5}'; find $l -maxdepth 0 -printf '%s\\n'; find $l -maxdepth 0 -size 1c; du -b $l; find $l -maxdepth 0 -empty", 0,
+            "1 symbolic link\n1\n1\n1\n/proc/self/root\n1\t/proc/self/root\n"),
+    ]);
+}
+
 #[test]
 fn tar_names() {
     table(&[
