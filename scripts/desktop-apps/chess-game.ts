@@ -603,7 +603,7 @@ export function engineEvidence(move: Move, status: string | undefined) {
 // What this browser may do in a window with seats (`seats` as the Desktop tells the app:
 // [{ held, mine, by }], White first): `move` the side to move's pieces only from that side's seat;
 // `act` (ask the engine, change the settings, start a new game) from either seat. The Desktop's
-// reducer refuses the same writes (turn-seats.mjs); this only says so before trying.
+// reducer refuses the same writes (turn-seats.ts); this only says so before trying.
 // Without seats (a window outside the Desktop, or a local one) anyone does anything.
 // The reason is what the window says: people play a side, they never "sit" (the mechanism's name
 // stays seats). Someone who plays the other side has no Play button, so it names Stop playing.

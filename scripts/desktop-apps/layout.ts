@@ -20,6 +20,6 @@ export function templateDirs(tendriller: string) {
   return Object.freeze({
     inline: join(templates, 'desktop'),
     external: join(templates, 'desktop-assets'),
-    manifest: join(templates, 'desktop/desktop-assets.mjs'),
+    manifest: join(templates, 'desktop/desktop-assets.ts'),
   })
 }

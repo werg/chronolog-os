@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Tendriller's manifest of the external Desktop assets (docs/tutorial/templates/desktop/desktop-assets.mjs):
+// Tendriller's manifest of the external Desktop assets (docs/tutorial/templates/desktop/desktop-assets.ts):
 // the sha256, size and md5 etag of every *.json in docs/tutorial/templates/desktop-assets/, which a
 // page loads from `/_tendril/assets/<sha256>/<name>` and checks. Tendriller's scripts/build.ts emits
 // the same entries for the kit ("Emit a content-addressed manifest…"); this writes the checked-in copy

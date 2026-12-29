@@ -4,7 +4,7 @@
 // keys, merged cell by cell (and line by line within a cell) by every peer the
 // same way. A same-place edit of one cell keeps both versions; the other one is a
 // cell marked `conflict` this view offers to keep or discard. Each run goes to
-// the window's kernel process through the Desktop (notebook-host.mjs), which
+// the window's kernel process through the Desktop (notebook-host.ts), which
 // runs it as one operation of that process. This file is the editor and the
 // output renderer: CodeMirror for cells, marked for Markdown, DOMPurify for
 // any HTML a notebook carries.

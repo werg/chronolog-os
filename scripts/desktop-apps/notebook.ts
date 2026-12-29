@@ -184,8 +184,8 @@ export async function buildNotebook(tendriller: string, artifacts = resolve(here
       bundle: true, minify: true, write: false, metafile: true, outdir: join(staging, 'out'),
       format: 'iife', platform: 'browser', target: 'es2022', legalComments: 'none',
       alias: {
-        'chronolog-ipynb-lens': join(helpers, 'ipynb-lens.mjs'),
-        'chronolog-notebook-seed': join(destination, 'notebook-seed.mjs'),
+        'chronolog-ipynb-lens': join(helpers, 'ipynb-lens.ts'),
+        'chronolog-notebook-seed': join(destination, 'notebook-seed.ts'),
       },
       logLevel: 'warning',
     })

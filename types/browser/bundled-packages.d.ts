@@ -59,6 +59,11 @@ declare module '@excalidraw/excalidraw' {
     options?: Record<string, unknown>,
   ): ExcalidrawElement[]
   export function hashElementsVersion(elements: readonly ExcalidrawElement[]): number
+  export function restoreElements(
+    elements: readonly ExcalidrawElement[] | null | undefined,
+    localElements: readonly ExcalidrawElement[] | null | undefined,
+    options?: { refreshDimensions?: boolean; repairBindings?: boolean },
+  ): ExcalidrawElement[]
 }
 declare module '@codemirror/state' {
   export interface Extension {

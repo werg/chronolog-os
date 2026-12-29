@@ -68,7 +68,7 @@ test('a build puts each bundle in its directory with its sources, and the manife
   const fifteen = JSON.parse(await readFile(join(w.dirs.inline, 'fifteen.json'), 'utf8'))
   assert.deepEqual(Object.keys(fifteen.source.files), ['chronolog-os/src/compile.mjs', 'chronolog-os/src/fifteen.mjs', 'chronolog-os/src/shared.mjs'], 'the compile stage is an input')
   assert.deepEqual(await readdir(w.dirs.external), ['chess.json'])
-  assert.ok((await readdir(w.dirs.inline)).includes('desktop-assets.mjs'), 'the manifest is a module of the page')
+  assert.ok((await readdir(w.dirs.inline)).includes('desktop-assets.ts'), 'the manifest is a module of the page')
   // The manifest lists the external files only, as scripts/build.mjs would
   assert.deepEqual(Object.keys(await readManifest(w.dirs.manifest)), ['chess.json'])
   assert.equal(manifest.count, 1)

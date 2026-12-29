@@ -75,11 +75,11 @@ async function bundle(tendriller: string) {
     // The game is shared as a chess format lens document; the lens and its
     // merge rules come from the Tendriller checkout the app is built for.
     alias: {
-      'chronolog-format-lens': join(helpers, 'format-lens.mjs'),
-      'chronolog-chess-lens': join(helpers, 'chess-lens.mjs'),
+      'chronolog-format-lens': join(helpers, 'format-lens.ts'),
+      'chronolog-chess-lens': join(helpers, 'chess-lens.ts'),
       // The Desktop's trust words and design system, so engine moves carry the same badges
-      'chronolog-trust': join(helpers, 'trust.mjs'),
-      'chronolog-desktop-design': resolve(tendriller, 'docs/tutorial/templates/desktop/desktop-design.mjs'),
+      'chronolog-trust': join(helpers, 'trust.ts'),
+      'chronolog-desktop-design': resolve(tendriller, 'docs/tutorial/templates/desktop/desktop-design.ts'),
     },
   })
   const packages = new Set(Object.keys(result.metafile.inputs).flatMap(name =>
@@ -91,7 +91,7 @@ async function bundle(tendriller: string) {
 
 async function notices(packages: string[], license: string) {
   const parts = [`Chess for Chronolog Desktop
-The app (scripts/desktop-apps/chess*.mjs in Chronolog OS) is MIT licensed; its
+The app (scripts/desktop-apps/chess*.ts in Chronolog OS) is MIT licensed; its
 bundled code is readable in this page. It runs offline: the engine's only
 "fetch" is answered with the Wasm bytes embedded in the page.
 
@@ -256,7 +256,7 @@ pre{white-space:pre-wrap;font-size:11.5px}
 
 export async function writeChess(tendriller: string, files: ChessUpstreamFiles) {
   const { page, packages } = await buildChess(tendriller, files)
-  // The page's external assets directory: build.ts pins what is there by sha256 (desktop-assets.mjs)
+  // The page's external assets directory: build.ts pins what is there by sha256 (desktop-assets.ts)
   const destination = templateDirs(tendriller).external
   const digest = sha256(page)
   const data = gzipSync(page, { level: 9 }).toString('base64')

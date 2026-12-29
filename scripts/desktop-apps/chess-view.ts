@@ -11,7 +11,7 @@ import * as chess from './chess-game.ts'
 import type { ChessAction, ChessSearchRequest, ChessSeat, EngineAnalysis, Game, Move } from './chess-game.ts'
 import type { DesktopBridgeApi } from './bridge.ts'
 import { boardText, findMove, moveText, plyColor } from './chess-text.ts'
-// The Desktop's words for trust (kit helpers/trust.mjs) and its design system, bundled from the
+// The Desktop's words for trust (kit helpers/trust.ts) and its design system, bundled from the
 // Tendriller checkout the app is built for (chess.ts aliases), so a badge reads the same here
 import { runVerify, trustBadge, verifySummary } from 'chronolog-trust'
 import { badge, button, installDesign } from 'chronolog-desktop-design'
@@ -428,7 +428,7 @@ function renderPlayers(authors: (string | undefined)[]) {
 
 // White and Black as seats (the mechanism; people only play a side): who plays each, Play for a
 // free one, Take over for one whose player saved nothing for ten minutes (the Desktop frees it
-// then; turn-seats.mjs). A writer already plays a free side when the board opens (the Desktop
+// then; turn-seats.ts). A writer already plays a free side when the board opens (the Desktop
 // seats it), so Play shows only to someone who watches; whoever plays a side sees no Play or
 // Take over, only one Stop playing.
 let idleTimer: ReturnType<typeof setTimeout> | undefined

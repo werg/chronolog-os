@@ -46,7 +46,7 @@ export function installDesktopBridge() {
   const send = (message: unknown, transfer: Transferable[] = []) => port.postMessage(message, transfer)
   // The document labels itself for screen readers: a language, a title (the Desktop's name for
   // the app if it has none) and a main landmark. Its title names the window's frame on the
-  // Desktop (app-frame.mjs 'label'), kept in step when the app retitles itself.
+  // Desktop (app-frame.ts 'label'), kept in step when the app retitles itself.
   let labelled: string | null = null
   function label() {
     const root = document.documentElement, body = document.body

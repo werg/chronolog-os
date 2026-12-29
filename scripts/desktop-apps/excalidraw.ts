@@ -232,8 +232,8 @@ export async function buildExcalidraw(tendriller: string, artifacts = resolve(he
       define: { 'process.env.NODE_ENV': '"production"', 'import.meta.url': 'undefined' },
       loader: { '.woff2': 'dataurl', '.png': 'dataurl', '.svg': 'dataurl' },
       alias: {
-        'chronolog-format-lens': join(helpers, 'format-lens.mjs'),
-        'chronolog-excalidraw-lens': join(helpers, 'excalidraw-lens.mjs'),
+        'chronolog-format-lens': join(helpers, 'format-lens.ts'),
+        'chronolog-excalidraw-lens': join(helpers, 'excalidraw-lens.ts'),
       },
       plugins: [offline(fonts)],
       logLevel: 'warning',

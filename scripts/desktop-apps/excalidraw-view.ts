@@ -5,7 +5,7 @@
 import { createElement as h, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  CaptureUpdateAction, Excalidraw, MainMenu, convertToExcalidrawElements, hashElementsVersion,
+  CaptureUpdateAction, Excalidraw, MainMenu, convertToExcalidrawElements, hashElementsVersion, restoreElements,
 } from '@excalidraw/excalidraw'
 import '@excalidraw/excalidraw/index.css'
 import { connectLens } from 'chronolog-format-lens'
@@ -57,6 +57,11 @@ async function join(api: ExcalidrawApi, signal: AbortSignal) {
   )
   for (let i = 0; i < 3; i++) await frame()
   if (signal.aborted) return
+  // The starting drawing's text was measured before its font was there, so its lines are cut off
+  api.updateScene({
+    elements: restoreElements(api.getSceneElements() as Parameters<typeof restoreElements>[0], null, { refreshDimensions: true, repairBindings: true }),
+    captureUpdate: CaptureUpdateAction.NEVER,
+  })
   ;(globalThis as ExcalidrawGlobal).excalidrawAPI = api
   let gate: GestureGate
   const applyDoc = (doc: ExcalidrawDoc) => {

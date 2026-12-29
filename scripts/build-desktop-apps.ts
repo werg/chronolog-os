@@ -10,7 +10,7 @@
 // the puzzles must be compiled.
 //
 //   --check            build nothing: say which bundles are stale (exit 1), with the command to run
-//   --manifest         only rewrite desktop-assets.mjs from the files
+//   --manifest         only rewrite desktop-assets.ts from the files
 //   --force            recompile the shared stages even when their sources are unchanged
 //   --adopt-artifacts  declare the existing artifacts/desktop builds current (refused for any whose
 //                      sources are newer than the artifact): for the first run after provenance began

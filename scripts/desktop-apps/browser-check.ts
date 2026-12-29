@@ -238,8 +238,8 @@ export async function checkActionHistory(page: PwPage, screenshot?: string) {
 
 // Exercise the actual template modules from the adjacent Tendriller checkout.
 export async function checkProjectEdits(directory = new URL('../../../tendriller/docs/tutorial/templates/desktop/',import.meta.url)) {
-  const {planAction,reconstruct,tilePath} = await import(new URL('app-actions.mjs',directory).href)
-  const {fingerprint} = await import(new URL('app-saves.mjs',directory).href)
+  const {planAction,reconstruct,tilePath} = await import(new URL('app-actions.ts',directory).href)
+  const {fingerprint} = await import(new URL('app-saves.ts',directory).href)
   const encode = (obj: unknown) => new TextEncoder().encode(JSON.stringify(obj))
   const base = {active:0,version:1,documents:[{text:'A'.repeat(500),cursor:500,anchor:500,modified:true}]}
   const typed = structuredClone(base)

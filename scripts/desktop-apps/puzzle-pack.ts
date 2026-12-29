@@ -95,7 +95,7 @@ export async function bundlePuzzles(directory: string, destination: string, page
   } finally {
     await rm(stage, { recursive: true, force: true })
   }
-  await writeFile(join(pageDirectory, 'puzzle-catalog.mjs'), catalog)
+  await writeFile(join(pageDirectory, 'puzzle-catalog.ts'), catalog)
   return entries
 }
 

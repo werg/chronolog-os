@@ -57,7 +57,7 @@ export interface AppEntry {
 const D = 'scripts/desktop-apps/'
 const T = 'docs/tutorial/'
 const helper = (name: string) => `${T}shared/helpers/${name}`
-const desktopDesign = `${T}templates/desktop/desktop-design.mjs`
+const desktopDesign = `${T}templates/desktop/desktop-design.ts`
 const pin = (file: string, name: string) => async (): Promise<string> => {
   const value = ((await import(file)) as Record<string, string>)[name]
   if (value === undefined) throw new Error(`Missing pin ${name} in ${file}`)
@@ -100,8 +100,8 @@ export const apps: AppEntry[] = [
     inputs: {
       modules: [D + 'notebook.ts', D + 'notebook-view.ts'],
       aliases: {
-        'chronolog-ipynb-lens': helper('ipynb-lens.mjs'),
-        'chronolog-notebook-seed': `${T}templates/desktop/notebook-seed.mjs`,
+        'chronolog-ipynb-lens': helper('ipynb-lens.ts'),
+        'chronolog-notebook-seed': `${T}templates/desktop/notebook-seed.ts`,
       },
       lock: D + 'notebook',
     },
@@ -119,7 +119,7 @@ export const apps: AppEntry[] = [
     inputs: {
       modules: [D + 'excalidraw.ts', D + 'excalidraw-view.ts'],
       files: [D + 'excalidraw/OFL-1.1.txt'],
-      aliases: { 'chronolog-format-lens': helper('format-lens.mjs'), 'chronolog-excalidraw-lens': helper('excalidraw-lens.mjs') },
+      aliases: { 'chronolog-format-lens': helper('format-lens.ts'), 'chronolog-excalidraw-lens': helper('excalidraw-lens.ts') },
       lock: D + 'excalidraw',
     },
     needs: { tools: ['npm'] },
@@ -136,9 +136,9 @@ export const apps: AppEntry[] = [
     inputs: {
       modules: [D + 'chess.ts', D + 'chess-view.ts'],
       aliases: {
-        'chronolog-format-lens': helper('format-lens.mjs'),
-        'chronolog-chess-lens': helper('chess-lens.mjs'),
-        'chronolog-trust': helper('trust.mjs'),
+        'chronolog-format-lens': helper('format-lens.ts'),
+        'chronolog-chess-lens': helper('chess-lens.ts'),
+        'chronolog-trust': helper('trust.ts'),
         'chronolog-desktop-design': desktopDesign,
       },
       packages: ['chess.js', 'cm-chessboard'],
@@ -165,7 +165,7 @@ export const apps: AppEntry[] = [
     title: 'The 40 puzzles',
     dir: 'external',
     bundle: { match: /^puzzle-[a-z]+\.json$/, count: 40 },
-    generated: ['puzzle-catalog.mjs'],
+    generated: ['puzzle-catalog.ts'],
     compile: 'puzzles',
     inputs: { modules: [D + 'puzzle-pack.ts'] },
     async build({ artifacts, dirs }) {

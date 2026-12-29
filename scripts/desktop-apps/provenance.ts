@@ -259,7 +259,7 @@ export async function sourceInputs(spec: SourceInputsSpec | undefined, { repo, t
       if (specifier.startsWith('./') || specifier.startsWith('../')) await visit(resolve(dirname(path), specifier), path)
       else if (!isBuiltin(specifier) && !bare.has(packageName(specifier)) && !bare.has(specifier))
         throw Error(`${keyOf(path)} imports '${specifier}', which the registry does not classify: ` +
-          'list it as an alias to Tendriller, a package or a lock directory in scripts/desktop-apps/registry.mjs')
+          'list it as an alias to Tendriller, a package or a lock directory in scripts/desktop-apps/registry.ts')
     }
   }
   for (const module of [...modules, ...files]) await visit(resolve(repo, module), null)
