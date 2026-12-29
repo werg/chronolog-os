@@ -80,6 +80,21 @@ test('what somebody typed does not land once somebody else typed first, and is k
   assert.equal(both.refused, null)
 })
 
+test('a checked answer goes as a draft too, and lands only on the process it was read from', { timeout: 60_000 }, async t => {
+  const g = await room(t), answer = (data: string) => ({ kind: 'steps' as const, steps: [{ data, expect: { status: 'stdin' as const } }] })
+  g.input.act(answer('yes'), { now: true })
+  await g.until('answered', () => g.said() === 'yes' || g.input.refused !== null)
+  assert.deepEqual([g.input.refused, g.said()], [null, 'yes'])
+  // Read before somebody else typed: the program has moved on
+  const read = await g.proc('p')
+  await g.send('p', 'theirs')
+  const late = openProcessInput({ app: g.app, pid: 'p', proc: () => read })
+  late.act(answer('no'), { now: true })
+  await g.until('refused', () => late.refused !== null)
+  assert.equal(late.refused?.code, 'proc:state_moved')
+  assert.equal((await g.proc('p')).stdout, 'yestheirs')
+})
+
 test('what is held or not shown by the terminal stays here until it is finished, and can be taken back', { timeout: 60_000 }, async t => {
   const g = await room(t), drafts = () => g.app.drafts.list().then(all => all.length)
   g.input.act({ kind: 'text', data: 'held' }, { hold: true })

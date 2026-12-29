@@ -2,7 +2,7 @@
 // Browser-safe: what somebody does to a process (types, resizes, clicks), as drafts of the log. The others see at once what it
 // comes to. When it goes out, who sees it, when it ends and what a closed tab leaves is Chronolog's to say (`app.draft`).
 import { createTypedInput, isLongInput } from './typed-input.ts'
-import { expectedProcess, interactionUpdates, isCookedLineTty, type InteractionStep } from './proc-interactions.ts'
+import { expectedProcess, guardProcessInput, interactionUpdates, isCookedLineTty, type InteractionStep } from './proc-interactions.ts'
 
 import type { CommandUpdate, ProcView } from './shapes.ts'
 
@@ -83,11 +83,15 @@ export function withAct(acts: readonly ProcessAct[], act: ProcessAct): ProcessAc
   return [...acts, act]
 }
 
-/** The commands for `acts` as one write. The program runs once, on all of them. `after`: they count only if the last input before them is this one (null: none). */
-export function actUpdates(pid: string, acts: readonly ProcessAct[], topic = 'procs', after?: string | null): CommandUpdate[] {
+/**
+ * The commands for `acts` as one write. The program runs once, on all of them. `after`: they count only if the last input before them is this one (null: none).
+ * `read`: the process a checked answer was chosen on. The program takes the answer only while it is that one, and takes none without it.
+ */
+export function actUpdates(pid: string, acts: readonly ProcessAct[], topic = 'procs', after?: string | null, read?: ProcView): CommandUpdate[] {
   const end = acts.at(-1), first = acts.findIndex(a => a.kind === 'text' || a.kind === 'message')
   if (end?.kind === 'steps') {
-    return interactionUpdates(pid, acts.map(a => a.kind === 'steps' ? { opKind: 'interaction', steps: [...a.steps] } : { opKind: 'stdin', data: a.kind === 'text' ? a.data : '' }), topic)
+    const checked = interactionUpdates(pid, acts.map(a => a.kind === 'steps' ? { opKind: 'interaction', steps: [...a.steps] } : { opKind: 'stdin', data: a.kind === 'text' ? a.data : '' }), topic)
+    return read === undefined ? checked : guardProcessInput(checked, { pid, proc: read, topic })
   }
   return acts.map((act, i) => {
     const step = i === acts.length - 1
@@ -113,6 +117,8 @@ interface Open {
   draft: OpenDraft | null
   readonly after: string | null | undefined
   readonly whole: boolean
+  /** The process a checked answer in it was chosen on */
+  read?: ProcView
   /** What was added to the draft and what it said before. It may have ended a moment earlier, where the log is: then this isn't in it. */
   readonly unsure: { readonly done: Done, readonly before: readonly ProcessAct[], readonly took: Promise<boolean> }[]
 }
@@ -155,7 +161,7 @@ export function openProcessInput({ app, pid, topic = 'procs', proc, shown = proc
 
   /** Shows the others what `it` says, for the first time or once more, with `done` in it. */
   function show(it: Open, done: Done, before: readonly ProcessAct[]) {
-    const updates = actUpdates(pid, it.acts, topic, it.after)
+    const updates = actUpdates(pid, it.acts, topic, it.after, it.read)
     if (it.draft !== null) {
       // One that couldn't be opened says so itself
       const added = { done, before, took: it.draft.amend({ updates }).catch(() => true) }
@@ -167,7 +173,7 @@ export function openProcessInput({ app, pid, topic = 'procs', proc, shown = proc
   }
 
   function begin(it: Open) {
-    const draft = it.draft = app.draft({ updates: actUpdates(pid, it.acts, topic, it.after), ...(it.whole && { untilEnd: true }) })
+    const draft = it.draft = app.draft({ updates: actUpdates(pid, it.acts, topic, it.after, it.read), ...(it.whole && { untilEnd: true }) })
     void (async () => {
       let write: Written | null
       try {
@@ -241,6 +247,8 @@ export function openProcessInput({ app, pid, topic = 'procs', proc, shown = proc
     const seen = shown(), plain = act.kind === 'text' && !now && (takesLines(seen) || !showsText(seen))
     const it = open ??= { acts: [], draft: null, unsure: [], whole, after: act.kind === 'text' && !takesLines(seen) && !together() ? lastInput() : undefined }, before = it.acts
     it.acts = withAct(before, act)
+    const chosenOn = act.kind === 'steps' ? proc() : null
+    if (chosenOn) it.read = { ...chosenOn, lastInput: lastInput() ?? undefined }
     if (it.draft !== null || !hold && !plain) show(it, done, before)
     if (now) finish()
     onChange()
