@@ -81,7 +81,10 @@ impl Remote {
                 }
                 if let Some(raw) = from.meta.tags.get(tip) { into.meta.tags.insert(tip.to_string(), raw.clone()); }
                 for sha in history::reachable(from, &[tip.to_string()]) {
-                    if let Some(c) = from.meta.commits.get(&sha) { into.meta.commits.entry(sha).or_insert_with(|| c.clone()); }
+                    if let Some(c) = from.meta.commits.get(&sha) {
+                        if from.meta.partial.contains(&sha) && !into.meta.commits.contains_key(&sha) { into.meta.partial.insert(sha.clone()); }
+                        into.meta.commits.entry(sha).or_insert_with(|| c.clone());
+                    }
                 }
             }
             Remote::Topic(topic) => {
@@ -89,6 +92,8 @@ impl Remote {
                 let log = sdk::query_source(topic, &json!({ "kind": "log", "ref": tip, "limit": 64 }))?;
                 for c in log["commits"].as_array().into_iter().flatten() {
                     let commit: Commit = commit_of(c["sha"].as_str().unwrap_or(""), c);
+                    // Only the tip's files are brought, and history only so far back
+                    if commit.sha != tip && !into.meta.commits.contains_key(&commit.sha) { into.meta.partial.insert(commit.sha.clone()); }
                     into.meta.commits.insert(commit.sha.clone(), commit);
                 }
                 if into.meta.commits.contains_key(tip) { into.materialize(tip)?; }

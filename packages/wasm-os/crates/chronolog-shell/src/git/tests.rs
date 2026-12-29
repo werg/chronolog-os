@@ -912,3 +912,74 @@ fn a_patch_of_repeated_lines_applies_both_ways_without_a_final_newline() {
     assert_eq!(diffy::apply(old, &patch).unwrap(), new);
     assert_eq!(diffy::apply(new, &patch.reverse()).unwrap(), old);
 }
+
+/// A healthy repository says nothing; a damaged one what real Git says of the same damage, with
+/// its statuses. An object is in `.git/cas` under the name a native build gives it.
+#[test]
+fn fsck_names_what_is_missing_damaged_or_left_over() {
+    let script = r##"git init -q -b main . && git fsck; echo $?
+printf 'hello\n' > README.md && mkdir lib && printf 'export const a = 1;\n' > lib/a.js && git add -A && git commit -qm first && printf 'hello\nworld\n' > README.md && git commit -qam second
+git fsck; echo $?
+old=.git/cas/f572d396fae9206628714fb2ce00f72e94f2258f000000000000000000000000
+used=.git/cas/a66eb63a9887764ff0955a62fca8e1e0465a9558000000000000000000000000
+first=$(git rev-parse HEAD~1)
+echo '-- a blob of an old commit'
+cp -r . ../c1; cd ../c1; rm $old; git fsck; echo $?
+echo '-- the same, where the commit is one of a source topic whose files stayed there'
+sed -i "s/^{/{\"partial\":[\"$first\"],/" .git/chronolog.json; git fsck; echo $?; cd ../w
+echo '-- a damaged blob'
+cp -r . ../c2; cd ../c2; printf 'evil\n' > $used; git fsck; echo $?; cd ../w
+echo '-- a folder'
+cp -r . ../c3; cd ../c3; rm $(grep -l '\["a.js"' .git/cas/*); git fsck; echo $?; cd ../w
+echo '-- a commit'
+cp -r . ../c4; cd ../c4; sed -i "s/\"$first\":{[^}]*},//; s/,\"$first\":{[^}]*}//" .git/chronolog.json; git fsck; echo $?; cd ../w
+echo '-- a ref'
+cp -r . ../c5; cd ../c5; sed -i 's/"branches":{/"branches":{"refs\/heads\/broken":"1111111111111111111111111111111111111111",/' .git/chronolog.json; git fsck; echo $?; cd ../w
+echo '-- a tag'
+cp -r . ../c6; cd ../c6; git tag -a v1 -m 'release one'; sed -i 's/release one/release two/' .git/chronolog.json; git fsck; echo $?; cd ../w
+echo '-- left over'
+printf 'x\n' > x; git add x; git commit -qm third; git reset -q --hard HEAD~1; git fsck; echo $?; git fsck --no-reflogs; git fsck --no-reflogs --no-dangling
+printf 'wip\n' >> README.md; git stash -q; git fsck; git stash drop -q; git fsck; echo $?
+git fsck --lost-found 2>/dev/null; echo $?
+"##;
+    let ran = session("fsck_names_what_is_missing_damaged_or_left_over", script);
+    assert_eq!(ran.out, r##"0
+0
+-- a blob of an old commit
+broken link from    tree 7734813db2333dd8b637ef50ab18e69a092513ea
+              to    blob ce013625030ba8dba906f756967f9e9ca394464a
+missing blob ce013625030ba8dba906f756967f9e9ca394464a
+2
+-- the same, where the commit is one of a source topic whose files stayed there
+0
+-- a damaged blob
+missing blob cc798ff50da9473effe8bdb31c8c120fe42b61e3
+3
+-- a folder
+broken link from    tree 26d6c0fbcc34a4d9aabb9e95a39bbc260292af34
+              to    tree 05b796a4cc2c3552611de029dba988542482421d
+missing tree 05b796a4cc2c3552611de029dba988542482421d
+2
+-- a commit
+broken link from  commit 32faae5380578c0c97a3d1ab933f8aeaee3f7ffd
+              to  commit 312771f707c10dcd25427b36b04c9ca8b0130fe9
+missing commit 312771f707c10dcd25427b36b04c9ca8b0130fe9
+2
+-- a ref
+2
+-- a tag
+missing tag 146d146d0c8a25910746ea4fb2f83adf7668c628
+3
+-- left over
+0
+dangling commit 6ed1d0ba9e15a27d0a3754936822b37e519940a4
+dangling commit aa868b8c566e5267a789cfe2723730e920b6e609
+0
+129
+"##, "{}", ran.err);
+    assert_eq!(ran.err, "notice: No default references\n\
+        error: 53c74cd6c8f3911ae716f60f9b79f575aab0e975: hash-path mismatch, found at: .git/cas/a66eb63a9887764ff0955a62fca8e1e0465a9558000000000000000000000000\n\
+        error: HEAD: invalid reflog entry 312771f707c10dcd25427b36b04c9ca8b0130fe9\n\
+        error: refs/heads/broken: invalid sha1 pointer 1111111111111111111111111111111111111111\n\
+        error: 0918a95c11ec002282557ea4bf514444d7bfb3f6: hash-path mismatch, found at: .git/chronolog.json\n");
+}

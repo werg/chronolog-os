@@ -10,6 +10,7 @@
 
 mod apply;
 mod diff;
+mod fsck;
 mod graph;
 mod history;
 mod host;
@@ -210,7 +211,7 @@ pub fn parse(command: &str, spec: &'static str, args: &[String]) -> Result<Opts,
     Ok(opts)
 }
 
-const COMMANDS: &str = "add|am|apply|bisect|blame|branch|cat-file|check-ignore|checkout|cherry-pick|clean|clone|commit|config|describe|diff|fetch|format-patch|grep|init|log|ls-files|ls-remote|ls-tree|merge|merge-base|mv|pull|push|rebase|reflog|remote|reset|restore|rev-list|rev-parse|revert|rm|shortlog|show|stash|status|switch|symbolic-ref|tag";
+const COMMANDS: &str = "add|am|apply|bisect|blame|branch|cat-file|check-ignore|checkout|cherry-pick|clean|clone|commit|config|describe|diff|fetch|format-patch|fsck|grep|init|log|ls-files|ls-remote|ls-tree|merge|merge-base|mv|pull|push|rebase|reflog|remote|reset|restore|rev-list|rev-parse|revert|rm|shortlog|show|stash|status|switch|symbolic-ref|tag";
 
 /// Runs a command of the shell for `git bisect run`.
 pub type Exec<'a> = dyn FnMut(&[String], &mut Vec<u8>, &mut Vec<u8>) -> i32 + 'a;
@@ -300,6 +301,7 @@ fn dispatch(io: &mut Io, args: &[String], exec: Option<&mut Exec>) -> Res {
         "shortlog" => history::shortlog(io, rest),
         "blame" => history::blame(io, rest),
         "grep" => history::grep(io, rest),
+        "fsck" => fsck::fsck(io, rest),
         "cat-file" => history::cat_file(io, rest),
         "ls-tree" => history::ls_tree(io, rest),
         "symbolic-ref" => history::symbolic_ref(io, rest),

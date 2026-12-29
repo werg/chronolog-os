@@ -117,6 +117,8 @@ pub struct RepoMeta {
     /// Base, ours and theirs of each path that a merge left to be resolved.
     pub unmerged: BTreeMap<String, [Option<Entry>; 3]>,
     pub commits: BTreeMap<String, Commit>,
+    /// Commits of a source topic whose files and parents this repository need not hold.
+    pub partial: BTreeSet<String>,
     /// Annotated tag objects by their id.
     pub tags: BTreeMap<String, String>,
     /// Where HEAD has been, oldest first: commit and reason.
@@ -205,6 +207,7 @@ impl RepoMeta {
             index: BTreeMap::new(),
             unmerged: BTreeMap::new(),
             commits: BTreeMap::new(),
+            partial: BTreeSet::new(),
             tags: BTreeMap::new(),
             reflog: Vec::new(),
             stashes: Vec::new(),
@@ -267,6 +270,7 @@ impl RepoMeta {
             rest.insert("unmerged".into(), Value::Object(unmerged));
         }
         if !self.tags.is_empty() { rest.insert("tags".into(), json!(self.tags)); }
+        if !self.partial.is_empty() { rest.insert("partial".into(), json!(self.partial)); }
         if !self.reflog.is_empty() { rest.insert("reflog".into(), json!(self.reflog)); }
         if !self.stashes.is_empty() { rest.insert("stashes".into(), json!(self.stashes)); }
         if let Some(sha) = &self.orig_head { rest.insert("origHead".into(), json!(sha)); }
@@ -303,6 +307,7 @@ impl RepoMeta {
             index,
             unmerged,
             commits,
+            partial: super::set_of(v.get("partial").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string)),
             tags: strings(v, "tags"),
             reflog: pairs(v, "reflog"),
             stashes: pairs(v, "stashes"),
@@ -458,6 +463,8 @@ pub struct Repo {
     pub meta: RepoMeta,
     global: Vec<(String, String)>,
     trees: RefCell<HashMap<String, Rc<Tree>>>,
+    /// Read an object's copy in the drive before the content store's.
+    pub drive_first: bool,
 }
 
 impl Repo {
@@ -466,12 +473,12 @@ impl Repo {
         let bytes = fs::read(&meta_path).map_err(|e| Fail::fatal(format!("not a git repository ({meta_path}): {e}")))?;
         let val: Value = serde_json::from_slice(&bytes).map_err(|e| Fail::fatal(format!("corrupt git metadata: {e}")))?;
         let global = ctx.global_config();
-        Ok(Repo { root: root.to_string(), ctx, meta: RepoMeta::from_json(&val), global, trees: Default::default() })
+        Ok(Repo { root: root.to_string(), ctx, meta: RepoMeta::from_json(&val), global, trees: Default::default(), drive_first: false })
     }
 
     pub fn create(root: &str, ctx: Context, meta: RepoMeta) -> Repo {
         let global = ctx.global_config();
-        Repo { root: root.to_string(), ctx, meta, global, trees: Default::default() }
+        Repo { root: root.to_string(), ctx, meta, global, trees: Default::default(), drive_first: false }
     }
 
     pub fn save(&self) -> Res {
@@ -560,6 +567,9 @@ impl Repo {
     }
 
     pub fn read_cas(&self, hash: &str) -> Result<Vec<u8>, String> {
+        if self.drive_first {
+            if let Ok(bytes) = fs::read(self.cas_cache_path(hash)) { return Ok(bytes); }
+        }
         if let Ok(bytes) = host::cas_read(hash) {
             self.cache_cas(hash, &bytes);
             return Ok(bytes);

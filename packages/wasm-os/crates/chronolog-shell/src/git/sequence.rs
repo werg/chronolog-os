@@ -635,9 +635,8 @@ fn stash_push(io: &mut Io, repo: &mut Repo, args: &[String]) -> Res {
     if !extra.is_empty() {
         parents.push(repo.write_commit(&extra, Vec::new(), author.clone(), committer.clone(), &format!("untracked files on {at}\n"))?);
     }
-    // A message of one's own is stored without a final newline
-    let text = if o.value("message").is_some() { title.clone() } else { format!("{title}\n") };
-    let sha = repo.write_commit(&work_tree, parents, author, committer, &text)?;
+    // Git stores this message, unlike the others, without a final newline
+    let sha = repo.write_commit(&work_tree, parents, author, committer, &title)?;
     repo.meta.stashes.insert(0, (sha, title.clone()));
     let keep = o.has("keep-index").then(|| repo.meta.index.clone());
     for path in &changed {
