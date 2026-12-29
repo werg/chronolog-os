@@ -6,7 +6,7 @@
 // deliveries, the terminal size is `resize`, and it may be forked while it waits.
 // One small static import: a terminal page loads `foregroundArgv` alone.
 import { readContinuationFile } from './continuation-file.ts'
-import { PYTHON_FUEL, PYTHON_LIMITS } from './program-forms.ts'
+import { PYTHON_FUEL, PYTHON_LIMITS } from './program-limits.ts'
 import { OS_PATH } from './accounts.ts'
 import { isTree, type Asker, type OsProcess } from './processes.ts'
 const kernel = () => import('@chronolog/peer-session/kernel')

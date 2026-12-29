@@ -21,7 +21,7 @@ let
   '';
   # What prepare.ts is made of. Another file of packages/wasm-os prepares nothing anew
   steps = checkout "chronolog-image-steps" (lib.fileset.unions ([ ./prepare.ts ./program.ts ]
-    ++ map (name: ../wasm-os/src + "/${name}.ts") [ "program-forms" "continuation-file" "python-wasm" ])) compiler;
+    ++ map (name: ../wasm-os/src + "/${name}.ts") [ "program-forms" "program-limits" "continuation-file" "python-wasm" ])) compiler;
   node = "node --preserve-symlinks --preserve-symlinks-main --disable-warning=ExperimentalWarning";
   prepare = name: args: pkgs.runCommand name { nativeBuildInputs = [ pkgs.nodejs_24 ]; } ''
     ${node} ${steps}/packages/image/prepare.ts ${lib.escapeShellArgs args} "$out"

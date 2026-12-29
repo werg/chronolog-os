@@ -21,7 +21,7 @@
 //     submitted again until the process moves; another waits, twice as long each time
 //     (step-refusals.ts).
 
-import { waitsForAccount } from './principal.ts'
+import { waitsForAccount } from './waits-for.ts'
 import { movedOn, stepBasis, stepRefusals } from './step-refusals.ts'
 import { sliceFuel, type Sliced } from './slice-fuel.ts'
 
