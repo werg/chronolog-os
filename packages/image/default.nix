@@ -98,8 +98,9 @@ in rec {
     ${lib.concatMapStrings ({ output, ... }: "nix-hash --type sha256 --sri ${output} >> hashes\n") converted}
     HOME=$TMPDIR ${node} ${joining}/packages/image/join.ts "$partsPath" hashes "$out"
     # The roots of the programs and libraries that a device can't make itself, those over 1,000,000 bytes
-    # (Chronolog's WASM_NATIVE_MAX_MODULE_BYTES), from the very files of the image. No proof is about a prepared form
-    find "$out/artifacts" "$out/jobs" -type f -size +1000000c ! -name '*.continuation.wasm' | LC_ALL=C sort | while IFS= read -r file; do
+    # (Chronolog's WASM_NATIVE_MAX_MODULE_BYTES), from the very files of the image, and from the OS's own commands,
+    # which its packages carry: its shell is one, and every plain command runs it. No proof is about a prepared form
+    find -L "$out/artifacts" "$out/jobs" ${commands} -type f -size +1000000c ! -name '*.continuation.wasm' | LC_ALL=C sort | while IFS= read -r file; do
       [ "$(head -c 4 "$file" | od -An -tx1 | tr -d ' \n')" = 0061736d ] || continue
       ${moduleRoots.command}/bin/module-roots folded "$file" || echo "no root: $file" >&2
     done | LC_ALL=C sort -u > "$out/module-roots.txt"
