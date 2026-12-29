@@ -30,6 +30,12 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### 0.21.2
+
+- A checked answer to a program (`processInput`'s `steps`: an editor's save or discard) was refused since typed input
+  goes as drafts. It names what it was chosen on again.
+- The shell has `git worktree` (add, list, remove, prune) and `git fsck`, and `stat` gives a symbolic link its size.
+
 ### 0.21.1
 
 A device that lacks a library brings the files its programs read at start first. That list was behind the image (70% of
