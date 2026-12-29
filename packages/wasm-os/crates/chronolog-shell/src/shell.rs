@@ -118,6 +118,16 @@ pub struct Shell {
     fifos: Rc<Cell<bool>>,
     /// How many of those are the jobs of the shell this one began as a part of.
     jobs_before: usize,
+    /// It is a part of another shell in the same process, which goes on after it.
+    inside: bool,
+    /// Which of the shells of this process it is, for the jobs that it adds to the list of `set -m`.
+    part: u32,
+    /// The buffer that ends with this shell, as that of `$(...)` does.
+    collects: Option<u32>,
+    /// The programs that the parts of this process left running when they ended.
+    left: beside::LeftBehind,
+    /// `$!` with job control.
+    last_job: Option<i32>,
     /// Where the one command that runs leaves its program, if it may go on beside the shell.
     beside: Option<beside::Slot>,
     /// The name the next program is started with in the place of the word that named it: `env -a`.
@@ -260,6 +270,11 @@ impl Shell {
             background: Vec::new(),
             fifos: Rc::default(),
             jobs_before: 0,
+            inside: false,
+            part: fds::new_id(),
+            collects: None,
+            left: Rc::default(),
+            last_job: None,
             beside: None,
             argv0: None,
             clock: 0.0,
@@ -341,6 +356,11 @@ impl Shell {
             background: Vec::new(),
             fifos: Rc::default(),
             jobs_before: 0,
+            inside: true,
+            part: fds::new_id(),
+            collects: None,
+            left: Rc::clone(&self.left),
+            last_job: None,
             beside: None,
             argv0: None,
             clock: 0.0,
@@ -985,7 +1005,10 @@ impl Shell {
             let rc = self.exec_one(block, &named, stdin, stdout, stderr);
             // After `exec` they are read and written until the shell ends
             if block.is_empty() && fds::lone_exec(&named) { self.late.borrow_mut().push((files, to)); }
-            else { files.finish(self, stdout, stderr); }
+            else {
+                self.settle_sinks(&files, stdout, stderr);
+                files.finish(self, stdout, stderr);
+            }
             return rc;
         }
         let stage = tail;
@@ -1208,7 +1231,10 @@ impl Shell {
     /// The command this program was started as (`["ls", "-l"]`).
     pub fn start(&mut self, cmd: &str, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let cmd = package_command(cmd).filter(|name| !self.has_program(name)).unwrap_or(cmd);
-        self.dispatch(cmd, args, stdin, stdout, stderr)
+        let status = self.dispatch(cmd, args, stdin, stdout, stderr);
+        // A shell that it ran in this process has left its programs here
+        self.settle_awaited_left(stdout, stderr);
+        status
     }
 
     /// `cat` from this program's own input to its own output, as it comes; None for any other.

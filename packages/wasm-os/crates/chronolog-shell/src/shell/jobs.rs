@@ -103,16 +103,38 @@ impl Shell {
         !job.waited && (job.ends > self.now() || job.beside.as_ref().is_some_and(|beside| beside.runs()))
     }
 
-    /// Whether a job of this shell is a program that was not waited for.
-    pub(super) fn has_programs(&self) -> bool { self.background.iter().any(|job| job.beside.is_some()) }
+    /// Whether a program of a job, or one that was left behind, was not waited for.
+    pub(super) fn has_programs(&self) -> bool { self.background.iter().any(|job| job.beside.is_some()) || !self.left.borrow().is_empty() }
+
+    /// How many of those programs still run.
+    fn running_programs(&self) -> usize {
+        self.background.iter().filter_map(|job| job.beside.as_ref()).filter(|beside| beside.runs()).count() + self.running_left()
+    }
 
     /// Wait until the program of the job at `index` has ended, and pass on what it wrote.
     fn settle(&mut self, index: usize, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
         if let Some(beside) = self.background[index].beside.take() { self.background[index].status = self.ended(&beside, stdout, stderr); }
     }
 
+    /// At its end a shell that is a process waits for every program that was started in it, whose output is in
+    /// files of the run. A part of another shell goes on without them, as on Linux, and leaves them to that one: it
+    /// waits only for those that write into a buffer that ends with it.
+    pub(super) fn settle_at_end(&mut self, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+        if !self.inside {
+            self.settle_jobs(stdout, stderr);
+            self.settle_controlled(stdout, stderr);
+            self.settle_awaited_left(stdout, stderr);
+            return;
+        }
+        for index in self.jobs_before..self.background.len() {
+            if let Some(beside) = self.background[index].beside.take() { self.leave_behind(beside, true); }
+        }
+        self.leave_jobs();
+        self.settle_collected(stdout, stderr);
+    }
+
     /// Wait for the programs of this shell's own jobs.
-    pub(super) fn settle_jobs(&mut self, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+    fn settle_jobs(&mut self, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
         for index in self.jobs_before..self.background.len() { self.settle(index, stdout, stderr); }
     }
 
@@ -120,8 +142,7 @@ impl Shell {
     pub(super) fn make_room(&mut self, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
         let mut step = 0.001;
         loop {
-            let running = self.background.iter().filter(|job| job.beside.as_ref().is_some_and(|beside| beside.runs())).count();
-            if running < JOBS_AT_ONCE { return; }
+            if self.running_programs() < JOBS_AT_ONCE { return; }
             // Until any of them ends: the first may be a server that never does
             self.write_out(stdout, stderr);
             sdk::sleep(step, false);
@@ -139,7 +160,7 @@ impl Shell {
         let from = Instant::now();
         let mut whole = true;
         let waits = cfg!(target_os = "wasi") && !self.apart;
-        if waits || self.background.iter().any(|job| job.beside.as_ref().is_some_and(|beside| beside.runs())) {
+        if waits || self.running_programs() > 0 {
             whole = sdk::sleep(seconds.min(1e6), ends);
         }
         let seconds = if whole { seconds } else { from.elapsed().as_secs_f64() };
@@ -167,6 +188,7 @@ impl Shell {
         self.write_out(stdout, stderr);
         self.nap(seconds);
         for index in self.jobs_before..self.background.len() { if !self.runs(index) { self.settle(index, stdout, stderr); } }
+        self.settle_ended_left(stdout, stderr);
         0
     }
 

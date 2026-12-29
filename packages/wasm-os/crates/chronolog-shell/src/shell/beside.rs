@@ -17,6 +17,16 @@ pub(super) const JOBS_AT_ONCE: usize = 32;
 /// The shell's own commands that start one other command and end as it does.
 pub(super) const PASSES_ON: [&str; 3] = ["nice", "nohup", "setsid"];
 
+/// A program that the part of the shell which started it has left running.
+pub(super) struct Left {
+    beside: Rc<Beside>,
+    /// The process waits for it at its end.
+    awaited: bool,
+}
+
+/// Those of one process, in the order they were left.
+pub(super) type LeftBehind = Rc<RefCell<Vec<Left>>>;
+
 /// Where a command leaves the program it started.
 #[derive(Clone, Default)]
 pub(super) struct Slot {
@@ -50,9 +60,25 @@ pub(super) struct Beside {
     reads: Option<Rc<Input>>,
     /// Where its output and its errors go.
     to: [Rc<fds::OpenFile>; 2],
+    /// The shell that started it has ended, so nobody says how it ends.
+    orphan: Cell<bool>,
 }
 
 impl Beside {
+    /// The program `running`, of the command `text`.
+    pub(super) fn of(running: sdk::Running, text: &str, to: [Rc<fds::OpenFile>; 2]) -> Self {
+        Self {
+            pid: running.pid(),
+            running: RefCell::new(Some(running)),
+            status: Cell::new(0),
+            name: text.split(' ').next().unwrap_or("sh").into(),
+            text: text.into(),
+            reads: None,
+            to,
+            orphan: Cell::new(false),
+        }
+    }
+
     pub(super) fn runs(&self) -> bool {
         self.running.borrow_mut().as_mut().is_some_and(|running| !running.ended())
     }
@@ -119,6 +145,7 @@ impl Shell {
         let Some(running) = sdk::fork(shares).ok()? else {
             let (mut out, mut err) = (Vec::new(), Vec::new());
             let mut child = self.child();
+            child.own_process();
             child.apart = false;
             child.of = Some(ids);
             child.owns(&out, &err);
@@ -127,15 +154,8 @@ impl Shell {
             child.write_out(&mut out, &mut err);
             std::process::exit(status);
         };
-        Some(Rc::new(Beside {
-            pid: running.pid(),
-            running: RefCell::new(Some(running)),
-            status: Cell::new(0),
-            name: words.first().copied().unwrap_or("sh").into(),
-            text: words.join(" "),
-            reads: None,
-            to: self.to.clone(),
-        }))
+        let name = words.first().copied().unwrap_or("sh").into();
+        Some(Rc::new(Beside { name, ..Beside::of(running, &words.join(" "), self.to.clone()) }))
     }
 
     /// Start the program at `path` and leave it in `slot`. It has no terminal to ask anything of.
@@ -155,6 +175,7 @@ impl Shell {
             text: argv.join(" "),
             reads: slot.waited.then(|| Rc::clone(stdin)),
             to: self.to.clone(),
+            orphan: Cell::new(false),
         }));
         Ok(())
     }
@@ -168,6 +189,7 @@ impl Shell {
             Ok(mut result) => {
                 // Of a job that was ended this way nothing is said
                 if beside.reads.is_none() { result.signal = result.signal.filter(|signal| ![2, 13, 15].contains(signal)); }
+                if beside.orphan.get() { result.signal = None; }
                 finished(&beside.name, result, beside.reads.as_deref().unwrap_or(&Input::none()), &mut out, &mut err)
             }
             Err(why) => {
@@ -180,5 +202,55 @@ impl Shell {
         if self.merged() { stdout.append(stderr); }
         beside.status.set(status);
         status
+    }
+
+    /// This shell is a copy of the one it was made from, in a process of its own: what was left in that one is
+    /// not its to wait for.
+    pub(super) fn own_process(&mut self) {
+        self.inside = false;
+        self.collects = None;
+        self.left = Rc::default();
+    }
+
+    /// Leave `beside` to the process, as the shell that started it ends.
+    pub(super) fn leave_behind(&mut self, beside: Rc<Beside>, awaited: bool) {
+        beside.orphan.set(true);
+        self.left.borrow_mut().push(Left { beside, awaited });
+    }
+
+    pub(super) fn running_left(&self) -> usize {
+        self.left.borrow().iter().filter(|left| left.beside.runs()).count()
+    }
+
+    /// Wait for those of the programs left behind that `which` picks, and pass on what they wrote.
+    fn settle_left(&mut self, which: impl Fn(&Left) -> bool, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+        loop {
+            let Some(at) = self.left.borrow().iter().position(&which) else { return };
+            let left = self.left.borrow_mut().remove(at);
+            self.ended(&left.beside, stdout, stderr);
+        }
+    }
+
+    /// At the process's end.
+    pub(super) fn settle_awaited_left(&mut self, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+        if self.left.borrow().is_empty() { return; }
+        self.settle_left(|left| left.awaited, stdout, stderr);
+        // One may have written to a place that is held for later
+        self.release(stdout, stderr);
+    }
+
+    pub(super) fn settle_ended_left(&mut self, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+        self.settle_left(|left| !left.beside.runs(), stdout, stderr);
+    }
+
+    /// Those that write into the buffer that ends with this shell: `$(cmd &)` has what `cmd` writes.
+    pub(super) fn settle_collected(&mut self, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+        let Some(buffer) = self.collects else { return };
+        self.settle_left(|left| left.beside.to.iter().any(|to| to.id == buffer), stdout, stderr);
+    }
+
+    /// Those that write into the file of a `>(...)`, which is read now.
+    pub(super) fn settle_sinks(&mut self, files: &syntax::ProcessFiles, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+        self.settle_left(|left| left.beside.to.iter().any(|to| files.sinks.iter().any(|(path, _)| to.plain_file() == Some(path))), stdout, stderr);
     }
 }

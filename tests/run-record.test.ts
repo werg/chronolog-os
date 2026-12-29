@@ -209,7 +209,7 @@ test('a proof confirms the record of the run it proves, without running it, and 
   assert.deepEqual(await runCli(['zk', 'check', '--run', file]), shown)
 })
 
-test('a command of an OS has no proof yet, and the check says so from its record', async t => {
+test('a command of an OS has no proof from the prover on this thread, and the check says so from its record', async t => {
   const { ada, run } = await room
   const done = await run('printf "b\\na\\n" | sort > /mnt/shared/sorted.txt')
   const recorded = present((await recordsOf(ada, done.of))[0])

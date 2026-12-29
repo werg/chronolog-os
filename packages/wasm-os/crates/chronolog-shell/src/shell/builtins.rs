@@ -52,6 +52,9 @@ impl Shell {
         child.command_string = false;
         child.late = Rc::default();
         child.jobs_before = child.background.len();
+        child.inside = true;
+        child.part = super::fds::new_id();
+        child.collects = None;
         child.beside = None;
         child.argv0 = None;
         child
@@ -89,12 +92,12 @@ impl Shell {
             self.eval(&action, stdin, stdout, stderr);
         }
         for (mut files, to) in self.late.take() {
+            self.settle_sinks(&files, stdout, stderr);
             let mut outer = self.child();
             outer.to = to;
             files.finish(&outer, stdout, stderr);
         }
-        self.settle_jobs(stdout, stderr);
-        self.settle_controlled(stdout, stderr);
+        self.settle_at_end(stdout, stderr);
         self.exit_requested.unwrap_or(status)
     }
 

@@ -46,6 +46,23 @@ while True: pass'; echo $?; timeout 5 python3 -c 'print("in time"); exit(3)'; ec
   ['what is not there is refused', `nosuchprogram & wait $!; echo $?`, '127\n', 0, 'nosuchprogram'],
   ['xargs -P keeps the order', `seq 1 12 | xargs -P 4 -n 1 sh -c 'echo n$0'`, Array.from({ length: 12 }, (_, i) => `n${i + 1}\n`).join(''), 0],
   ['xargs -P tells that one failed', `seq 1 3 | xargs -P 0 -I N python3 -c 'print(N); exit(N == 2)'; echo $?`, '1\n2\n3\n123\n', 0],
+  // What a subshell started goes on when it ends; `sleep` gives it the time that shows which came first
+  ['a subshell does not wait for what it started', `cd /tmp; (sh -c 'sleep 1; echo child >> o' &); echo parent >> o; sleep 2; cat o`, 'parent\nchild\n', 0],
+  ['also where a command follows it', `cd /tmp; (sh -c 'sleep 1; echo child >> o' & true); echo parent >> o; sleep 2; cat o`, 'parent\nchild\n', 0],
+  ['nor does a shell that runs in another', `cd /tmp; sh -c "sh -c 'sleep 1; echo child >> o' &"; echo parent >> o; sleep 2; cat o`, 'parent\nchild\n', 0],
+  ['a reader of a FIFO left behind by a subshell meets the writer that comes after', `cd /tmp; mkfifo f; (cat f > out &); echo through > f; sleep 1; cat out`, 'through\n', 0],
+  ['and need not have met it before the script ends', `cd /mnt; mkfifo ff; (cat ff > through &); echo later > ff`, '', 0],
+  ['which leaves what came through it', `cat /mnt/through`, 'later\n', 0],
+  ['what was left behind still has its output, at the end', `(sh -c 'sleep 1; echo left' &); echo first`, 'first\nleft\n', 0],
+  ['a block that is written to a file gets it there', `cd /tmp; { (sh -c 'sleep 1; echo left' &); echo first; sleep 2; echo last; } > log; cat log`, 'first\nleft\nlast\n', 0],
+  ['a substitution has what was left behind in it', `x=$( (sh -c 'sleep 1; echo in' &) ); echo "<$x>"`, '<in>\n', 0],
+  ['and so has a pipe', `(sh -c 'sleep 1; echo in' &) | cat; echo end`, 'in\nend\n', 0],
+  ['and the command of >(...)', `(sh -c 'sleep 1; echo in' &) > >(cat); echo end`, 'in\nend\n', 0],
+  ['a substitution does not wait for what writes elsewhere', `cd /tmp; x=$(sh -c 'sleep 1; echo served' > log 2>&1 & echo started); echo $x; cat log; sleep 2; cat log`, 'started\nserved\n', 0],
+  ['the shell around a subshell does not know its jobs', `cd /tmp; (sh -c 'sleep 1; echo child >> o' &); echo "[$!]"; jobs; wait; echo parent >> o; sleep 2; cat o`, '[]\nparent\nchild\n', 0],
+  ['nor with set -m', `cd /tmp; set -m; (sh -c 'sleep 1; echo child >> o' &); echo "[$!]"; jobs; wait; echo parent >> o; sleep 2; cat o`, '[]\nparent\nchild\n', 0],
+  ['where a subshell does not wait for the jobs around it', `cd /tmp; set -m; sh -c 'sleep 1; echo job >> o' & (true); echo parent >> o; wait; cat o`, 'parent\njob\n', 0],
+  ['wait in a subshell waits', `cd /tmp; (sh -c 'sleep 1; echo child >> o' & wait); echo parent >> o; cat o`, 'child\nparent\n', 0],
   ['more than run at a time', `for i in $(seq 1 20); do sh -c "exit $i" & done; for i in $(seq 1 20); do wait %$i; printf '%s ' $?; done; echo`, `${Array.from({ length: 20 }, (_, i) => `${i + 1} `).join('')}\n`, 0],
 ]
 
