@@ -49,6 +49,7 @@ test('nano runs as a foreground job: it edits, saves and exits, and a new replic
   assert.deepEqual(started.argv, ['nano', 'note.txt'])
   const osResults = () => g.app.query<import('../packages/wasm-os/src/shapes.ts').OsSummary>('os/dev', null)
   assert.equal(started.env?.USER, present((await osResults()).results.at(-1)).user, 'the job runs as the caller')
+  assert.equal(started.env?.TERM, 'xterm-256color', 'a job has a terminal, and is told which: `clear` and curses programs ask')
   assert.match(plain(started.stdout), /\^X Exit/u)
   const exec = present((await osResults()).results.at(-1))
   assert.deepEqual(exec.result.job, { topic: 'procs', pid: 'nano-1' })

@@ -146,6 +146,8 @@ const PKG_NAME_RE = /^[A-Za-z0-9._+-]{1,64}$/u
 const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/u
 /** Beyond the 8 bits of an exit code (packages/wasm-os/crates/chronolog-js/quickjs_main.c). */
 const NEEDS_TERMINAL = 65536
+/** The terminal every client draws with, unless its caller names another. `clear`, `tput` and curses programs ask. */
+const TERM = 'xterm-256color'
 const RESERVED_ENV = new Set(['USER', 'UID', 'HOME', 'PWD', 'PATH', 'CHRONOLOG_PACKAGES', 'CHRONOLOG_PACKAGE_NEEDS', 'CHRONOLOG_ACCOUNTS', 'CHRONOLOG_PRINCIPAL',
   'CHRONOLOG_IDENTITY', 'CHRONOLOG_OS_TOPIC', 'CHRONOLOG_NEEDS_VOTE', 'CHRONOLOG_TERMINAL', 'CHRONOLOG_SHOWN', 'CHRONOLOG_ADMIN', 'CHRONOLOG_PROCESS', 'SUDO_USER', 'SUDO_UID'])
 /** Where a program asks for rows of another domain (shown-rows.ts). No topic: nothing can be written there. */
@@ -562,7 +564,7 @@ function execCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, 
   // The program's own environment (a launcher's PYTHONHOME, say), under the account's.
   const shown = shownEnv(tx)
   if (shown === null) return { ok: false, code: 'os:shown_too_large' }
-  const env = { ...job.env, ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: null, self: selfTopic(tx), needsVote: [EVERY_NAME], admin: isAdmin(tx, ctx), pure: false }), ...shown,
+  const env = { TERM, ...job.env, ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: null, self: selfTopic(tx), needsVote: [EVERY_NAME], admin: isAdmin(tx, ctx), pure: false }), ...shown,
     // Which one it is itself in the OS's list. Its tree lets one that knows send signals to the others
     ...(SHELLS.has(argv[0] as string) && procs.startsWith('proc-tree/') ? { CHRONOLOG_PROCESS: `${procs} ${input.pid}` } : {}) }
   // (A process writes nothing to this topic, so it installs only by a vote.)
@@ -639,7 +641,7 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
   if (shown === null) return { ok: false, code: 'os:shown_too_large' }
   const needsVote = sudo !== null ? [] : needVote(state, tx, ctx)
   const env = { ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo, self, needsVote, admin: isAdmin(tx, ctx), pure: pureMode }), ...shown }
-  if (terminal) env.CHRONOLOG_TERMINAL = '1'
+  if (terminal) Object.assign(env, { CHRONOLOG_TERMINAL: '1', TERM: env.TERM ?? TERM })
   const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cmd]
   const ceiling = fuelCeiling(state, ctx, tx)
   const maxFuel = typeof input.maxFuel === 'number' && Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
