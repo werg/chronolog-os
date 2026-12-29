@@ -289,7 +289,9 @@ export async function exportRun(run: RecordedRun, source: ContentAddressedStore,
     throw error
   }
   if (outputRoot !== run.outputRoot) throw new RunRecordError('RUN_RECORD_DIFFERS', outputRoot)
-  await completeFiles(parseCasRef(run.record.fn), cas, fetch)
+  // The descriptor names the image and the packages in its text, not by links
+  const { image, packages, program } = await readWasiProcV3Descriptor(cas, run.record.fn, 'any')
+  await completeFiles([run.record.fn, program, ...image === undefined ? [] : [image], ...Object.values(packages ?? {})].map(parseCasRef), cas, fetch)
   return {
     format: RUN_BUNDLE_FORMAT, runId: runIdOf(run.record), record: run.record, outputRoot,
     nodes: [...taken.values()].sort((a, b) => (a.hash < b.hash ? -1 : 1)),
@@ -300,8 +302,8 @@ export async function exportRun(run: RecordedRun, source: ContentAddressedStore,
  * Add the rest of each package file the run touched. A process that has a program compiled already
  * looks only for the file's root, so without this a bundle would lack what every other process needs.
  */
-async function completeFiles(fn: string, cas: ContentAddressedStore, fetch: (hash: string) => Promise<boolean>): Promise<void> {
-  const seen = new Set<string>(), queue = [{ hash: fn, whole: false }]
+async function completeFiles(roots: readonly string[], cas: ContentAddressedStore, fetch: (hash: string) => Promise<boolean>): Promise<void> {
+  const seen = new Set<string>(), queue = roots.map(hash => ({ hash, whole: false }))
   for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
     const { hash, whole } = next
     if (seen.has(hash)) continue

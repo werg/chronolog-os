@@ -80,6 +80,8 @@ test('somebody with only the bundle comes to what the log recorded, and to nothi
   assert.ok('output' in checked)
   assert.equal(outputOf(checked.output).stdout, '1\n2\n')
   assert.ok(outputOf(checked.output).commands?.length, 'what it wrote to the drive is part of the outcome')
+  // As somebody would who has compiled none of the programs
+  assert.equal((await inNewThread(bundle)).verdict, 'confirmed')
 
   // Another outcome claimed for the same run
   const [first] = await recordsOf(ada, (await run('echo else > /mnt/shared/else.txt')).of)
@@ -99,6 +101,15 @@ test('somebody with only the bundle comes to what the log recorded, and to nothi
     assert.deepEqual([less.verdict, 'missing' in less && less.missing], ['incomplete', part.hash])
   }
   await assert.rejects(checkRun(bundle, { maxFuel: 1 }), { code: 'RUN_RECORD_TOO_LARGE' })
+})
+
+test('a bundle has the whole of each program of the image that the run used, compiled here already or not', async () => {
+  const { ada, run } = await room
+  await run('sqlite3 :memory: "select 6*7" > /mnt/shared/q.txt')
+  const [recorded] = await recordsOf(ada, (await run('sqlite3 :memory: "select 7*7" > /mnt/shared/q.txt')).of)
+  const bundle = await exportRun(present(recorded), ada.cas)
+  const checked = await inNewThread(bundle)
+  assert.equal(checked.verdict, 'confirmed', JSON.stringify(checked).slice(0, 300))
 })
 
 test('what the log answered to a program is in the record, and an answer that is missing leaves the check undecided', async () => {
