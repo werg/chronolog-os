@@ -105,6 +105,10 @@ export function actUpdates(pid: string, acts: readonly ProcessAct[], topic = 'pr
   })
 }
 
+/** Whether a command is input that the process names as its last (`lastInput`): a delivery or an interrupt key, not a size or another signal. */
+const isInput = ({ command, input }: CommandUpdate) => command === 'deliver' ||
+  command === 'signal' && /^SIG(INT|QUIT)$/.test(String((input as { arguments?: { signal?: unknown } }).arguments?.signal))
+
 /** Whether what is typed into it now is a line that the program gets when it is finished: until then nothing of it is worth a run. */
 const takesLines = (proc: ProcView | null | undefined) => isCookedLineTty(proc?.tty) && proc?.tty?.blockingStdin !== false
 /** Whether the terminal shows what is typed: a passphrase is never shown to others before it is sent. */
@@ -149,8 +153,9 @@ export function openProcessInput({ app, pid, topic = 'procs', proc, shown = proc
   const outcomeOf = ({ outcome, rejectionCode }: Awaited<ReturnType<Written['materialized']>>) => {
     if (outcome === 'rejected') throw Object.assign(new Error(rejectionCode ?? 'proc:refused'), { reason: rejectionCode ?? 'proc:refused' })
   }
-  const written = (write: Written) => {
-    const id = write.commandIds.at(-1)
+  const written = (write: Written, acts: readonly ProcessAct[]) => {
+    // It has one id for each command of the write, in their order
+    const id = write.commandIds[actUpdates(pid, acts, topic).findLastIndex(isInput)]
     if (id !== undefined) {
       own = { id, over: proc()?.lastInput ?? null }
       ownIds.add(id)
@@ -178,11 +183,11 @@ export function openProcessInput({ app, pid, topic = 'procs', proc, shown = proc
       let write: Written | null
       try {
         write = await draft.ended
-        if (write !== null) written(write)
         // What came too late for it is done again after it
         const took = await Promise.all(it.unsure.map(added => added.took)), first = took.indexOf(false)
         const missed = first < 0 ? [] : it.unsure.slice(first)
         if (missed.length > 0) it.acts = missed[0]!.before
+        if (write !== null) written(write, it.acts)
         over(it, missed.map(added => added.done))
       } catch (error) {
         over(it)
@@ -221,7 +226,7 @@ export function openProcessInput({ app, pid, topic = 'procs', proc, shown = proc
   /** A piece of a long text, or what there was no room for: written at once, after the one before it. */
   const send = async (piece: ProcessAct) => {
     const write = await app.draft({ updates: actUpdates(pid, [piece], topic) }).end()
-    written(write)
+    written(write, [piece])
     outcomeOf(await write.materialized())
   }
   const typed = createTypedInput({

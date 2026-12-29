@@ -59,6 +59,20 @@ test('who types on at once answers what they typed themselves: each lands, in th
   assert.deepEqual([g.said(), g.input.refused], ['one2two3three', null])
 })
 
+test('a size written before or after what somebody types is no input of theirs', { timeout: 60_000 }, async t => {
+  const g = await room(t)
+  // A window that has just opened says its size, then somebody types at once
+  g.input.act({ kind: 'resize', cols: 100, rows: 30 }, { now: true })
+  g.input.act({ kind: 'text', data: 'one' }, { now: true })
+  await g.until('typed after a size', () => !g.input.busy && (g.said() === 'one' || g.input.refused !== null))
+  // And one that changes while they type goes with what was typed before it
+  g.input.act({ kind: 'text', data: 'two' })
+  g.input.act({ kind: 'resize', cols: 90, rows: 30 }, { now: true })
+  g.input.act({ kind: 'text', data: 'three' }, { now: true })
+  await g.until('typed after both', () => !g.input.busy && (g.said() === 'onetwothree' || g.input.refused !== null))
+  assert.deepEqual([g.said(), g.input.refused], ['onetwothree', null])
+})
+
 test('what somebody typed does not land once somebody else typed first, and is kept to be seen', { timeout: 60_000 }, async t => {
   const g = await room(t)
   g.input.act({ kind: 'text', data: 'mine' })
