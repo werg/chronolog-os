@@ -30,6 +30,11 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### 0.21.1
+
+A device that lacks a library brings the files its programs read at start first. That list was behind the image (70% of
+those files, and none of Node's or npm's); it covers all of them again, so a first `node`, `npm` or `python3` waits for less.
+
 ### From 0.20.0 to 0.21.0
 
 0.21.0 goes with `@chronolog/wasm-os-tools` 0.14.0, `@chronolog/wasm-os-apps` 0.10.0 and `@chronolog/wasm-os-nixpkgs` 0.10.0, on
