@@ -112,7 +112,7 @@ export function networkApprover({ access, ask = null, onRefused = null }: Networ
   }
 }
 
-export type ServeNetworkOptions = Pick<NetworkApproverOptions, 'ask' | 'onRefused'> & Pick<OutsideOptions, 'vault' | 'adopts' | 'allowHttp' | 'onDone' | 'journal' | 'fetchFn' | 'programOf'> & Pick<CreateEgressGatewayOptions, 'relay'> & {
+export type ServeNetworkOptions = Pick<NetworkApproverOptions, 'ask' | 'onRefused'> & Pick<OutsideOptions, 'vault' | 'adopts' | 'allowHttp' | 'onDone' | 'journal' | 'fetchFn' | 'programOf' | 'services'> & Pick<CreateEgressGatewayOptions, 'relay'> & {
   name?: string // the `os/<name>`
   /** For the programs started here, in place of what the OS says. */
   access?: NetworkAccess
@@ -126,7 +126,7 @@ export type ServeNetworkOptions = Pick<NetworkApproverOptions, 'ask' | 'onRefuse
 }
 /** Answer what the programs started on this device ask of the network, until `stop()`. */
 export function serveNetwork(app: GatewayApp, {
-  name = 'dev', access, ask, onRefused, owner, topics, drive = 'vfs', relay, vault = null, adopts, allowHttp, onDone, journal, fetchFn, programOf,
+  name = 'dev', access, ask, onRefused, owner, topics, drive = 'vfs', relay, vault = null, adopts, allowHttp, onDone, journal, fetchFn, programOf, services,
   onError = (error, key) => { console.warn('Network access', key, error) },
 }: ServeNetworkOptions = {}) {
   const me = owner ?? deviceAccount(app)
@@ -138,7 +138,7 @@ export function serveNetwork(app: GatewayApp, {
   const serve = (procTopic: string, files: string | null) => {
     if (stopped || served.has(procTopic)) return
     const shared = { owner: me, approve, procTopic, onError, ...(journal ? { journal } : {}), ...(fetchFn ? { fetchFn } : {}), ...(programOf ? { programOf } : {}) }
-    const streams = createOutside(app, { ...shared, vault, ...(adopts ? { adopts } : {}), ...(allowHttp ? { allowHttp } : {}), ...(onDone ? { onDone } : {}) })
+    const streams = createOutside(app, { ...shared, vault, ...(adopts ? { adopts } : {}), ...(allowHttp ? { allowHttp } : {}), ...(onDone ? { onDone } : {}), ...(services ? { services } : {}) })
     const whole = createEgressGateway(app, { ...shared, watchFiles: files !== null, ...(files === null ? {} : { driveTopic: files }), ...(relay ? { relay } : {}) })
     served.set(procTopic, [streams, whole])
     streams.start()
