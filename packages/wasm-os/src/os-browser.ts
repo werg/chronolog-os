@@ -22,7 +22,7 @@ import {
 import { FIRST_UID, MEMBER_MAX_FUEL, normalizeAnonymousNamesConfig, normalizeOwnersConfig, RESULTS_KEPT } from './accounts.ts'
 import { COMMAND_SENDERS, RUN_CLOCK } from './jobs.ts'
 import { binaryOutputNote, isSealed, readRunOutput } from './run-output.ts'
-import { bringing, lackingPackages, preparePackages, submitRun, type ProvidePackages, type SubmitRunOptions } from './run-write.ts'
+import { bringing, givenAnswer, lackingPackages, preparePackages, submitRun, type ProvidePackages, type SubmitRunOptions } from './run-write.ts'
 import { notRecorded } from './stopped.ts'
 import { SHELL_LIMITS } from './program-forms.ts'
 import { putWasiToolPackage } from './wasi-package.ts'
@@ -36,7 +36,8 @@ export type OsBindApp = Pick<Session, 'cas' | 'sync' | 'caughtUp' | 'query'> & {
 export { base64ToBytes }
 export { stoppedCommands, takeBackCommand } from './stopped.ts'
 export { binaryOutputNote, readRunOutput }
-export { bringing, lackingPackages, preparePackages, submitRun }
+export { bringing, givenAnswer, lackingPackages, preparePackages, submitRun }
+export type { GivenAnswer, OutsideAnswer, OutsideRequest } from './run-write.ts'
 export { openSandbox, normalizeDrivePath, toGuestPath } from './sandbox.ts'
 export {
   classifyEffectCommand,
