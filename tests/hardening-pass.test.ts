@@ -22,6 +22,8 @@ import { tempDir } from './temp-dir.ts'
 test('effect-jobs skips $((...)) arithmetic expansion, keeps non-interactive sqlite3 oneshot, and marks node/bun http', () => {
   assert.deepEqual(commandNames('echo $((6 * 7)) | wc -c'), ['echo', 'wc'])
   assert.deepEqual(commandNames('x=$((1+2)); printf "%d\n" $((x * 3))'), ['printf'])
+  assert.ok(commandNames('echo $(($(mytool) + 1))').includes('mytool'))
+  assert.equal(classifyEffectCommand('echo $(($(mytool) + 1))', ['sh'], { commands: new Set(['echo']) }).mode, 'job')
 
   const jobs = new Set(['sh', 'sqlite3', 'node', 'bun', 'bunx'])
   assert.equal(classifyEffectCommand('sqlite3 /mnt/app.db "SELECT 1"', jobs).mode, 'oneshot')

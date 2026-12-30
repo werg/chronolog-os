@@ -96,8 +96,8 @@ const BEFORE_COMMAND = new Set(['!', '{', 'if', 'then', 'elif', 'else', 'while',
  */
 export function commandNames(line: string): string[] {
   const names: string[] = []
-  // Arithmetic expansion `$((...))` contains expressions, never commands; strip it while keeping the surrounding word.
-  const cleaned = line.replace(/\$\(\((?:[^()]|\([^()]*\))*\)\)/gu, '$0')
+  // Arithmetic expansion `$((...))` without command substitution contains expressions, never commands; strip it while keeping the surrounding word.
+  const cleaned = line.replace(/\$\(\((?:[^()$]|\$(?!\()|\((?:[^()$]|\$(?!\())*\))*\)\)/gu, '$0')
   // A word with its quotes, a comment, or an operator. After `<` and `>` stands a file, no command
   const parts = cleaned.matchAll(/(?<file>[0-9&]*(?:<<<|<<-?|>>|>\||<>|[<>])&?\s*(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\|&;()<>])*)|(?<word>(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\|&;()<>])+)|(?<end>[|&;()\n]+)/gsu)
   let start = true
