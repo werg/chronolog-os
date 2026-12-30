@@ -3,7 +3,7 @@
 // Note which files of the image's libraries its programs read when they start:
 //   node scripts/note-start-files.ts [--check]
 // It runs what `STARTS` lists in the image, each once to load what it needs and once to see what it reads, and writes the files it
-// read of each package's library to packages/wasm-os/src/start-files.generated.ts. A device that lacks a library brings those files first and
+// read or sized of each package's library to packages/wasm-os/src/start-files.generated.ts. A device that lacks a library brings those files first and
 // the rest only for a program that reads another. Run it after a change of the image's interpreters, libraries or compiler. --check says
 // how much of what the programs read is in the list, and fails below nine tenths: a list a little out of date costs little.
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -20,6 +20,7 @@ const OUT = fileURLToPath(new URL('../packages/wasm-os/src/start-files.generated
 /** The modules that most scripts import. */
 const PYTHON_USUAL = 'argparse, asyncio, base64, collections, contextlib, csv, dataclasses, datetime, decimal, enum, functools, glob, hashlib, io, itertools, json, logging, math, os, pathlib, random, re, shutil, string, subprocess, sys, tempfile, textwrap, time, typing, urllib.parse, urllib.request, uuid'
 const C = '#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <stdint.h>\n#include <stdbool.h>\n#include <math.h>\nint main(void) { char *s = malloc(8); strcpy(s, "hi"); printf("%s %f\\n", s, sqrt(2.0)); free(s); return 0; }\n'
+const TERMINAL = { FORCE_COLOR: '1', TERM: 'xterm-256color' }
 /** `start`: the command line of a program of the image, by its command. `says`: what it writes if it did start. `needs`: another command. */
 const STARTS: readonly { readonly start: readonly string[]; readonly stdin?: string; readonly env?: Record<string, string>; readonly says: RegExp; readonly needs?: string }[] = [
   { start: ['python3', '-c', 'print("started")'], says: /started/u },
@@ -28,6 +29,9 @@ const STARTS: readonly { readonly start: readonly string[]; readonly stdin?: str
   { start: KERNEL_ARGS, stdin: encodeKernelRequest({ id: 'a', cell: 'c', source: 'print("started")\n1 + 1' }), env: { PYTHONUNBUFFERED: '1' }, says: /started/u },
   { start: ['perl', '-e', 'use strict; use warnings; use utf8; use List::Util; use Data::Dumper; use POSIX; use File::Basename; use File::Spec; use Getopt::Long; print "started"'], says: /started/u },
   { start: ['node', '-e', 'require("fs"); require("path"); console.log("started")'], says: /started/u },
+  // As a terminal runs it, which reads more (colours, the line editor)
+  { start: ['node', '-e', 'console.log({ started: [1, "a"] })'], env: TERMINAL, says: /started/u },
+  { start: ['node', '-i'], stdin: 'console.log("start" + "ed")\n.exit\n', env: TERMINAL, says: /started/u },
   { start: ['npm', '--version'], says: /^\d+\./u },
   { start: ['gawk', 'BEGIN { print "started" }'], says: /started/u },
   { start: ['figlet', 'a'], says: /\S/u },
@@ -78,11 +82,9 @@ for (const { start, stdin = '', env = {}, says, needs = start[0]!.replace(/^.*\/
   if (output.exitCode !== 0 || !says.test(output.stdout ?? '')) throw new Error(`START_FAILED:${start.join(' ').slice(0, 80)}\n${JSON.stringify(output).slice(-2000)}`)
   let count = 0
   for (const hash of looked) {
+    // A file whose size alone was asked counts: a device that lacks it asks for the whole library
     const at = files.get(hash)
     if (at === undefined) continue
-    // Of a long file whose size alone was asked, nothing was read
-    const { links } = await nodeAt(`cas:sha256-${hash}`)
-    if (links.length > 0 && !links.some(link => looked.has(link))) continue
     count += 1
     for (const { name, path } of at) read.set(name, (read.get(name) ?? new Set<string>()).add(path))
   }
