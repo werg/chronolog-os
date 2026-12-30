@@ -1022,6 +1022,8 @@ import { processesOf, sendSignals, SIGNALS_TOPIC } from './processes.mjs'
 
 
 
+
+
 export const OS_TOPIC_FORMAT = 'chronolog-os/v1'
 export const TOOL_CONTRACT_FORMAT = 'chronolog-tool/v1'
 export { FIRST_UID, RESULTS_KEPT } from './accounts.mjs'
@@ -1449,6 +1451,8 @@ const procs = route === 'proc-tree/' ? route + input.pid : route
 if (!tx.updates?.slice(tx.updateIndex + 1).some(u => u?.topic === procs && u.input?.command === 'start' &&
 u.input?.arguments?.pid === input.pid)) return { ok: false, code: 'os:exec_unstarted' }
 
+if (input.answers !== undefined && !Array.isArray(input.answers)) return { ok: false, code: 'os:invalid_answers' }
+
 const resolved = resolveAccountForRun(state, tx, ctx, command.name, { systemNames: SYSTEM_NAMES, codePrefix: 'os', sha256 })
 if (!resolved.ok) return { ok: false, code: (resolved.code ) }
 
@@ -1549,6 +1553,8 @@ args,
 env,
 ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
 writes: [...writes, ...(self !== null && !pureMode && !needsVote.includes(EVERY_NAME) ? [self] : []), ...(pureMode ? [] : [SIGNALS_TOPIC]), ...(input.asks === true ? [SHOWN_TOPIC] : [])],
+
+...(input.answers !== undefined ? { answers: input.answers } : {}),
 ...(hasDynamicPkgs ? { packages: pkgRefs } : {}),
 ...(ctx.config && typeof ctx.config.chronologFs === 'object' && ctx.config.chronologFs !== null ? { chronologFs: ctx.config.chronologFs } : {}),
 
@@ -1563,6 +1569,8 @@ context: { drive, ...(!pureMode ? { accounts } : {}) },
 
 const out = answer.output
 if (out.rejected !== undefined) return { ok: false, code: \`os:\${runnerCode(out.rejected)}\` }
+
+if (out.asks !== undefined) return { ok: true, keep: true, result: { opId: tx.opId, principal, user: account.user, asks: out.asks, result: null } }
 if (terminal && out.exitCode === NEEDS_TERMINAL) return { ok: false, code: 'os:needs_terminal' }
 
 const staged = out.writes && typeof out.writes === 'object' ? { ...out.writes } : {}

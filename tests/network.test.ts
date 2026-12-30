@@ -61,6 +61,9 @@ test('an administrator says it for the OS, and a program then fetches what is al
   const args = await runOnline(os.app, { argv: ['node', '-e', 'process.stdin.on("data", d => process.stdout.write(d + "|" + process.argv[1]))', "it's $HOME"], stdin: 'typed "in"', access: 'any', fetchFn })
   assert.deepEqual([args.exitCode, args.output], [0, 'typed "in"|it\'s $HOME'])
   assert.equal((await runOnline(os.app, { cmd: 'exit 7', access: 'any' })).exitCode, 7)
+  // What this device answers itself needs no site to be allowed
+  const own = await runOnline(os.app, { cmd: line('https://own.internal'), access: ['a.test'], services: { 'https://own.internal': async ({ url }) => new Response(`own ${url.pathname}`) }, fetchFn })
+  assert.deepEqual([own.output, fetched.length], ['own /x\n', 1])
 
   const stop = new AbortController(), waiting = runOnline(os.app, { cmd: 'echo up; sleep 1000', access: 'any', pid: 'stopped', signal: stop.signal, onOutput: () => { stop.abort(new Error('enough')) } })
   await assert.rejects(waiting, /enough/u)

@@ -37,7 +37,7 @@ pub(super) struct OpenFile {
     at: Rc<Cell<usize>>,
     /// What is read from it.
     input: RefCell<Rc<Input>>,
-    /// A FIFO, which is open for as long as this is.
+    /// A FIFO, or an exchange with the outside (`/dev/http`), which is open for as long as this is.
     pipe: Option<Rc<fs::File>>,
 }
 
@@ -66,11 +66,14 @@ impl OpenFile {
 
     /// The FIFO at `path`, if it is one: not opened again for each command, or its other end would see it closed.
     fn fifo(path: &str, reads: bool, writes: bool) -> std::io::Result<Option<Rc<Self>>> {
-        Ok(access::open_fifo(path, reads, writes)?.map(|file| {
-            let file = Rc::new(file);
-            let input = if reads { Input::pipe(Rc::clone(&file)) } else { Input::none() };
-            Rc::new(Self { id: new_id(), source: Source::File(path.into()), writes, both: reads && writes, at: Rc::default(), input: RefCell::new(input), pipe: Some(file) })
-        }))
+        Ok(access::open_fifo(path, reads, writes)?.map(|file| Self::held(path, file, reads, writes)))
+    }
+
+    /// `file` itself, for all who read or write it.
+    fn held(path: &str, file: fs::File, reads: bool, writes: bool) -> Rc<Self> {
+        let file = Rc::new(file);
+        let input = if reads { Input::pipe(Rc::clone(&file)) } else { Input::none() };
+        Rc::new(Self { id: new_id(), source: Source::File(path.into()), writes, both: reads && writes, at: Rc::default(), input: RefCell::new(input), pipe: Some(file) })
     }
 
     /// The copy of an input that another descriptor is.
@@ -345,7 +348,9 @@ impl Shell {
         let path = coreutils::resolve_path(&self.cwd, name);
         if let Some(fifo) = OpenFile::fifo(&path, true, true).map_err(|e| format!("{name}: {}", coreutils::reason(&e)))? { return Ok(fifo); }
         crate::files::set_umask(self.umask);
-        fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).map_err(|e| format!("{name}: {}", coreutils::reason(&e)))?;
+        let file = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).map_err(|e| format!("{name}: {}", coreutils::reason(&e)))?;
+        // Each time that is opened it is another exchange
+        if path == "/dev/http" { return Ok(OpenFile::held(&path, file, true, true)); }
         Ok(OpenFile::of(Source::File(path), true, true))
     }
 

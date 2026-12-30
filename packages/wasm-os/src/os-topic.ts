@@ -11,7 +11,7 @@
 //! - `removePackage { name }`
 //! - `applyEnv { packages, remove, expected, policy?, seeds?, migration? }`: each package is
 //!   `{ ref, description?, schema?, requiredBy? }`, the last why it is there (package-needs.ts)
-//! - `run { command: { cmd | argv, stdin?, stdinBase64?, cwd?, env?, name? }, writes?, brings?, maxFuel?, applyDrive?, terminal?, asks? }`
+//! - `run { command: { cmd | argv, stdin?, stdinBase64?, cwd?, env?, name? }, writes?, brings?, maxFuel?, applyDrive?, terminal?, asks?, answers? }`
 //! - `exec { command: { argv, cwd?, env?, name? }, pid, tty: { cols, rows }, permissions?, writes? }`
 //!
 //! `exec` starts a terminal program as a foreground job: a resumable process in the OS's process
@@ -108,12 +108,14 @@ export type RunContext = import('./shapes.ts').OsContext<OsConfig | undefined>
  * What a command answers: the state after it, or `keep` for the state as it was; a run's record as
  * `result`; and the commands it sends to other topics.
  */
-export type OsOutcome = Refusal | { ok: true, state?: OsState, keep?: true, result?: import('./shapes.ts').RunRecord | import('./shapes.ts').WantsRows, applies?: SentCommands[] }
+export type OsOutcome = Refusal | { ok: true, state?: OsState, keep?: true, result?: import('./shapes.ts').RunRecord | import('./shapes.ts').WantsRows | import('./shapes.ts').AsksOutside, applies?: SentCommands[] }
 /** what a derivation looked up on its drive, by path */
 export type ReadSet = Record<string, { kind: unknown, contentRef?: unknown, size?: unknown, target?: unknown } | null>
 /** What the shell derivation answers: a refusal code, or how the command ended and what it asks to write. */
 export interface DerivedRun {
   rejected?: string
+  /** The first request of the run to the outside that its input has no answer to: nothing else is said of it then. */
+  asks?: import('./shapes.ts').AskedRequest
   exitCode: number
   stdout?: string
   stderr?: string
@@ -555,6 +557,8 @@ function execCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, 
   if (!tx.updates?.slice(tx.updateIndex + 1).some(u => u?.topic === procs && u.input?.command === 'start' &&
       u.input?.arguments?.pid === input.pid)) return { ok: false, code: 'os:exec_unstarted' }
 
+  if (input.answers !== undefined && !Array.isArray(input.answers)) return { ok: false, code: 'os:invalid_answers' }
+
   const resolved = resolveAccountForRun(state, tx, ctx, command.name, { systemNames: SYSTEM_NAMES, codePrefix: 'os', sha256 })
   if (!resolved.ok) return { ok: false, code: (resolved.code as string) }
   // ok: the fields are set
@@ -655,6 +659,8 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
       env,
       ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
       writes: [...writes, ...(self !== null && !pureMode && !needsVote.includes(EVERY_NAME) ? [self] : []), ...(pureMode ? [] : [SIGNALS_TOPIC]), ...(input.asks === true ? [SHOWN_TOPIC] : [])],
+      // What its programs asked of the outside, and got (Chronolog docs/PROC_HTTP.md, "In a one-shot run")
+      ...(input.answers !== undefined ? { answers: input.answers } : {}),
       ...(hasDynamicPkgs ? { packages: pkgRefs } : {}),
       ...(ctx.config && typeof ctx.config.chronologFs === 'object' && ctx.config.chronologFs !== null ? { chronologFs: ctx.config.chronologFs } : {}),
       // Every mounted file has its own inode: Clang tells headers apart by inode, and the image's
@@ -669,6 +675,8 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
   // With `reads: true` derive answers `{ output, reads }` (reads null: more than a read set holds)
   const out = answer.output
   if (out.rejected !== undefined) return { ok: false, code: `os:${runnerCode(out.rejected)}` }
+  // Nothing of the run applies: it is made again with the answer
+  if (out.asks !== undefined) return { ok: true, keep: true, result: { opId: tx.opId, principal, user: account.user, asks: out.asks, result: null } }
   if (terminal && out.exitCode === NEEDS_TERMINAL) return { ok: false, code: 'os:needs_terminal' }
 
   const staged: Record<string, readonly StagedCommand[]> = out.writes && typeof out.writes === 'object' ? { ...out.writes } : {}
