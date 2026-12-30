@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // The coding tools that a terminal runs as jobs, compiled to pausable `wasi-proc-v3` programs beside the
 // tools themselves (`packages/wasm-os-tools/artifacts/<name>.continuation.{wasm,json}`):
-// - `chronolog-tools`, so `curl`, `wget`, `npm install` and HTTPS `git` wait for the owner's approval and
+// - `chronolog-tools`, so `curl`, `wget` and HTTPS `git` wait for the owner's approval and
 //   the signed receipt of a request;
 // - `js`, so `node` has a prompt and a program can read what a person types. Its source is
 //   packages/wasm-os/target/js-job.wasm, which scripts/build-quickjs-wasi.ts makes with js.wasm.

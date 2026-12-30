@@ -7,7 +7,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { admitWasmProgram } from '../packages/wasm-os/src/wasm-admit.ts'
 
-export const starter = ['chronolog-shell', 'chronolog-tools', 'pkg-build', 'jq', 'wasm-tools', 'rg', 'fd', 'rustc', 'tendril-build', 'sqlite3', 'tree-sitter', 'js']
+export const starter = ['chronolog-shell', 'chronolog-tools', 'pkg-build', 'wasm-tools', 'rg', 'fd', 'rustc', 'tendril-build', 'tree-sitter', 'js']
 export const specialty = ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']
 /** What scripts/build-tools-job.ts makes a job program of: no command itself. */
 export const jobSources = ['js-job']

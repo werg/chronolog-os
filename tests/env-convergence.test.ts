@@ -36,7 +36,7 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
   mod.dispose()
   const sourceCas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const lock = await lockEnv({
-    ...ENV_PRESETS.minimal, packages: { jq: 'starter:jq', json: 'starter:jq' },
+    ...ENV_PRESETS.minimal, packages: { rg: 'starter:rg', search: 'starter:rg' },
     seeds: { '/mnt/work/first': 'hello', '/mnt/work/second': 'world' },
     sql: ['CREATE TABLE setup(v TEXT)', "INSERT INTO setup VALUES ('boot')"],
     policy: { maxFuel: 200000000, writes: [], env: { PROJECT: 'dev' } },

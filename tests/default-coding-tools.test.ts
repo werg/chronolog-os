@@ -60,7 +60,7 @@ print('OK')
   assert.equal(out.trim().split('\n').at(-1), 'OK')
 })
 
-test('guest OS shell runs native WASI chronolog-tools (zip, unzip, npm), dd, node --test, node:crypto, node:http loopback, and serveOsPreview', async t => {
+test('guest OS shell runs native WASI chronolog-tools (zip, unzip, curl, wget), dd, node --test, node:crypto, node:http loopback, and serveOsPreview', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
   const genesis = await createLog(host, {
@@ -95,7 +95,7 @@ test('guest OS shell runs native WASI chronolog-tools (zip, unzip, npm), dd, nod
       'file /mnt/proj/node_modules/tiny-math/package.json',
       'dd if=/dev/zero bs=512 count=4 status=none | wc -c',
       'timeout 5 node --test /mnt/proj',
-      'which node oxc fd chmod dd timeout npm curl wget zip unzip',
+      'which node oxc fd chmod dd timeout curl wget zip unzip',
       'printf "<h1>hello preview</h1>" > /mnt/site/index.html',
     ].join(' && '),
   })
@@ -104,10 +104,10 @@ test('guest OS shell runs native WASI chronolog-tools (zip, unzip, npm), dd, nod
   assert.match(core.result.stdout, /\b2048\b/u)
   assert.match(core.result.stdout, /✔ mul\+crypto\+http/u)
   assert.match(core.result.stdout, /\/pkg\/node/u)
-  assert.match(core.result.stdout, /\/pkg\/chronolog-tools\/npm/u)
+  assert.match(core.result.stdout, /\/pkg\/chronolog-tools\/curl/u)
   assert.match(core.result.stdout, /builtin:dd/u)
 
-  // 2. Native Rust WASI chronolog-tools: zip/unzip, npm init + npm run (zero Python!)
+  // 2. Native Rust WASI chronolog-tools: zip/unzip (zero Python!)
   const nativeTools = await runOnOs(app, {
     name: 'dev',
     cmd: [
@@ -118,14 +118,11 @@ test('guest OS shell runs native WASI chronolog-tools (zip, unzip, npm), dd, nod
       'zip -q bundle.zip in.txt out.txt',
       'unzip -q -d unpacked bundle.zip',
       'cat unpacked/out.txt',
-      'npm init -y >/dev/null',
-      'printf \'{"name":"w","scripts":{"hello":"echo npm-script-ok"}}\' > package.json',
-      'npm run hello',
       'fd . /mnt/proj && oxc ast /mnt/proj/node_modules/tiny-math/index.mjs >/dev/null',
     ].join(' && '),
   })
   assert.equal(nativeTools.result?.exitCode, 0, nativeTools.result?.stderr)
-  assert.match(nativeTools.result.stdout, /npm-script-ok/u)
+  assert.match(nativeTools.result.stdout, /seed/u)
   assert.match(nativeTools.result.stdout, /app\.test\.mjs/u)
 
   // 3. Live localhost HTTP preview server directly over guest VFS (/mnt/site) + path traversal rejection
@@ -417,9 +414,10 @@ test('node streams print what Node prints, and commands of npm packages get thei
     assert.equal(same.stdout, answers, same.stderr)
   }
 
-  // As `npm install` leaves a package with a command
+  // Package-local `#imports` and executable wrapper scripts under `node_modules/.bin`
   const packaged = await sh(`mkdir -p node_modules/.bin node_modules/tool/src
 printf '#!/bin/sh\\nexec node "$(dirname "$0")/../tool/cli.mjs" "$@"\\n' > node_modules/.bin/tool
+chmod +x node_modules/.bin/tool
 echo '{"name":"tool","imports":{"#case":{"browser":"./no.js","default":"./src/case.mjs"},"#p":"node:path"}}' > node_modules/tool/package.json
 echo 'export const upper = s => s.toUpperCase()' > node_modules/tool/src/case.mjs
 cat > node_modules/tool/cli.mjs <<'E'
@@ -429,9 +427,8 @@ let input = ''
 for await (const chunk of process.stdin) input += chunk
 console.log(basename(process.argv[1]), process.argv.slice(2).join('|'), upper(input.trim()))
 E
-echo '{"name":"app","scripts":{"up":"tr a-z A-Z","prebuild":"echo before","build":"tool built"}}' > package.json
-echo piped | npx tool v7 'two words'; npx tool none; npm run build -- 'it is'; echo script | npm run up; echo "import '#absent'" > absent.mjs; node absent.mjs`)
-  assert.match(packaged.stdout, /^cli\.mjs v7\|two words PIPED\ncli\.mjs none \n[\s\S]*before\n[\s\S]*cli\.mjs built\|it is \n[\s\S]*SCRIPT\n$/u, packaged.stderr)
+echo piped | ./node_modules/.bin/tool v7 'two words'; ./node_modules/.bin/tool none; echo "import '#absent'" > absent.mjs; node absent.mjs`)
+  assert.match(packaged.stdout, /^cli\.mjs v7\|two words PIPED\ncli\.mjs none \n$/u, packaged.stderr)
   assert.match(packaged.stderr, /ERR_PACKAGE_IMPORT_NOT_DEFINED/u)
 
   // Nothing is cut short, random bytes are new each time, and a loop without an end stops

@@ -24,11 +24,6 @@ export const STARTER_PACKAGES = Object.freeze(({
     job: 'js',
     description: 'QuickJS-NG with Node\'s everyday modules, CommonJS and ES modules, and node --test',
   }),
-  jq: Object.freeze({
-    name: 'jq',
-    wasmPath: toolArtifact('jq.wasm'),
-    description: 'Full jq JSON processor (jaq, ~951 KiB WASI) supporting -r/-c/-n/-s/-e/--arg/--argjson',
-  }),
   'tendril-build': Object.freeze({
     name: 'tendril-build',
     wasmPath: toolArtifact('tendril-build.wasm'),
@@ -49,12 +44,6 @@ export const STARTER_PACKAGES = Object.freeze(({
     version: '0.25.0',
     wasmPath: toolArtifact('tree-sitter.wasm'),
     description: 'Parse, check, outline and query Python, Rust, Go, C, JavaScript, TypeScript and JSON',
-  }),
-  sqlite3: Object.freeze({
-    name: 'sqlite3',
-    version: '3.55.0',
-    wasmPath: toolArtifact('sqlite3.wasm'),
-    description: 'SQLite batch CLI with JSON, CSV, FTS5, RTree and rollback-mode VFS files up to 8 MiB',
   }),
   'wasm-tools': Object.freeze({
     name: 'wasm-tools',
@@ -91,7 +80,7 @@ export const STARTER_PACKAGES = Object.freeze(({
     name: 'chronolog-tools',
     version: '0.1.0',
     wasmPath: toolArtifact('chronolog-tools.wasm'),
-    description: 'Directly-compiled Rust WASI multicall developer suite (curl, wget, npm, npx, zip, unzip, HTTPS Git) over /dev/chronolog',
+    description: 'Directly-compiled Rust WASI multicall developer suite (curl, wget, zip, unzip, HTTPS Git) over /dev/chronolog',
   }),
   'ld.so': Object.freeze({
     name: 'ld.so',

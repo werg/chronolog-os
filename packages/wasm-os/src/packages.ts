@@ -33,7 +33,7 @@ export function readStarterPackageBytes(pkgName: string) {
  */
 export async function installStarterPackages(app: import('./shapes.ts').Session, {
   name,
-  packages = ['js', 'jq', 'tendril-build'],
+  packages = ['js', 'tendril-build'],
 }: { name: string, packages?: string[] } = ({} as { name: string, packages?: string[] })) {
   const specs = packages.map(pkgName => {
     const spec = Object.hasOwn(STARTER_PACKAGES, pkgName) ? STARTER_PACKAGES[pkgName] : undefined

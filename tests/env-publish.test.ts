@@ -31,7 +31,7 @@ test('publish reproduces a reviewed starter in a signed channel and refuses drif
   const newCas = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
   const name = 'filter'
   const prepare = (source: string) => lockEnv({ format, packages: { [name]: source } }, { cas: newCas() })
-  const lock = await prepare('starter:jq')
+  const lock = await prepare('starter:rg')
   const { ref, version } = present(lock.packages[name])
   const publish = (lock: Parameters<typeof publishLockedStarter>[1]['lock']) => publishLockedStarter(app, { name, topic, lock })
   await assert.rejects(publish({ ...lock, packages: { [name]: { ...present(lock.packages[name]), version: '9.0.0' } } }), /STARTER_MISMATCH/)
@@ -70,7 +70,7 @@ test('a publish returns at once as pending and usable; a re-run continues its ow
   await app.sync()
   await createPackageRegistry(app, { topic })
   const name = 'filter'
-  const lock = await lockEnv({ format, packages: { [name]: 'starter:jq' } }, { cas: new ContentAddressedStore({ store: new MemoryBytesStore() }) })
+  const lock = await lockEnv({ format, packages: { [name]: 'starter:rg' } }, { cas: new ContentAddressedStore({ store: new MemoryBytesStore() }) })
   const { ref, version } = present(lock.packages[name])
   const operationId = publishOperationId({ topic, name, version: present(version), pkgRef: ref })
 
@@ -123,8 +123,8 @@ test('two publishers racing for one name: the earlier claim in the log wins it o
   await a.sync()
   const b = await open(rival)
   const lockOf = (source: string) => lockEnv({ format, packages: { filter: source } }, { cas: new ContentAddressedStore({ store: new MemoryBytesStore() }) })
-  const mine = await lockOf('starter:jq')
-  const theirs = await lockOf('starter:jq')
+  const mine = await lockOf('starter:rg')
+  const theirs = await lockOf('starter:rg')
   // Neither sees the other's claim: both are pending and usable on their own replica.
   a.setOnline(false)
   b.setOnline(false)
@@ -165,7 +165,7 @@ test('an OS log hosted by an anchoring service is notarized by it', { timeout: 6
   const app = await LogApplicationSession.open({ genesis, identity: writer, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   t.after(() => app.close())
   await app.sync()
-  const lock = await lockEnv({ format, packages: { filter: 'starter:jq' } }, { cas: new ContentAddressedStore({ store: new MemoryBytesStore() }) })
+  const lock = await lockEnv({ format, packages: { filter: 'starter:rg' } }, { cas: new ContentAddressedStore({ store: new MemoryBytesStore() }) })
   const result = await publishLockedStarter(app, { name: 'filter', topic, lock })
   assert.equal(result.publisher, app.id)
   assert.equal((await result.settlement).status, 'confirmed')

@@ -118,7 +118,7 @@ test('an incompatible range, a mount collision or a failed dependency digest sto
   const lock = (packages: Record<string, string>) => lockEnv({ format, packages }, { cas: store(), fetchFn })
   const app = 'npm:app@1'
   await assert.rejects(lock({ app, app2: 'npm:app2@1' }), /NPM_VERSION_MISSING:lib/)
-  await assert.rejects(lock({ app, lib: 'starter:jq' }), /ENV_DUPLICATE_MOUNT:lib/)
+  await assert.rejects(lock({ app, lib: 'starter:rg' }), /ENV_DUPLICATE_MOUNT:lib/)
   archives.set('https://registry.npmjs.org/lib/-/1.1.0.tgz', Buffer.from('modified'))
   await assert.rejects(lock({ app }), /NPM_INTEGRITY_MISMATCH/)
 })

@@ -3,7 +3,6 @@ members = [
     "crates/chronolog-heap",
     "crates/chronolog-proc-sdk",
     "crates/chronolog-shell",
-    "crates/chronolog-jq",
     "crates/chronolog-wat",
     "crates/chronolog-build",
     "crates/chronolog-search",
@@ -28,9 +27,6 @@ opt-level = 3
 opt-level = 2
 
 [profile.release.package.chronolog-search]
-opt-level = 3
-
-[profile.release.package.chronolog-jq]
 opt-level = 3
 
 [profile.release.package.chronolog-build]

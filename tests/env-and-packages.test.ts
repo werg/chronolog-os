@@ -4,7 +4,7 @@
 //   - Rebased SQLite+FTS5 `chronolog/registry` channels (`createPackageRegistry`, `searchRegistry`, `installFromRegistry`)
 //   - Declarative `chronolog.env.json` + `chronolog.lock.json` (`lockEnv`, `applyEnv`, `ENV_PRESETS`)
 //   - Upstream importers: PyPI pure-Python `.whl` (`importPyPiWheelToCas`), OCI 1.1 Wasm (`importOciImageToCas`), CAS library trees
-//   - Core Wasm-native packages: QuickJS-NG `js.wasm` (709 KiB), `jaq` `jq.wasm` (951 KiB),
+//   - Core Wasm-native packages: QuickJS-NG `js.wasm`, nixpkgs `jq`,
 //     Oxc `tendril-build.wasm` (`page`, `transpile`, `lint`, `ast`, `check`)!
 
 import { readPreviewTree } from '../packages/wasm-os/src/preview.ts'
@@ -162,7 +162,7 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
       runtime: 'wasm-os',
       packages: {
         js: 'core:quickjs-ng@^0.18.0',
-        jq: 'starter:jq',
+        jq: 'nixpkgs:jq',
         'tendril-build': 'starter:tendril-build',
         ast: 'starter:ast',
       },
@@ -198,7 +198,7 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
     assert.equal(rJsAsync.result?.exitCode, 0, rJsAsync.result?.stderr)
     assert.equal(rJsAsync.result?.stdout.trim(), 'score=42')
 
-    // 5. Test `jq.wasm` (`jaq` — real jq filter engine!)
+    // 5. Test nixpkgs `jq`
     const rJq = await runOnOs(app, {
       name: 'dev',
       cmd: `printf '{"items":[{"name":"a","n":2},{"name":"b","n":5},{"name":"c","n":1}]}' | jq -r --argjson min 2 '.items | map(select(.n >= $min) | .name) | join(",")'`,

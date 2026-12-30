@@ -150,7 +150,7 @@ test('nixpkgs:<attr> in a manifest mounts every command of the package, and clas
   const figletPkg = present(packages.figlet)
   assert.equal(figletPkg.nix?.nixpkgsRev, index.nixpkgsRev)
   assert.ok(await cas.get(parseCasRef(figletPkg.ref), 'public'))
-  await assert.rejects(lock({ a: 'nixpkgs:test-figlet', figlet: 'starter:jq' }), /ENV_DUPLICATE_MOUNT:figlet.*"figlet".*"a"/u)
+  await assert.rejects(lock({ a: 'nixpkgs:test-figlet', figlet: 'starter:rg' }), /ENV_DUPLICATE_MOUNT:figlet.*"figlet".*"a"/u)
   await assert.rejects(lock({ figlet: 'nixpkgs:chkfont' }), /NIX_PACKAGE_UNAVAILABLE:chkfont.*command of nixpkgs:test-figlet/u)
 
   // The image's own conversion, the shipped catalogue's and the environment's are one package
@@ -349,22 +349,22 @@ test('chronolog env add, remove and apply keep the manifest and the lock', { tim
   const file = (name: string) => JSON.parse(readFileSync(join(work, name), 'utf8'))
 
   assert.deepEqual((await env('search', 'dos') as { spec: string }[]).map(p => p.spec), ['nixpkgs:test-dos2unix'])
-  await env('add', 'test-figlet', 'starter:jq')
-  assert.deepEqual(file('env.json').packages, { jq: 'starter:jq', 'test-figlet': 'nixpkgs:test-figlet' })
-  assert.deepEqual(Object.keys(file('lock.json').packages), ['chkfont', 'figlet', 'jq'])
+  await env('add', 'test-figlet', 'starter:fd')
+  assert.deepEqual(file('env.json').packages, { fd: 'starter:fd', 'test-figlet': 'nixpkgs:test-figlet' })
+  assert.deepEqual(Object.keys(file('lock.json').packages), ['chkfont', 'fd', 'figlet'])
   await assert.rejects(env('add', 'nixpkgs:rg', 'starter:rg'), /ENV_DUPLICATE_MOUNT:rg: both nixpkgs:rg and starter:rg/u)
-  assert.deepEqual(Object.keys(file('lock.json').packages), ['chkfont', 'figlet', 'jq'], 'a failed add changes nothing')
+  assert.deepEqual(Object.keys(file('lock.json').packages), ['chkfont', 'fd', 'figlet'], 'a failed add changes nothing')
 
   const [app] = await openRoom(t, ['ann'])
   await createOs(present(app), { name: 'dev', packages: {} })
   const apply = () => runCli(['env', 'apply', '--prune', ...files], { openSession: () => ({ app: present(app) }) }) as Promise<{ installed: { name: string }[], changed: boolean, removed: string[] }>
-  assert.deepEqual((await apply()).installed.map(i => i.name), ['chkfont', 'figlet', 'jq'])
+  assert.deepEqual((await apply()).installed.map(i => i.name), ['chkfont', 'fd', 'figlet'])
   assert.equal((await apply()).changed, false)
   // An edited manifest is locked again by apply itself
   writeFileSync(join(work, 'env.json'), JSON.stringify({ ...file('env.json'), packages: { d: 'nixpkgs:test-dos2unix' } }))
   const next = await apply()
   assert.ok(next.installed.some(i => i.name === 'dos2unix'))
-  assert.deepEqual(next.removed, ['chkfont', 'figlet', 'jq'])
+  assert.deepEqual(next.removed, ['chkfont', 'fd', 'figlet'])
   const taken = await runCli(['env', 'remove', 'nixpkgs:test-dos2unix', '--apply', ...files], { openSession: () => ({ app: present(app) }) }) as { removed: unknown, applied: { removed: string[] } }
   assert.deepEqual([taken.removed, taken.applied.removed.includes('dos2unix')], [{ d: 'nixpkgs:test-dos2unix' }, true])
   assert.deepEqual((await present(app).query('os/dev', null)).packages, {})

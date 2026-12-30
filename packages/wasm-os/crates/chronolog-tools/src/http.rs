@@ -76,64 +76,6 @@ fn response(about: &Value, rest: &mut impl Read) -> Result<HttpResponse, String>
     Ok(HttpResponse { status: about.get("status").and_then(Value::as_u64).unwrap_or(0) as u16, headers, body })
 }
 
-/// Takes the answer to the URL at an index of those asked for. An error stops the asking.
-pub type Each<'a> = dyn FnMut(usize, Result<HttpResponse, String>) -> Result<(), String> + 'a;
-
-/// The addresses one request names at most, and the bytes they take in it.
-const BATCH: (usize, usize) = (64, 7_500);
-
-/// GET many URLs, each named once, as few requests as their sites allow: the owner's device fetches
-/// those of a request beside each other, and one receipt answers it. One body is held at a time.
-pub fn chronolog_get_all(urls: &[String], accept: &str, each: &mut Each) -> Result<(), String> {
-    let mut sites: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-    for (at, url) in urls.iter().enumerate() {
-        let site = url.match_indices('/').nth(2).map_or(url.as_str(), |(end, _)| &url[..end]);
-        sites.entry(site).or_default().push(at);
-    }
-    let mut batches: Vec<Vec<usize>> = Vec::new();
-    for asked in sites.into_values() {
-        let mut bytes = BATCH.1;
-        for at in asked {
-            let more = urls[at].len() + 3;
-            if bytes + more > BATCH.1 || batches.last().is_some_and(|b| b.len() == BATCH.0) { batches.push(Vec::new()); bytes = 0; }
-            bytes += more;
-            batches.last_mut().unwrap().push(at);
-        }
-    }
-    batches.reverse();
-    while let Some(batch) = batches.pop() {
-        let also: Vec<&str> = batch[1..].iter().map(|at| urls[*at].as_str()).collect();
-        let mut request = json!({ "method": "GET", "url": urls[batch[0]], "accept": accept });
-        if !also.is_empty() { request["also"] = json!(also); }
-        let (value, mut rest) = match ask(request) {
-            Ok(answer) => answer,
-            // A step could not take in all of them; it may take half
-            Err(error) if error == "http:undeliverable" && batch.len() > 1 => {
-                let (first, second) = batch.split_at(batch.len() / 2);
-                batches.extend([second.to_vec(), first.to_vec()]);
-                continue;
-            }
-            Err(error) => {
-                for at in batch { each(at, Err(error.clone()))?; }
-                continue;
-            }
-        };
-        let one = [value.clone()];
-        let parts = value.get("parts").and_then(Value::as_array).map_or(&one[..], Vec::as_slice);
-        if parts.len() != batch.len() { return Err("chronolog:invalid_answer".to_string()); }
-        let mut left = Vec::new();
-        for (at, part) in batch.into_iter().zip(parts) {
-            match response(part, &mut rest) {
-                // The body of the receipt was full
-                Err(error) if error == "http:deferred" => left.push(at),
-                answer => each(at, answer)?,
-            }
-        }
-        if !left.is_empty() { batches.push(left); }
-    }
-    Ok(())
-}
-
 pub fn run_curl_with<F>(args: &[String], cwd: &Path, mut http_fn: F) -> i32
 where
     F: FnMut(&str, &str, Option<&[u8]>) -> Result<HttpResponse, String>,

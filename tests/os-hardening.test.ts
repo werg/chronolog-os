@@ -291,7 +291,7 @@ test('caller env cannot spoof USER, UID, HOME, policy.env, CHRONOLOG_PACKAGES or
     format: 'chronolog-env/v1',
     runtime: 'wasm-os',
     topics: ['vfs', 'db', 'source'],
-    packages: { jq: 'starter:jq' },
+    packages: { rg: 'starter:rg' },
     policy: { maxFuel: 200_000_000, writes: ['db', 'source', 'procs', 'wm', 'mail', 'sudo'], env: { PROJECT: 'trusted-dev' } },
   }, { cas: app.cas })
   const applied = await applyEnv(app, { osName: 'dev', lock })

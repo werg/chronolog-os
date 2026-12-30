@@ -40,7 +40,7 @@ test('installs, commands, SQL writes and process steps complete on a log that ne
   mod.dispose()
   const sourceCas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const lock = await lockEnv({
-    ...ENV_PRESETS.minimal, packages: { jq: 'starter:jq' },
+    ...ENV_PRESETS.minimal, packages: { rg: 'starter:rg' },
     seeds: { '/mnt/work/first': 'hello' },
     sql: ['CREATE TABLE setup(v TEXT)'],
     policy: { maxFuel: 200000000, writes: [] },
@@ -50,7 +50,7 @@ test('installs, commands, SQL writes and process steps complete on a log that ne
 
   const installed = await promptly(applyEnv(app, { lock, sourceCas }), 'an install must not wait for finality')
   assert.equal(installed.changed, true)
-  assert.deepEqual(Object.keys((await app.query<{ packages: Record<string, unknown> }>('os/dev', null)).packages), ['jq'])
+  assert.deepEqual(Object.keys((await app.query<{ packages: Record<string, unknown> }>('os/dev', null)).packages), ['rg'])
 
   const ran = await promptly(runOnOs(app, { name: 'dev', cmd: 'echo later > work/deferred && cat work/first' }),
     'a command must not wait for finality')

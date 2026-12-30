@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readFileSync } from 'node:fs'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
 import { seedStandardModules } from '@chronolog/materializer'
-import { createOs, installOsPackage, runOnOs } from '../packages/wasm-os/src/os.ts'
+import { createOs, installOsPackage, preinstalledPackages, runOnOs } from '../packages/wasm-os/src/os.ts'
 import { quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
@@ -26,8 +25,8 @@ test('SQLite writes ordinary VFS databases, with copy-on-success updates and rea
   assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev' })
-  const wasmBytes = readFileSync(new URL('../packages/wasm-os-tools/artifacts/sqlite3.wasm', import.meta.url))
-  await installOsPackage(app, { name: 'dev', pkgName: 'sqlite3', wasmBytes })
+  const { sqlite3 } = await preinstalledPackages(app.cas)
+  await installOsPackage(app, { name: 'dev', pkgName: 'sqlite3', ref: present(sqlite3) })
   const run = async (cmd: string, stdin: string | null = null, code = 0) => {
     const op = await runOnOs(app, { name: 'dev', cwd: '/mnt', cmd, stdin })
     assert.equal(op.result?.exitCode, code, [cmd, op.code, op.result?.stderr].join(' '))

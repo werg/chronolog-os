@@ -13,7 +13,7 @@ import { buildTypes } from './build-types.ts'
 import { staleReducers } from './build-reducers.ts'
 
 const root = resolve(import.meta.dirname, '..')
-const tools = ['chronolog-tools', 'fd', 'jq', 'js', 'pkg-build', 'rg', 'rustc', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc', 'zk']
+const tools = ['chronolog-tools', 'fd', 'js', 'pkg-build', 'rg', 'rustc', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc', 'zk']
 const toolContinuations = ['chronolog-tools', 'js']
 const apps = ['freedoom', 'life', 'pi']
 const packageArtifacts = {
@@ -168,7 +168,7 @@ function checkPackages(destination?: string) {
       assert.ok(WebAssembly.validate(readFileSync(SHELL_WASM_PATH)))
       assert.equal(readStarterPackageBytes('unknown'), null)
       assert.equal(readInteractiveAppProgram('unknown'), null)
-      assert.throws(() => readStarterPackageBytes('jq'), /npm install @chronolog\\/wasm-os-tools/)
+      assert.throws(() => readStarterPackageBytes('rg'), /npm install @chronolog\\/wasm-os-tools/)
       assert.throws(() => readInteractiveAppProgram('pi'), /npm install @chronolog\\/wasm-os-apps/)
     `)
     const cliHelp = execFileSync(process.execPath, [join(cwd, 'node_modules/@chronolog/wasm-os/dist/cli.js'), '--help'], { cwd, encoding: 'utf8' })

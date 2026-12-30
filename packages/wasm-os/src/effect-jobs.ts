@@ -21,7 +21,6 @@ export const JOB_EFFECTS = Object.freeze(['tty', 'http', 'compute'])
 export const EXTERNAL_EFFECT_TOOL_JOBS = Object.freeze({
   curl: Object.freeze({ argv: Object.freeze(['curl']), effects: Object.freeze(['http']) }),
   wget: Object.freeze({ argv: Object.freeze(['wget']), effects: Object.freeze(['http']) }),
-  npm: Object.freeze({ argv: Object.freeze(['npm']), effects: Object.freeze(['http', 'compute']) }),
   'git-https': Object.freeze({ argv: Object.freeze(['git-https']), effects: Object.freeze(['http']) }),
 })
 
@@ -82,7 +81,7 @@ export function effectsForJob(program: unknown): readonly string[] {
     if (entry) return entry.effects
   }
   if (name === 'pip' || name === 'pip3') return Object.freeze(['http', 'compute'])
-  if (name === 'node' || name === 'npx' || name === 'bun' || name === 'bunx') return Object.freeze(['tty', 'http', 'compute'])
+  if (name === 'node' || name === 'npm' || name === 'npx' || name === 'bun' || name === 'bunx') return Object.freeze(['tty', 'http', 'compute'])
   if (name === 'python' || name === 'python3' || name === 'ipython') return Object.freeze(['tty', 'http', 'compute'])
   if (name === 'pytest') return Object.freeze(['compute'])
   return Object.freeze(['tty'])
