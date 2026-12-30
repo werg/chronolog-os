@@ -123,9 +123,9 @@ export type WrittenRun = Omit<Written, 'op'> & { readonly record: KeptRun | RunR
 /** Say what a submission would do here, without making it. */
 async function trial(app: OsApp, asked: OsSubmission & { operationId: string }): Promise<Omit<Written, 'op'> & { readonly onlyRead: boolean }> {
   const { operationId } = asked
-  const { outcomes, onlyRead } = await app.simulate(asked).catch(async error => { throw operationError(await notRecorded(app, error, operationId), operationId, 'simulate') })
-  const accepted = outcomes.length > 0 && outcomes.every(at => at.outcome === 'accepted'), reason = accepted ? null : refusalReason({ outcomes }) ?? 'refused'
-  return { operationId, opId: null, stored: false, accepted, outcome: accepted ? 'accepted' : 'rejected', reason, rejectionCode: reason, outcomes, onlyRead }
+  const found = await app.simulate(asked).catch(async error => { throw operationError(await notRecorded(app, error, operationId), operationId, 'simulate') })
+  const { outcomes } = found, accepted = outcomes.length > 0 && outcomes.every(at => at.outcome === 'accepted'), reason = accepted ? null : refusalReason({ outcomes }) ?? 'refused'
+  return { operationId, opId: null, stored: false, accepted, outcome: accepted ? 'accepted' : 'rejected', reason, rejectionCode: reason, outcomes, onlyRead: 'onlyRead' in found && found.onlyRead === true }
 }
 
 /**
