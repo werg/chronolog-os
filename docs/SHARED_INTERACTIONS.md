@@ -121,7 +121,7 @@ Multi-file build systems still need a complete dependency capture before sharing
 
 ## Further verification
 
-[Verification evidence](DESKTOP_APPS_VERIFICATION.md#operation-planning-reconciliation-and-settlement) covers the downstream fixtures and upstream controls. When upgrading an existing deployment, provision the OS process reducer and window manager together in the same domain. Refreshing the page alone leaves the previous reducer bound to the existing log. Keep old histories with their pinned interpreter for replay.
+When upgrading an existing deployment, provision the OS process reducer and window manager together in the same domain. Refreshing the page alone leaves the previous reducer bound to the existing log. Keep old histories with their pinned interpreter for replay.
 
 
 Keep measuring input-to-paint and settlement separately, along with transferred bytes including checkpoints, cold restore time, conflict frequency and work reused. Extend the pixel adapter only when stable layer and frame identities survive reordering. Broader probes require effect-free adapters and explicit observations of outputs, reads, writes, effects, fuel and receipts. A passing prefix is evidence about that prefix alone.

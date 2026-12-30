@@ -93,7 +93,6 @@ export async function osGroup({ rounds = 9, shared = false, shellOnly = false }:
       next: Parameters<MemStore['compareAndSwap']>[2],
       o?: Parameters<MemStore['compareAndSwap']>[3],
     ) { this.c.puts++; this.c.putBytes += next?.byteLength ?? 0; return super.compareAndSwap(key, expected, next, o) }
-    override async putAllIfEmpty(entries: Parameters<MemStore['putAllIfEmpty']>[0]) { for (const e of entries) { this.c.puts++; this.c.putBytes += e.value?.byteLength ?? 0 } return super.putAllIfEmpty(entries) }
     snapshot() { return { ...this.c } }
   }
 

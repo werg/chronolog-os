@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: MIT
-// The notebook kernel's protocol and run decisions. CPython cannot start in a
-// proc-tree process yet (no /pkg mounts there, docs/notes/ipython-feasibility.md),
-// so the session runs against a stub interpreter behind the same transport and
-// the same reply frames. tests/notebook-kernel-cpython.test.ts runs the real
-// driver on the pinned CPython.
+// The notebook kernel's protocol and run decisions. This suite runs the session
+// against a stub interpreter behind the same transport and reply frames.
+// tests/notebook-kernel-cpython.test.ts runs the real driver on the pinned CPython.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
