@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { claimNote, claimsIn } from '@chronolog/derivations'
 import { decodeAnyEntry, decodeEntry, draftParts, readEntry } from '@chronolog/kernel'
-import { DerivationClaimIndex, DerivationTable, QuickJsSandbox, seedStandardModules } from '@chronolog/materializer'
+import { DerivationClaimIndex, DerivationTable, createInProcessSandbox, seedStandardModules } from '@chronolog/materializer'
 import { admitPrincipal, createLog, DEFAULT_PROGRAM_BUILTINS, createLogIdentity, LogApplicationSession, LogService, type LogSubmission } from '@chronolog/peer-session'
 type LogSubmissionUpdate = LogSubmission['updates'][number]
 import { compileWasmContinuation, putPackageDag } from '@chronolog/peer-session/kernel'
@@ -173,7 +173,7 @@ test('selective user reads preserve an unchanged derivation and invalidate a loo
   await openGuestWrites(app)
   await app.sync()
   const guest = await openPeer(t, fixture)
-  const sandbox = new QuickJsSandbox()
+  const sandbox = createInProcessSandbox()
   const binding = present(present(app.session.authority).latest().registers.bindings.get(topic))
   const cas = app.cas as unknown as ConstructorParameters<typeof DerivationTable>[0]['cas']
   const before = await app.query(topic, null)
