@@ -30,6 +30,15 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### From 0.22.0 to 0.23.0
+
+0.23.0 goes with `@chronolog/wasm-os-tools` 0.15.0, `@chronolog/wasm-os-apps` 0.10.0 and `@chronolog/wasm-os-nixpkgs` 0.10.0, on
+Chronolog 0.19.0 (image `os-image-25aea1e862c9`).
+
+- One-shot commands (`runOnOs` with `outside`, `os/<name>` `run` with `answers`) can ask the outside through `/dev/http`: a run stops at the first unanswered request and resumes once made again with that answer.
+- `createOutside`, `serveNetwork` and `runOnline` accept `services`, origins that the device answers itself without going over the network.
+- `chronolog-shell.wasm` keeps `/dev/http` open across reads and writes on the same descriptor.
+
 ### From 0.21.3 to 0.22.0
 
 0.22.0 goes with `@chronolog/wasm-os-tools` 0.15.0, `@chronolog/wasm-os-apps` 0.10.0 and `@chronolog/wasm-os-nixpkgs` 0.10.0, on
