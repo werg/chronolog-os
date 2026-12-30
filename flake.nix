@@ -76,7 +76,7 @@
             CONFIG
             mkdir -p node_modules/binaryen
             tar xzf ${binaryen} --strip-components=1 -C node_modules/binaryen
-            node scripts/build-wasm-tools.ts chronolog-shell jq wasm-tools rg fd tendril-build chronolog-tools pkg-build rustc
+            node scripts/build-wasm-tools.ts chronolog-shell wasm-tools rg fd tendril-build chronolog-tools pkg-build rustc
             (cd packages/wasm-os && cargo build --locked --offline --release --target wasm32-wasip1 -p chronolog-interactive)
             runHook postBuild
           '';
