@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { openSandbox } from '../packages/wasm-os/src/sandbox.ts'
-import { allowsSite, isLocalHost, networkAccess, networkApprover, networkOf, setNetwork } from '../packages/wasm-os/src/network.ts'
+import { allowsSite, isLocalHost, networkAccess, networkApprover, networkOf, serveNetwork, setNetwork } from '../packages/wasm-os/src/network.ts'
 import type { NetworkQuestion } from '../packages/wasm-os/src/network.ts'
 import { runOnline } from '../packages/wasm-os/src/run-online.ts'
 import { openJobOs } from './job-helpers.ts'
@@ -86,4 +86,42 @@ test('an OS keeps an access list only in the form that network.ts gives it', asy
   const keep = async (network: unknown) => (await (await app.submit({ updates: [{ topic: 'os/dev', command: 'applyEnv', input: { packages: {}, expected: {}, policy: { network } } }] })).materialized()).rejectionCode
   for (const wrong of ['all', ['a.test'], ['https://a.test/x'], ['https://me@a.test'], Array(257).fill('https://a.test'), {}]) assert.equal(await keep(wrong), 'os:invalid_policy', JSON.stringify(wrong))
   for (const right of ['any', 'ask', ['https://*.a.test', 'https://b.test:8443']]) { assert.equal(await keep(right), null); assert.deepEqual(await networkOf(app), right) }
+})
+
+test('serveNetwork resolves the device account when owner is omitted', async t => {
+  const myKey = 'aa'.repeat(32), otherMyDevice = 'bb'.repeat(32), guestKey = 'cc'.repeat(32)
+  const fetched: string[] = [], errors: unknown[] = []
+  let list = [
+    { id: 1, digest: '1'.repeat(64), method: 'GET', url: 'https://a.test/mine-elsewhere', headers: [], body: null, n: 0, got: 0, taken: 0, device: otherMyDevice },
+    { id: 2, digest: '2'.repeat(64), method: 'GET', url: 'https://a.test/guest', headers: [], body: null, n: 0, got: 0, taken: 0, account: 'bob', device: guestKey },
+  ]
+  const listeners = new Set<(change: object) => void>()
+  const app = {
+    logId: 'log', publicKeyHex: myKey,
+    session: { authority: { account: (key: string) => key === myKey ? 'alice' : undefined } },
+    content: { async get() { return null }, async put() { return { hash: '0'.repeat(64) } } },
+    async query(topic: string) {
+      if (topic !== 'procs') return null
+      return { procs: { p: { pid: 'p', incarnation: 1, owner: 'alice', ownerKey: myKey, argv: ['node'], status: 'waiting', ...(list.length ? { exchanges: structuredClone(list) } : {}) } } }
+    },
+    async simulate() { return { outcomes: [{ outcome: 'accepted' }] } },
+    onChange(listener: (change: object) => void) { listeners.add(listener); return () => listeners.delete(listener) },
+    async submit({ updates }: { updates: { input: { arguments: { answers?: { id: number }[] } } }[] }) {
+      const answered = new Set((updates[0]!.input.arguments.answers ?? []).map(a => a.id))
+      list = list.filter(x => !answered.has(x.id))
+      queueMicrotask(() => { for (const listener of listeners) listener({ changedTopics: ['procs'] }) })
+      return { operationId: 'o1', async materialized() { return { outcome: 'accepted', outcomes: [{ outcome: 'accepted', reason: null }] } } }
+    },
+  }
+  const served = serveNetwork(app as never, {
+    access: 'any', topics: ['procs'], drive: null, adopts: () => true,
+    fetchFn: async input => { fetched.push(String(input)); return new Response('ok') },
+    onError: error => errors.push(error),
+  })
+  t.after(() => served.stop())
+  for (let i = 0; i < 200 && list.some(x => x.id === 1); i++) await new Promise(resolve => setTimeout(resolve, 10))
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.deepEqual(fetched, ['https://a.test/mine-elsewhere'])
+  assert.deepEqual(list.map(x => x.id), [2])
+  assert.deepEqual(errors, [])
 })

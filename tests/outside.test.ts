@@ -13,25 +13,30 @@ import { keepSecret, memoryVault } from '../packages/wasm-os/src/vault.ts'
 
 const PIECE = 4 * 1024 * 1024
 const sha = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex')
-type Asked = { url: string, method?: string, headers?: [string, string][], body?: string }
+type Asked = { url: string, method?: string, headers?: [string, string][], body?: string, account?: string, device?: string }
 type Got = { head: string, body: Buffer, end: string | null, parts: number, approval?: string, via?: string }
 
 /** One process of a log with the rules of Chronolog's docs/PROC_HTTP.md; `reads`: whether the program reads what comes. */
-function fakeLog(asked: readonly Asked[], { reads = true, refuse = (_: number): string | null => null } = {}) {
-  const blobs = new Map<string, Uint8Array>(), listeners = new Set<(change: object) => void>(), inputs: string[] = []
+function fakeLog(asked: readonly Asked[], { reads = true, refuse = (_: number): string | null => null, owner = 'ann', ownerKey = '', publicKeyHex = 'ab'.repeat(32) } = {}) {
+  const blobs = new Map<string, Uint8Array>(), listeners = new Set<(change: object) => void>(), inputs: string[] = [], signals: { pid: string, signal: string }[] = []
   const put = (bytes: Uint8Array) => { const hash = sha(bytes); blobs.set(hash, bytes); return { hash } }
   const got: Got[] = asked.map(() => ({ head: '', body: Buffer.alloc(0), end: null, parts: 0 }))
-  let list: Exchange[] = asked.map(({ url, method = 'GET', headers = [], body }, at) => ({ id: at + 1, digest: sha(`${at}${url}`), method, url, headers, n: 0, got: 0, taken: 0,
+  let list: Exchange[] = asked.map(({ url, method = 'GET', headers = [], body, ...whose }, at) => ({ ...whose, id: at + 1, digest: sha(`${at}${url}`), method, url, headers, n: 0, got: 0, taken: 0,
     body: body === undefined ? null : { refs: Array.from({ length: Math.ceil(body.length / PIECE) }, (_, i) => `cas:sha256-${put(Buffer.from(body).subarray(i * PIECE, (i + 1) * PIECE)).hash}`), bytes: Buffer.byteLength(body) } }))
   let writes = 0
   const changed = () => { for (const listener of listeners) listener({ changedTopics: ['procs'] }) }
   const app = {
-    logId: 'log', publicKeyHex: 'ab'.repeat(32),
+    logId: 'log', publicKeyHex,
     content: { async get(ref: string, { maxBytes }: { maxBytes: number }) { if (maxBytes > 16 * 1024 * 1024) throw new Error('CONTENT_READ_LIMIT_INVALID'); return blobs.get(ref) ?? null }, async put(bytes: Uint8Array) { return put(bytes) } },
-    async query() { return { procs: { p: { pid: 'p', incarnation: 1, owner: 'ann', ownerKey: '', argv: ['node'], status: 'waiting', ...(list.length ? { exchanges: structuredClone(list) } : {}) } } } },
+    async query() { return { procs: { p: { pid: 'p', incarnation: 1, owner, ownerKey, argv: ['node'], status: 'waiting', ...(list.length ? { exchanges: structuredClone(list) } : {}) } } } },
     onChange(listener: (change: object) => void) { listeners.add(listener); return () => listeners.delete(listener) },
     async submit({ updates }: { updates: { input: { command: string, arguments: Record<string, unknown> } }[] }) {
-      const { arguments: args } = updates[0]!.input, text = JSON.stringify(args.answers)
+      const { command, arguments: args } = updates[0]!.input
+      if (command === 'signal') {
+        signals.push({ pid: String(args.pid), signal: String(args.signal) })
+        return { operationId: 's' + (++writes), async materialized() { return { outcome: 'accepted', outcomes: [{ outcome: 'accepted', reason: null }] } } }
+      }
+      const text = JSON.stringify(args.answers)
       inputs.push(text)
       const reason = refuse(++writes) ?? take(args.answers as Delivered[], text)
       queueMicrotask(changed)
@@ -66,7 +71,7 @@ function fakeLog(asked: readonly Asked[], { reads = true, refuse = (_: number): 
     }
     return null
   }
-  return { app, got, inputs, writes: () => writes, close: (id: number) => { list = list.filter(each => each.id !== id); changed() }, read: () => { for (const each of list) each.taken = each.got; changed() }, blobs }
+  return { app, got, inputs, signals, writes: () => writes, close: (id: number) => { list = list.filter(each => each.id !== id); changed() }, read: () => { for (const each of list) each.taken = each.got; changed() }, blobs }
 }
 
 async function setUp(t: TestContext, answer: (request: IncomingMessage, response: ServerResponse) => void) {
@@ -256,4 +261,86 @@ test('with a vault keys and tokens are never on the log', async t => {
   await until(() => no.got[0]!.end !== null)
   assert.equal(seen.length, 2)
   assert.deepEqual((await vault.all()).find(secret => secret.placeholder === other)!.origins, ['https://elsewhere.example'])
+})
+
+test('in a shared terminal, a starter device sends nothing for a guest request and still sends its own', async t => {
+  const ANN_KEY = 'sk-ant-api03-AnnStarterSecretKey9999'
+  const seen: { url: string, key: string | undefined }[] = []
+  const base = await setUp(t, (request, response) => {
+    seen.push({ url: request.url ?? '', key: request.headers['x-api-key'] as string | undefined })
+    response.end(request.url)
+  })
+  const starterKey = 'aa'.repeat(32), annOther = 'bb'.repeat(32), guestKey = 'cc'.repeat(32)
+  const vault = memoryVault(), { placeholder } = await keepSecret(vault, ANN_KEY, [base], 'ann-key')
+  const headers: [string, string][] = [['x-api-key', placeholder]]
+  const asked: Asked[] = [
+    { url: base + '/starter', headers },
+    { url: base + '/guest', account: 'ben', device: guestKey, headers },
+    { url: base + '/guest-no-device', account: 'ben', headers },
+    { url: base + '/starter-other-device', device: annOther, headers },
+    { url: base + '/guest-same-device', account: 'ben', device: starterKey, headers },
+  ]
+  const run = async (adopts: boolean) => {
+    seen.length = 0
+    const questions: string[] = []
+    const log = fakeLog(asked, { owner: 'ann', ownerKey: starterKey, publicKeyHex: starterKey })
+    const it = outside(t, log, {
+      owner: 'ann', vault, adopts: () => adopts,
+      approve: question => { questions.push(question.url); return 'once' },
+    })
+    await until(() => log.got[0]!.end === 'end' && (!adopts || log.got[3]!.end === 'end'))
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.deepEqual(it.errors, [])
+    return {
+      answered: log.got.flatMap(({ body, end }) => end === null ? [] : [String(body)]),
+      seen: seen.map(each => [each.url, each.key]),
+      questions,
+    }
+  }
+  const ownOnly = await run(false)
+  assert.deepEqual(ownOnly.answered, ['/starter'])
+  assert.deepEqual(ownOnly.seen, [['/starter', ANN_KEY]])
+  assert.deepEqual(ownOnly.questions, [base + '/starter'])
+
+  const withAdopt = await run(true)
+  assert.deepEqual(withAdopt.answered, ['/starter', '/starter-other-device'])
+  assert.deepEqual(withAdopt.seen.sort(), [['/starter', ANN_KEY], ['/starter-other-device', ANN_KEY]])
+  assert.deepEqual(withAdopt.questions.sort(), [base + '/starter', base + '/starter-other-device'])
+})
+
+test('in a shared terminal, each guest device answers only its own requests, with or without an account name', async t => {
+  const base = await setUp(t, (request, response) => { response.end(request.url) })
+  const starterKey = 'aa'.repeat(32), benHere = 'bb'.repeat(32), benThere = 'cc'.repeat(32), cleoKey = 'dd'.repeat(32)
+  const asked: Asked[] = [
+    { url: base + '/starter' },
+    { url: base + '/ben-any', account: 'ben' },
+    { url: base + '/ben-here', account: 'ben', device: benHere },
+    { url: base + '/ben-there', account: 'ben', device: benThere },
+    { url: base + '/cleo', account: cleoKey, device: cleoKey },
+  ]
+  const answered = async (publicKeyHex: string, options: Partial<OutsideOptions>, waitIndex: number) => {
+    const log = fakeLog(asked, { owner: 'ann', ownerKey: starterKey, publicKeyHex })
+    const it = outside(t, log, options)
+    await until(() => log.got[waitIndex]!.end === 'end')
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.deepEqual(it.errors, [])
+    return log.got.flatMap(({ body, end }) => end === null ? [] : [String(body)])
+  }
+  assert.deepEqual(await answered(benHere, { owner: 'ben' }, 2), ['/ben-any', '/ben-here'])
+  assert.deepEqual(await answered(benHere, { owner: 'ben', adopts: () => true }, 3), ['/ben-any', '/ben-here', '/ben-there'])
+  // When only the device id is passed (owner === me), this device still answers what it typed itself, and nothing else
+  assert.deepEqual(await answered(benHere, { owner: benHere }, 2), ['/ben-here'])
+  assert.deepEqual(await answered(cleoKey, { owner: cleoKey }, 4), ['/cleo'])
+})
+
+test('a proc:http_owner_required refusal stops the exchange without retrying or killing the process', async t => {
+  const base = await setUp(t, (_, response) => response.end('hello'))
+  const log = fakeLog([{ url: base }], { refuse: () => 'proc:http_owner_required' })
+  const it = outside(t, log)
+  await until(() => log.writes() === 1 && it.errors.length === 1)
+  await it.idle()
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal(log.writes(), 1)
+  assert.deepEqual(log.signals, [])
+  assert.equal(it.errors.length, 1)
 })

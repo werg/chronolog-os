@@ -22,7 +22,7 @@ import { isTree } from './processes.ts'
 import { createOutside } from './outside.ts'
 import type { OutsideOptions, OutsideQuestion } from './outside.ts'
 import { write } from './operation.ts'
-import { principalOf } from './principal.ts'
+import { deviceAccount } from './principal.ts'
 import type { OsApp, OsPolicy } from './shapes.ts'
 
 export type NetworkAccess = 'ask' | 'any' | readonly string[]
@@ -116,7 +116,7 @@ export type ServeNetworkOptions = Pick<NetworkApproverOptions, 'ask' | 'onRefuse
   name?: string // the `os/<name>`
   /** For the programs started here, in place of what the OS says. */
   access?: NetworkAccess
-  /** The account the process trees record, where the device has one. What this device started is its own without it. */
+  /** The account the process trees record, where the device has one. Defaults to `deviceAccount(app)`. */
   owner?: string
   /** The process trees to serve: all of the OS by default. */
   topics?: readonly string[]
@@ -129,7 +129,7 @@ export function serveNetwork(app: GatewayApp, {
   name = 'dev', access, ask, onRefused, owner, topics, drive = 'vfs', relay, vault = null, adopts, allowHttp, onDone, journal, fetchFn, programOf,
   onError = (error, key) => { console.warn('Network access', key, error) },
 }: ServeNetworkOptions = {}) {
-  const me = owner ?? (app.publicKeyHex === undefined ? undefined : principalOf(app.publicKeyHex))
+  const me = owner ?? deviceAccount(app)
   if (me === undefined) throw new Error('NETWORK_OWNER_REQUIRED')
   const given = access === undefined ? null : networkAccess(access)
   const approve = networkApprover({ access: () => given ?? networkOf(app, { name }), ask: ask ?? null, onRefused: onRefused ?? null })

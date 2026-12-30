@@ -9,12 +9,16 @@ import { MemoryBytesStore } from '@chronolog/records'
 import { execOnOs, putJobProgram } from '../packages/wasm-os/src/jobs.ts'
 import { createOs, jobDescriptors, PREINSTALLED_DIR } from '../packages/wasm-os/src/os.ts'
 import { bindOsVfs } from '../packages/wasm-os/src/os-browser.ts'
+import { createOutside } from '../packages/wasm-os/src/outside.ts'
+import type { Exchange } from '../packages/wasm-os/src/outside.ts'
 import { deviceAccount } from '../packages/wasm-os/src/principal.ts'
+import { keepSecret, memoryVault } from '../packages/wasm-os/src/vault.ts'
 import { createProcessCoprocessor, processLiveStatus } from '../packages/wasm-os/src/proc-coprocessor.ts'
 import { explainFailure } from '../packages/wasm-os/src/friendly-errors.ts'
 import { kernelLiveStatus, kernelPending } from '../packages/wasm-os/src/notebook-kernel.ts'
 import { bindProcTree, createProcTreeDriver, deliverToProc, stepProc } from '../packages/wasm-os/src/proc-tree.ts'
 import { osBuiltins } from '../packages/wasm-os/src/sql.ts'
+import { jobProgram } from '../packages/image/program.ts'
 import { continuationProgram, osDevConfig, plain, TTY } from './job-helpers.ts'
 import { quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
@@ -23,8 +27,60 @@ import type { ProcRecord } from '../packages/wasm-os/src/shapes.ts'
 type App = LogApplicationSession
 type DerivePolicy = import('./helpers.ts').DeriveOptions['policy']
 
+/** Tiny interactive WASI job: each line read from stdin is sent to /dev/http and the response copied to stdout. */
+async function httpAskProgram() {
+  const { default: binaryen } = await import('binaryen')
+  const module = binaryen.parseText(`(module
+    (import "wasi_snapshot_preview1" "path_open" (func $open (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "fd_close" (func $close (param i32) (result i32)))
+    (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+    (memory (export "memory") 1)
+    (data (i32.const 1024) "/dev/http")
+    (func (export "_start") (local $http i32) (local $n i32) (local $r i32)
+      (loop $each
+        ;; Read one line from stdin (canonical tty returns a line at a time)
+        (loop $in
+          (i32.store (i32.const 32) (i32.const 2048))
+          (i32.store (i32.const 36) (i32.const 4096))
+          (local.set $r (call $read (i32.const 0) (i32.const 32) (i32.const 1) (i32.const 40)))
+          (br_if $in (i32.eq (local.get $r) (i32.const 6)))
+          (if (local.get $r) (then (return)))
+          (local.set $n (i32.load (i32.const 40)))
+          (if (i32.eqz (local.get $n)) (then (return))))
+        ;; Open /dev/http and write the request line
+        (if (call $open (i32.const 3) (i32.const 0) (i32.const 1024) (i32.const 9) (i32.const 0) (i64.const -1) (i64.const 0) (i32.const 0) (i32.const 16))
+          (then (call $exit (i32.const 2))))
+        (local.set $http (i32.load (i32.const 16)))
+        (i32.store (i32.const 32) (i32.const 2048))
+        (i32.store (i32.const 36) (local.get $n))
+        (if (call $write (local.get $http) (i32.const 32) (i32.const 1) (i32.const 40)) (then (call $exit (i32.const 3))))
+        ;; Copy response until EOF
+        (loop $out
+          (i32.store (i32.const 32) (i32.const 2048))
+          (i32.store (i32.const 36) (i32.const 4096))
+          (local.set $r (call $read (local.get $http) (i32.const 32) (i32.const 1) (i32.const 40)))
+          (br_if $out (i32.eq (local.get $r) (i32.const 6)))
+          (if (i32.eqz (local.get $r)) (then
+            (local.set $n (i32.load (i32.const 40)))
+            (if (local.get $n) (then
+              (i32.store (i32.const 32) (i32.const 2048))
+              (i32.store (i32.const 36) (local.get $n))
+              (drop (call $write (i32.const 1) (i32.const 32) (i32.const 1) (i32.const 40)))
+              (br $out))))))
+        (drop (call $close (local.get $http)))
+        (br $each))))`)
+  try {
+    module.setFeatures(binaryen.Features.All)
+    return await jobProgram(module.emitBinary())
+  } finally {
+    module.dispose()
+  }
+}
+
 /** Ada's shell `sh-1`, which all members may type into and step, with Ada's and Bob's devices. */
-async function sharedShell(t: test.TestContext) {
+async function sharedShell(t: test.TestContext, extraJobs: Record<string, ReturnType<typeof continuationProgram>> = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() }), owner = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: owner })
   const apps: App[] = []
@@ -40,7 +96,9 @@ async function sharedShell(t: test.TestContext) {
   const sync = async () => { for (const app of [...apps, ...apps]) await app.sync() }
   const admin = await open(owner)
   await bindOsVfs(admin, { accountsTopic: 'os/dev' })
-  await createOs(admin, { name: 'dev', packages: {}, jobs: { sh: await putJobProgram(admin.cas, continuationProgram(join(PREINSTALLED_DIR, 'jobs/sh.continuation'))) } })
+  const jobs: Record<string, Awaited<ReturnType<typeof putJobProgram>>> = { sh: await putJobProgram(admin.cas, continuationProgram(join(PREINSTALLED_DIR, 'jobs/sh.continuation'))) }
+  for (const [name, prog] of Object.entries(extraJobs)) jobs[name] = await putJobProgram(admin.cas, prog)
+  await createOs(admin, { name: 'dev', packages: {}, jobs })
   await bindProcTree(admin, { descriptors: jobDescriptors(osDevConfig(admin)) })
   await sync()
   const ada = await open(), bob = await open()
@@ -153,4 +211,86 @@ test('a notebook cell that waits for another account\'s device is still on its w
   assert.deepEqual([kernelLiveStatus(proc, { account: 'bob' }).state, kernelLiveStatus(proc, { account: 'ada' }).state], ['waiting_writer', 'yielded'])
   assert.equal(kernelPending({ pid: 'k', status: 'waiting', waitReason: 'stdin', step: 3 }), false, 'a prompt is the end of a cell')
   assert.match(explainFailure('PROC_TREE_REFUSED:proc:wasi:another_writer')!.title, /only their device/u)
+})
+
+test('in a shared terminal on the log, the starter device sends nothing for a guest request and still sends its own', { timeout: 240_000 }, async t => {
+  const g = await sharedShell(t, { ask: await httpAskProgram() }), { ada, bob } = g
+  await execOnOs(ada, { name: 'dev', argv: ['ask'], pid: 'ask-1', tty: TTY, permissions: { compute: 'writers', deliver: 'writers', signal: 'writers' } })
+  const askProc = async (app: App) => present(await app.query<ProcRecord>('procs', { query: 'get', arguments: { pid: 'ask-1' } }))
+  const sendLine = async (app: App, line: string) => {
+    await g.sync()
+    await deliverToProc(app, { pid: 'ask-1', kind: 'stdin', data: line + '\r', step: true })
+    await g.sync()
+    return await askProc(app)
+  }
+
+  const ADA_SECRET = 'sk-ant-api03-AdaVaultSecretValue123456'
+  const adaVault = memoryVault(), { placeholder } = await keepSecret(adaVault, ADA_SECRET, ['https://api.example'], 'ada-key')
+  const adaFetched: [string, string | null][] = [], bobFetched: [string, string | null][] = []
+  const adaAsked: string[] = [], bobAsked: string[] = []
+  const adaErrors: unknown[] = [], bobErrors: unknown[] = []
+  const makeFetch = (log: [string, string | null][], body: string): typeof fetch => async (input, init) => {
+    const headers = new Headers(init?.headers)
+    log.push([String(input), headers.get('x-api-key')])
+    return new Response(body, { status: 200, headers: { 'content-type': 'text/plain' } })
+  }
+  const adaOutside = createOutside(ada, {
+    owner: deviceAccount(ada)!, vault: adaVault, adopts: () => true,
+    approve: q => { adaAsked.push(q.url); return 'once' },
+    fetchFn: makeFetch(adaFetched, 'from-ada'),
+    onError: error => adaErrors.push(error),
+  })
+  const bobOutside = createOutside(bob, {
+    owner: deviceAccount(bob)!,
+    approve: q => { bobAsked.push(q.url); return 'once' },
+    fetchFn: makeFetch(bobFetched, 'from-bob'),
+    onError: error => bobErrors.push(error),
+  })
+  t.after(() => { adaOutside.stop(); bobOutside.stop() })
+
+  // Bob types a request in Ada's shared terminal referencing Ada's vault placeholder
+  const bobWaiting = await sendLine(bob, JSON.stringify({ method: 'GET', url: 'https://api.example/bob', headers: [['x-api-key', placeholder]] }))
+  const bobExchanges = (bobWaiting as ProcRecord & { exchanges?: readonly Exchange[] }).exchanges ?? []
+  assert.equal(bobExchanges.length, 1)
+  assert.equal(bobExchanges[0]!.account, bob.id)
+  assert.equal(bobExchanges[0]!.device, bob.id)
+
+  // Ada's starter device sees Bob's exchange and does nothing: no prompt, no fetch, no secret revealed
+  await g.sync()
+  adaOutside.start()
+  await adaOutside.tick()
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.deepEqual([adaAsked, adaFetched, adaErrors], [[], [], []])
+
+  // Bob's device answers Bob's request (without Ada's secret)
+  bobOutside.start()
+  await bobOutside.tick()
+  await bobOutside.idle()
+  await g.sync()
+  const afterBob = await askProc(ada)
+  assert.equal((afterBob as ProcRecord & { exchanges?: readonly Exchange[] }).exchanges, undefined)
+  assert.match(plain(afterBob.stdout), /from-bob/u)
+  assert.deepEqual(bobFetched, [['https://api.example/bob', placeholder]])
+  assert.deepEqual([adaAsked, adaFetched, adaErrors, bobErrors], [[], [], [], []])
+
+  // Ada's own request in the same terminal is answered by Ada's device with her vault secret, not by Bob's
+  const adaWaiting = await sendLine(ada, JSON.stringify({ method: 'GET', url: 'https://api.example/ada', headers: [['x-api-key', placeholder]] }))
+  const adaExchanges = (adaWaiting as ProcRecord & { exchanges?: readonly Exchange[] }).exchanges ?? []
+  assert.equal(adaExchanges.length, 1)
+  assert.equal(adaExchanges[0]!.account, undefined)
+
+  await g.sync()
+  await bobOutside.tick()
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal(bobFetched.length, 1)
+
+  await adaOutside.tick()
+  await adaOutside.idle()
+  await g.sync()
+  const afterAda = await askProc(bob)
+  assert.equal((afterAda as ProcRecord & { exchanges?: readonly Exchange[] }).exchanges, undefined)
+  assert.match(plain(afterAda.stdout), /from-ada/u)
+  assert.deepEqual(adaFetched, [['https://api.example/ada', ADA_SECRET]])
+  assert.equal(bobFetched.length, 1)
+  assert.deepEqual([adaErrors, bobErrors], [[], []])
 })

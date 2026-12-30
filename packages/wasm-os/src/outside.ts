@@ -2,7 +2,7 @@
 // Portable: runs unchanged in a browser tab, a Worker and Node.
 //
 // What programs ask of the world outside. A program opens /dev/http, writes a request and reads the answer as it
-// comes (docs/PROC_HTTP.md in Chronolog); its record names what is out, and the device that started it does it:
+// comes (docs/PROC_HTTP.md in Chronolog); its record names what is out and for whom, and a device of theirs does it:
 // it asks the person, fetches, and puts the answer on the log part by part, so that every replica runs the
 // program on the same bytes. The state on the log says how many parts have come. This device keeps the parts of
 // an answer until it is over and always goes on from there, so a write that the log refuses, or takes back, is
@@ -22,6 +22,10 @@ import type { CasRef, OsSubmission, ProcRecord, ProcTreeState } from './shapes.t
 /** What a process's record says of one exchange. */
 export interface Exchange {
   id: number
+  /** Whose process asks, where that is not the job's owner: in a shared terminal, whoever typed the line. */
+  account?: string
+  /** The device it is asked of, where that is not the one that started the job: the one its account last typed on. */
+  device?: string
   digest: string
   method: string
   url: string
@@ -51,7 +55,7 @@ export interface OutsideQuestion {
   exposed: string[]
 }
 export interface OutsideOptions {
-  /** The account that owns the processes, or this device's id without one. */
+  /** The account whose programs this device answers, or this device's id without one. */
   owner: string
   approve: (question: OutsideQuestion) => HttpApproval | Promise<HttpApproval>
   /**
@@ -65,7 +69,7 @@ export interface OutsideOptions {
   journal?: HttpJournal
   fetchFn?: typeof fetch
   programOf?: (proc: ProcRecord) => string
-  /** Whether this device answers for a program that another device of the same account started. */
+  /** Whether this device answers for a program that another device of the same account started or typed into. */
   adopts?: (proc: ProcRecord) => boolean
   /** Whether a request may go out in the clear. Browsers refuse it on a page that came safely. */
   allowHttp?: (url: URL) => boolean
@@ -195,11 +199,20 @@ export function createOutside(app: GatewayApp, {
     if (onError) try { onError(error, key); return } catch { /* told below */ }
     console.warn('What a program asked of the outside failed', key, error)
   }
-  const isMine = (proc: AskingProcess) => me !== null && proc.ownerKey === me ? true : proc.owner === owner && (!proc.ownerKey || adopts(proc))
+  const isMine = (proc: AskingProcess, exchange: Exchange) => {
+    const account = exchange.account || proc.owner
+    const device = exchange.device || (account === proc.owner ? proc.ownerKey : '')
+    const sameAccount = account === owner || (me !== null && account === me)
+    if (me !== null && device === me) return sameAccount || owner === me
+    return sameAccount && (!device || adopts(proc))
+  }
 
   async function look() {
     const state = await queryOptionalTopic(target, procTopic, { query: 'list', arguments: {} }) as ProcTreeState | null
-    procs = new Map((Object.values(state?.procs ?? {}) as AskingProcess[]).filter(proc => proc.exchanges?.length && isMine(proc)).map(proc => [jobOf(proc), proc]))
+    procs = new Map((Object.values(state?.procs ?? {}) as AskingProcess[])
+      .map(proc => ({ ...proc, exchanges: proc.exchanges?.filter(exchange => isMine(proc, exchange)) ?? [] }))
+      .filter(proc => proc.exchanges.length > 0)
+      .map(proc => [jobOf(proc), proc]))
     const open = new Set<string>()
     for (const [job, proc] of procs) {
       for (const exchange of proc.exchanges!) {
@@ -497,6 +510,22 @@ export function createOutside(app: GatewayApp, {
       const { reason = '' } = error as { reason?: string }
       // The log knows more than this device did: look again, and go on from there
       if (/^proc:(?:http_gap|http_window|terminated|already_terminated|unknown_pid)$/u.test(reason)) { await wait(50, closing.signal); return }
+      if (reason === 'proc:http_owner_required') {
+        report(error, job)
+        refusals.keep({ has: key => key !== job })
+        for (const { id, digest, n } of arrived) {
+          const answer = answers.get(keyOf(job, { id, digest }))
+          if (!answer) continue
+          answer.controller.abort()
+          answer.first = n
+          answer.parts.length = 0
+          answer.loose = []
+          answer.looseBytes = 0
+          answer.last = null
+          answer.over = true
+        }
+        return
+      }
       report(error, job)
       if (failsAlways(error) || attempt + 1 >= DELIVERY_ATTEMPTS) await giveUp(job, proc, arrived)
       else refusals.note(job, '', error)
