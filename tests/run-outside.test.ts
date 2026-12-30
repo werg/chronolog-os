@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createOs, osImageRoot, runOnOs } from '../packages/wasm-os/src/os.ts'
-import type { OutsideAnswer, OutsideRequest } from '../packages/wasm-os/src/run-write.ts'
+import { givenAnswer, submitRun, type GivenAnswer, type OutsideAnswer, type OutsideRequest } from '../packages/wasm-os/src/run-write.ts'
 import { createOsTestSession } from './helpers.ts'
 
 /** `ask <path> [body]` prints what comes. */
@@ -53,6 +53,24 @@ chmod +x /mnt/script; for i in a b; do x+=$(ask loop $i); done; echo "$x"; /mnt/
       assert.deepEqual([result?.stdout.trim(), stored], ['300000', !preview], JSON.stringify(result))
     }
     assert.equal((await runOnOs(app, { name: 'dev', cmd: 'wc -c < /mnt/long' })).result?.stdout.trim(), '300000')
+  })
+
+  await t.test('whoever stops goes on with the answers it has, and an answer may be that nobody is there', async () => {
+    const topic = 'os/dev', cmd = ASK + 'for i in a b c; do ask $i; done; ask gone; head -1 /tmp/heads; tail -1 /tmp/heads', answers: GivenAnswer[] = [], urls: string[] = []
+    const outcome = async () => {
+      for (;;) {
+        let request: OutsideRequest | null = null
+        const asked = { operationId: 'going-on', updates: [{ topic, command: 'run', input: { command: { cmd } } }] }
+        const done = await submitRun(app, asked, { answers, outside: async one => { request = one; throw new Error('LATER') } }).catch((error: unknown) => { if (request === null) throw error; return null })
+        if (done !== null) return done
+        const { url } = request!
+        urls.push(url.slice('https://host.internal/'.length))
+        answers.push(await givenAnswer(app, topic, request!, url.endsWith('gone') ? { error: 'offline' } : answer(url.at(-1)!.repeat(url.endsWith('b') ? 20_000 : 1))))
+      }
+    }
+    const { record, stored } = await outcome(), lines = (record as { result: { stdout: string } }).result.stdout
+    assert.deepEqual([urls, stored], [['a', 'b', 'c', 'gone'], false])
+    assert.match(lines, /^ab{20000}c\{.*"status":200.*\}\n\{.*"error":"offline".*\}\n$/u)
   })
 
   await t.test('nobody answers a run that has nobody, and a refusal ends the command', async () => {
