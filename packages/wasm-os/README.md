@@ -30,6 +30,15 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### From 0.23.0 to 0.24.0
+
+0.24.0 goes with `@chronolog/wasm-os-tools` 0.16.0, `@chronolog/wasm-os-apps` 0.10.0 and `@chronolog/wasm-os-nixpkgs` 0.10.0, on
+Chronolog 0.19.0 (image `os-image-25aea1e862c9`).
+
+- Removed custom `jq.wasm`, `sqlite3.wasm`, and the legacy built-in small `npm` subcommand from `chronolog-tools.wasm`; stock nixpkgs `jq` (1.8.2), `sqlite3` (3.54.0), and real Node `npm` in `@chronolog/wasm-os-nixpkgs` are the single source of truth.
+- Removed legacy single-slot compat shims (`image-cache.ts`, `kernel-runs.ts`, `proc-tree.ts`, `desktop-wm.ts`, `notebook-kernel.ts`).
+- Hardened `notebook-kernel` tail frame parsing (`lastKernelFrame`), browser-safe subpath boundaries, and sandbox/network boundary checks.
+
 ### From 0.22.0 to 0.23.0
 
 0.23.0 goes with `@chronolog/wasm-os-tools` 0.15.0, `@chronolog/wasm-os-apps` 0.10.0 and `@chronolog/wasm-os-nixpkgs` 0.10.0, on
