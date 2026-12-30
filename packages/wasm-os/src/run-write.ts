@@ -11,6 +11,7 @@ import { observeOperation, operationError, refusalReason, write, type Written } 
 import { notRecorded } from './stopped.ts'
 
 import { bytesToBase64 } from './base64.ts'
+import type { OutsideError } from './outside.ts'
 import type { AskedRequest, AsksOutside, CasRef, KeptRun, OsApp, OsConfig, OsSubmission, RunRecord, WantedRow, WantsRows } from './shapes.ts'
 
 /**
@@ -23,14 +24,18 @@ export type ProvidePackages = (refs: CasRef[]) => Promise<void>
 const ROUNDS = 8
 
 /** A request of a run's program to the outside, whole. */
-export interface OutsideRequest { readonly method: string, readonly url: string, readonly headers: readonly (readonly [string, string])[], readonly body: Uint8Array }
-/** What came of it. */
-export interface OutsideAnswer { readonly status: number, readonly headers?: readonly (readonly [string, string])[], readonly body?: Uint8Array }
+export interface OutsideRequest { /** What an answer says it is for. */ readonly digest: string, readonly method: string, readonly url: string, readonly headers: readonly (readonly [string, string])[], readonly body: Uint8Array }
+/** What came of it, or why nothing did (`offline`: nobody is there for it). */
+export type OutsideAnswer = { readonly status: number, readonly headers?: readonly (readonly [string, string])[], readonly body?: Uint8Array } | { readonly error: OutsideError }
+/** An answer as the input of a run has it: JSON, with a body of some size as content of the log. */
+export interface GivenAnswer { readonly digest: string, readonly method: string, readonly url: string, readonly parts: readonly GivenPart[] }
+type GivenPart = { readonly head: { readonly status: number, readonly headers: readonly (readonly [string, string])[], readonly url: string } }
+  | { readonly data: string | { readonly bodyRef: CasRef }, readonly size: number } | { readonly end: true } | { readonly error: OutsideError }
 /** Data up to this stands in the run's write, and more is content of its own. */
 const INLINE_BYTES = 9 * 1024
 const MAX_REQUEST_BYTES = 64 * 1024 * 1024
 
-async function wholeRequest(app: OsApp, { method, url, headers, body }: AskedRequest): Promise<OutsideRequest> {
+async function wholeRequest(app: OsApp, { digest, method, url, headers, body }: AskedRequest): Promise<OutsideRequest> {
   const { readBlobDag } = await import('@chronolog/peer-session/kernel')
   const read = async (ref: CasRef) => {
     const bytes = app.cas ? await readBlobDag(app.cas, parseCasRef(ref), 'any', { maxBytes: MAX_REQUEST_BYTES }) : null
@@ -44,20 +49,21 @@ async function wholeRequest(app: OsApp, { method, url, headers, body }: AskedReq
     whole.set(bytes, at)
     at += bytes.length
   }
-  return { method, url, headers: 'ref' in headers ? JSON.parse(new TextDecoder().decode(await read(headers.ref))) as OutsideRequest['headers'] : headers, body: whole }
+  return { digest, method, url, headers: 'ref' in headers ? JSON.parse(new TextDecoder().decode(await read(headers.ref))) as OutsideRequest['headers'] : headers, body: whole }
 }
 
-/** `answer` as the input of a run has it. */
-async function givenTo(app: OsApp, topic: string, { digest, method, url }: AskedRequest, { status, headers = [], body = new Uint8Array(0) }: OutsideAnswer) {
-  const parts: unknown[] = [{ head: { status, headers, url } }]
-  let content: string | null = null
+/** `answer` for the input of a run on `topic`: what `answers` of `submitRun` holds. */
+export async function givenAnswer(app: OsApp, topic: string, { digest, method, url }: Pick<OutsideRequest, 'digest' | 'method' | 'url'>, answer: OutsideAnswer): Promise<GivenAnswer> {
+  if ('error' in answer) return { digest, method, url, parts: [{ error: answer.error }] }
+  const { status, headers = [], body = new Uint8Array(0) } = answer, parts: GivenPart[] = [{ head: { status, headers, url } }]
   if (body.length > INLINE_BYTES) {
     const put = await (app.content as unknown as { put(bytes: Uint8Array, options: { topic: string }): Promise<{ hash?: string, id?: string }> }).put(body, { topic })
-    content = (put.hash ?? put.id) as string
-    parts.push({ data: { bodyRef: 'cas:sha256-' + content }, size: body.length })
+    parts.push({ data: { bodyRef: `cas:sha256-${put.hash ?? put.id}` as CasRef }, size: body.length })
   } else if (body.length > 0) parts.push({ data: bytesToBase64(body), size: body.length })
-  return { answer: { digest, method, url, parts: [...parts, { end: true }] }, content }
+  return { digest, method, url, parts: [...parts, { end: true }] }
 }
+/** The content that `answers` name. */
+const contentOf = (answers: readonly GivenAnswer[]) => answers.flatMap(({ parts }) => parts.flatMap(part => 'data' in part && typeof part.data === 'object' ? [parseCasRef(part.data.bodyRef)] : []))
 
 /** The packages a run would install and its write lacks. None: its answer stands. */
 export const lackingPackages = (record: unknown): readonly CasRef[] => (record as Partial<RunRecord> | null | undefined)?.brings ?? []
@@ -114,6 +120,8 @@ export interface SubmitRunOptions {
    * made again with what came. Without it, they are told that nobody is there. What it throws ends the run.
    */
   outside?: ((request: OutsideRequest) => Promise<OutsideAnswer>) | null
+  /** Answers that the run has from the start (`givenAnswer`). Those of `outside` are added to it, so whoever stops in between goes on with them. */
+  answers?: GivenAnswer[]
   /** Only says what the run would do here. Nothing is written or installed. */
   preview?: boolean
 }
@@ -134,12 +142,11 @@ async function trial(app: OsApp, asked: OsSubmission & { operationId: string }):
  *
  * One that may ask something of the outside goes out once it asks nothing more, and is not run again for that.
  */
-export async function submitRun(app: OsApp, asked: OsSubmission & { operationId: string }, { provide = null, show = null, outside = null, preview = false }: SubmitRunOptions = {}): Promise<WrittenRun> {
+export async function submitRun(app: OsApp, asked: OsSubmission & { operationId: string }, { provide = null, show = null, outside = null, answers = [], preview = false }: SubmitRunOptions = {}): Promise<WrittenRun> {
   const topic = asked.updates[0]?.topic as string, rows = new Map<string, WantedRow>(), hosted = typeof app.sync === 'function'
-  const answers: unknown[] = []
   const answering = (submission: typeof asked): typeof asked => {
-    const [run, ...others] = submission.updates
-    return { ...submission, updates: [{ ...run, input: { ...run?.input as object, answers: [...answers] } }, ...others] } as unknown as typeof asked
+    const [run, ...others] = submission.updates, content = preview ? [] : [...new Set([...submission.content ?? [], ...contentOf(answers)])]
+    return { ...submission, ...(content.length > 0 ? { content } : {}), updates: [{ ...run, input: { ...run?.input as object, answers: [...answers] } }, ...others] } as unknown as typeof asked
   }
   for (let next = outside ? answering(asked) : asked, round = 0; ; round++) {
     let done: Omit<Written, 'op'> | undefined, record: KeptRun | RunRecord | null = null
@@ -162,11 +169,10 @@ export async function submitRun(app: OsApp, asked: OsSubmission & { operationId:
     }
     const asks = (record as Partial<AsksOutside> | null)?.asks
     if (asks !== undefined && outside) {
-      const { answer, content } = await givenTo(app, topic, asks, await outside(await wholeRequest(app, asks)))
-      answers.push(answer)
+      const request = await wholeRequest(app, asks)
+      answers.push(await givenAnswer(app, topic, request, await outside(request)))
       // Stored all the same: what it read had changed by then
-      const named = done.stored ? { ...next, operationId: next.operationId + '.asked' } : next
-      next = answering(content === null || preview ? named : { ...named, content: [...new Set([...next.content ?? [], content])] } as unknown as typeof asked)
+      next = answering(done.stored ? { ...next, operationId: next.operationId + '.asked' } : next)
       round--
       continue
     }
