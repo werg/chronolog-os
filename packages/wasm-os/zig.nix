@@ -5,10 +5,6 @@
 let
   inherit (pkgs) lib;
   zig = import ./zig-toolchain.nix { inherit pkgs; };
-  sqlite = pkgs.fetchurl {
-    url = "https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip";
-    sha256 = "c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782";
-  };
   quickjs = pkgs.fetchurl {
     url = "https://github.com/quickjs-ng/quickjs/archive/refs/tags/v0.18.0.tar.gz";
     sha256 = "28bcd89aa3683fd2a946537e5ce3f11cc46b5cbf3383c7561aaef3df5ff9f1dd";
@@ -51,12 +47,9 @@ in pkgs.stdenvNoCC.mkDerivation {
     root = ../..;
     fileset = lib.fileset.unions [
       ../../scripts/build-quickjs-wasi.ts
-      ../../scripts/build-sqlite-wasi.ts
       ../../scripts/build-tree-sitter.ts
-      ../nix-autoport/patches/sqlite-fts5-locale.patch
       ../nix-autoport/start-directory.c
       ./crates/chronolog-js
-      ./crates/chronolog-sqlite
       ./crates/chronolog-tree-sitter
     ];
   };
@@ -66,7 +59,7 @@ in pkgs.stdenvNoCC.mkDerivation {
   dontFixup = true;
   buildPhase = ''
     runHook preBuild
-    mkdir -p "$TMPDIR/zig" packages/wasm-os/target/{tree-sitter,sqlite,quickjs-ng-src,zlib-src}
+    mkdir -p "$TMPDIR/zig" packages/wasm-os/target/{tree-sitter,quickjs-ng-src,zlib-src}
     tar -xJf ${zig} -C "$TMPDIR/zig" --strip-components=1
     export ZIG="$TMPDIR/zig/zig"
     export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global"
@@ -74,11 +67,9 @@ in pkgs.stdenvNoCC.mkDerivation {
     export SOURCE_DATE_EPOCH=1
     cp ${quickjs} packages/wasm-os/target/quickjs-ng-src/source.tar.gz
     cp ${zlib} packages/wasm-os/target/zlib-src/source.tar.gz
-    cp ${sqlite} packages/wasm-os/target/sqlite/sqlite-amalgamation-3550000.zip
     ${lib.concatStringsSep "\n" (lib.mapAttrsToList fetchGrammar pins)}
     ${lib.concatMapStrings unpackModule modules}
     node scripts/build-quickjs-wasi.ts
-    node scripts/build-sqlite-wasi.ts
     node scripts/build-tree-sitter.ts
     runHook postBuild
   '';
