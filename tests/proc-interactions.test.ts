@@ -58,8 +58,12 @@ test('createProcessCoprocessor coordinates multi-quantum stepping with baton lea
   let status = 'yielded'
   let t = 1000
   const events: ("refused" | "settled" | "budget" | "stepped" | "peer-stepping")[] = []
-  assert.deepEqual(processLiveStatus({ status: 'waiting', waitReason: 'http', owner: 'peer-a', step: 2 }, { deviceKey: 'peer-b' }), {
-    state: 'waiting-http', step: 2, incarnation: null, cooperative: false, waitingForOtherOwner: true, owner: 'peer-a', httpRequest: null,
+  assert.deepEqual(processLiveStatus({
+    status: 'waiting', waitReason: 'input', owner: 'peer-a', step: 2,
+    exchanges: [{ id: 1, digest: '0'.repeat(64), method: 'GET', url: 'https://example.org/', headers: [], body: null, n: 0, got: 0, taken: 0 }],
+  }, { deviceKey: 'peer-b' }), {
+    state: 'waiting-http', step: 2, incarnation: null, cooperative: false, waitingForOtherOwner: true, owner: 'peer-a',
+    httpRequest: { id: '1', url: 'https://example.org/', method: 'GET' },
   })
   const coproc = createProcessCoprocessor({
     pid: 'py-1',

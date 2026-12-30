@@ -431,9 +431,6 @@ export async function listDueProcs(app: Pick<OsApp, 'query' | 'publicKeyHex' | '
   return (await inspectSchedule(app, topic, nowMs, account)).due
 }
 
-/** Nothing but an answer from the network lets it go on: no input, no time. */
-const onlyHttp = (proc: ProcRecord) => typeof proc.waitReason === 'string' && proc.waitReason.startsWith('http:')
-
 export type DueProc = { pid: string, reason: 'writer' | 'ready' | 'yielded' | 'running' | 'inbox' | 'deadline', proc: ProcRecord }
 async function inspectSchedule(app: Pick<OsApp, 'query'>, topic: string, nowMs: number, account: string | undefined, only?: string): Promise<{ due: DueProc[], deadline: number }> {
   const state = (await app.query(topic, { query: 'list', arguments: { history: 'refs' } }) as ProcTreeState | null)
@@ -451,7 +448,6 @@ async function inspectSchedule(app: Pick<OsApp, 'query'>, topic: string, nowMs: 
       continue
     }
     if (p.status === 'waiting') {
-      if (onlyHttp(p)) continue
       if (Array.isArray(p.inbox) && p.inbox.length > 0) {
         due.push({ pid: p.pid, reason: 'inbox', proc: p })
       } else if (p.nextDeadlineMs !== null && Number.isSafeInteger(p.nextDeadlineMs)) {
@@ -533,7 +529,7 @@ async function runQuantum(app: DriverApp, {
     if (after && after.status !== 'exited' && after.status !== 'killed') {
       if (waitsForAccount(after, account) || after.status === 'ready' || after.status === 'yielded' || (after.status === 'running' && after.step === 0)) {
         needsFollowUp = true
-      } else if (after.status === 'waiting' && !onlyHttp(after)) {
+      } else if (after.status === 'waiting') {
         if (Array.isArray(after.inbox) && after.inbox.length > 0) {
           needsFollowUp = true
         } else if (after.nextDeadlineMs !== null && Number.isSafeInteger(after.nextDeadlineMs)) {

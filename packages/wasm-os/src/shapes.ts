@@ -194,7 +194,6 @@ export interface ProcRecord {
   status: ProcStatus
   waitReason: ProcWaitReason | null
   waitsFor?: readonly string[] // the accounts that processes of the job wait for to write for them (also beside another wait)
-  httpRequest: ProcHttpRequest | null // one that waits for its answer, also beside a prompt or a sleep
   exchanges?: readonly import('./outside.ts').Exchange[] // open `/dev/http` exchanges of this process
   watching?: { readonly drive: string | null, readonly paths: readonly string[] } | null // drive paths watched via `fs.watch` / inotify
   processes?: readonly { pid: number, ppid: number, name: string, state: 'ready' | 'waiting', fuelUsed: string }[] // those that live of a job of several

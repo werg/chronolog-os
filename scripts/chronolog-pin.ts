@@ -27,7 +27,6 @@ const RELEASE_VERSION = /^\d+\.\d+\.\d+$/u
 export const PACKAGES: readonly string[] = [
   '@chronolog/peer-session',
   '@chronolog/crypto',
-  '@chronolog/datalog',
   '@chronolog/derivations',
   '@chronolog/kernel',
   '@chronolog/materializer',

@@ -11,7 +11,6 @@ import { seedStandardModules } from '@chronolog/materializer'
 import { bindProcTree, createProcTreeDriver, deliverToProc, spawnProc } from '../packages/wasm-os/src/proc-tree.ts'
 import type { CoprocessorEvent } from '../packages/wasm-os/src/proc-coprocessor.ts'
 import { createProcessCoprocessor } from '../packages/wasm-os/src/proc-coprocessor.ts'
-import { createEgressGateway } from '../packages/wasm-os/src/http.ts'
 import { explainFailure } from '../packages/wasm-os/src/friendly-errors.ts'
 import type { CodedError } from '../packages/wasm-os/src/proc-coprocessor.ts'
 import type { OsApp, ProcRecord } from '../packages/wasm-os/src/shapes.ts'
@@ -20,14 +19,8 @@ import { quickSettlement } from './helpers.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 import { present } from './present.ts'
 
-const REQUEST = { format: 'chronolog-http/v2', id: 'news', url: 'https://api.example.org/v2/list', method: 'GET' }
-// Each waits, and with what it waits for traps: every device refuses that step.
-const IMPORTS = `(import "chronolog_proc" "await_input" (func $input (param i32) (result i32)))
-  (import "chronolog_proc" "await_http" (func $http (param i32 i32) (result i32)))`
-const TRAPS_ON_INPUT = `(module ${IMPORTS} (memory (export "memory") 1 4)
+const TRAPS_ON_INPUT = `(module (import "chronolog_proc" "await_input" (func $input (param i32) (result i32))) (memory (export "memory") 1 4)
   (func (export "_start") (loop $w (br_if $w (i32.eqz (call $input (i32.const 0))))) (unreachable)))`
-const TRAPS_ON_HTTP = `(module ${IMPORTS} (memory (export "memory") 1 4) (data (i32.const 128) ${JSON.stringify(JSON.stringify(REQUEST))})
-  (func (export "_start") (loop $w (br_if $w (i32.eqz (call $http (i32.const 128) (i32.const ${JSON.stringify(REQUEST).length}))))) (unreachable)))`
 const ENDS_ON_INPUT = TRAPS_ON_INPUT.replace('(unreachable)', '')
 
 function wasm(text: string) {
@@ -140,86 +133,6 @@ test('a program whose step the page can never record is ended once, with a messa
   assert.deepEqual(sent, [['step', 'much'], ['signal', 'much'], ['step', 'good']])
   assert.equal(errors.length, 1, errors.map(String).join())
   assert.match(explainFailure(errors[0])?.next ?? '', /factFuel/u)
-})
-
-// Prints the receipt it gets, and traps on one of more than 5000 bytes: that answer is too large for it.
-const PRINTS_SHORT = `(module ${IMPORTS} (import "chronolog_proc" "read_last_out" (func $read (param i32 i32) (result i32)))
-  (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
-  (memory (export "memory") 1 4) (data (i32.const 128) ${JSON.stringify(JSON.stringify(REQUEST))})
-  (func (export "_start") (local $n i32)
-    (loop $w (br_if $w (i32.eqz (local.tee $n (call $http (i32.const 128) (i32.const ${JSON.stringify(REQUEST).length}))))))
-    (if (i32.gt_u (local.get $n) (i32.const 5000)) (then (unreachable)))
-    (i32.store (i32.const 0) (i32.const 10240)) (i32.store (i32.const 4) (call $read (i32.const 10240) (i32.const 8000)))
-    (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 16)))))`
-
-const allow = { owner: 'alice', watchFiles: false, approve: async () => ('origin' as const) }
-const answers = (text: string) => {
-  const calls = ([] as string[])
-  return { calls, fetchFn: (((async (url: string) => { calls.push(url); return new Response(text) }) as unknown) as typeof fetch) }
-}
-
-test('an answer the program can never take in ends its request with an error, and the program goes on', { timeout: 120_000 }, async t => {
-  const { app, spawn, get, update } = await page(t, { large: PRINTS_SHORT, small: PRINTS_SHORT })
-  await spawn('large')
-  const errors: CodedError[] = []
-  const { calls, fetchFn } = answers('x'.repeat(4000))
-  const gateway = createEgressGateway(app, { ...allow, fetchFn, onError: error => errors.push(error as CodedError) })
-  t.after(() => gateway.stop())
-  gateway.start()
-  for (let i = 0; i < 6; i++) { await update(); await sleep(150) }
-  await gateway.idle()
-  const done = await get('large')
-  assert.deepEqual([done.status, done.exitCode], ['exited', 0])
-  const receipt = JSON.parse(done.stdout)
-  assert.deepEqual([receipt.error, receipt.approval, receipt.via, receipt.status], ['undeliverable', 'origin', 'direct', undefined])
-  assert.deepEqual([stepFacts(app), calls.length, errors.length], [['large', 'large'], 1, 1], 'the answer once, the error once, one fetch')
-  assert.match(String(present(errors[0]).reason ?? ''), /^proc:wasi:/u)
-  assert.equal(explainFailure('curl: http:undeliverable')?.title, 'The program could not take in the answer.')
-  // Nearest success: an answer it can take
-  gateway.stop()
-  await spawn('small')
-  const other = createEgressGateway(app, { ...allow, ...answers('ok'), onError: error => assert.fail((error as Error)) })
-  await other.tick()
-  await other.idle()
-  assert.equal(JSON.parse((await get('small')).stdout).base64, 'b2s=')
-})
-
-test('a program that fails on every answer is killed, however often the page updates', { timeout: 120_000 }, async t => {
-  const { app, spawn, get, update } = await page(t, { fetcher: TRAPS_ON_HTTP })
-  await spawn('fetcher')
-  const errors: CodedError[] = []
-  const { calls, fetchFn } = answers('ok')
-  const gateway = createEgressGateway(app, { ...allow, fetchFn, onError: error => errors.push(error as CodedError) })
-  t.after(() => gateway.stop())
-  gateway.start()
-  for (let i = 0; i < 8; i++) { await update(); await sleep(150) }
-  await gateway.idle()
-  assert.deepEqual([stepFacts(app), calls.length, errors.length], [['fetcher', 'fetcher'], 1, 1])
-  assert.equal(explainFailure(errors[0])?.title, 'The program crashed.')
-  assert.deepEqual([(await get('fetcher')).status, (await get('fetcher')).lastSignal], ['killed', 'SIGKILL'])
-})
-
-test('a refused answer that may pass later goes in again as a new write, once, without a second fetch', { timeout: 120_000 }, async t => {
-  const { app, spawn, get } = await page(t, { small: PRINTS_SHORT })
-  await spawn('small')
-  const { calls, fetchFn } = answers('ok')
-  const errors: CodedError[] = []
-  const submitted: string[] = []
-  const submit = app.submit.bind(app)
-  // The page has another write of the same fact refused at first, as a full drive refuses a file
-  app.submit = (async submission => {
-    submitted.push(String(submission.operationId))
-    return submit(submitted.length > 1 ? submission : { ...submission, updates: [...submission.updates,
-      { topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: { path: '/', text: 'x' } } }] })
-  }) as typeof app.submit
-  const gateway = createEgressGateway(app, { ...allow, fetchFn, onError: error => errors.push(error as CodedError) })
-  t.after(() => gateway.stop())
-  gateway.start()
-  for (let i = 0; i < 100 && (await get('small')).status !== 'exited'; i++) await sleep(100)
-  await gateway.idle()
-  assert.equal(JSON.parse((await get('small')).stdout).base64, 'b2s=', 'the answer itself, not an error')
-  assert.deepEqual([errors.length, submitted.length, new Set(submitted).size, calls.length], [1, 2, 2, 1])
-  assert.match(String(present(errors[0]).reason ?? ''), /^vfs:/u)
 })
 
 test('a coprocessor stops at a step that always fails until the process moves, and goes on at one that may pass', async () => {

@@ -16,40 +16,65 @@ pub struct HttpResponse {
     pub body: Vec<u8>,
 }
 
-/// Direct `/dev/chronolog` HTTP receipt exchange (zero Python dependency).
-/// Protocol: open `/dev/chronolog` RW, write `{"call":"http","request":{...}}\n`, read
-/// `{"value":{"status":...,"headers":...,"length":N}}\n<N bytes>` (retrying `WouldBlock`
-/// until the owner's signed receipt arrives).
-pub fn chronolog_http(url: &str, method: &str, body: Option<&[u8]>) -> Result<HttpResponse, String> {
-    let mut req = json!({ "method": method, "url": url });
-    if let Some(b) = body {
-        req["body"] = json!(String::from_utf8_lossy(b));
+/// Direct `/dev/http` streaming HTTP exchange (zero Python dependency; works in both
+/// resident jobs and one-shot runs with `answers`).
+/// Protocol (docs/PROC_HTTP.md): open `/dev/http` RW, write
+/// `{"method":...,"url":...,"headers":[[k,v],...],"length":N}\n` followed by N body bytes,
+/// then read `{"status":...,"headers":[[k,v],...],"url":...}\n` (or `{"error":...}\n`)
+/// followed by the response body until EOF (retrying `WouldBlock`).
+pub fn chronolog_http_headers(
+    url: &str,
+    method: &str,
+    headers: &[(String, String)],
+    body: Option<&[u8]>,
+) -> Result<HttpResponse, String> {
+    let body_bytes = body.unwrap_or(&[]);
+    let header_pairs: Vec<[&str; 2]> = headers.iter().map(|(k, v)| [k.as_str(), v.as_str()]).collect();
+    let mut req = json!({ "method": method, "url": url, "headers": header_pairs });
+    if !body_bytes.is_empty() {
+        req["length"] = json!(body_bytes.len());
     }
-    let (value, mut rest) = ask(req)?;
-    response(&value, &mut rest)
-}
-
-/// Send a request and wait for its answer: what its first line says, and the bodies after it.
-fn ask(request: Value) -> Result<(Value, impl BufRead), String> {
-    let line = format!("{}\n", json!({ "call": "http", "request": request }));
+    let line = format!("{req}\n");
     let mut dev = OpenOptions::new()
         .read(true)
         .write(true)
-        .open("/dev/chronolog")
+        .open("/dev/http")
         .map_err(|e| format!("http:unavailable ({e})"))?;
     dev.write_all(line.as_bytes()).map_err(|e| format!("http:write:{e}"))?;
+    if !body_bytes.is_empty() {
+        dev.write_all(body_bytes).map_err(|e| format!("http:write:{e}"))?;
+    }
     let mut rest = BufReader::with_capacity(65536, Awaited(dev));
     let mut head = Vec::new();
     rest.read_until(b'\n', &mut head).map_err(|e| format!("http:read:{e}"))?;
-    if head.last() != Some(&b'\n') { return Err("http:truncated".to_string()); }
-    let mut reply: Value = serde_json::from_slice(&head).map_err(|_| "chronolog:invalid_answer".to_string())?;
+    if head.last() != Some(&b'\n') {
+        return Err("http:truncated".to_string());
+    }
+    let reply: Value = serde_json::from_slice(&head).map_err(|_| "http:invalid_answer".to_string())?;
     if let Some(err) = reply.get("error").and_then(Value::as_str) {
-        return Err(err.to_string());
+        return match reply.get("detail").and_then(Value::as_str) {
+            Some(detail) if !detail.is_empty() => Err(format!("http:{err} ({detail})")),
+            _ => Err(format!("http:{err}")),
+        };
     }
-    match reply["value"].take() {
-        Value::Null => Err("chronolog:invalid_answer".to_string()),
-        value => Ok((value, rest)),
+    let status = reply.get("status").and_then(Value::as_u64).ok_or_else(|| "http:invalid_answer".to_string())? as u16;
+    let mut resp_headers = BTreeMap::new();
+    if let Some(pairs) = reply.get("headers").and_then(Value::as_array) {
+        for pair in pairs {
+            if let Some(arr) = pair.as_array() {
+                if let (Some(k), Some(v)) = (arr.first().and_then(Value::as_str), arr.get(1).and_then(Value::as_str)) {
+                    resp_headers.insert(k.to_string(), v.to_string());
+                }
+            }
+        }
     }
+    let mut resp_body = Vec::new();
+    rest.read_to_end(&mut resp_body).map_err(|e| format!("http:read:{e}"))?;
+    Ok(HttpResponse { status, headers: resp_headers, body: resp_body })
+}
+
+pub fn chronolog_http(url: &str, method: &str, body: Option<&[u8]>) -> Result<HttpResponse, String> {
+    chronolog_http_headers(url, method, &[], body)
 }
 
 /// The device, read again until the answer is there.
@@ -65,22 +90,20 @@ impl Read for Awaited {
     }
 }
 
-/// One answer: what `about` says of it, and its body, the next bytes of `rest`.
-fn response(about: &Value, rest: &mut impl Read) -> Result<HttpResponse, String> {
-    if let Some(error) = about.get("error").and_then(Value::as_str) { return Err(error.to_string()); }
-    let length = about.get("length").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let mut body = vec![0; length];
-    rest.read_exact(&mut body).map_err(|_| "http:truncated".to_string())?;
-    let headers = about.get("headers").and_then(Value::as_object).map(|all| all.iter()
-        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()).unwrap_or_default();
-    Ok(HttpResponse { status: about.get("status").and_then(Value::as_u64).unwrap_or(0) as u16, headers, body })
-}
-
+#[cfg(test)]
 pub fn run_curl_with<F>(args: &[String], cwd: &Path, mut http_fn: F) -> i32
 where
     F: FnMut(&str, &str, Option<&[u8]>) -> Result<HttpResponse, String>,
 {
+    run_curl_with_headers(args, cwd, |url, method, _headers, body| http_fn(url, method, body))
+}
+
+pub fn run_curl_with_headers<F>(args: &[String], cwd: &Path, mut http_fn: F) -> i32
+where
+    F: FnMut(&str, &str, &[(String, String)], Option<&[u8]>) -> Result<HttpResponse, String>,
+{
     let mut method: Option<String> = None;
+    let mut headers: Vec<(String, String)> = Vec::new();
     let mut data: Option<Vec<u8>> = None;
     let mut out_file: Option<String> = None;
     let (mut remote_name, mut include_headers, mut head_only, mut fail_on_error) = (false, false, false, false);
@@ -100,7 +123,15 @@ where
             "-I" | "--head" => { head_only = true; method = Some("HEAD".to_string()); }
             "-O" | "--remote-name" => remote_name = true,
             "-X" | "--request" if i + 1 < args.len() => { i += 1; method = Some(args[i].to_uppercase()); }
-            "-H" | "--header" if i + 1 < args.len() => { i += 1; }
+            "-H" | "--header" if i + 1 < args.len() => {
+                i += 1;
+                if let Some((k, v)) = args[i].split_once(':') {
+                    let key = k.trim();
+                    if !key.is_empty() {
+                        headers.push((key.to_string(), v.trim().to_string()));
+                    }
+                }
+            }
             "-d" | "--data" | "--data-raw" | "--data-binary" if i + 1 < args.len() => {
                 i += 1;
                 let val = &args[i];
@@ -141,7 +172,7 @@ where
         target_url = format!("https://{target_url}");
     }
     let m = method.as_deref().unwrap_or("GET");
-    let res = match http_fn(&target_url, m, data.as_deref()) {
+    let res = match http_fn(&target_url, m, &headers, data.as_deref()) {
         Ok(r) => r,
         Err(e) => { eprintln!("curl: {e}"); return 7; }
     };
@@ -436,7 +467,7 @@ where
 }
 
 pub fn run_curl(args: &[String], cwd: &Path) -> i32 {
-    run_curl_with(args, cwd, chronolog_http)
+    run_curl_with_headers(args, cwd, chronolog_http_headers)
 }
 
 pub fn run_wget(args: &[String], cwd: &Path) -> i32 {

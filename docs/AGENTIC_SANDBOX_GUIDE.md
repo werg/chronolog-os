@@ -627,11 +627,16 @@ What follows is how `serveNetwork` does it.
 ## Release a guest's HTTP request
 
 The account that owns a request releases it on its own device. A guest
-process asks with `chronolog_proc.await_http` and waits; `chronolog fetch`
-stages a request file in `/mnt/.chronolog/requests/`. Neither performs
-network I/O. There is no administrator gateway: whatever the OS's setting says, the
-process tree accepts the response only from a device of the process
-owner's account, and a request file only from the device that wrote it.
+process opens `/dev/http` (served by `createOutside` in
+[outside.ts](../packages/wasm-os/src/outside.ts)) with arbitrary headers,
+streaming bodies up to 64 MiB, Vault secret placeholders, and concurrent
+open exchanges; `chronolog fetch` stages a request file in
+`/mnt/.chronolog/requests/` (served by `createEgressGateway` in
+[http.ts](../packages/wasm-os/src/http.ts)). Neither performs network I/O
+inside the reducer. There is no administrator gateway: whatever the OS's
+setting says, the process tree accepts `/dev/http` answers only from the
+requesting account (`exchange.account ?? proc.owner`), and a request file
+only from the device that wrote it.
 
 ```sh
 chronolog fetch https://api.example.org/v2/items --id item-42 -X POST --json '{"name":"sample"}'
@@ -719,10 +724,10 @@ receipt. A request naming a handle the device does not hold is refused as
 Use the [process helpers](../packages/wasm-os/src/proc-tree.ts) to bind
 a program compiled to stop and go on. Pass `capabilities` such as
 `{ vfsAllow: ['/mnt/home/bot/'], topicWrites: [], fuelBudget: 50000 }`
-when spawning a PID. A guest can yield through
-`chronolog_proc.await_http` and consume the owner's receipt through
-`read_last_out`. Delivery checks the incarnation, checkpoint and consumed
-step before resuming. The host's next deadline drives scheduled wakeups.
+when spawning a PID. A guest can perform outbound HTTP through `/dev/http`
+and consume streamed answer parts from `createOutside`. Delivery checks
+the process incarnation and exchange sequence before resuming. The host's
+next deadline drives scheduled wakeups.
 
 ### See and end processes
 

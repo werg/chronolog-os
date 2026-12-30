@@ -221,7 +221,7 @@ test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS', { timeo
   assert.equal((asked.frame?.request?.body as { model?: string } | undefined)?.model, 'lfm3-1.7b')
   assert.ok(Array.isArray((asked.frame?.request?.body as { tools?: unknown[] } | undefined)?.tools))
   const reqId1 = asked.frame.request.id
-  const hash = (value: unknown) => createHash('sha256').update(canonicalJson(value)).digest('hex')
+  const hash = (value: unknown) => createHash('sha256').update(canonicalJson(value as Parameters<typeof canonicalJson>[0])).digest('hex')
   const claim = (proc: import('../packages/wasm-os/src/shapes.ts').ProcRecord) => ({ pid: proc.pid,
     effectId: hash([proc.pid, proc.incarnation, hash(proc.frame?.request)]), claimToken: '1'.repeat(32) })
   const firstClaim = claim(asked)

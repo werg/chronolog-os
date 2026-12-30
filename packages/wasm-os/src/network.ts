@@ -29,7 +29,7 @@ export type NetworkAccess = 'ask' | 'any' | readonly string[]
 /** Names for the sites of common tools, as an access list takes them. */
 export const NETWORK_SITES: Readonly<Record<string, readonly string[]>> = HTTP_EGRESS_PRESETS
 
-/** What a program wants of a site. Requests of `await_http` say neither headers nor keys. */
+/** What a program wants of a site. */
 export type NetworkQuestion = Pick<OutsideQuestion, 'origin' | 'method' | 'url' | 'urls'> & { program: string | null, pid: string | null } & Partial<Pick<OutsideQuestion, 'headers' | 'secrets' | 'exposed'>>
 
 const HOST = /^(?:\*\.)?(?:[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?\.)*[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?$/u
@@ -143,10 +143,14 @@ export function serveNetwork(app: GatewayApp, {
     if (stopped || served.has(procTopic)) return
     const shared = { owner: me, approve, procTopic, onError, ...(journal ? { journal } : {}), ...(fetchFn ? { fetchFn } : {}), ...(programOf ? { programOf } : {}) }
     const streams = createOutside(app, { ...shared, vault, ...(adopts ? { adopts } : {}), ...(allowHttp ? { allowHttp } : {}), ...(onDone ? { onDone } : {}), ...(services ? { services } : {}) })
-    const whole = createEgressGateway(app, { ...shared, watchFiles: files !== null, ...(files === null ? {} : { driveTopic: files }) })
-    served.set(procTopic, [streams, whole])
+    const servers: { stop: () => void }[] = [streams]
     streams.start()
-    whole.start()
+    if (files !== null) {
+      const whole = createEgressGateway(app, { ...shared, watchFiles: true, driveTopic: files })
+      servers.push(whole)
+      whole.start()
+    }
+    served.set(procTopic, servers)
   }
   let unsubscribe: (() => void) | undefined
   if (topics) for (const [at, topic] of topics.entries()) serve(topic, at === 0 ? drive : null)

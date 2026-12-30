@@ -10,12 +10,20 @@ on:
   schedule:
     - cron: '17 3 * * 1'
   workflow_dispatch:
+    inputs:
+      full:
+        description: 'Run every job fresh without reusing cached verdicts'
+        type: boolean
+        default: false
 concurrency:
   group: checks-${{ github.event_name }}-${{ github.ref }}
   # On main a run that has begun ends, or none ever would where many push
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 permissions:
   contents: read
+
+env:
+  CHRONOLOG_OS_TEST_CACHE_FULL: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full)) && '1' || '0' }}
 
 jobs:
   check:
@@ -47,7 +55,20 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: actions/cache@v4
+      - name: Compute incremental gate key
+        id: gate-key
+        run: node scripts/ci-gate-cache.ts key rust
+      - uses: actions/cache/restore@v4
+        with:
+          path: .cache/ci-gates/rust.json
+          key: ${{ steps.gate-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ steps.gate-key.outputs.key }}-
+      - name: Check cached gate verdict
+        id: gate
+        run: node scripts/ci-gate-cache.ts check rust .cache/ci-gates/rust.json
+      - if: steps.gate.outputs.hit != 'true'
+        uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry/index
@@ -57,7 +78,15 @@ jobs:
           key: cargo-wasm-os-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'packages/wasm-os/Cargo.lock') }}
           restore-keys: |
             cargo-wasm-os-${{ runner.os }}-
-      - run: npm run test:rust
+      - if: steps.gate.outputs.hit != 'true'
+        run: npm run test:rust
+      - if: steps.gate.outputs.hit != 'true'
+        run: node scripts/ci-gate-cache.ts write rust .cache/ci-gates/rust.json
+      - if: steps.gate.outputs.hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/ci-gates/rust.json
+          key: ${{ steps.gate-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   packages:
     name: npm packages
@@ -65,8 +94,32 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup
-      - run: node scripts/check-wasm-os-package.ts
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Compute incremental gate key
+        id: gate-key
+        run: node scripts/ci-gate-cache.ts key packages
+      - uses: actions/cache/restore@v4
+        with:
+          path: .cache/ci-gates/packages.json
+          key: ${{ steps.gate-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ steps.gate-key.outputs.key }}-
+      - name: Check cached gate verdict
+        id: gate
+        run: node scripts/ci-gate-cache.ts check packages .cache/ci-gates/packages.json
+      - if: steps.gate.outputs.hit != 'true'
+        uses: ./.github/actions/setup
+      - if: steps.gate.outputs.hit != 'true'
+        run: node scripts/check-wasm-os-package.ts
+      - if: steps.gate.outputs.hit != 'true'
+        run: node scripts/ci-gate-cache.ts write packages .cache/ci-gates/packages.json
+      - if: steps.gate.outputs.hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/ci-gates/packages.json
+          key: ${{ steps.gate-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   tests:
     name: Tests ${{ matrix.part }} of 4
@@ -78,8 +131,32 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup
-      - run: node scripts/test-strict.ts --group portable --part ${{ matrix.part }}/4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Compute incremental gate key
+        id: gate-key
+        run: node scripts/ci-gate-cache.ts key "portable-${{ matrix.part }}"
+      - uses: actions/cache/restore@v4
+        with:
+          path: .cache/ci-gates/portable-${{ matrix.part }}.json
+          key: ${{ steps.gate-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ steps.gate-key.outputs.key }}-
+      - name: Check cached gate verdict
+        id: gate
+        run: node scripts/ci-gate-cache.ts check "portable-${{ matrix.part }}" ".cache/ci-gates/portable-${{ matrix.part }}.json"
+      - if: steps.gate.outputs.hit != 'true'
+        uses: ./.github/actions/setup
+      - if: steps.gate.outputs.hit != 'true'
+        run: node scripts/test-strict.ts --group portable --part ${{ matrix.part }}/4
+      - if: steps.gate.outputs.hit != 'true'
+        run: node scripts/ci-gate-cache.ts write "portable-${{ matrix.part }}" ".cache/ci-gates/portable-${{ matrix.part }}.json"
+      - if: steps.gate.outputs.hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/ci-gates/portable-${{ matrix.part }}.json
+          key: ${{ steps.gate-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   toolchains:
     name: ${{ matrix.name }}
@@ -93,8 +170,32 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup
-      - run: node scripts/test-strict.ts --group ${{ matrix.group }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Compute incremental gate key
+        id: gate-key
+        run: node scripts/ci-gate-cache.ts key "${{ matrix.group }}"
+      - uses: actions/cache/restore@v4
+        with:
+          path: .cache/ci-gates/${{ matrix.group }}.json
+          key: ${{ steps.gate-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ steps.gate-key.outputs.key }}-
+      - name: Check cached gate verdict
+        id: gate
+        run: node scripts/ci-gate-cache.ts check "${{ matrix.group }}" ".cache/ci-gates/${{ matrix.group }}.json"
+      - if: steps.gate.outputs.hit != 'true'
+        uses: ./.github/actions/setup
+      - if: steps.gate.outputs.hit != 'true'
+        run: node scripts/test-strict.ts --group ${{ matrix.group }}
+      - if: steps.gate.outputs.hit != 'true'
+        run: node scripts/ci-gate-cache.ts write "${{ matrix.group }}" ".cache/ci-gates/${{ matrix.group }}.json"
+      - if: steps.gate.outputs.hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/ci-gates/${{ matrix.group }}.json
+          key: ${{ steps.gate-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   models:
     name: Models, faults and the chess engine
@@ -102,21 +203,45 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup
-      - run: npm run test:models
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Compute incremental gate key
+        id: gate-key
+        run: node scripts/ci-gate-cache.ts key models
+      - uses: actions/cache/restore@v4
+        with:
+          path: .cache/ci-gates/models.json
+          key: ${{ steps.gate-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ steps.gate-key.outputs.key }}-
+      - name: Check cached gate verdict
+        id: gate
+        run: node scripts/ci-gate-cache.ts check models .cache/ci-gates/models.json
+      - if: steps.gate.outputs.hit != 'true'
+        uses: ./.github/actions/setup
+      - if: steps.gate.outputs.hit != 'true'
+        run: npm run test:models
       - name: Recover the VFS ledger after faults and compare cold replicas
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.gate.outputs.hit != 'true' }}
         env:
           CHAOS_SEEDS: ${{ github.event_name == 'schedule' && '7,31,13,23,91' || '7,31' }}
           CHAOS_STEPS: ${{ github.event_name == 'schedule' && '100' || '45' }}
         run: node scripts/test-strict.ts --group chaos
       - name: Re-run engine moves with the pinned Stockfish build the Desktop Chess app ships
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.gate.outputs.hit != 'true' }}
         env:
           CHESS_UPSTREAM_DIR: ${{ runner.temp }}/chess-upstream
         run: |
           node scripts/desktop-apps/chess.ts fetch
           node scripts/test-strict.ts --group chess-engine
+      - if: steps.gate.outputs.hit != 'true'
+        run: node scripts/ci-gate-cache.ts write models .cache/ci-gates/models.json
+      - if: steps.gate.outputs.hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/ci-gates/models.json
+          key: ${{ steps.gate-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   budgets:
     name: Work per operation

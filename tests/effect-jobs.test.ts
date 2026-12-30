@@ -5,8 +5,7 @@ import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import { classifyEffectCommand, commandNames } from '../packages/wasm-os/src/effect-jobs.ts'
-import type { ApproveHttp } from '../packages/wasm-os/src/http.ts'
-import { createEgressGateway } from '../packages/wasm-os/src/http.ts'
+import { createOutside, type OutsideQuestion } from '../packages/wasm-os/src/outside.ts'
 import { execOnOs, putJobProgram } from '../packages/wasm-os/src/jobs.ts'
 import { TEST_QUIET_MS } from './helpers.ts'
 import { continuationProgram, openJobOs } from './job-helpers.ts'
@@ -114,11 +113,10 @@ test('chronolog-tools continuation job pauses for owner-approved HTTP receipt an
   }))
   assert.ok(approved.owner)
   assert.equal(approved.status, 'waiting', JSON.stringify(approved))
-  assert.match(String(approved.waitReason), /^http:/u)
-  assert.equal(approved.httpRequest?.url, 'https://api.example.test/hello.json')
+  assert.equal(approved.exchanges?.[0]?.url, 'https://api.example.test/hello.json')
 
-  const seenRequests: Parameters<ApproveHttp>[0][] = []
-  const gwAllow = createEgressGateway(g.app, {
+  const seenRequests: OutsideQuestion[] = []
+  const gwAllow = createOutside(g.app, {
     owner: approved.owner,
     approve: async req => { seenRequests.push(req); return ('once' as const) },
     fetchFn: async url => {
@@ -128,6 +126,7 @@ test('chronolog-tools continuation job pauses for owner-approved HTTP receipt an
   })
   await gwAllow.tick()
   await gwAllow.idle()
+  gwAllow.stop()
   await g.app.sync()
   const finished = await g.app.query<import('../packages/wasm-os/src/shapes.ts').ProcRecord>('procs', { query: 'get', arguments: { pid: 'curl-ok' } })
   assert.equal(finished.status, 'exited', JSON.stringify(finished))
@@ -144,14 +143,15 @@ test('chronolog-tools continuation job pauses for owner-approved HTTP receipt an
   }))
   assert.ok(denied.owner)
   assert.equal(denied.status, 'waiting')
-  assert.match(String(denied.waitReason), /^http:/u)
-  const gwDeny = createEgressGateway(g.app, {
+  assert.equal(denied.exchanges?.[0]?.url, 'https://blocked.example.test/secret')
+  const gwDeny = createOutside(g.app, {
     owner: denied.owner,
     approve: async () => ('denied' as const),
     fetchFn: async () => { throw new Error('fetch must not run when denied') },
   })
   await gwDeny.tick()
   await gwDeny.idle()
+  gwDeny.stop()
   await g.app.sync()
   const deniedDone = await g.app.query<import('../packages/wasm-os/src/shapes.ts').ProcRecord>('procs', { query: 'get', arguments: { pid: 'curl-deny' } })
   assert.equal(deniedDone.status, 'exited', JSON.stringify(deniedDone))
@@ -183,5 +183,5 @@ test('a command that reached the log late is written again, and exec still answe
   })
   const proc = present(await execOnOs(late, { name: 'dev', argv: ['curl', 'https://api.example.test/late'], pid: 'curl-late', tty: { cols: 80, rows: 24 } }))
   assert.equal(proc.status, 'waiting')
-  assert.equal(proc.httpRequest?.url, 'https://api.example.test/late')
+  assert.equal(proc.exchanges?.[0]?.url, 'https://api.example.test/late')
 })

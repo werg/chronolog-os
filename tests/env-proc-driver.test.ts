@@ -17,12 +17,11 @@ function clock(t: { mock: { timers: { enable(o: unknown): void, tick(ms: number)
   }
 }
 
-test('a live driver arms only the earliest deadline and skips HTTP waits', async t => {
+test('a live driver arms only the earliest deadline and skips idle waits', async t => {
   const advance = clock(t)
   const bot: { pid: string, status: string, nextDeadlineMs: number | null, inbox: string[], step?: number } = { pid: 'bot', status: 'waiting', nextDeadlineMs: 9000, inbox: [] }
-  const procs: Record<string, { pid: string, status: string, waitReason?: string, nextDeadlineMs?: number | null, httpRequest?: { id: string }, inbox: string[], step?: number }> = {
+  const procs: Record<string, { pid: string, status: string, waitReason?: string, nextDeadlineMs?: number | null, inbox: string[], step?: number }> = {
     bot,
-    gateway: { pid: 'gateway', status: 'waiting', waitReason: 'http:x', nextDeadlineMs: 1100, httpRequest: { id: 'x' }, inbox: ['message'] },
     idle: { pid: 'idle', status: 'waiting', inbox: [] },
   }
    // the driver's change listener, set by `onChange`

@@ -12,8 +12,6 @@ pub mod content_list;
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "chronolog_proc")]
 extern "C" {
-    #[link_name = "await_http"]
-    fn host_await_http(ptr: i32, len: i32) -> i32;
     #[link_name = "await_input"]
     fn host_await_input(timeout: i32) -> i32;
     #[link_name = "poll_event"]
@@ -46,7 +44,6 @@ mod host_stub {
     pub unsafe fn host_tty_size() -> i32 { 0 }
     pub unsafe fn host_poll_event(_ptr: i32, _cap: i32) -> i32 { 0 }
     pub unsafe fn host_await_input(_timeout: i32) -> i32 { -1 }
-    pub unsafe fn host_await_http(_ptr: i32, _len: i32) -> i32 { -1 }
     pub unsafe fn last_out_len() -> i32 { 0 }
     pub unsafe fn read_last_out(_out_ptr: i32, _out_cap: i32) -> i32 { 0 }
     pub unsafe fn sha256(_ptr: i32, _len: i32, _out_hex_ptr: i32) -> i32 { -1 }
@@ -1257,24 +1254,6 @@ pub fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
         }
     }
     Ok(out)
-}
-
-/// Cooperatively suspend until the matching committed HTTP receipt is available.
-pub fn await_http(request: &Value) -> Result<Value, String> {
-    let body = serde_json::to_vec(request).map_err(|err| err.to_string())?;
-    if body.len() > 8192 {
-        return Err("await_http:request_too_large".into());
-    }
-    loop {
-        match unsafe { host_await_http(body.as_ptr() as i32, body.len() as i32) } {
-            0 => continue,
-            n if n < 0 => return Err(format!("await_http:error:{n}")),
-            n => {
-                let bytes = read_result_buf(n, Vec::new())?;
-                return serde_json::from_slice(&bytes).map_err(|err| err.to_string());
-            }
-        }
-    }
 }
 
 pub fn await_input(timeout_ms: u32) -> i32 {

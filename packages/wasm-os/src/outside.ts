@@ -607,7 +607,14 @@ export function createOutside(app: GatewayApp, {
     /** Look at the log now. */
     tick: lookSoon,
     /** Wait until nothing is under way (tests and shutdown). */
-    async idle() { for (;;) { await looking; const busy = [...delivering.values()]; if (!busy.length && [...answers.values()].every(answer => answer.over)) return; await Promise.race([...busy, wait(20, closing.signal)]) } },
+    async idle() {
+      for (;;) {
+        await looking
+        const busy = [...delivering.values()]
+        if (!busy.length && [...answers.values()].every(answer => answer.over) && ![...procs.keys()].some(job => hasNews(job))) return
+        await Promise.race([...busy, wait(20, closing.signal)])
+      }
+    },
     start() {
       if (unsubscribe) return
       unsubscribe = target.onChange(change => { if (!change?.changedTopics || change.changedTopics.includes(procTopic)) void lookSoon() })

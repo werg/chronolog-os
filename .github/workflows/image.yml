@@ -4,6 +4,11 @@ name: OS image
 # packages/image/image.json names. A change that makes another image publishes that one too, and its summary says how to take it.
 on:
   workflow_dispatch:
+    inputs:
+      chronolog_version:
+        description: 'Optional @chronolog/* version (or canary like 0.21.1-g<sha>) to pin before building the OS image'
+        type: string
+        default: ''
   pull_request:
     paths: &made-of
       - 'flake.*'
@@ -63,6 +68,17 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Setup Node for cross-repo @chronolog/* pin
+        if: github.event_name == 'workflow_dispatch' && inputs.chronolog_version != ''
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Apply @chronolog/* pin before Nix build
+        if: github.event_name == 'workflow_dispatch' && inputs.chronolog_version != ''
+        run: |
+          npm ci --ignore-scripts
+          npm run chronolog:pin -- --from-npm "${{ inputs.chronolog_version }}"
       - uses: ./.github/actions/nix
         with:
           cachix-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
@@ -95,6 +111,17 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Setup Node for cross-repo @chronolog/* pin
+        if: github.event_name == 'workflow_dispatch' && inputs.chronolog_version != ''
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Apply @chronolog/* pin before image build
+        if: github.event_name == 'workflow_dispatch' && inputs.chronolog_version != ''
+        run: |
+          npm ci --ignore-scripts
+          npm run chronolog:pin -- --from-npm "${{ inputs.chronolog_version }}"
       - uses: ./.github/actions/nix
         with:
           cachix-token: ${{ secrets.CACHIX_AUTH_TOKEN }}

@@ -1,24 +1,20 @@
 // SPDX-License-Identifier: MIT
-// Portable HTTP egress for the owner of a request. One implementation runs in a
-// browser tab, a Worker and Node: Web Crypto, Uint8Array and the session's own
-// methods (query, simulate, submit, content.put, onChange) or a branch's of them, no Node built-ins.
-//
-// A guest process asks with `chronolog_proc.await_http`, or `chronolog fetch`
-// stages a request file. Only the device of the account that made the request
-// releases it: it asks the person per origin, fetches with its own fetch, and
-// records the decision and the response in one receipt. The receipt travels in
-// the owner device's signed fact, so every replica replays the same response.
-import { queryOptionalTopic, refusalReason, write as submitWrite } from './operation.ts'
+// Portable HTTP egress for `chronolog fetch` request files and host downloads (`pkg-build`).
+// Process HTTP runs over `/dev/http` (`outside.ts`, `createOutside`).
+// One implementation runs in a browser tab, a Worker and Node: Web Crypto, Uint8Array and the
+// session's own methods (query, simulate, submit, content.put, onChange) or a branch's of them,
+// no Node built-ins.
+import { queryOptionalTopic, write as submitWrite } from './operation.ts'
 import { principalOf } from './principal.ts'
 import { canonicalJson, concatBytes, sha256Hex } from './internal/util.ts'
 import { casRefPattern, checkHttpRequest, credentialHeaders, httpRequestOrigin, validId } from './http-policy.ts'
 import { readDriveRange } from './drive-read.ts'
 import { base64ToBytes, bytesToBase64 } from './base64.ts'
-import { failsAlways, movedOn, stepRefusals } from './step-refusals.ts'
+import { stepRefusals } from './step-refusals.ts'
 
 export { httpRequestOrigin } from './http-policy.ts'
 
-import type { OsApp, ProcRecord, ProcHttpRequest, VfsEntry, LogBranch, LogTopicUpdate, OsSubmission } from './shapes.ts'
+import type { OsApp, ProcRecord, ProcHttpRequest, VfsEntry, LogBranch, OsSubmission } from './shapes.ts'
 import type { HttpCredentialBinding, HttpMethod, HttpRequestPayload } from './http-policy.ts'
 export type Session = import('./shapes.ts').Session
 export type HttpApp = OsApp & { content: Pick<Session['content'], 'get' | 'put'> }
@@ -81,16 +77,6 @@ export { sha256Hex }
 
 /** The digest a receipt binds: SHA-256 of `chronolog/http/request/v2:` and the canonical request. */
 export const httpRequestDigest = (request: unknown) => sha256Hex(encoder.encode('chronolog/http/request/v2:' + canonicalJson(request)))
-
-/** The processes with an HTTP request that waits for its answer, whatever else of the same job goes on or waits beside it: owned by `owner` (an account id, or a device's id without one) or started by the device `ownerKey`. */
-export function ownedHttpWaits<P extends Partial<ProcRecord>>(procs: Readonly<Record<string, P>> | null | undefined, owner: string, ownerKey: string | null = null): P[] {
-  const out: P[] = []
-  for (const proc of Object.values(procs ?? {})) {
-    const request = proc?.httpRequest
-    if ((proc.owner === owner || (ownerKey !== null && proc.ownerKey === ownerKey)) && (proc.status === 'waiting' || proc.status === 'yielded') && request && proc.pendingContinuation?.stepId) out.push(proc)
-  }
-  return out
-}
 
 class HttpFailure extends Error {
   code: string
@@ -332,16 +318,6 @@ const withLock = <T>(name: string, fn: () => Promise<T>): Promise<T> => globalTh
 const forksOf: WeakMap<HttpJournal, number> = new WeakMap()
 /** Refused deliveries of one answer before the gateway writes no other. */
 const DELIVERY_ATTEMPTS = 8
-/**
- * Whether a process never takes this answer: its program fails on it, it does not fit a step, what
- * the program does with it is not allowed, or is more than one write may (`vm:fuel_exhausted`). The
- * process waits as before, so the same step fails again.
- */
-const neverTaken = (error: unknown) => {
-  if (failsAlways(error)) return true
-  const reason = (error as { reason?: unknown } | null)?.reason
-  return typeof reason === 'string' && /^(?:proc:(?:invalid_receipt|inbox_full|path_denied|topic_denied|halt_budget_exceeded)$)/u.test(reason)
-}
 
 /** The rest are `releaseHttpRequest`'s options. */
 export type CreateEgressGatewayOptions = Partial<ReleaseHttpRequestOptions> & {
@@ -380,8 +356,8 @@ export type CreateEgressGatewayOptions = Partial<ReleaseHttpRequestOptions> & {
  * whose row was deleted before the fork's gateway began is a dispatch of unknown outcome to the fork.
  */
 export function createEgressGateway(app: GatewayApp, {
-  owner, approve, branch = null, procTopic = 'procs', driveTopic = 'vfs', watchFiles = true,
-  journal = memoryHttpJournal(), onError = null, onReceipt = null, programOf = proc => proc.argv?.[0] ?? proc.pid,
+  owner, approve, branch = null, driveTopic = 'vfs', watchFiles = true,
+  journal = memoryHttpJournal(), onError = null, onReceipt = null,
   ...options
 }: CreateEgressGatewayOptions = ({} as CreateEgressGatewayOptions)) {
   if (typeof approve !== 'function') throw new Error('HTTP_APPROVAL_REQUIRED')
@@ -428,7 +404,7 @@ export function createEgressGateway(app: GatewayApp, {
       const { status, materialized } = await op.inspect()
       // A write refused past the guest limits is written again by the session: `materialized` waits for that one.
       if (status === 'refused' ? (await op.materialized({ signal: controller.signal })).outcome === 'accepted'
-        : materialized?.outcome !== 'rejected' || neverTaken({ reason: refusalReason(materialized) })) return { id, sent, stands: true, last }
+        : materialized?.outcome !== 'rejected') return { id, sent, stands: true, last }
     }
     return { id, sent, stands: false, last: true }
   }
@@ -488,67 +464,6 @@ export function createEgressGateway(app: GatewayApp, {
       } else if (!branch && row.delivery !== id) await journal.set(key, row = { ...row, ...delivery })
       return { receipt: (row.receipt as HttpReceipt), operationId: id, last }
     })
-  }
-
-  async function processJob(proc: ProcRecord) {
-    // ownedHttpWaits lists only processes that have both
-    const request = (proc.httpRequest as ProcHttpRequest)
-    const c = (proc.pendingContinuation as import('./shapes.ts').PendingContinuation)
-    // One fetch per intent (process incarnation, request id and digest), whatever step its job is at by
-    // then: if a reordered history moves the wait, the journaled response is delivered again there
-    // instead of being fetched twice.
-    const key = [app.logId, 'proc', proc.pid, proc.incarnation, request.id, await httpRequestDigest(request)].join('/')
-    const settled = await settle(key, request.method ?? 'GET', () => deliveryOf('http-deliver:', key + '/' + c.stepId), uncertain => uncertain
-      ? uncertainReceipt(request)
-      : releaseHttpRequest(app, request, { ...options, approve, pid: proc.pid, program: programOf(proc), signal: controller.signal,
-        onDispatch: () => journal.set(key, { phase: 'dispatching' }) }))
-    if (!settled) return
-    const deliver = (data: HttpReceipt, operationId: string) => writeProc(operationId, 'deliver', {
-      pid: proc.pid, kind: 'http', requestId: request.id, data, step: true,
-      fence: { incarnation: c.incarnation },
-    })
-    let { receipt, operationId } = settled
-    if (!await taken(deliver(receipt, operationId), settled.last, key)) {
-      const failed = await deliveryOf('http-failed:', key + '/' + c.stepId)
-      const { format, id, requestDigest, origin, signer, logId, approval, via = 'direct', fetchedAtMs } = receipt
-      const answered = receipt.error === undefined
-      if (answered) receipt = { format, id, requestDigest, origin, signer, logId, approval, via, fetchedAtMs, error: 'undeliverable' }
-      operationId = answered && await taken(deliver(receipt, failed.id), failed.last) ? failed.id : await kill(proc.pid, c, request.id, key)
-      // The row keeps the answer: should the log refuse this write as late, the wait is ended again
-      if (!branch) await journal.set(key, { phase: 'receipt', receipt: settled.receipt, delivery: operationId })
-    }
-    if (!branch) void forget(key, operationId)
-    onReceipt?.(receipt, { pid: proc.pid, id: request.id })
-  }
-
-  /**
-   * Whether the process took what `delivery` brings; false when it never will, or refused it often enough
-   * (`last`). That is reported for `key`. Any other failure is thrown.
-   */
-  async function taken(delivery: Promise<void>, last: boolean, key: string | null = null) {
-    try { await delivery; return true } catch (error) {
-      if (!neverTaken(error) && !(last && (error as { outcome?: string }).outcome === 'rejected')) throw error
-      if (key !== null) report(error, key)
-      return false
-    }
-  }
-
-  /** Write a command to the process tree; one that comes too late (killed, forked away, delivered by another device) is dropped. */
-  async function writeProc(operationId: string, command: string, args: Record<string, unknown>) {
-    const updates: LogTopicUpdate[] = [{ topic: procTopic, input: { command, arguments: args } }]
-    try { await write({ operationId, updates }) } catch (error) {
-      if (!movedOn(error)) throw error
-    }
-  }
-
-  /** End a process that takes no answer at all, as a crash ends a program. Only while it still waits for this one. */
-  async function kill(pid: string, at: import('./shapes.ts').PendingContinuation, request: string, key: string) {
-    const { id } = await deliveryOf('http-kill:', key + '/' + at.stepId)
-    const now = (await target.query(procTopic, { query: 'get', arguments: { pid } }) as ProcRecord | null)
-    if (now?.incarnation === at.incarnation && now.httpRequest?.id === request) {
-      await writeProc(id, 'signal', { pid, signal: 'SIGKILL', expectedProcess: { incarnation: now.incarnation, stateRoot: now.stateRoot } })
-    }
-    return id
   }
 
   async function uncertainReceipt(request: HttpRequest): Promise<HttpReceipt> {
@@ -612,15 +527,8 @@ export function createEgressGateway(app: GatewayApp, {
 
   async function scan() {
     const jobs: string[] = []
-    const state = (await queryOptionalTopic(target, procTopic, { query: 'list', arguments: { history: 'refs' } }) as import('./shapes.ts').ProcTreeState | null)
     // Without a key nothing in the log is this device's own
     const me = app.publicKeyHex === undefined ? null : principalOf(app.publicKeyHex)
-    for (const proc of ownedHttpWaits(state?.procs, owner, me)) {
-      // Not by its step: the job may go on while the request is under way
-      const key = ['proc', proc.pid, proc.incarnation, (proc.httpRequest as ProcHttpRequest).id].join(':')
-      jobs.push(key)
-      launch(key, () => processJob(proc))
-    }
     if (watchFiles) {
       const list = async (path: string) => (await queryOptionalTopic(target, driveTopic, { query: 'readdir', arguments: { path } }) as VfsEntry[] | null)
       const [requests, responses] = await Promise.all([list(REQUESTS), list(RESPONSES)])
@@ -651,7 +559,7 @@ export function createEgressGateway(app: GatewayApp, {
     })
     return scanning
   }
-  const relevant = new Set([procTopic, driveTopic])
+  const relevant = new Set([driveTopic])
   return {
     tick,
     /** Wait for every running release to finish (tests and shutdown). */

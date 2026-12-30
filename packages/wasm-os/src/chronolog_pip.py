@@ -4,10 +4,10 @@ The image ships pip itself (/pkg/pip/lib). When pip loads, sitecustomize hands i
 `patch`, which configures it (all of pip's settings are here, in DEFAULTS) and changes these
 things:
 
-- HTTP goes through /dev/chronolog (chronolog.http): the owner's device approves each origin,
-  fetches, and records the response in a signed receipt that every replica replays. There are
-  no sockets and no TLS here (the owner's browser does it). pip checks hashes on the bytes as
-  they arrive. A response is at most 8 MiB.
+- HTTP goes through /dev/http (chronolog.http / chronolog.http_all): the account's device approves
+  each origin, fetches, and delivers the response in signed parts that every replica replays. There
+  are no sockets and no TLS here (the device's browser/host does it). pip checks hashes on the bytes
+  as they arrive.
 - What pip will ask for is asked for together (`_look_ahead`, `_patch_download`): each wait for
   the owner's device is a turn of the page, and pip by itself waits for one address at a time.
 - The image's own wheels come first: a project with wheels in the wheelhouse (/pkg/wheels, a
@@ -40,7 +40,7 @@ every Python on the drive imports them. `main(args)` runs pip in this process, f
 import os
 import sys
 
-MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 WHEELHOUSE = '/pkg/wheels'
 WHEEL_FILES = '/pkg/wheel-files'
 DRIVE = '/mnt/'
@@ -239,8 +239,8 @@ def _patch_collector(module):
 def _explain(code, url):
     from urllib.parse import urlsplit
     origin = '%s://%s' % urlsplit(url)[:2]
-    if code == 'chronolog:unavailable':
-        return ('pip fetches through the owner\'s approval, which a one-shot command cannot wait for: '
+    if code in ('chronolog:unavailable', 'http:offline'):
+        return ('pip fetches through the owner\'s approval, which an offline run cannot wait for: '
                 'run pip in a terminal (pip, python -m pip) or a notebook (%pip)')
     if code == 'chronolog:unauthorized':
         return 'this process may not make HTTP requests (%s)' % url

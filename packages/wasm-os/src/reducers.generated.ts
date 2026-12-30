@@ -2053,12 +2053,12 @@ return { ok: true, state, events, ...sentBy(sent) }
 function checkedDelivery(state , tx , ctx , pid , data , expect , guards ) {
 const before = procOf(state, pid)
 if (!before || before.status !== 'waiting' || before.waitReason !== 'stdin' ||
-before.httpRequest || before.frame?.request || typeof data !== 'string' || !data ||
+before.exchanges?.length || before.frame?.request || typeof data !== 'string' || !data ||
 !expect || !['stdin', 'exited'].includes(expect.status)) return refuse('prompt_changed')
 const result = reduceProc(state, { ...tx, payload: { action: 'deliver', pid, data, kind: 'stdin', step: true, ...guards } }, ctx)
 if (!result.ok) return result
 const after = procOf(result.state, pid)
-if (!after || after.incarnation !== before.incarnation || after.httpRequest || after.frame?.request ||
+if (!after || after.incarnation !== before.incarnation || after.exchanges?.length || after.frame?.request ||
 result.applies?.some(({ topic }) => topic !== (state.drive ?? 'vfs')) || (expect.status === 'exited' ? after.status !== 'exited' || after.exitCode !== 0
 : after.status !== 'waiting' || after.waitReason !== 'stdin')) return refuse('prompt_changed')
 const writes = result.applies?.[0]?.commands ?? []

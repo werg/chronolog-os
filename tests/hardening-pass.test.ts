@@ -182,7 +182,7 @@ test('processesOf comparator is strictly antisymmetric on number collisions', ()
     halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 1000, quantumFuel: 500, onSuspend: 'checkpoint' },
     capabilities: {}, permissions: { compute: 'owner', deliver: 'owner', signal: 'owner', fork: 'owner' },
     entry: '_start', wasi: true, args: [], argv: ['node', 'app.js'], env: {}, cwd: '/mnt', tty: null,
-    status: 'waiting', waitReason: 'stdin', httpRequest: null, fuelUsed: '0', openFds: [], incarnation: 1,
+    status: 'waiting', waitReason: 'stdin', fuelUsed: '0', openFds: [], incarnation: 1,
     step: 1, checkpointRoot: null, ramRoot: null, stepHistory: [], pendingContinuation: null, inbox: [],
     stdout: '', stdoutDelta: '', stderr: '', frame: null, resultValue: null, exitCode: null, lastSignal: null,
     nextDeadlineMs: null, stateRoot: 's', createdAtMs: 0, startedMs: 0, lastTimeMs: 0,

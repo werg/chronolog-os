@@ -17,7 +17,7 @@ import { ContentAddressedStore, MemoryBytesStore, putTreeDag } from '@chronolog/
 import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
 import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.ts'
 import { PYTHON_FUEL, PYTHON_USER_BASE, pythonEnv, putJobProgram } from '../packages/wasm-os/src/jobs.ts'
-import { createEgressGateway } from '../packages/wasm-os/src/http.ts'
+import { createOutside } from '../packages/wasm-os/src/outside.ts'
 import { createKernelSession, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.ts'
 import { openSandbox } from '../packages/wasm-os/src/sandbox.ts'
 import { pythonJobs } from '../packages/image/commands.ts'
@@ -162,7 +162,7 @@ async function pipOs(t: test.TestContext) {
     return { python: entry('python'), pip: entry('pip') }
   })
   const fetchFn = pypi()
-  const gateway = createEgressGateway(g.app, { owner: 'alice', watchFiles: false, fetchFn, approve: async () => ('origin' as const) })
+  const gateway = createOutside(g.app, { owner: 'alice', fetchFn, approve: async () => ('origin' as const) })
   t.after(() => gateway.stop())
   /** The owner's device releasing what waits, as the owner's page does. */
   const release = async () => {
@@ -258,7 +258,7 @@ test('a forked sandbox\'s kernel runs cells, and a cell that waits for HTTP fini
   const fork = await sb.fork()
   const branch = fork.branch
   // The owner's device releasing what waits on the fork, with its own session and approval.
-  const gateway = createEgressGateway(g.app, { branch, owner: 'alice', watchFiles: false, fetchFn: g.fetchFn, approve: async () => ('origin' as const) })
+  const gateway = createOutside(g.app, { branch, owner: 'alice', fetchFn: g.fetchFn, approve: async () => ('origin' as const) })
   t.after(() => gateway.stop())
   gateway.start()
 

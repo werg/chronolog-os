@@ -54,17 +54,21 @@ export function processLiveStatus(proc: ProcView | null | undefined, { deviceKey
    waitingForOtherOwner: boolean, owner: string | null, httpRequest: ProcHttpRequest | null } {
   if (!proc || !record(proc)) return { state: 'missing', cooperative: false, waitingForOtherOwner: false, owner: null, httpRequest: null }
   const waitReason = String(proc.waitReason ?? '')
-  const isHttp = proc.status === 'waiting' && (waitReason === 'http' || waitReason.startsWith('http:') || Boolean(proc.frame?.request))
+  const exchanges = Array.isArray(proc.exchanges) ? proc.exchanges : []
+  const isHttp = proc.status === 'waiting' && (exchanges.length > 0 || Boolean(proc.frame?.request))
+  const askingAccount = exchanges[0]?.account ?? (typeof proc.owner === 'string' && proc.owner ? proc.owner : null)
   const ownerKey = typeof proc.ownerKey === 'string' && proc.ownerKey
     ? proc.ownerKey
-    : (typeof proc.owner === 'string' && proc.owner ? proc.owner : null)
-  const waitingForOtherOwner = Boolean(isHttp && typeof deviceKey === 'string' && deviceKey && ownerKey && ownerKey !== deviceKey)
+    : askingAccount
+  const caller = account ?? deviceKey
+  const waitingForOtherOwner = Boolean(isHttp && typeof caller === 'string' && caller && askingAccount && askingAccount !== caller && ownerKey !== caller)
   const state = proc.status === 'yielded' ? 'yielded'
     : isHttp ? 'waiting-http'
     : proc.status === 'waiting' && (waitReason === 'stdin' || waitReason === 'input') ? 'waiting-input'
     : proc.status === 'waiting' && waitReason === 'writer' ? 'waiting-writer'
     : proc.status === 'exited' || proc.status === 'killed' ? proc.status
     : proc.status ?? 'unknown'
+  const firstExchange = exchanges[0]
   return {
     state,
     step: proc.step ?? null,
@@ -72,7 +76,7 @@ export function processLiveStatus(proc: ProcView | null | undefined, { deviceKey
     cooperative: proc.status === 'yielded' || waitsForAccount(proc, account),
     waitingForOtherOwner,
     owner: ownerKey,
-    httpRequest: isHttp ? (proc.httpRequest ?? proc.frame?.request ?? null) : null,
+    httpRequest: isHttp ? (proc.frame?.request ?? (firstExchange ? { id: String(firstExchange.id), url: firstExchange.url, method: firstExchange.method } : null)) : null,
   }
 }
 
