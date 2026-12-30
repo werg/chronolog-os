@@ -340,6 +340,16 @@ export interface RunRecord {
 }
 /** What a run answers that ended for want of rows (`run.asks`): nothing it did applies. */
 export type WantsRows = Pick<RunRecord, 'opId' | 'principal' | 'user'> & { wants: readonly WantedRow[], result: null }
+/** What a run asked of the outside, as Chronolog's `/dev/http` says it: `headers` or `body` may be content. */
+export interface AskedRequest {
+  digest: string
+  method: string
+  url: string
+  headers: readonly (readonly [string, string])[] | { ref: CasRef, size: number }
+  body: { refs: readonly CasRef[], bytes: number } | null
+}
+/** What a run answers that asked for something its write has no answer to. Nothing of it was kept. */
+export type AsksOutside = Pick<RunRecord, 'opId' | 'principal' | 'user'> & { asks: AskedRequest, result: null }
 /** a record the topic keeps, with its write's ids */
 export type KeptRun = RunRecord & { factId: string, operationId: string, timeMs: number }
 /**

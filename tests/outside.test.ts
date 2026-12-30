@@ -344,3 +344,23 @@ test('a proc:http_owner_required refusal stops the exchange without retrying or 
   assert.deepEqual(log.signals, [])
   assert.equal(it.errors.length, 1)
 })
+
+test('a service of this device answers without the network and without a question, and what it throws is a refusal', async t => {
+  const questions: string[] = [], reached: string[] = [], seen: string[] = []
+  const log = fakeLog([{ url: 'https://tendril.internal/page/list', method: 'POST', body: '{"words":["--json"]}', headers: [['x-a', 'b']] }, { url: 'https://tendril.internal/no', method: 'POST' },
+    { url: 'https://tendril.internal.example/', method: 'POST' }])
+  const it = outside(t, log, {
+    approve: ({ request }) => { questions.push(String((request as { url: unknown }).url)); return 'origin' },
+    fetchFn: async url => { reached.push(String(url)); return new Response('net') },
+    services: { 'https://tendril.internal': async ({ method, url, headers, body, program, pid }) => {
+      seen.push([method, url.pathname, JSON.stringify(headers), body === null ? '' : new TextDecoder().decode(body), program, pid].join(' '))
+      if (url.pathname === '/no') throw new Error('You said no')
+      return Response.json({ code: 0 }, { status: 202 })
+    } },
+  })
+  await until(() => log.got.every(each => each.end !== null))
+  assert.deepEqual(seen.sort(), ['POST /no []  node p', 'POST /page/list [["x-a","b"]] {"words":["--json"]} node p'])
+  assert.deepEqual([reached, questions.length], [['https://tendril.internal.example/'], 1])
+  assert.deepEqual([JSON.parse(log.got[0]!.head).status, String(log.got[0]!.body), log.got[0]!.end, log.got[1]!.end], [202, '{"code":0}', 'end', 'denied'])
+  assert.deepEqual(it.errors, [])
+})

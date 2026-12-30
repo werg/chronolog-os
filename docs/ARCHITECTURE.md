@@ -47,6 +47,7 @@ The OS says which program runs, with which files, rights and limits, and that it
 
 The entry has one signed part, `os/<name> run`; the run returns the topics it wrote, and the fold applies each (`vfs` for drive writes, `db`, `source`, `wm`, ... for staged writes) right after it, in the same atomic write (derived applies, Chronolog `docs/PARALLEL_FOLDS.md`). `writes` is a capability (the standard topics, or the OS policy's `writes`), not an inference from the command text.
 
+- **A command may ask something of the outside** (`/dev/http`) where `runOnOs` has `outside`, a function that answers one request. The command is made again with each answer, and goes out once it asks nothing more, with the answers beside it: each request is done once, and every device runs the command on the same bytes. Without `outside` its programs are told that nobody is there.
 - **A command that changed nothing** is answered and nobody is sent anything: `runOnOs` returns `stored: false`. The OS reducer says so by `keep`, by what the run did and never by its text.
 - **Any other** is an entry of the log, and the run that began for the answer is the one that counts (`stored: true`).
 - **`preview: true`** only says what a command would do. Nothing is written or installed.

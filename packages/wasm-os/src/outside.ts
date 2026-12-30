@@ -71,6 +71,11 @@ export interface OutsideOptions {
   programOf?: (proc: ProcRecord) => string
   /** Whether this device answers for a program that another device of the same account started or typed into. */
   adopts?: (proc: ProcRecord) => boolean
+  /**
+   * What this device answers itself, by origin (`https://tendril.internal`): no network and no question, the service asks what it has to.
+   * What it throws, the program reads as `denied`.
+   */
+  services?: Readonly<Record<string, (request: ServiceRequest) => Promise<Response>>>
   /** Whether a request may go out in the clear. Browsers refuse it on a page that came safely. */
   allowHttp?: (url: URL) => boolean
   contentOptions?: Record<string, unknown>
@@ -78,6 +83,17 @@ export interface OutsideOptions {
   headTimeoutMs?: number
   onError?: (error: unknown, key: string) => void
   onDone?: (done: { pid: string, id: number, url: string, status: number | null, error: OutsideError | null, bytes: number }) => void
+}
+
+export interface ServiceRequest {
+  method: string
+  url: URL
+  headers: HeaderList
+  body: Uint8Array | null
+  pid: string
+  program: string
+  /** The program gave up, or this device stops. */
+  signal: AbortSignal
 }
 
 /** Bytes of a delivery's answers, as the process tree takes them, with room for what is around the parts. */
@@ -177,7 +193,7 @@ class Answer {
 export function createOutside(app: GatewayApp, {
   owner, approve, vault = null, branch = null, procTopic = 'procs', journal, fetchFn = (...args) => globalThis.fetch(...args),
   programOf = proc => proc.argv?.[0] ?? proc.pid, adopts = () => false, allowHttp = () => false, contentOptions = { visibility: 'public' },
-  headTimeoutMs = 600_000, onError, onDone,
+  headTimeoutMs = 600_000, services = {}, onError, onDone,
 }: OutsideOptions) {
   if (typeof approve !== 'function') throw new Error('HTTP_APPROVAL_REQUIRED')
   if (typeof owner !== 'string' || !owner) throw new Error('HTTP_OWNER_REQUIRED')
@@ -271,6 +287,18 @@ export function createOutside(app: GatewayApp, {
       const headers = Array.isArray(exchange.headers) ? exchange.headers as HeaderList
         : JSON.parse(new TextDecoder().decode(await blob((exchange.headers as { ref: CasRef }).ref, 1024 * 1024, signal))) as HeaderList
       const body = exchange.body === null ? null : await wholeBody(exchange.body, signal)
+      const service = Object.hasOwn(services, url.origin) ? services[url.origin] : undefined
+      if (service) {
+        answer.approval = 'origin'
+        if (!SAFE.has(exchange.method)) await journal?.set(key, { phase: 'dispatching' })
+        if (signal.aborted) return
+        answer.sent = true
+        answer.startedAt = Date.now()
+        let response
+        try { response = await service({ method: exchange.method, url, headers, body, pid: proc.pid, program: programOf(proc), signal }) }
+        catch (error) { throw new OutsideFailure('denied', (error as Error).message) }
+        return await take(answer, url, exchange.method, response, false, job)
+      }
       const secrets = vault ? secretsIn(await vault.all(), headers, body) : []
       const elsewhere = secrets.filter(secret => !secret.origins.includes(url.origin))
       const program = programOf(proc)
@@ -353,6 +381,12 @@ export function createOutside(app: GatewayApp, {
         response = await send('follow')
       }
     } finally { clearTimeout(timer) }
+    await take(answer, url, method, response, vault !== null, job)
+  }
+
+  /** Reads `response` into the answer. `guarded`: what the site issues, and what of the vault it says, stays here. */
+  async function take(answer: Answer, url: URL, method: string, response: Response, guarded: boolean, job: string) {
+    const { signal } = answer.controller, keys = guarded ? vault : null
     const received: [string, string][] = []
     let room = HEAD_BYTES
     for (const [name, value] of response.headers) {
@@ -361,14 +395,14 @@ export function createOutside(app: GatewayApp, {
     }
     const { origin } = new URL(response.url || url.href)
     answer.status = response.status
-    answer.parts.push({ head: { status: response.status, headers: vault ? await concealHead(vault, origin, received) : received, url: response.url || url.href } })
+    answer.parts.push({ head: { status: response.status, headers: keys ? await concealHead(keys, origin, received) : received, url: response.url || url.href } })
     if (method === 'HEAD' || !response.body) { answer.finish(); return stir(job) }
     stir(job)
     const reader = response.body.getReader()
-    const issues = vault !== null && mayIssue(method, response.status, received)
+    const issues = keys !== null && mayIssue(method, response.status, received)
     const whole: Uint8Array[] = []
     let held = 0
-    const hide = vault ? concealing(await vault.all()) : null
+    const hide = keys ? concealing(await keys.all()) : null
     try {
       for (;;) {
         const { done, value } = await reader.read()
@@ -379,10 +413,10 @@ export function createOutside(app: GatewayApp, {
         if (answer.looseBytes >= AHEAD) await new Promise<void>(resolve => { answer.room = resolve })
         if (signal.aborted) return
       }
-      if (whole.length && vault) {
+      if (whole.length && keys) {
         const all = new Uint8Array(await new Blob(whole as BlobPart[]).arrayBuffer())
-        const given = await concealIssued(vault, origin, received, all)
-        const rest = concealing(await vault.all())
+        const given = await concealIssued(keys, origin, received, all)
+        const rest = concealing(await keys.all())
         answer.push(rest.push(given))
         answer.push(rest.end())
       } else if (hide) answer.push(hide.end())
