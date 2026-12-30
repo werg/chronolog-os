@@ -83,7 +83,7 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
   assert.equal(downloads, seen.size)
   assert.throws(() => verifyCoreLock(webLock, { ...core, logId: 'elsewhere' }), /UNTRUSTED/)
   const changed = structuredClone(webLock)
-  delete changed.lock.packages.jq
+  delete changed.lock.packages.rg
   assert.throws(() => verifyCoreLock(changed, core), /UNTRUSTED/)
   const dir = tempDir(t, 'core-')
   const args = ['--manifest', join(dir, 'env'), '--lock', join(dir, 'lock'), '--store', join(dir, 'cas')]

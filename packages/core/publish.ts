@@ -13,10 +13,10 @@ export type Releases = Record<string, { version: string, ref: string }>
 export type Mirror = Pick<import('@chronolog/peer-session/mirror').CasMirrorClient, 'fetchNode' | 'pushSubgraph'>
 
 export const presets = {
-  web: ['js', 'jq', 'rg', 'fd', 'tendril-build', 'oxc', 'ast', 'biome'],
-  python: ['cpython', ...pythonLibraries, 'tree-sitter', 'jq', 'ast', 'ruff'],
-  data: ['duckdb', 'sqlite3', 'typst', 'resvg', 'dot', 'jq'],
-  systems: ['wasm-tools', 'tree-sitter', 'jq', 'ast'],
+  web: ['js', 'rg', 'fd', 'tendril-build', 'oxc', 'ast', 'biome'],
+  python: ['cpython', ...pythonLibraries, 'tree-sitter', 'ast', 'ruff'],
+  data: ['duckdb', 'typst', 'resvg', 'dot'],
+  systems: ['wasm-tools', 'tree-sitter', 'ast'],
 }
 
 // Traverse public links only. Send bounded batches, sharing a visited set
