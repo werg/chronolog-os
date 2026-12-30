@@ -3,7 +3,7 @@
 // os-services-topic.ts): this submits exactly the command that was voted on, and the OS refuses it
 // for anyone but the requester, for any other command, and without a passed vote.
 import type { SudoRequest } from './accounts.ts'
-import { osTopic } from './os-browser.ts'
+import { osTopic } from './os-name.ts'
 import { submitRun, type ProvidePackages } from './run-write.ts'
 
 import type { OsApp, OsConfig } from './shapes.ts'
@@ -26,7 +26,7 @@ export async function runApproved(app: OsApp, { id, name = 'dev', sudo, provide 
   const read = async () => (await app.query(votes, { query: 'get', arguments: { id } }) as Pick<SudoRequest, 'argv' | 'cwd' | 'status' | 'executed'> | null)
   let request = await read()
   if (request?.status !== 'approved') { // (the last vote may not have reached this device)
-    await app.sync?.()
+    await (app.caughtUp ? app.caughtUp() : app.sync?.())
     request = await read()
   }
   if (!request) throw new Error('SUDO_REQUEST_UNKNOWN:' + id)

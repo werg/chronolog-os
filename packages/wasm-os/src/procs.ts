@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Cohesive public entrypoint `@chronolog/wasm-os/procs`.
+// Browser-safe cohesive public entrypoint `@chronolog/wasm-os/procs`.
 export * from './proc-tree.ts'
-export * from './interactive-apps.ts'
 export * from './start-ahead.ts'
 export * from './proc-coprocessor.ts'
 export * from './proc-interactions.ts'

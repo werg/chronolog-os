@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Portable: runs unchanged in a browser tab, a Worker and Node. The owner's own
 // approval decides whether a request leaves; this module only checks its shape.
-import { canonicalJson } from '@chronolog/peer-session'
+import { canonicalJson } from './internal/util.ts'
 
 export const HTTP_METHODS = Object.freeze(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u

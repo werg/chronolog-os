@@ -13,7 +13,7 @@
 //! whose `chronolog_proc.zk_verify_module` call runs the checker for a fixed charge.
 
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -243,12 +243,13 @@ async function loadBundle(bundle: string | object, into?: ContentAddressedStore)
     throw new Error('ZK_PROOF_FORMAT')
   }
   const { cas, matCas } = createMaterializerCas(into)
-  for (const [ref, base64] of Object.entries(parsed.blobs)) {
+  const blobEntries = Object.entries(parsed.blobs)
+  await Promise.all(blobEntries.map(async ([ref, base64]) => {
     if (typeof base64 !== 'string') throw new Error('ZK_PROOF_FORMAT')
     const bytes = new Uint8Array(Buffer.from(base64, 'base64'))
     const { hash } = await putBlobDag(cas, bytes, 'public')
     if (casRef(hash) !== ref) throw new Error('ZK_PROOF_BLOB_MISMATCH')
-  }
+  }))
   return { cas: matCas, certificate: parsed.certificate as unknown as WasiProcessProof }
 }
 
@@ -256,6 +257,7 @@ type LibraryProofOptions = NonNullable<Parameters<typeof verifyWasiProcessProof>
 
 /** What a caller trusts beside the checker: hidden programs, and roots of modules too large for it. */
 export type ProofTrust = Pick<LibraryProofOptions, 'hiddenPrograms' | 'moduleRoots'>
+const moduleRootsMemo = new Map<string, { mtimeMs: number, size: number, roots: ModuleRoots }>()
 /**
  * The list by which a device knows the image's larger programs and libraries when it checks a proof (Chronolog's
  * `moduleRoots`), from the image in `dir`: without it a proof of a shell, Node.js or CPython is refused. It is trusted
@@ -264,7 +266,16 @@ export type ProofTrust = Pick<LibraryProofOptions, 'hiddenPrograms' | 'moduleRoo
  */
 export function imageModuleRoots(dir = PREINSTALLED_DIR): ModuleRoots | undefined {
   const path = join(dir, 'module-roots.txt')
-  return existsSync(path) ? parseModuleRoots(readFileSync(path, 'utf8')) : undefined
+  if (!existsSync(path)) {
+    moduleRootsMemo.delete(path)
+    return undefined
+  }
+  const st = statSync(path)
+  const cached = moduleRootsMemo.get(path)
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) return cached.roots
+  const roots = parseModuleRoots(readFileSync(path, 'utf8'))
+  moduleRootsMemo.set(path, { mtimeMs: st.mtimeMs, size: st.size, roots })
+  return roots
 }
 
 /** What the caller trusts, and the image's list where they name none. */
@@ -281,7 +292,7 @@ export interface VerifyProcessProofOptions extends Pick<LibraryProofOptions, 'hi
  * record and its outcome is the claimed one. A proof of anything else throws. It takes the record,
  * its program and the drive entries the run looked up; no part of a drive's files.
  */
-export async function checkRunProof(value: unknown, proof: string | object, { known, ...trust }: ProofTrust & { known?: KernelCas } = {}): Promise<RunCheck> {
+export async function checkRunProof(value: unknown, proof: string | object, { known, ...trust }: Pick<VerifyProcessProofOptions, 'hiddenPrograms' | 'moduleRoots' | 'place'> & { known?: KernelCas } = {}): Promise<RunCheck> {
   const bundle = readRunBundle(value), { record } = bundle
   const cas = await storeOfBundle(bundle, known)
   const { cas: matCas, certificate } = await loadBundle(proof, cas as unknown as ContentAddressedStore)

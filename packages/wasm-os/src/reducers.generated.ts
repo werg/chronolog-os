@@ -1178,20 +1178,24 @@ const installs = (tx , ctx ) => isAdmin(tx, ctx) ||
 
 
 
-function mayInstall(state , name , tx , ctx ) {
+function mayInstall(state , name , tx , ctx , imagePrograms ) {
 if (isAdmin(tx, ctx)) return true
 if (!installs(tx, ctx)) return false
 const held = state.packages && Object.hasOwn(state.packages, name) ? state.packages[name] : undefined
 if (held !== undefined) return held.addedBy === signerPrincipal(tx)
 const { jobs, programs } = ctx.config ?? {}
-return !(isObject(jobs) && Object.hasOwn(jobs, name)) && !(Array.isArray(programs) && programs.includes(name))
+if (isObject(jobs) && Object.hasOwn(jobs, name)) return false
+if (imagePrograms !== undefined) return !imagePrograms.has(name)
+return !(Array.isArray(programs) && programs.includes(name))
 }
 
 
 function needVote(state , tx , ctx ) {
+if (isAdmin(tx, ctx)) return []
 if (!installs(tx, ctx)) return [EVERY_NAME]
+const imagePrograms = new Set(Array.isArray(ctx.config?.programs) ? ctx.config.programs : [])
 const names = new Set([...Object.keys(state.packages ?? {}), ...Object.keys(isObject(ctx.config?.jobs) ? ctx.config.jobs : {})])
-return [...names].filter(name => !mayInstall(state, name, tx, ctx)).sort()
+return [...names].filter(name => !mayInstall(state, name, tx, ctx, imagePrograms)).sort()
 }
 
 
@@ -1750,8 +1754,17 @@ writes: { type: 'array', items: { type: 'string' } },
 required: ['command'],
 },
 },
+exec: {
+description: 'Start a terminal program as a foreground resumable job in the OS process tree',
+},
+account: {
+description: 'Claim a named Unix account and create its home directory',
+},
 installPackage: {
 description: 'Hot-install an immutable CAS Wasm binary or package at /pkg/<name> (zero reboots)',
+},
+removePackage: {
+description: 'Remove a previously installed /pkg/<name> package',
 },
 applyEnv: { description: 'Apply an admin-approved package diff and OS policy atomically' },
 },
@@ -2157,14 +2170,18 @@ const sent = sendSignals(result.applies)
 if (sent === null) return refuse('invalid_signal')
 const here = tx.updates[tx.updateIndex]?.topic, own = sent.filter(({ topic }) => topic === here).flatMap(({ commands }) => commands)
 let { state } = result
+const events = [...(result.events ?? [])]
+const extraApplies = [sent.filter(({ topic }) => topic !== here)]
 for (const { arguments: args } of own) {
 if (!liveProc(procOf(state, args.pid))) continue
 const signalled = reduceProc(state, { ...tx, payload: { ...args, action: 'signal' } }, ctx)
 if (!signalled.ok) return signalled
 ;({ state } = signalled)
+events.push(...(signalled.events ?? []))
+if (signalled.applies?.length) extraApplies.push(signalled.applies)
 }
-const { applies: _, ...rest } = result, applies = sent.filter(({ topic }) => topic !== here)
-return { ...rest, state, ...(applies.length > 0 ? { applies } : {}) }
+const { applies: _, ...rest } = result
+return { ...rest, state, events, ...sentBy(extraApplies) }
 }
 
 
@@ -2313,7 +2330,7 @@ may: maySignal(proc, who, principalOf),
 })
 }
 }
-return out.sort((a, b) => a.number - b.number || (a.topic < b.topic ? -1 : 1))
+return out.sort((a, b) => a.number - b.number || (a.topic < b.topic ? -1 : a.topic > b.topic ? 1 : a.pid < b.pid ? -1 : a.pid > b.pid ? 1 : 0))
 }
 
 

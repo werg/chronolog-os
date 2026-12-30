@@ -5,6 +5,9 @@
 // turns either into `{ code, codes, title, next, details, kind }`: a sentence that says what
 // happened, the next thing to try, and the code itself, kept for a details line. It reads codes
 // only, never an engine's exception text, so the same failure reads the same in every browser.
+import { passesByItself, STOP_MESSAGES } from './stop-codes.ts'
+
+export { passesByItself }
 
 /**
  * The ways a failure is shown: a limit, a refusal by rule, missing content, a network failure, a
@@ -393,7 +396,7 @@ export const ERROR_MESSAGES = Object.freeze(({
   SANDBOX_WRITE_REFUSED: denied('The sandbox drive refused that write.', 'Check file permissions or concurrent edits, then try again.'),
   SANDBOX_SQL_UNBOUND: unavailable('This sandbox does not have a SQL database topic bound yet.', 'Bind the db topic or enable it in chronolog.env.json.'),
   SANDBOX_NO_KERNEL_PROGRAM: unavailable('This sandbox has no Python kernel program bound on the process tree.', 'Pass descriptorRef or bind a CPython job descriptor on the procs topic.'),
-  SANDBOX_UNKNOWN_PRESET: invalid('That sandbox environment preset is not recognized.', 'Use one of: minimal, coding, js-dev, data-science, full.'),
+  SANDBOX_UNKNOWN_PRESET: invalid('That sandbox environment preset is not recognized.', 'Use one of: minimal, web, python, data, systems, coding, full.'),
   HOST_FAULT: unavailable('This device failed while running the step. Nothing was recorded.', RETRY),
   AUTHORITY_UNAUTHORIZED: denied('You do not have permission to make this change here.', 'Open a private terminal to work on your own copy, or ask the owner or an admin of this page.'),
   GUEST_RATE_LIMITED: unavailable('Too many shared writes in a short time.', 'Wait a moment and try again, or use a private terminal.'),
@@ -402,11 +405,33 @@ export const ERROR_MESSAGES = Object.freeze(({
   FOLD_INTERRUPTED: unavailable('Catching up was interrupted.', 'It continues by itself.'),
   // A `host-fault` that is no closing connection: the page stands still at one command until an update
   // can finish it or somebody takes it back (stopped.ts names the command and who may)
-  FOLD_STOPPED: unavailable('This page stopped at a command this device cannot finish. Changes after it wait.', 'It is tried again now and then, and at once when the page is reloaded. An update of the page may fix it. Someone who may moderate this page can also take that one command back.'),
-  OS_RUN_FAULT: unavailable('This device could not finish this command. Nothing was changed or recorded.', 'An update of the page may fix it. Until then, try another way to do the same.'),
-  OS_TAKE_BACK_DENIED: denied('You may not take back commands on this page.'),
-  OS_TAKE_BACK_NOT_STOPPED: conflict('This page is not stopped at that command, so there is nothing to take back.', 'Look again at what the page is stopped at.'),
+  ...STOP_MESSAGES,
   OS_TAKE_BACK_UNCONFIRMED: invalid('Taking back a command cannot be undone, so it has to be confirmed.', 'Confirm it to go on.'),
+  OS_RECEIPT_MISMATCH: conflict('The command result did not match the expected receipt or approval.', 'Check the run status and try again.'),
+  HTTP_SECRET_ELSEWHERE: denied('That secret is not allowed for this site.', 'Approve the secret for this site before sending the request.'),
+  HTTP_OWNER_REQUIRED: denied('Only the device that started this request can answer it.', 'Run the request from your own device or wait for its owner.'),
+  HTTP_INVALID: invalid('The network request is not valid.', 'Check the URL, method, headers, and payload size.'),
+  NETWORK_ACCESS_INVALID: invalid('That network access rule is not valid.', 'Use ask, any, or a list of sites like npm, github, or https://example.com.'),
+  NETWORK_REFUSED: denied('The OS refused to update its network access policy.', ASK_OWNER),
+  NETWORK_OWNER_REQUIRED: denied('A signed-in device identity is required to serve network requests.', 'Sign in or pass an explicit owner identity.'),
+  NETWORK_COMMAND_REQUIRED: invalid('Pass either cmd or argv to run an online command.', 'Specify one command to run.'),
+  NETWORK_RUN_LOST: conflict('The running online command is no longer present in the process tree.', 'Start the command again.'),
+  DEVICE_STORE_MISSING: unavailable('This device does not provide IndexedDB storage.', 'Pass an in-memory store or use a browser profile with IndexedDB enabled.'),
+  DEVICE_STORE_FAILED: unavailable('Reading or writing local device storage failed.', RETRY),
+  DRIVE_WATCH_MINE_REQUIRED: invalid('A drive watch needs a predicate selecting which processes belong to this device.', 'Pass a `mine` callback to createDriveWatch.'),
+  DRIVE_WAKE_REFUSED: conflict('The process could not be woken for a drive change.', 'The watch will retry if the process is still waiting.'),
+  LIVE_PROCESS_ENDED: conflict('The live process has ended.', 'Start a new live session to continue.'),
+  LIVE_PROCESS_NOT_OPEN: unavailable('No live process is currently open on this topic.', 'Open a live process first.'),
+  LIVE_PROCESS_PROTOCOL: internal('The live process produced an invalid protocol frame.'),
+  LIVE_PROCESS_GONE: missing('The live process is no longer present.', 'Start a new live process.'),
+  RUN_RECORD_UNKNOWN_ENTRY: missing('That run entry was not found in the log.', 'Check the operation or fact ID and try again.'),
+  RUN_RECORD_AMBIGUOUS: conflict('Multiple runs matched that entry.', 'Pass the exact intent or operation ID.'),
+  RUN_BUNDLE_INVALID: invalid('That exported run bundle is invalid or corrupted.', 'Export the run again from a synced session.'),
+  RUN_UNKNOWN: missing('No recorded run matched that operation ID.', 'Check the operation ID or sync the log first.'),
+  CONTINUATION_FILE_INVALID: invalid('The precompiled job continuation file is invalid.', 'Rebuild or re-fetch the OS image artifacts.'),
+  'db:no_database': unavailable('No SQL database is bound for this OS.', 'Bind the db topic first.'),
+  'output:invalid': invalid('That notebook output record is not valid.'),
+  'output:mismatch': conflict('The notebook output file digest did not match what the run recorded.'),
   // A private domain's fold waiting for an older epoch key another member shares (Chronolog's
   // `key-missing` interruption): a wait, never an error.
   CONTENT_KEY_MISSING: KEY_WAIT,
@@ -431,13 +456,20 @@ export const ERROR_FAMILIES = Object.freeze(([
   ['os:wasi:', null], // the topic's prefix on a WASI runner code: read the code after it
   ['wasi:', internal('A program stopped unexpectedly.')],
   ['vm:', internal('A step of this page failed to run.')],
+  ['proc:live_', unavailable('The live process could not perform that action.')],
+  ['proc:seat_', conflict('Could not update seats for the live process.')],
   ['proc:', invalid('The process could not be changed.')],
   ['vfs:', invalid('The drive could not make this change.')],
   ['sql:', invalid('The database could not make this change.')],
+  ['db:', unavailable('The database could not complete that request.')],
   ['http:', network('The network request failed.')],
   ['derive:', internal('A view of this page could not be computed.')],
   ['chronolog:', invalid('This program asked the OS for something it could not do.', 'Update the program.')],
   ['os:', invalid('The OS refused this command.')],
+  ['sudo:', denied('The root-approval vote could not complete that action.')],
+  ['requests:', invalid('The request could not be processed.')],
+  ['mail:', invalid('The mail command could not be processed.')],
+  ['output:', invalid('The command output could not be verified.')],
   ['kernel:', unavailable('The Python kernel could not do this.', 'Restart the kernel.')],
   ['template:', unavailable('The pre-booted process template could not be used.', 'Start a fresh process instead.')],
   ['wm:', conflict('The window could not be changed.')],
@@ -461,8 +493,21 @@ export const ERROR_FAMILIES = Object.freeze(([
   ['CPYTHON_', unavailable('The Python image could not be loaded.', RELOAD)],
   ['SYMPY_', unavailable('The Python image could not be loaded.', RELOAD)],
   ['CLANG_IMAGE_', unavailable('The C compiler could not be loaded.', RELOAD)],
+  ['NODE_IMAGE_', unavailable('The Node.js image could not be loaded.', RELOAD)],
+  ['BUN_IMAGE_', unavailable('The Bun image could not be loaded.', RELOAD)],
+  ['RUST_IMAGE_', unavailable('The Rust image could not be loaded.', RELOAD)],
   ['PREINSTALLED_', unavailable('The OS’s built-in commands could not be loaded.', RELOAD)],
   ['JOBS_', unavailable('The OS’s terminal programs could not be loaded.', RELOAD)],
+  ['NETWORK_', network('The network policy or request failed.')],
+  ['DEVICE_STORE_', unavailable('Local device storage is unavailable.', RETRY)],
+  ['DRIVE_WATCH_', unavailable('The drive watcher could not run.', RETRY)],
+  ['DRIVE_WAKE_', conflict('The waiting process could not be woken.')],
+  ['LIVE_PROCESS_', unavailable('The live process session could not continue.', RETRY)],
+  ['RUN_RECORD_', invalid('The run record could not be read.')],
+  ['RUN_BUNDLE_', invalid('The run bundle is invalid.')],
+  ['AUTOPORT_', unavailable('The nixpkgs converter could not complete that step.')],
+  ['NIXPKGS_', unavailable('Could not resolve that nixpkgs package.')],
+  ['CONTINUATION_', invalid('The program continuation artifact is invalid.')],
   ['PREVIEW_', unavailable('This preview could not be shown.', RETRY)],
   ['ZIP_', invalid('This archive could not be read.', 'Check that it is a valid .zip or wheel file.')],
   ['ZK_', unavailable('A proof could not be made or checked here.', 'The result still runs and is checked another way.')],
@@ -479,7 +524,7 @@ export const ERROR_FAMILIES = Object.freeze(([
 ] as [prefix: string, entry: FailureEntry][]))
 
 // A code: `UPPER_SNAKE` (with an optional `_<digits>` tail) or `ns:snake[:snake]`.
-const CODE_RE = /(?<![A-Za-z0-9_])(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|(?:os:wasi|proc:wasi|os|wasi|vm|proc|vfs|sql|http|derive|chronolog|kernel|wm|journal|sudo):[a-z][a-z0-9_]*)(?![A-Za-z0-9_])/gu
+const CODE_RE = /(?<![A-Za-z0-9_])(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|(?:os:wasi|proc:wasi|os|wasi|vm|proc|vfs|sql|db|http|derive|chronolog|kernel|template|wm|journal|sudo|requests|mail|output):[a-z][a-z0-9_]*)(?![A-Za-z0-9_])/gu
 
 function lookup(code: string): { entry: FailureEntry, exact: boolean } | null {
   const entry = Object.hasOwn(ERROR_MESSAGES, code) ? ERROR_MESSAGES[code] : undefined
@@ -512,12 +557,6 @@ export interface FailureLike {
   stderr?: string
   stopped?: FailureExplanation // what a stopped page says of itself (stopped.ts)
 }
-
-/**
- * Whether an interruption of the fold ends without anybody doing something: what is missing comes, or
- * the connection the read ran on closed and a new one is opened. Any other `host-fault` stays.
- */
-export const passesByItself = ({ reason, message }: { reason?: string, message?: string }) => reason !== 'host-fault' || /\b(?:CONTENT_CLOSED|CONTENT_KEY_MISSING|CONTENT_READER_REQUIRED|SESSION_CLOSED|AbortError)\b/u.test(message ?? '')
 
 function reasonText(failure: unknown) {
   if (failure == null) return ''
@@ -571,11 +610,12 @@ export function explainFailure(failure: unknown, { stderr, status }: { stderr?: 
   if (limit) return limit
   const text = reasonText(failure)
   const codes = failureCodes(text)
-  let best: { code: string, entry: FailureEntry, exact: boolean } | null = null
-  for (const code of codes) {
+  let best: { code: string, entry: FailureEntry, exact: boolean, index: number } | null = null
+  for (let i = 0; i < codes.length; i++) {
+    const code = codes[i]!
     const found = lookup(code)
     if (!found) continue
-    if (!best || (found.exact && (!best.exact || codes.indexOf(code) > codes.indexOf(best.code)))) best = { code, ...found }
+    if (!best || (found.exact && (!best.exact || i > best.index))) best = { code, ...found, index: i }
   }
   if (!best) return null
   const { kind, title, next } = best.entry
@@ -693,7 +733,7 @@ export const COMMON_COMMAND_HINTS = Object.freeze({
   ps: PROC_HINT,
   top: PROC_HINT,
   htop: PROC_HINT,
-  sudo: Object.freeze({ text: 'Commands already run in your sandbox without root — run the command without sudo.' }),
+  sudo: Object.freeze({ text: 'Use sudo only when requesting an approved root command on a log with sudo voting enabled; ordinary sandbox commands run without sudo.' }),
   su: Object.freeze({ text: 'Commands already run in your sandbox without root — run the command without su.' }),
   man: MAN_HINT,
   info: MAN_HINT,
@@ -774,14 +814,8 @@ export function explainMissingModule(text: string, { wheels = [], notebook = fal
   return { module, dist, title: `${module} is not installed yet.`, suggestions: [{ kind: 'pip', text: `Install it: ${run}`, run }] }
 }
 
-/** Curated owner-approval HTTP egress origin presets for common agent coding workflows. */
-export const HTTP_EGRESS_PRESETS = Object.freeze({
-  'dev-registries': Object.freeze(['https://registry.npmjs.org', 'https://api.npmjs.org', 'https://pypi.org', 'https://files.pythonhosted.org', 'https://github.com', 'https://codeload.github.com']),
-  // The second one names the versions of a package whose listing in the first is too large to record
-  npm: Object.freeze(['https://registry.npmjs.org', 'https://api.npmjs.org']),
-  pypi: Object.freeze(['https://pypi.org', 'https://files.pythonhosted.org']),
-  github: Object.freeze(['https://github.com', 'https://api.github.com', 'https://codeload.github.com']),
-})
+import { HTTP_EGRESS_PRESETS } from './http-presets.ts'
+export { HTTP_EGRESS_PRESETS }
 
 /**
  * Machine-readable self-healing recovery hint for coding agents based on a failure/code/stderr.

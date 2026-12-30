@@ -284,20 +284,24 @@ const installs = (tx: RunTx, ctx: RunContext): boolean => isAdmin(tx, ctx) ||
  * Whether the signer may say what `/pkg/<name>` is. A member may for a name that nothing has yet, neither a package nor one of
  * the image's programs, and for what they installed themselves.
  */
-function mayInstall(state: OsState, name: string, tx: RunTx, ctx: RunContext): boolean {
+function mayInstall(state: OsState, name: string, tx: RunTx, ctx: RunContext, imagePrograms?: ReadonlySet<string>): boolean {
   if (isAdmin(tx, ctx)) return true
   if (!installs(tx, ctx)) return false
   const held = state.packages && Object.hasOwn(state.packages, name) ? state.packages[name] : undefined
   if (held !== undefined) return held.addedBy === signerPrincipal(tx)
   const { jobs, programs } = ctx.config ?? {}
-  return !(isObject(jobs) && Object.hasOwn(jobs, name)) && !(Array.isArray(programs) && programs.includes(name))
+  if (isObject(jobs) && Object.hasOwn(jobs, name)) return false
+  if (imagePrograms !== undefined) return !imagePrograms.has(name)
+  return !(Array.isArray(programs) && programs.includes(name))
 }
 
 /** The names that are not the signer's to say (`mayInstall`), for CHRONOLOG_NEEDS_VOTE. What the image has under /pkg a run sees by itself. */
 function needVote(state: OsState, tx: RunTx, ctx: RunContext): string[] {
+  if (isAdmin(tx, ctx)) return []
   if (!installs(tx, ctx)) return [EVERY_NAME]
+  const imagePrograms = new Set(Array.isArray(ctx.config?.programs) ? ctx.config.programs : [])
   const names = new Set([...Object.keys(state.packages ?? {}), ...Object.keys(isObject(ctx.config?.jobs) ? ctx.config.jobs : {})])
-  return [...names].filter(name => !mayInstall(state, name, tx, ctx)).sort()
+  return [...names].filter(name => !mayInstall(state, name, tx, ctx, imagePrograms)).sort()
 }
 
 /** A package somebody installs by itself. What needs the one it replaces needs it too. */
@@ -856,8 +860,17 @@ export default {
               required: ['command'],
             },
           },
+          exec: {
+            description: 'Start a terminal program as a foreground resumable job in the OS process tree',
+          },
+          account: {
+            description: 'Claim a named Unix account and create its home directory',
+          },
           installPackage: {
             description: 'Hot-install an immutable CAS Wasm binary or package at /pkg/<name> (zero reboots)',
+          },
+          removePackage: {
+            description: 'Remove a previously installed /pkg/<name> package',
           },
           applyEnv: { description: 'Apply an admin-approved package diff and OS policy atomically' },
         },

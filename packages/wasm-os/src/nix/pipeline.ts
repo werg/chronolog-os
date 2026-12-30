@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // build -> validate -> package -> smoke for one nixpkgs attribute, shared by `chronolog env`,
 // `chronolog pkg convert` and scripts/nix-autoport.ts. Needs Nix; never runs in a page.
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { freemem } from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { build, packageOutput, validateOutput } from './convert.ts'
 import { openScratchLog, smokeWasi } from './smoke.ts'
@@ -44,8 +45,14 @@ export type Progress = { attr: string, phase: string, target?: string, failure?:
 /** Wait until the machine has `minBytes` of available memory (AUTOPORT_MIN_FREE_GB, default 6). */
 export async function waitForMemory(minBytes: number = Number(process.env.AUTOPORT_MIN_FREE_GB ?? 6) * 2 ** 30, log: (message: string) => void = () => {}) {
   for (let waited = false; ; waited = true) {
-    const kb = Number(/MemAvailable:\s+(\d+)/u.exec(readFileSync('/proc/meminfo', 'utf8'))?.[1] ?? Infinity)
-    if (kb * 1024 >= minBytes) return
+    let available = Infinity
+    if (existsSync('/proc/meminfo')) {
+      const kb = Number(/MemAvailable:\s+(\d+)/u.exec(readFileSync('/proc/meminfo', 'utf8'))?.[1] ?? Infinity)
+      available = kb * 1024
+    } else {
+      available = freemem()
+    }
+    if (available >= minBytes) return
     if (!waited) log(`waiting for ${minBytes / 2 ** 30} GiB of available memory`)
     await sleep(15_000)
   }

@@ -64,12 +64,13 @@ export function createDriveWatch(app: GatewayApp, { mine, procTopic = 'procs', v
     if (timer !== null) clearTimeout(timer)
     timerAt = at
     timer = setTimeout(() => { timer = null; timerAt = Infinity; void lookSoon() }, Math.max(0, at - Date.now()))
+    ;(timer as { unref?: () => void } | null)?.unref?.()
   }
 
   async function readProcs() {
     procsMoved = false
     let state: ProcTreeState | null
-    try { state = await queryOptionalTopic(app, procTopic, { query: 'list', arguments: {} }) as ProcTreeState | null } catch (error) { procsMoved = true; throw error }
+    try { state = await queryOptionalTopic(app, procTopic, { query: 'list', arguments: { history: 'refs' } }) as ProcTreeState | null } catch (error) { procsMoved = true; throw error }
     const found = new Set<string>()
     for (const proc of Object.values(state?.procs ?? {}) as WatchingProcess[]) {
       const { watching } = proc

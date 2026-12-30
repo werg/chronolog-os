@@ -90,7 +90,8 @@ export function channelResolver({ cas, declarations = [], channels, verifyPublis
       const topic = ch.topic ?? 'packages'
       if (config && config.logId !== app.logId) throw new Error('ENV_LOG_MISMATCH:' + channel)
       if (!synced.has(app)) {
-        await app.sync?.()
+        const catchable = app as ChannelApp & { caughtUp?: () => Promise<void> }
+        await (typeof catchable.caughtUp === 'function' ? catchable.caughtUp() : app.sync?.())
         synced.add(app)
       }
       // Signed presets name exact upstream versions. A PEP 440 version

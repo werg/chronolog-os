@@ -30,7 +30,11 @@ export function buildTypes() {
     if (/['"]chronolog[/:]/u.test(text)) writeFileSync(join(distDir, file), '/// <reference types="@chronolog/peer-session/reducer-env" />\n' + text)
   }
   const { exports, bin } = JSON.parse(readFileSync(join(pkg, 'package.json'), 'utf8'))
-  for (const [name, target] of Object.entries(exports) as [string, { types: string, default: string }][]) {
+  for (const [name, target] of Object.entries(exports) as [string, string | { types: string, default: string }][]) {
+    if (typeof target === 'string') {
+      if (!existsSync(join(pkg, target))) throw new Error('DIST_MISSING:' + name)
+      continue
+    }
     if (!existsSync(join(pkg, target.types))) throw new Error('TYPES_MISSING:' + name)
     if (!existsSync(join(pkg, target.default))) throw new Error('DIST_MISSING:' + name)
   }

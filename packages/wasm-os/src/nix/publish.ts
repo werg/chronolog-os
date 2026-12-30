@@ -67,7 +67,7 @@ export async function rebuildAndAttest(registryApp: Session, { name, version = n
   const { attestBuild } = await import('../registry.ts')
   const { build, packageOutput, validateOutput } = await import('./convert.ts')
   const { ContentAddressedStore, MemoryBytesStore } = await import('@chronolog/peer-session/kernel')
-  await registryApp.sync()
+  await registryApp.caughtUp()
   const release = (
     await registryApp.query(topic, { query: 'resolve', arguments: { name, ...(version ? { version } : {}) } }) as { name: string, pkgRef: string, runtime: string, drvRef?: string } | null)
   if (!release?.drvRef) throw new Error('AUTOPORT_RELEASE_HAS_NO_RECIPE:' + name)
@@ -79,6 +79,8 @@ export async function rebuildAndAttest(registryApp: Session, { name, version = n
   const rebuilt = await packageOutput(new ContentAddressedStore({ store: new MemoryBytesStore() }), built.outPath, { build: built, validation })
   const match = matchRelease(release, manifest, rebuilt)
   if (!match.ok) return { attested: false, mismatch: match.mismatch }
-  await attestBuild(registryApp, { outputRef: release.pkgRef, drvRef: release.drvRef, runtime: release.runtime, topic })
+  const { settlement } = await attestBuild(registryApp, { outputRef: release.pkgRef, drvRef: release.drvRef, runtime: release.runtime, topic })
+  const settled = await settlement
+  if (settled.status !== 'confirmed') throw new Error(`AUTOPORT_ATTEST_${settled.status.toUpperCase()}`)
   return { attested: true, mismatch: [] }
 }

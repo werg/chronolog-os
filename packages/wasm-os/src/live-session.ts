@@ -7,7 +7,7 @@ import { LIVE_NONE } from './live-lines.ts'
 import { LIVE_PROCESS, processProgram, type LivePicture, type LiveProcessArgs } from './live-process.ts'
 import type { LiveTree } from './live-tree.ts'
 import { observeOperation } from './operation.ts'
-import { submissionError } from './proc-tree.ts'
+import { submissionError } from './proc-errors.ts'
 
 export type { LivePicture, LiveTopic, LiveTree }
 export type LiveSessionOptions = Omit<LiveTopicOptions, 'neutral' | 'command' | 'named' | 'program'> & {

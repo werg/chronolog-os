@@ -2,6 +2,7 @@
   "name": "@chronolog/wasm-os",
   "version": "0.23.0",
   "type": "module",
+  "sideEffects": false,
   "license": "MIT",
   "description": "Chronolog-native Wasm OS reducers, host and browser helpers, and a deterministic Rust shell for wasi-proc-v3",
   "repository": {
@@ -36,6 +37,10 @@
     "./browser": {
       "types": "./dist/os-browser.d.ts",
       "default": "./dist/os-browser.js"
+    },
+    "./settlement": {
+      "types": "./dist/os-name.d.ts",
+      "default": "./dist/os-name.js"
     },
     "./sandbox": {
       "types": "./dist/sandbox.d.ts",
@@ -161,6 +166,18 @@
       "types": "./dist/step-refusals.d.ts",
       "default": "./dist/step-refusals.js"
     },
+    "./slice-fuel": {
+      "types": "./dist/slice-fuel.d.ts",
+      "default": "./dist/slice-fuel.js"
+    },
+    "./waits-for": {
+      "types": "./dist/waits-for.d.ts",
+      "default": "./dist/waits-for.js"
+    },
+    "./interactive-apps": {
+      "types": "./dist/interactive-apps.d.ts",
+      "default": "./dist/interactive-apps.js"
+    },
     "./run-output": {
       "types": "./dist/run-output.d.ts",
       "default": "./dist/run-output.js"
@@ -252,7 +269,8 @@
     "./friendly-errors": {
       "types": "./dist/friendly-errors.d.ts",
       "default": "./dist/friendly-errors.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist/",

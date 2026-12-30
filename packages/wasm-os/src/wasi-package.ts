@@ -3,7 +3,6 @@
 import { casRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { sha256Hex } from './internal/util.ts'
 import { toolBuildKey, toolLowering } from './program-forms.ts'
-import { START_FILES } from './start-files.generated.ts'
 import { admitWasmProgram, wasmImportNames } from './wasm-admit.ts'
 
 export { toolBuildKey, toolLowering, wasmImportNames }
@@ -127,12 +126,7 @@ export interface PutWasiToolPackageOptions {
   builds?: Record<string, string> | null
   continuation?: string | null // the program that stops where it waits, for the processes of a job that start the command
   prebuild?: boolean
-  startOf?: string | null // the package of the image whose `startFiles` it has
-}
-/** The file of package `name` of the image that names what its programs read of the library when they start, if that was noted. */
-export function startFiles(name: string): Record<string, string> {
-  const paths = Object.hasOwn(START_FILES, name) ? START_FILES[name]! : []
-  return paths.length === 0 ? {} : { 'start-files': paths.join('\n') + '\n' }
+  files?: Record<string, string | Uint8Array> | null // extra small files stored directly in the package node (e.g. `start-files`)
 }
 
 /**
@@ -158,7 +152,7 @@ export async function putWasiToolPackage(cas: ContentAddressedStore, {
   builds = null,
   continuation = null,
   prebuild = false,
-  startOf = null,
+  files = null,
 }: PutWasiToolPackageOptions = ({} as PutWasiToolPackageOptions)) {
   const entryPath = `bin/${binName ?? name}.wasm`, names = commands ?? [binName ?? name]
   const commandPath = script === null ? entryPath : `bin/${binName ?? name}`
@@ -185,7 +179,7 @@ export async function putWasiToolPackage(cas: ContentAddressedStore, {
     version,
     runtime: 'wasi-proc-v3',
     fileRefs: { ...fileRefs, [entryPath]: binRef, ...(script === null ? {} : { [commandPath]: script }) },
-    ...(startOf !== null && resolvedLibRoot !== null ? { files: startFiles(startOf) } : {}),
+    ...(files !== null && Object.keys(files).length > 0 ? { files } : {}),
     wasm: { entry: entryPath, abi: 'wasi-proc-v3' },
     tool: {
       bin: Object.fromEntries(names.map(command => [command, commandPath])),

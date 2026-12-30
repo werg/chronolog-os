@@ -4,18 +4,6 @@ import { readFile, writeFile, mkdir, rename, rm } from 'node:fs/promises'
 import { parseArgs, isDeepStrictEqual } from 'node:util'
 import { resolve, dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { ContentAddressedStore } from '@chronolog/peer-session/kernel'
-import { NativeBytesStore } from '@chronolog/peer-session/native'
-import { wasiProcessSaltFromHex } from '@chronolog/materializer'
-import { publishLockedStarter } from './registry.ts'
-import { resolveCoreLock } from './core.ts'
-import { addPackages, envDigest, listPackages, removedMounts, removePackages, searchPackages } from './env-edit.ts'
-import { ENV_PRESETS, lockEnv, diffEnv, applyEnv, executionPolicy } from './env.ts'
-import { nixSpecAttr } from './nix-catalogue.ts'
-import { checkProvable, checkRunProof, proveProcess, verifyProcessProof, type OpenRunFields } from './zk.ts'
-import { readStarterPackageBytes } from './packages.ts'
-import { networkOf, setNetwork } from './network.ts'
-import { stoppedCommands, stopSummary, takeBackCommand } from './stopped.ts'
 
 export type Session = import('./shapes.ts').Session
 /** a manifest that asks for a signed Core preset */
@@ -80,6 +68,7 @@ function hexBytes(raw: string, flag: string): Uint8Array {
 }
 
 async function readZkCommandBytes(command: string): Promise<Uint8Array> {
+  const { readStarterPackageBytes } = await import('./packages.ts')
   const wasmBytes = command.endsWith('.wasm') ? new Uint8Array(await readFile(command)) : readStarterPackageBytes(command)
   if (!wasmBytes) throw new Error(`ZK_COMMAND_UNKNOWN:${command}`)
   return wasmBytes
@@ -89,9 +78,12 @@ async function storeZkBundle(outPath: string, storeFile: string, text: string): 
   await writeFile(outPath, text)
   const storePath = resolve(storeFile)
   await mkdir(dirname(storePath), { recursive: true })
+  const [{ ContentAddressedStore, putBlobDag }, { NativeBytesStore }] = await Promise.all([
+    import('@chronolog/peer-session/kernel'),
+    import('@chronolog/peer-session/native'),
+  ])
   const store = await NativeBytesStore.open(storePath)
   try {
-    const { putBlobDag } = await import('@chronolog/peer-session/kernel')
     const { hash } = await putBlobDag(new ContentAddressedStore({ store }), new TextEncoder().encode(text), 'public')
     return `cas:sha256-${hash}`
   } finally {
@@ -108,15 +100,18 @@ async function runZk(args: string[]) {
       out: { type: 'string', default: 'proof.json' }, trust: { type: 'string' },
       salt: { type: 'string' }, open: { type: 'string', multiple: true }, place: { type: 'string' }, run: { type: 'string' },
       store: { type: 'string', default: '.chronolog/packages.sqlite' }, prover: { type: 'string' },
+      help: { type: 'boolean', short: 'h' },
     },
   })
+  if (values.help) return help
   const [action, ...rest] = positionals
   const place = values.place === undefined ? {} : { place: hexBytes(values.place, 'place') }
+  const { checkProvable, checkRunProof, proveProcess, verifyProcessProof } = await import('./zk.ts')
   if (action === 'verify' && rest.length === 1 && rest[0] !== undefined) {
     const text = await readFile(rest[0], 'utf8')
     const trust = values.trust === undefined ? {} : { hiddenPrograms: new Set([values.trust]) }
     if (values.run !== undefined) {
-      const { output: _, ...checked } = { output: undefined, ...await checkRunProof(JSON.parse(await readFile(values.run, 'utf8')), text, trust) }
+      const { output: _, ...checked } = { output: undefined, ...await checkRunProof(JSON.parse(await readFile(values.run, 'utf8')), text, { ...trust, ...place }) }
       return checked
     }
     const { open: _open, ...run } = await verifyProcessProof(text, { ...trust, ...place })
@@ -125,18 +120,19 @@ async function runZk(args: string[]) {
   const [command, ...commandArgs] = rest
   const prover = values.prover ?? process.env.CHRONOLOG_WASM_NATIVE_PROVER
   if (action !== 'check' && action !== 'prove' || (command === undefined) === (values.run === undefined)) throw new Error(help)
+  const salt = values.salt === undefined ? {} : { salt: (await import('@chronolog/materializer')).wasiProcessSaltFromHex(values.salt) }
   const spec = {
     ...(command === undefined ? { run: JSON.parse(await readFile(values.run!, 'utf8')) } : {
       wasmBytes: await readZkCommandBytes(command), args: [command.replace(/^.*\//u, '').replace(/\.wasm$/u, ''), ...commandArgs], env: parseZkEnv(values.env),
       stdin: values.stdin ? new Uint8Array(await readFile(values.stdin)) : new Uint8Array(0),
       maxFuel: parsePositiveSafeInt(values.fuel, 'fuel'), maxMemoryBytes: parsePositiveSafeInt(values.memory, 'memory'),
     }),
-    ...(values.salt === undefined ? {} : { salt: wasiProcessSaltFromHex(values.salt) }),
+    ...salt,
     ...place,
     ...(prover === undefined ? {} : { prover }),
   }
   if (action === 'check') return checkProvable(spec)
-  const { bundle, run } = await proveProcess({ ...spec, ...(values.open === undefined ? {} : { open: values.open as unknown as OpenRunFields }) })
+  const { bundle, run } = await proveProcess({ ...spec, ...(values.open === undefined ? {} : { open: values.open as unknown as import('./zk.ts').OpenRunFields }) })
   const ref = await storeZkBundle(values.out, values.store, JSON.stringify(bundle) + '\n')
   return { out: values.out, ref, run }
 }
@@ -147,7 +143,7 @@ export type CliChannel = Session & { app?: Session, topic?: string, auditors?: s
 export interface CliOwner {
   app?: Session
   channels?: Record<string, CliChannel>
-  core?: Omit<Parameters<typeof resolveCoreLock>[1], 'cas' | 'preset'> & { requiredPreset?: string, locks?: Record<string, Parameters<typeof resolveCoreLock>[0]> }
+  core?: Omit<Parameters<typeof import('./core.ts').resolveCoreLock>[1], 'cas' | 'preset'> & { requiredPreset?: string, locks?: Record<string, Parameters<typeof import('./core.ts').resolveCoreLock>[0]> }
   fetchFn?: typeof fetch
   hostRoots?: readonly string[] // content roots the log's host holds whole (its nixpkgs catalogue)
   verifyPublishers?: import('./env.ts').LockEnvOptions['verifyPublishers']
@@ -157,8 +153,9 @@ export interface CliOwner {
 /** What an administrator says of a whole OS: its network access, and what to do where the page stands still. */
 async function runOs(args: string[], openSession?: OpenSession) {
   const { values, positionals: [action, ...rest] } = parseArgs({
-    args, allowPositionals: true, options: { session: { type: 'string' }, os: { type: 'string', default: 'dev' }, yes: { type: 'boolean' } },
+    args, allowPositionals: true, options: { session: { type: 'string' }, os: { type: 'string', default: 'dev' }, yes: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
   })
+  if (values.help) return help
   const [factId, ...more] = rest
   const known = action === 'network' ? !values.yes : more.length === 0 && (action === 'stopped' ? factId === undefined && !values.yes : action === 'take-back' && Boolean(factId))
   if (!known) throw new Error(help)
@@ -168,10 +165,12 @@ async function runOs(args: string[], openSession?: OpenSession) {
     const { app } = owner
     await app.caughtUp()
     if (action === 'network') {
+      const { networkOf, setNetwork } = await import('./network.ts')
       const network = rest.length === 0 ? await networkOf(app, { name: values.os })
         : await setNetwork(app, rest.length === 1 && (factId === 'ask' || factId === 'any') ? factId : rest, { name: values.os })
       return { os: values.os, network }
     }
+    const { stoppedCommands, stopSummary, takeBackCommand } = await import('./stopped.ts')
     if (action === 'stopped') return stoppedCommands(app).map(stopSummary)
     if (!factId) throw new Error(help)
     const { stopped, ...taken } = await takeBackCommand(app, factId, { confirmed: values.yes === true }).catch(error => {
@@ -188,8 +187,9 @@ async function runOs(args: string[], openSession?: OpenSession) {
 async function runRecords(args: string[], openSession?: OpenSession) {
   const { values, positionals: [action, subject, ...more] } = parseArgs({
     args, allowPositionals: true,
-    options: { session: { type: 'string' }, os: { type: 'string', default: 'dev' }, out: { type: 'string', default: 'run.json' }, fuel: { type: 'string' } },
+    options: { session: { type: 'string' }, os: { type: 'string', default: 'dev' }, out: { type: 'string', default: 'run.json' }, fuel: { type: 'string' }, help: { type: 'boolean', short: 'h' } },
   })
+  if (values.help) return help
   if (more.length || !subject || action !== 'export' && action !== 'check') throw new Error(help)
   const { checkRun, exportRun, recordsOf } = await import('./run-record.ts')
   const owner = await (await sessionOpener(values.session, openSession))?.()
@@ -241,13 +241,14 @@ export async function runCli(args: string[], { openSession }: { openSession?: Op
       manifest: { type: 'string' }, target: { type: 'string' },
       lock: { type: 'string', default: 'chronolog.lock.json' },
       store: { type: 'string', default: '.chronolog/packages.sqlite' },
-      help: { type: 'boolean' },
+      help: { type: 'boolean', short: 'h' },
     },
   })
   if (values.help) return help
   const [group, action, spec] = positionals
   const manifestPath = values.manifest ??= 'chronolog.env.json'
   if (group === 'env' && positionals.length === 2 && action === 'init') {
+    const { ENV_PRESETS, executionPolicy } = await import('./env.ts')
     if (!Object.hasOwn(ENV_PRESETS, values.preset)) throw new Error('ENV_PRESET_INVALID')
     const starter = (ENV_PRESETS as Record<string, import('./env.ts').EnvManifest>)[values.preset]
     if (!starter) throw new Error('ENV_PRESET_INVALID')
@@ -271,9 +272,15 @@ export async function runCli(args: string[], { openSession }: { openSession?: Op
   const editing = group === 'env' && (action === 'add' || action === 'remove')
   if (!importing && !publishing && !(editing && spec) && !(group === 'env' && (action === 'search' || (positionals.length === 2 && action !== undefined && ['lock', 'diff', 'apply', 'list'].includes(action))))) throw new Error(help)
   if (values.apply && !editing) throw new Error(help)
-  if (action === 'search') return searchPackages(positionals.slice(2).join(' '))
+  if (action === 'search') {
+    const { searchPackages } = await import('./env-edit.ts')
+    return searchPackages(positionals.slice(2).join(' '))
+  }
   const lockPath = (values.lock as string) // has a default
-  if (action === 'list') return listPackages(await readManifest(manifestPath), await optionalJson(lockPath))
+  if (action === 'list') {
+    const { listPackages } = await import('./env-edit.ts')
+    return listPackages(await readManifest(manifestPath), await optionalJson(lockPath))
+  }
   // Only an explicit host argument may load code. Neither the manifest nor the
   // lock can select a session provider or access the host signing identity.
   openSession = await sessionOpener(values.session, openSession)
@@ -283,6 +290,7 @@ export async function runCli(args: string[], { openSession }: { openSession?: Op
   let store
   try {
     if (publishing) {
+      const { publishLockedStarter } = await import('./registry.ts')
       const channel = owner?.channels && typeof values.channel === 'string' && Object.hasOwn(owner.channels, values.channel) && owner.channels[values.channel]
       if (!channel) throw new Error('ENV_CHANNEL_MISSING:' + values.channel)
       // The release is usable at once. The command shows it as pending, then how the log settled
@@ -300,6 +308,12 @@ export async function runCli(args: string[], { openSession }: { openSession?: Op
       if (settled.status !== 'confirmed') throw new Error(`REGISTRY_PUBLISH_${failed.status.toUpperCase()}:${failed.code ?? (failed.error as { message?: string } | undefined)?.message ?? ''}`)
       return published
     }
+    const [{ ContentAddressedStore }, { NativeBytesStore }, { ENV_PRESETS, lockEnv, diffEnv, applyEnv }, { addPackages, envDigest, listPackages, removedMounts, removePackages }] = await Promise.all([
+      import('@chronolog/peer-session/kernel'),
+      import('@chronolog/peer-session/native'),
+      import('./env.ts'),
+      import('./env-edit.ts'),
+    ])
     await mkdir(dirname(resolve(values.store)), { recursive: true })
     store = await NativeBytesStore.open(resolve(values.store))
     const cas = new ContentAddressedStore({ store })
@@ -313,7 +327,7 @@ export async function runCli(args: string[], { openSession }: { openSession?: Op
       return packages[name] ?? packages // (a nixpkgs package has a mount for each command)
     }
     if (editing) {
-      const before = await optionalJson(manifestPath)
+      const before = action === 'remove' ? await readManifest(manifestPath) : await optionalJson(manifestPath)
       if (before?.requireCore) throw new Error(`CORE_PRESET_REQUIRED: ${manifestPath} asks for the signed Core preset as it is; remove "requireCore" to add packages of your own`)
       const names = positionals.slice(2)
       const { manifest, ...change } = action === 'add' ? await addPackages(before, names, { fetchFn: owner?.fetchFn }).then(({ requiredBy: _, ...added }) => added)
@@ -326,7 +340,7 @@ export async function runCli(args: string[], { openSession }: { openSession?: Op
       const result = { manifest: manifestPath, lock: lockPath, ...change, packages: listPackages(manifest, lock) }
       if (!values.apply) return result
       if (!owner?.app) throw new Error(SESSION_REQUIRED)
-      await owner.app.sync?.()
+      await (typeof owner.app.caughtUp === 'function' ? owner.app.caughtUp() : owner.app.sync?.())
       return { ...result, applied: await applyEnv(owner.app, { lock, remove: 'removed' in change ? removedMounts(before, previous, change.removed) : [], osName: values.os, prune: values.prune === true, sourceCas: cas, hostRoots: owner.hostRoots }) }
     }
     const configured = owner?.core
@@ -341,7 +355,7 @@ export async function runCli(args: string[], { openSession }: { openSession?: Op
           !isDeepStrictEqual(local, (ENV_PRESETS as Record<string, unknown>)[corePreset]))) {
         throw new Error('CORE_PRESET_MODIFIED: remove corePreset and requireCore to lock a custom manifest')
       }
-      const lock = core ? await resolveCoreLock((configured.locks?.[corePreset] as import('./core.ts').SignedCoreLock), { ...configured, preset: corePreset, cas })
+      const lock = core ? await (await import('./core.ts')).resolveCoreLock((configured.locks?.[corePreset] as import('./core.ts').SignedCoreLock), { ...configured, preset: corePreset, cas })
         : { ...await lockWith(local, await optionalJson(lockPath)), manifestDigest: envDigest(manifest) }
       await replaceFile(lockPath, encode(lock))
       return lock
@@ -349,7 +363,7 @@ export async function runCli(args: string[], { openSession }: { openSession?: Op
     if (action === 'lock') return await lockManifest()
 
     if (!owner?.app) throw new Error(SESSION_REQUIRED)
-    await owner.app.sync?.()
+    await (typeof owner.app.caughtUp === 'function' ? owner.app.caughtUp() : owner.app.sync?.())
     const manifest = await optionalJson(manifestPath) ?? {}
     let lock: (import('./env.ts').EnvLock & { corePreset?: string }) | null = await optionalJson(lockPath)
     // A portable Core lock must keep its trust checks even if the manifest
@@ -363,6 +377,7 @@ export async function runCli(args: string[], { openSession }: { openSession?: Op
     }
     const options = { lock, osName: values.os, prune: values.prune === true }
     if (preset && configured) {
+      const { resolveCoreLock } = await import('./core.ts')
       const actual = await resolveCoreLock((configured.locks?.[preset] as import('./core.ts').SignedCoreLock), { ...configured, preset, cas })
       if (!isDeepStrictEqual(actual, lock)) throw new Error('CORE_GRAPH_CHANGED')
     }
@@ -424,6 +439,7 @@ async function nixPackage(action: string, attrs: string[], options: Record<strin
   const converter = converterFlake((await loadNixCatalogue()).catalogue.converter)
   const [attr] = attrs
   if (attr === undefined) throw new Error(help)
+  const { nixSpecAttr } = await import('./nix-catalogue.ts')
   const attrOnly = nixSpecAttr(attr) ?? attr
   openSession = await sessionOpener(values.session, openSession)
   const channelOf = (owner: CliOwner | undefined) => {

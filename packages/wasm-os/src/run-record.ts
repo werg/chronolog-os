@@ -14,6 +14,7 @@ import {
 } from '@chronolog/peer-session/kernel'
 import { bytesToHex, sha256Sync } from '@chronolog/peer-session/canonical'
 import type { LogApplicationSession } from '@chronolog/peer-session'
+import { base64ToBytes, bytesToBase64 } from './base64.ts'
 import { canonicalJson } from './internal/util.ts'
 
 export const RUN_RECORD_FORMAT = 'chronolog-run-record/v1'
@@ -118,12 +119,16 @@ export async function recordsOf(app: RunSource, { factId, intentId }: { factId: 
     (intentId === undefined || (isRecord(answer.request.inputs) && answer.request.inputs.intentId === intentId)))
   // One derivation over two drives: the entry doesn't say which of them it used
   if (new Set(found.map(answer => answer.keys.drvHash)).size !== found.length) throw new RunRecordError('RUN_RECORD_AMBIGUOUS', factId)
-  const ask = asker(app, factId, attestation.domain)
-  return Promise.all(found.map(async answer => {
-    const { fn, inputs, context } = answer.request
-    const record: RunRecord = { format: RUN_RECORD_FORMAT, fn, inputs, context, answers: await answersOf(answer, ask) }
-    return { runId: runIdOf(record), record, outputRoot: answer.outputRoot }
-  }))
+  const { ask, release } = asker(app, factId, attestation.domain)
+  try {
+    return await Promise.all(found.map(async answer => {
+      const { fn, inputs, context } = answer.request
+      const record: RunRecord = { format: RUN_RECORD_FORMAT, fn, inputs, context, answers: await answersOf(answer, ask) }
+      return { runId: runIdOf(record), record, outputRoot: answer.outputRoot }
+    }))
+  } finally {
+    await release()
+  }
 }
 
 type Ask = (topic: string, query: JsonValue) => AsyncGenerator<{ value: JsonValue } | { error: string }>
@@ -132,7 +137,7 @@ type Ask = (topic: string, query: JsonValue) => AsyncGenerator<{ value: JsonValu
  * What the log answers to a query, now and around the entry. A run keeps the digest of each answer
  * it got, so whichever of these gives that digest is the answer.
  */
-function asker(app: RunSource, factId: string, domain: string): Ask {
+function asker(app: RunSource, factId: string, domain: string): { ask: Ask, release: () => Promise<void> } {
   type View = Awaited<ReturnType<RunSource['readView']>>
   const views: (() => Promise<View | null>)[] = [
     () => app.readView(),
@@ -143,7 +148,7 @@ function asker(app: RunSource, factId: string, domain: string): Ask {
     () => app.readViewAt({ factId }),
   ]
   const opened = new Map<number, Promise<View | null>>()
-  return async function* (topic, query) {
+  const ask: Ask = async function* (topic, query) {
     for (const [i, open] of views.entries()) {
       if (!opened.has(i)) opened.set(i, open())
       const view = await opened.get(i)
@@ -158,6 +163,13 @@ function asker(app: RunSource, factId: string, domain: string): Ask {
       }
     }
   }
+  const release = async () => {
+    for (const pending of opened.values()) {
+      const view = await pending.catch(() => null)
+      view?.release()
+    }
+  }
+  return { ask, release }
 }
 
 /** The entry before this one in the order the domain is folded in. */
@@ -340,9 +352,13 @@ export async function storeOfBundle(bundle: RunBundle, known?: ContentAddressedS
 
 /** Puts a bundle's content in `cas`; refuses content that isn't what it is named. */
 export async function putBundleContent(bundle: RunBundle, cas: Pick<ContentAddressedStore, 'put'>): Promise<void> {
-  for (const { hash, links, base64 } of bundle.nodes) {
-    if (await cas.put(fromBase64(base64), [...links], 'public') !== hash) throw new RunRecordError('RUN_BUNDLE_INVALID', `node ${hash}`)
-  }
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(24, bundle.nodes.length) }, async () => {
+    while (next < bundle.nodes.length) {
+      const { hash, links, base64 } = bundle.nodes[next++]!
+      if (await cas.put(fromBase64(base64), [...links], 'public') !== hash) throw new RunRecordError('RUN_BUNDLE_INVALID', `node ${hash}`)
+    }
+  }))
 }
 
 /** Compares what `find` says came of a bundle's record with what the bundle claims. */
@@ -395,13 +411,9 @@ export function evaluateRuns(find: (runId: string) => Promise<unknown>, options:
 }
 
 function toBase64(bytes: Uint8Array): string {
-  let s = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  return btoa(s)
+  return bytesToBase64(bytes)
 }
 
 function fromBase64(base64: string): Uint8Array {
-  let s: string
-  try { s = atob(base64) } catch { throw new RunRecordError('RUN_BUNDLE_INVALID', 'base64') }
-  return Uint8Array.from(s, c => c.charCodeAt(0))
+  try { return base64ToBytes(base64) } catch { throw new RunRecordError('RUN_BUNDLE_INVALID', 'base64') }
 }

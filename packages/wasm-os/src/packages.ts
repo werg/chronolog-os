@@ -4,11 +4,14 @@
 //! hot-installable into any live `os/<name>` topic in ONE fact (zero reboots, zero rebinds).
 
 import { readFileSync } from 'node:fs'
-import { installOsPackage, starterContinuation } from './os.ts'
-import { putWasiToolPackage } from './registry.ts'
+import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
+import { write } from './operation.ts'
+import { starterContinuation } from './os.ts'
+import { osTopic } from './os-name.ts'
+import { isSealed } from './run-output.ts'
+import { putWasiToolPackage } from './wasi-package.ts'
 import { requireOptionalArtifact } from './optional-artifacts.ts'
 import { STARTER_PACKAGES } from './starter-packages.ts'
-import { osTopic } from './os-browser.ts'
 
 export { STARTER_PACKAGES }
 
@@ -25,7 +28,7 @@ export function readStarterPackageBytes(pkgName: string) {
 
 /**
  * Hot-install one or more starter `/pkg/<name>` Wasm runtimes onto `os/<name>` as canonical
- * `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`) packages.
+ * `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`) packages in ONE atomic fact.
  * Deduplicates identical binaries in CAS automatically.
  */
 export async function installStarterPackages(app: import('./shapes.ts').Session, {
@@ -37,36 +40,37 @@ export async function installStarterPackages(app: import('./shapes.ts').Session,
     if (!spec) throw new Error(`OS_UNKNOWN_STARTER_PACKAGE:${pkgName}`)
     return { pkgName, spec }
   })
-  const bytesByPath = new Map<string, Uint8Array>()
+  if (specs.length === 0) return []
+  const topic = osTopic(name)
+  const part = isSealed(app, topic) ? 'private' : 'public'
+  const refByPath = new Map<string, Promise<string>>()
   for (const { pkgName, spec } of specs) {
-    if (!bytesByPath.has(spec.wasmPath)) {
+    if (!refByPath.has(spec.wasmPath)) {
       const bytes = readStarterPackageBytes(pkgName)
       if (bytes === null) throw new Error(`OS_STARTER_PACKAGE_NOT_BUILT:${pkgName}:${spec.wasmPath}`)
-      bytesByPath.set(spec.wasmPath, bytes)
+      refByPath.set(spec.wasmPath, putBlobDag(app.cas, bytes, part).then(({ hash }) => casRef(hash)))
     }
   }
   const storedList = await Promise.all(specs.map(async ({ pkgName, spec }) => putWasiToolPackage(app.cas, {
     name: pkgName,
     version: spec.version ?? '0.1.0',
-    wasmBytes: bytesByPath.get(spec.wasmPath),
+    wasmRef: await refByPath.get(spec.wasmPath)!,
     binName: pkgName,
     description: spec.description,
     continuation: await starterContinuation(app.cas, spec),
     ...(spec.limits !== undefined ? { limits: spec.limits } : {}),
   })))
-  const installed: Awaited<ReturnType<typeof installOsPackage>>[] = []
-  for (let i = 0; i < specs.length; i++) {
-    const entry = specs[i]
-    const stored = storedList[i]
-    if (!entry || !stored) continue
-    const { pkgName, spec } = entry
-    const res = await installOsPackage(app, {
-      name,
-      pkgName,
-      ref: stored.ref,
-      description: spec.description,
-    })
-    installed.push(res)
-  }
-  return installed
+  const updates = specs.map(({ pkgName, spec }, i) => ({
+    topic,
+    command: 'installPackage',
+    input: {
+      name: pkgName,
+      ref: storedList[i]!.ref,
+      ...(spec.description ? { description: spec.description } : {}),
+    },
+  }))
+  const content = [...new Set(storedList.map(stored => stored.hash))]
+  const { accepted, reason } = await write(app, { updates, content })
+  if (!accepted) throw new Error(`OS_INSTALL_PACKAGE_REFUSED:${reason}`)
+  return specs.map(({ pkgName }, i) => ({ name: pkgName, ref: storedList[i]!.ref }))
 }

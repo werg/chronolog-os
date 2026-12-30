@@ -22,7 +22,7 @@
 //     (step-refusals.ts).
 
 import { waitsForAccount } from './waits-for.ts'
-import { movedOn, stepBasis, stepRefusals } from './step-refusals.ts'
+import { movedOn, overBudget, stepBasis, stepRefusals } from './step-refusals.ts'
 import { sliceFuel, type Sliced } from './slice-fuel.ts'
 
 const PID_RE = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,64}$/u
@@ -105,6 +105,8 @@ export interface CreateProcessCoprocessorOptions<P extends SteppedProc = ProcRec
   getProc: (pid: string) => Promise<P | null | undefined> | P | null | undefined
   /** `quantumFuel` goes into the step's command; undefined: what the job itself says. Given only with `sized`. */
   stepProc: (pid: string, proc: P, signal: AbortSignal, quantumFuel?: number) => Promise<StepAnswer<P> | undefined> | StepAnswer<P> | undefined
+  /** Optional handler invoked to terminate a process whose step fails over-budget even at the smallest slice. */
+  killProc?: ((pid: string, proc: P) => Promise<unknown> | unknown) | null
   pid: string
   peerId?: string
   by?: string // the name other peers are shown
@@ -139,6 +141,7 @@ export interface ProcessCoprocessor<P extends SteppedProc = ProcRecord> {
 export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
   getProc,
   stepProc,
+  killProc = null,
   pid,
   peerId = 'peer-' + globalThis.crypto.randomUUID().slice(0, 8),
   by = 'peer',
@@ -169,6 +172,7 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
   let stopped = false
   let stepping = false
   let stepsTaken = 0
+  let burstSteps = 0
   let lastSteppedStep: number | null = null
   let remoteLease: StepLease | null = null
   let wakeTimer: ReturnType<typeof setTimeout> | null = null
@@ -248,10 +252,11 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
     const awaited = waitsForAccount(proc, account)
     if (!proc || (proc.status !== 'yielded' && !awaited)) {
       remoteLease = null
+      burstSteps = 0
       status({ event: 'settled', pid, status: proc?.status ?? 'missing', step: proc?.step ?? null })
       return { action: 'settled', proc }
     }
-    if (stepsTaken >= maxQuanta) {
+    if (burstSteps >= maxQuanta) {
       status({ event: 'budget', pid, step: proc.step, stepsTaken })
       return { action: 'budget', proc }
     }
@@ -286,6 +291,7 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
       if (res?.stepped) slices?.took(sliced, res.proc, performance.now() - started)
       if (res?.stepped) {
         stepsTaken += 1
+        burstSteps += 1
         lastSteppedStep = claimedStep
         status({ event: 'stepped', pid, step: res.proc?.step ?? null, stepsTaken, by })
       }
@@ -297,6 +303,9 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
       broadcast({ status: 'idle', step: claimedStep })
       if (step.signal.aborted) return { action: 'interrupted', step: claimedStep }
       if (slices?.less(sliced, error)) { schedule(0); return { action: 'smaller', step: claimedStep } }
+      if (overBudget(error) && killProc !== null) {
+        await Promise.resolve(killProc(pid, proc)).catch(failure => report(failure, 'Stopping over-budget process'))
+      }
       const failure = (error as CodedError)
       if (isAbortedError(failure)) return { action: 'stopped' }
       const moved = isStaleError(failure)

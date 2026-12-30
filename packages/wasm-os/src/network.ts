@@ -16,7 +16,7 @@
 //   await setNetwork(app, 'any')                   // for everybody's programs of this OS
 import { createEgressGateway } from './http.ts'
 import type { CreateEgressGatewayOptions, GatewayApp, HttpApproval } from './http.ts'
-import { HTTP_EGRESS_PRESETS } from './friendly-errors.ts'
+import { HTTP_EGRESS_PRESETS } from './http-presets.ts'
 import { listProcesses } from './jobs.ts'
 import { isTree } from './processes.ts'
 import { createOutside } from './outside.ts'
@@ -43,7 +43,11 @@ export function networkAccess(given: unknown): NetworkAccess {
     if (Object.hasOwn(NETWORK_SITES, text)) return NETWORK_SITES[text]!
     const [, scheme = 'https:', rest = ''] = /^(https?:)?(?:\/\/)?([^/]*)\/?$/u.exec(text) ?? []
     const [, host = '', port = ''] = /^(\[[0-9a-f:.]+\]|[^:]*)(:\d{1,5})?$/u.exec(rest) ?? []
-    if (host.startsWith('*.') && HOST.test(host)) return [`${scheme}//${host}${port}`]
+    if (host.startsWith('*.') && HOST.test(host)) {
+      const normalizedPort = (scheme === 'https:' && port === ':443') || (scheme === 'http:' && port === ':80') ? '' : port
+      if (normalizedPort && Number(normalizedPort.slice(1)) > 65535) throw new TypeError(`NETWORK_ACCESS_INVALID: ${JSON.stringify(entry)} is not a site`)
+      return [`${scheme}//${host}${normalizedPort}`]
+    }
     try { if (host.startsWith('[') || HOST.test(host)) return [new URL(`${scheme}//${host}${port}`).origin] } catch { /* said below */ }
     throw new TypeError(`NETWORK_ACCESS_INVALID: ${JSON.stringify(entry)} is not a site`)
   })

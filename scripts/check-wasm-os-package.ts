@@ -89,7 +89,7 @@ export function checkInstalled(cwd: string) {
     import assert from 'node:assert/strict'
     import { readFileSync } from 'node:fs'
     import { osTopic, SHELL_WASM_PATH } from '@chronolog/wasm-os'
-    import { INTERACTIVE_APPS, readInteractiveAppProgram } from '@chronolog/wasm-os/procs'
+    import { INTERACTIVE_APPS, readInteractiveAppProgram } from '@chronolog/wasm-os/interactive-apps'
     import { readStarterPackageBytes } from '@chronolog/wasm-os/packages'
     assert.equal(osTopic('dev'), 'os/dev')
     assert.ok(WebAssembly.validate(readFileSync(SHELL_WASM_PATH)))
@@ -106,6 +106,7 @@ export function checkInstalled(cwd: string) {
 export function checkDeclarations(cwd: string) {
   const { exports } = JSON.parse(readFileSync(join(cwd, 'node_modules/@chronolog/wasm-os/package.json'), 'utf8'))
   writeFileSync(join(cwd, 'consumer.mts'), Object.keys(exports)
+    .filter(key => !key.endsWith('.json'))
     .map((key, i) => `import * as m${i} from '@chronolog/wasm-os${key.slice(1)}'\nvoid m${i}\n`).join(''))
   writeFileSync(join(cwd, 'tsconfig.json'), JSON.stringify({
     compilerOptions: { target: 'ES2024', module: 'NodeNext', lib: ['ES2024', 'DOM', 'DOM.Iterable', 'DOM.AsyncIterable'], strict: true, noEmit: true,
@@ -154,13 +155,14 @@ function checkPackages(destination?: string) {
       import assert from 'node:assert/strict'
       import { readFileSync } from 'node:fs'
       import { SHELL_WASM_PATH, bindOsServices, bindOsVfs } from '@chronolog/wasm-os'
-      import { readInteractiveAppProgram } from '@chronolog/wasm-os/procs'
+      import { readInteractiveAppProgram } from '@chronolog/wasm-os/interactive-apps'
       import { readStarterPackageBytes } from '@chronolog/wasm-os/packages'
     `
     smoke(imports + `
-      for (const key of ${JSON.stringify(Object.keys(pkg.exports))}) {
+      for (const key of ${JSON.stringify(Object.keys(pkg.exports).filter(key => !key.endsWith('.json')))}) {
         await import('@chronolog/wasm-os' + key.slice(1))
       }
+      assert.equal(JSON.parse(readFileSync(new URL(import.meta.resolve('@chronolog/wasm-os/package.json')), 'utf8')).name, '@chronolog/wasm-os')
       assert.equal(typeof bindOsServices, 'function')
       assert.equal(typeof bindOsVfs, 'function')
       assert.ok(WebAssembly.validate(readFileSync(SHELL_WASM_PATH)))
@@ -169,6 +171,10 @@ function checkPackages(destination?: string) {
       assert.throws(() => readStarterPackageBytes('jq'), /npm install @chronolog\\/wasm-os-tools/)
       assert.throws(() => readInteractiveAppProgram('pi'), /npm install @chronolog\\/wasm-os-apps/)
     `)
+    const cliHelp = execFileSync(process.execPath, [join(cwd, 'node_modules/@chronolog/wasm-os/dist/cli.js'), '--help'], { cwd, encoding: 'utf8' })
+    assert.match(cliHelp, /chronolog env init/u)
+    const cliSearch = execFileSync(process.execPath, [join(cwd, 'node_modules/@chronolog/wasm-os/dist/cli.js'), 'env', 'search', 'json'], { cwd, encoding: 'utf8' })
+    assert.match(cliSearch, /jq/u)
     install([...companions, image])
     checkInstalled(cwd)
     checkDeclarations(cwd)

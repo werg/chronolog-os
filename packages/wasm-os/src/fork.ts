@@ -6,7 +6,7 @@
 //! `publish()` atomically or `discard()` with zero side effects.
 
 import { readDriveRange } from './drive-read.ts'
-import { base64ToUtf8, osTopic, runOnOs } from './os-browser.ts'
+import { base64ToUtf8, runOnOs } from './os-browser.ts'
 import { queryOptionalTopic } from './operation.ts'
 import { diffMachines } from './timeline.ts'
 

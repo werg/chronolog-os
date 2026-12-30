@@ -12,7 +12,7 @@
 import { queryOptionalTopic, write } from './operation.ts'
 import { principalOf } from './principal.ts'
 import { bytesToBase64 } from './base64.ts'
-import { canonicalJson, sha256Hex } from './internal/util.ts'
+import { canonicalJson, concatBytes, sha256Hex } from './internal/util.ts'
 import { failsAlways, stepRefusals } from './step-refusals.ts'
 import { concealHead, concealing, concealIssued, exposedIn, mayIssue, reveal, secretsIn } from './vault.ts'
 import type { HeaderList, Vault } from './vault.ts'
@@ -209,7 +209,8 @@ export function createOutside(app: GatewayApp, {
   let unsubscribe: (() => void) | null = null
   let looking: Promise<void> | null = null, again = false
   const jobOf = (proc: { pid: string, incarnation: number }) => `${proc.pid}/${proc.incarnation}`
-  const keyOf = (job: string, exchange: { id: number, digest: string }) => `${app.logId}/x/${job}/${exchange.id}/${exchange.digest}`
+  const logId = app.logId ?? app.applicationId ?? ''
+  const keyOf = (job: string, exchange: { id: number, digest: string }) => `${logId}/x/${job}/${exchange.id}/${exchange.digest}`
   const report = (error: unknown, key: string) => {
     if (closing.signal.aborted) return
     if (onError) try { onError(error, key); return } catch { /* told below */ }
@@ -224,7 +225,7 @@ export function createOutside(app: GatewayApp, {
   }
 
   async function look() {
-    const state = await queryOptionalTopic(target, procTopic, { query: 'list', arguments: {} }) as ProcTreeState | null
+    const state = await queryOptionalTopic(target, procTopic, { query: 'list', arguments: { history: 'refs' } }) as ProcTreeState | null
     procs = new Map((Object.values(state?.procs ?? {}) as AskingProcess[])
       .map(proc => ({ ...proc, exchanges: proc.exchanges?.filter(exchange => isMine(proc, exchange)) ?? [] }))
       .filter(proc => proc.exchanges.length > 0)
@@ -299,7 +300,8 @@ export function createOutside(app: GatewayApp, {
         catch (error) { throw new OutsideFailure('denied', (error as Error).message) }
         return await take(answer, url, exchange.method, response, false, job)
       }
-      const secrets = vault ? secretsIn(await vault.all(), headers, body) : []
+      const allSecrets = vault ? [...await vault.all()] : []
+      const secrets = vault ? secretsIn(allSecrets, headers, body) : []
       const elsewhere = secrets.filter(secret => !secret.origins.includes(url.origin))
       const program = programOf(proc)
       answer.approval = await ask({
@@ -309,8 +311,15 @@ export function createOutside(app: GatewayApp, {
       })
       if (signal.aborted) return
       if (answer.approval !== 'once' && answer.approval !== 'origin') { answer.approval = 'denied'; throw new OutsideFailure('denied', `${url.host} was not allowed`) }
-      for (const secret of elsewhere) await vault!.put({ ...secret, origins: [...secret.origins, url.origin] })
-      const sent = vault ? reveal(await vault.all(), url.origin, headers, body) : { headers, body }
+      if (elsewhere.length > 0 && vault) {
+        const updated = elsewhere.map(secret => ({ ...secret, origins: [...secret.origins, url.origin] }))
+        await Promise.all(updated.map(secret => vault.put(secret)))
+        for (const secret of updated) {
+          const idx = allSecrets.findIndex(s => s.placeholder === secret.placeholder)
+          if (idx >= 0) allSecrets[idx] = secret
+        }
+      }
+      const sent = vault ? reveal(allSecrets, url.origin, headers, body) : { headers, body }
       if (!SAFE.has(exchange.method)) await journal?.set(key, { phase: 'dispatching' })
       if (signal.aborted) return
       answer.sent = true
@@ -395,14 +404,15 @@ export function createOutside(app: GatewayApp, {
     }
     const { origin } = new URL(response.url || url.href)
     answer.status = response.status
-    answer.parts.push({ head: { status: response.status, headers: keys ? await concealHead(keys, origin, received) : received, url: response.url || url.href } })
+    const headSecrets = keys ? await keys.all() : []
+    answer.parts.push({ head: { status: response.status, headers: keys ? await concealHead(keys, origin, received, headSecrets) : received, url: response.url || url.href } })
     if (method === 'HEAD' || !response.body) { answer.finish(); return stir(job) }
     stir(job)
     const reader = response.body.getReader()
     const issues = keys !== null && mayIssue(method, response.status, received)
     const whole: Uint8Array[] = []
     let held = 0
-    const hide = keys ? concealing(await keys.all()) : null
+    const hide = keys ? concealing(received.some(([name]) => name.toLowerCase() === 'set-cookie') ? await keys.all() : headSecrets) : null
     try {
       for (;;) {
         const { done, value } = await reader.read()
@@ -414,7 +424,7 @@ export function createOutside(app: GatewayApp, {
         if (signal.aborted) return
       }
       if (whole.length && keys) {
-        const all = new Uint8Array(await new Blob(whole as BlobPart[]).arrayBuffer())
+        const all = concatBytes(whole)
         const given = await concealIssued(keys, origin, received, all)
         const rest = concealing(await keys.all())
         answer.push(rest.push(given))

@@ -82,7 +82,7 @@ export function processesOf(trees: readonly unknown[], who: Asker, { stateOf, ac
       })
     }
   }
-  return out.sort((a, b) => a.number - b.number || (a.topic < b.topic ? -1 : 1))
+  return out.sort((a, b) => a.number - b.number || (a.topic < b.topic ? -1 : a.topic > b.topic ? 1 : a.pid < b.pid ? -1 : a.pid > b.pid ? 1 : 0))
 }
 
 /** What a run put at SIGNALS_TOPIC, for each tree; null: not as it should be. */

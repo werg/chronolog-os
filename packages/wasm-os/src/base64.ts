@@ -3,10 +3,16 @@
 //! Uint8Array base64 where it has one, Node's native encoder where present (much faster than the
 //! fallback), and btoa/atob elsewhere; every path gives the same text for the same bytes.
 
+type NodeBufferCtor = {
+  from(buf: ArrayBufferLike, byteOffset: number, byteLength: number): { toString(encoding: 'base64'): string }
+  from(text: string, encoding: 'base64'): Uint8Array
+}
+const nodeBuffer = (): NodeBufferCtor | undefined => (globalThis as { Buffer?: NodeBufferCtor }).Buffer
+
 /** Standard base64 (with padding) of `bytes`. */
 export function bytesToBase64(bytes: Uint8Array & { toBase64?(): string }): string {
   if (typeof bytes.toBase64 === 'function') return bytes.toBase64()
-  const NodeBuffer = globalThis.Buffer
+  const NodeBuffer = nodeBuffer()
   if (NodeBuffer) return NodeBuffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')
   let text = ''
   for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
@@ -16,7 +22,7 @@ export function bytesToBase64(bytes: Uint8Array & { toBase64?(): string }): stri
 /** The bytes of standard base64 `text`. */
 export function base64ToBytes(text: string): Uint8Array<ArrayBuffer> {
   if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(text)
-  const NodeBuffer = globalThis.Buffer
+  const NodeBuffer = nodeBuffer()
   if (NodeBuffer) return new Uint8Array(NodeBuffer.from(text, 'base64'))
   const raw = globalThis.atob(text)
   const out = new Uint8Array(raw.length)

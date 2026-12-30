@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Host-side signed presets. The operator supplies the trust anchor separately.
-import { canonicalJson, signMLDSA65Sync, verifyMLDSA65Sync } from '@chronolog/peer-session'
+import { signMLDSA65Sync, verifyMLDSA65Sync } from '@chronolog/peer-session/signing'
+import { canonicalJson } from './internal/util.ts'
 import { ENV_PRESETS, lockEnv } from './env.ts'
 
 import type { CasSource, Session } from './shapes.ts'

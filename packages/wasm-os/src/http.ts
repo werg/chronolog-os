@@ -11,7 +11,7 @@
 // the owner device's signed fact, so every replica replays the same response.
 import { queryOptionalTopic, refusalReason, write as submitWrite } from './operation.ts'
 import { principalOf } from './principal.ts'
-import { canonicalJson } from '@chronolog/peer-session'
+import { canonicalJson, concatBytes, sha256Hex } from './internal/util.ts'
 import { casRefPattern, checkHttpRequest, credentialHeaders, httpRequestOrigin, validId } from './http-policy.ts'
 import { readDriveRange } from './drive-read.ts'
 import { base64ToBytes, bytesToBase64 } from './base64.ts'
@@ -78,8 +78,6 @@ const INLINE_BYTES = 4096
 const REQUESTS = '/.chronolog/requests'
 const RESPONSES = '/.chronolog/responses'
 const encoder = new TextEncoder()
-
-import { sha256Hex } from './internal/util.ts'
 
 export { sha256Hex }
 
@@ -156,7 +154,7 @@ async function readBounded(body: ReadableStream<Uint8Array> | null, length: stri
       chunks.push(value)
     }
   }
-  return joined(chunks, bytes)
+  return concatBytes(chunks, bytes)
 }
 
 /** Whether a fetch failure is the browser refusing a cross-origin request (or an unreachable host). */
@@ -345,14 +343,7 @@ async function performAll(urls: readonly URL[], fetchOne: (url: URL) => ReturnTy
     const type = answer.contentType?.slice(0, 60) // 64 of them fit a receipt
     return { via: answer.via, status: answer.status, length: answer.bytes.length, ...(type ? { headers: { 'content-type': type } } : {}) }
   })
-  return { parts, bytes: joined(bodies, length) }
-}
-
-function joined(chunks: readonly Uint8Array[], length: number) {
-  const out = new Uint8Array(length)
-  let at = 0
-  for (const chunk of chunks) { out.set(chunk, at); at += chunk.length }
-  return out
+  return { parts, bytes: concatBytes(bodies, length) }
 }
 
 /** Resolve a receipt's response bytes (those of its `parts` one after the other) and check them against its digest. */
@@ -678,12 +669,12 @@ export function createEgressGateway(app: GatewayApp, {
       again = { at: Infinity, timer: undefined }
       if (unsubscribe) scheduleScan()
     }, Math.max(0, until - Date.now())) }
-    again.timer?.unref?.()
+    ;(again.timer as { unref?: () => void } | undefined)?.unref?.()
   }
 
   async function scan() {
     const jobs: string[] = []
-    const state = (await queryOptionalTopic(target, procTopic, { query: 'list', arguments: {} }) as import('./shapes.ts').ProcTreeState | null)
+    const state = (await queryOptionalTopic(target, procTopic, { query: 'list', arguments: { history: 'refs' } }) as import('./shapes.ts').ProcTreeState | null)
     // Without a key nothing in the log is this device's own
     const me = app.publicKeyHex === undefined ? null : principalOf(app.publicKeyHex)
     for (const proc of ownedHttpWaits(state?.procs, owner, me)) {

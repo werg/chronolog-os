@@ -45,9 +45,34 @@ const NODE_IMAGE_JOBS = new Set(['node', 'npm', 'npx'])
 /** Bun is in the image as a job only. */
 const BUN_IMAGE_JOBS = new Set(['bun', 'bunx'])
 
+/** Built-in commands handled directly by `chronolog-shell` (exported so UIs do not hardcode a drifting list). */
+export const SHELL_BUILTINS = Object.freeze([
+  '.', ':', '[', '[[', 'alias', 'bg', 'break', 'builtin', 'cd', 'chronolog', 'command', 'continue',
+  'declare', 'dirs', 'echo', 'eval', 'exec', 'exit', 'export', 'false', 'fg', 'getopts', 'hash',
+  'help', 'jobs', 'kill', 'let', 'local', 'pkg', 'popd', 'printf', 'pushd', 'pwd', 'read',
+  'readonly', 'return', 'set', 'shift', 'shopt', 'source', 'sudo', 'test', 'times', 'trap',
+  'true', 'type', 'typeset', 'ulimit', 'umask', 'unalias', 'unset', 'wait',
+])
+
 const HELP_FLAGS = new Set(['-h', '--help', '-V', '--version', 'help'])
 const NPM_NETWORK_SUBCMDS = new Set(['install', 'i', 'add'])
 const GIT_NETWORK_SUBCMDS = new Set(['clone', 'fetch', 'push'])
+const SQLITE_FLAGS_WITH_ARG = new Set(['-cmd', '-init', '-separator', '-newline', '-nullvalue', '-pagecache', '-lookaside', '-mmap', '-vfs', '-nonce', '-A'])
+
+/** Whether a `sqlite3` invocation executes a non-interactive statement or flag and exits without reading stdin. */
+function isNonInteractiveSqlite(rest: readonly string[]): boolean {
+  let positionals = 0
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i]!
+    if (arg === '-version' || arg === '--version' || arg === '-help' || arg === '--help') return true
+    if (arg === '-cmd') return true
+    if (SQLITE_FLAGS_WITH_ARG.has(arg)) { i++; continue }
+    if (arg.startsWith('-')) continue
+    positionals++
+    if (positionals >= 2) return true
+  }
+  return false
+}
 
 /** Declared external effects for a registered job command name. */
 export function effectsForJob(program: unknown): readonly string[] {
@@ -57,7 +82,7 @@ export function effectsForJob(program: unknown): readonly string[] {
     if (entry) return entry.effects
   }
   if (name === 'pip' || name === 'pip3') return Object.freeze(['http', 'compute'])
-  if (name === 'npx') return Object.freeze(['tty', 'http', 'compute'])
+  if (name === 'node' || name === 'npx' || name === 'bun' || name === 'bunx') return Object.freeze(['tty', 'http', 'compute'])
   if (name === 'python' || name === 'python3' || name === 'ipython') return Object.freeze(['tty', 'http', 'compute'])
   if (name === 'pytest') return Object.freeze(['compute'])
   return Object.freeze(['tty'])
@@ -72,8 +97,10 @@ const BEFORE_COMMAND = new Set(['!', '{', 'if', 'then', 'elif', 'else', 'while',
  */
 export function commandNames(line: string): string[] {
   const names: string[] = []
+  // Arithmetic expansion `$((...))` contains expressions, never commands; strip it while keeping the surrounding word.
+  const cleaned = line.replace(/\$\(\((?:[^()]|\([^()]*\))*\)\)/gu, '$0')
   // A word with its quotes, a comment, or an operator. After `<` and `>` stands a file, no command
-  const parts = line.matchAll(/(?<file>[0-9&]*(?:<<<|<<-?|>>|>\||<>|[<>])&?\s*(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\|&;()<>])*)|(?<word>(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\|&;()<>])+)|(?<end>[|&;()\n]+)/gsu)
+  const parts = cleaned.matchAll(/(?<file>[0-9&]*(?:<<<|<<-?|>>|>\||<>|[<>])&?\s*(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\|&;()<>])*)|(?<word>(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\|&;()<>])+)|(?<end>[|&;()\n]+)/gsu)
   let start = true
   for (const { groups } of parts) {
     if (groups?.end !== undefined) start = true
@@ -181,6 +208,11 @@ export function classifyEffectCommand(line: string, availableJobs: Set<string> |
         reason: `${prog} uses the network.`,
       }
     }
+    return { mode: 'oneshot', effects: [], program: prog, argv, reason: null }
+  }
+
+  // `sqlite3 db "SELECT ..."` / `sqlite3 -cmd ...` / `sqlite3 --version` run non-interactively and stay oneshot.
+  if (prog === 'sqlite3' && isNonInteractiveSqlite(rest)) {
     return { mode: 'oneshot', effects: [], program: prog, argv, reason: null }
   }
 

@@ -3,7 +3,7 @@
 // waiting input at once and refuses the rest (`proc:inbox_full`), so a long text goes in pieces, one
 // after the other. What is typed meanwhile follows it. Ctrl-C drops what was not sent yet. The
 // terminals of the OS and of its hosts share this; how a piece becomes a write is theirs.
-import { processRefusal } from './proc-interactions.ts'
+import { processRefusal } from './proc-errors.ts'
 
 import type { ProcView } from './shapes.ts'
 

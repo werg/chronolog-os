@@ -1,7 +1,7 @@
 //! The starter `/pkg/<name>` Wasm tools and where their modules live in `@chronolog/wasm-os-tools`.
 
 import { optionalArtifactPath } from './optional-artifacts.ts'
-import { NODE_LIMITS } from './program-forms.ts'
+import { NODE_LIMITS } from './program-limits.ts'
 
 const toolArtifact = (file: string) => optionalArtifactPath('wasm-os-tools', file)
 

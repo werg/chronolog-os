@@ -9,7 +9,8 @@
 //                  and readelf.
 import { casRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { withCasBatch } from './internal/util.ts'
-import { startFiles, toolLimits } from './wasi-package.ts'
+import { startFiles } from './start-files.ts'
+import { toolLimits } from './wasi-package.ts'
 
 import type { ContentAddressedStore } from '@chronolog/peer-session/kernel'
 export type ProgramLimits = import('./wasi-package.ts').ProgramLimits

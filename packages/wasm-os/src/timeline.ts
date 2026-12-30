@@ -35,7 +35,7 @@ export interface Moment {
 export type ComparableEntry = Partial<Omit<VfsEntry, 'kind'>> & { kind?: string, contentRef?: string | null }
 
 /** The topics whose commands are moments of the machine: drive, processes, windows, shell, database. */
-export const MACHINE_TOPICS = Object.freeze(['vfs', 'procs', 'wm', 'os/desktop', 'os/journals', 'db'])
+export const MACHINE_TOPICS = Object.freeze(['vfs', 'procs', 'wm', 'os/dev', 'os/desktop', 'os/journals', 'db'])
 
 const timeTravelError = (code: string, message: string) => Object.assign(new Error(message), { code })
 
@@ -350,6 +350,7 @@ export async function restoreFromPast(app: OsApp, past: PastMachine, root: strin
   const first = await submit(await build(true), id)
   // Pages of another size than the file's: the drive refuses, and the bytes go instead
   const result: RestoreResult = { operationId: id, created, replaced, kept, same: plan.same, operation: null, form: 'pages' }
+  let active = first
   let settled: ReturnType<typeof observeOperation> | null = null
   const materialized = () => {
     if (!settled) {
@@ -357,18 +358,23 @@ export async function restoreFromPast(app: OsApp, past: PastMachine, root: strin
         const done = await observeOperation(first)
         if (done?.outcome !== 'rejected' || done.rejectionCode !== 'vfs:page_size_mismatch') return done
         result.form = 'bytes'
-        const again = await submit(await build(false), id ? id + '.bytes' : null)
-        return observeOperation(again)
+        active = await submit(await build(false), id ? id + '.bytes' : null)
+        return observeOperation(active)
       })()
     }
     return settled
   }
-  // The session's operation as it is (its own fields and methods), but settling through the fallback
+  const finalized = async () => {
+    await materialized()
+    return 'finalized' in active && typeof active.finalized === 'function' ? active.finalized() : undefined
+  }
+  // The session's operation as it is (its own fields and methods), but settling and inspecting through the fallback
   result.operation = new Proxy(first, {
-    get(target, key) {
+    get(_target, key) {
       if (key === 'materialized') return materialized
-      const value = Reflect.get(target, key, target)
-      return typeof value === 'function' ? value.bind(target) : value
+      if (key === 'finalized') return finalized
+      const value = Reflect.get(active, key, active)
+      return typeof value === 'function' ? value.bind(active) : value
     },
   })
   return result

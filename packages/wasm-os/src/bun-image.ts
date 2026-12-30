@@ -3,7 +3,7 @@
 // commands would add 82 MB to the image.
 import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { withCasBatch } from './internal/util.ts'
-import { BUN_LIMITS } from './program-forms.ts'
+import { BUN_LIMITS } from './program-limits.ts'
 import { putWasiToolPackage, toolLimits } from './wasi-package.ts'
 
 import type { ContentAddressedStore } from '@chronolog/peer-session/kernel'

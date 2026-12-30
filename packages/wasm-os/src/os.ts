@@ -48,6 +48,7 @@ import {
 
 /** Everything a page can do works here too; what follows is only for Node. */
 export * from './os-browser.ts'
+export { openSandbox, normalizeDrivePath, toGuestPath } from './sandbox.ts'
 export { BUN_COMMANDS, BUN_IMAGE_FORMAT, BUN_LIMITS, bunImageIndex, bunImagePackages } from './bun-image.ts'
 export { imagePackages, PREINSTALLED_FORMAT, PYTHON_IMAGE_FORMAT, pythonImagePackages } from './preinstalled.ts'
 export {
@@ -71,7 +72,6 @@ import { toolJobFiles } from './optional-artifacts.ts'
 export * from './start-ahead.ts'
 import { openSandbox } from './sandbox.ts'
 import { REDUCERS } from './reducers.generated.ts'
-import { applyEnv, ENV_PRESETS } from './env.ts'
 import { checkNixCatalogue, NIX_CATALOGUE_MOUNT, putNixCatalogueMount } from './nix-catalogue.ts'
 import { computeImageCacheKey, defaultImageCacheDir, IMAGE_SOURCES, loadImageCasPack, saveImageCasPack } from './image-cache.ts'
 export { computeImageCacheKey, defaultImageCacheDir, loadImageCasPack, saveImageCasPack } from './image-cache.ts'
@@ -118,8 +118,14 @@ const imageCache: WeakMap<Cas, Map<string, Promise<unknown>>> = new WeakMap()
 const cached = <T>(cas: Cas, key: string, load: () => Promise<T>): Promise<T> => {
   let perCas = imageCache.get(cas)
   if (!perCas) imageCache.set(cas, perCas = new Map())
-  if (!perCas.has(key)) perCas.set(key, load())
-  return (perCas.get(key) as Promise<T>)
+  const existing = perCas.get(key)
+  if (existing !== undefined) return (existing as Promise<T>)
+  const promise = load().catch(error => {
+    if (perCas!.get(key) === promise) perCas!.delete(key)
+    throw error
+  })
+  perCas.set(key, promise)
+  return promise
 }
 /** An index of the image, or null where the image has not that part. */
 function installedIndex<T>(dir: string, name: string): T | null {
@@ -263,6 +269,20 @@ async function storeShellBuild(cas: Cas, shellBuilds: Record<string, string> | n
   if (files !== undefined) await storeImageBuilds(cas, roots.filter(root => existsSync(resolve(dir, 'artifacts', files, `${root}.wasm`))), { dir })
 }
 
+/** Store `chronolog-shell.wasm` and its `/pkg/sh` package once per `(cas, dir)` so `preinstalledPackages` and `osImageRoot` never hash or store the shell twice. */
+function storedShell(cas: Cas, dir: string) {
+  return cached(cas, `shell:${dir}`, async () => {
+    const shellBytes = new Uint8Array(readFileSync(SHELL_WASM_PATH))
+    const toolBuilds = installedToolBuilds(dir)
+    const [shellBlob, shellBuilds] = await Promise.all([
+      putBlobDag(cas, shellBytes, 'public'),
+      pinnedShellBuilds(toolBuilds, shellBytes),
+    ])
+    const shell = await putShellPackage(cas, casRef(shellBlob.hash), { builds: shellBuilds })
+    return { shell, shellBuilds }
+  })
+}
+
 /** The stored program of a starter package that stops where it waits (`job` in starter-packages.ts), or null. */
 export async function starterContinuation(cas: Cas, { job }: import('./starter-packages.ts').StarterPackage) {
   const files = job === undefined ? null : toolJobFiles(job)
@@ -292,24 +312,26 @@ async function defaultCodingPackages(cas: Cas, { toolBuilds = null }: { toolBuil
         : null
       blobs.set(spec.wasmPath, { ref: casRef((await putBlobDag(cas, bytes, 'public')).hash), limits, builds })
     }
-    let libRoot: CasRef | null = null
-    if (spec.libZipPath && existsSync(spec.libZipPath)) {
-      if (!libs.has(spec.libZipPath)) {
-        const entries = extractZipEntries(new Uint8Array(readFileSync(spec.libZipPath)))
-        libs.set(spec.libZipPath, Object.keys(entries).length > 0 ? (await putTreeDag(cas, entries, 'public')).ref : null)
-      }
-      libRoot = libs.get(spec.libZipPath) ?? null
+    if (spec.libZipPath && existsSync(spec.libZipPath) && !libs.has(spec.libZipPath)) {
+      const entries = extractZipEntries(new Uint8Array(readFileSync(spec.libZipPath)))
+      libs.set(spec.libZipPath, Object.keys(entries).length > 0 ? (await putTreeDag(cas, entries, 'public')).ref : null)
     }
+  }
+  await Promise.all(DEFAULT_CODING_STARTERS.map(async name => {
+    const spec = STARTER_PACKAGES[name]
+    if (!spec?.wasmPath || !existsSync(spec.wasmPath)) return
     const { ref, limits, builds } = (blobs.get(spec.wasmPath) as NonNullable<ReturnType<typeof blobs.get>>)
+    const libRoot = spec.libZipPath ? (libs.get(spec.libZipPath) ?? null) : null
     out[name] = (await putWasiToolPackage(cas, {
       name, version: spec.version ?? '0.1.0', wasmRef: ref, binName: name, libRoot,
       description: spec.description, limits, builds, continuation: await starterContinuation(cas, spec),
     })).ref
-  }
+  }))
   return out
 }
 
-const shippedNixCatalogue = () => checkNixCatalogue(JSON.parse(readFileSync(resolve(import.meta.dirname, 'nix-catalogue.json'), 'utf8')))
+let memoShippedCatalogue: ReturnType<typeof checkNixCatalogue> | null = null
+const shippedNixCatalogue = () => memoShippedCatalogue ??= checkNixCatalogue(JSON.parse(readFileSync(resolve(import.meta.dirname, 'nix-catalogue.json'), 'utf8')))
 
 export function preinstalledPackages(cas: Cas, { dir = PREINSTALLED_DIR }: ImageDir = {}): Promise<PackageRefs> {
   return cached(cas, `packages:${dir}`, async () => {
@@ -319,7 +341,7 @@ export function preinstalledPackages(cas: Cas, { dir = PREINSTALLED_DIR }: Image
     const clang = installedClangIndex(dir)
     const rust = installedRustIndex(dir)
     const toolBuilds = installedToolBuilds(dir)
-    const [codingPkgs, clangPkgs, rustPkgs, nodePkgs, bunPkgs, pythonPkgs, commands] = await Promise.all([
+    const [codingPkgs, clangPkgs, rustPkgs, nodePkgs, bunPkgs, pythonPkgs, commands, { shell }] = await Promise.all([
       defaultCodingPackages(cas, { toolBuilds }),
       clang ? clangImagePackages(cas, { index: clang, readFile }) : Promise.resolve({}),
       rust ? rustImagePackages(cas, { index: rust, readFile }) : Promise.resolve({}),
@@ -327,14 +349,9 @@ export function preinstalledPackages(cas: Cas, { dir = PREINSTALLED_DIR }: Image
       installedBunIndex(dir) ? preinstalledBun(cas, { dir }).then(bun => bun.packages) : Promise.resolve({}),
       existsSync(resolve(dir, 'python.json')) ? preinstalledPython(cas, { dir }).then(python => python.packages) : Promise.resolve({}),
       imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), readFile, toolBuilds }),
+      storedShell(cas, dir),
     ])
     const image = { ...codingPkgs, ...clangPkgs, ...rustPkgs, ...nodePkgs, ...bunPkgs, ...pythonPkgs, ...commands }
-    const shellBytes = new Uint8Array(readFileSync(SHELL_WASM_PATH))
-    const [shellBlob, shellBuilds] = await Promise.all([
-      putBlobDag(cas, shellBytes, 'public'),
-      pinnedShellBuilds(toolBuilds, shellBytes),
-    ])
-    const shell = await putShellPackage(cas, casRef(shellBlob.hash), { builds: shellBuilds })
     return {
       // `sh` as well: a job mounts this image alone, and its programs start a shell by that name (`npm run`, `system()`)
       ...Object.fromEntries(['sh', ...SHELL_COMMANDS].map(name => [name, shell])),
@@ -480,14 +497,12 @@ export type ImageCacheOptions = { imageCache?: boolean, cacheDir?: string | null
  */
 export function osImageRoot(cas: Cas, { dir = PREINSTALLED_DIR, imageCache: useDiskCache = true, cacheDir }: ImageDir & ImageCacheOptions = {}): Promise<StoredImageRoot> {
   const diskEnabled = useDiskCache !== false && (cacheDir !== undefined ? cacheDir !== null : defaultImageCacheDir() !== null)
-  return cached(cas, `root:${dir}`, async () => {
+  return cached(cas, `root:${dir}:${diskEnabled ? (cacheDir ?? 'default') : 'nocache'}`, async () => {
     const cacheKey = diskEnabled ? imageCacheKey(dir) : null
     const hit = diskEnabled ? await preparedRoot(cas, dir, cacheDir) : null
     if (hit) return hit
-    const [image, jobs] = await Promise.all([preinstalledImage(cas, { dir }), jobsFromFiles(cas, dir)])
-    const shellBytes = new Uint8Array(readFileSync(SHELL_WASM_PATH))
-    const shellBuilds = await pinnedShellBuilds(installedToolBuilds(dir), shellBytes)
-    const [host] = await Promise.all([installOsHostFromBytes(cas, { shellWasmBytes: shellBytes, shellBuilds, image }), storeShellBuild(cas, shellBuilds, dir)])
+    const [image, jobs, { shell, shellBuilds }] = await Promise.all([preinstalledImage(cas, { dir }), jobsFromFiles(cas, dir), storedShell(cas, dir)])
+    const [host] = await Promise.all([installOsHostFromBytes(cas, { shell, image }), storeShellBuild(cas, shellBuilds, dir)])
     const root = { image, shell: host.shell, descriptor: host.descriptor, jobs, programs: Object.keys(await readWasiImage(cas, image, 'public')).sort() }
     const built = { ...root, ref: await putOsImageRoot(cas, root), builds: await pinnedBuildRoots(cas, image, host.shell) }
     if (cacheKey) await saveImageCasPack(cas, cacheKey, built, ...(cacheDir !== undefined ? [{ cacheDir }] : []))
@@ -517,8 +532,11 @@ async function pinnedBuildRoots(cas: Cas, image: CasRef, shell: CasRef | null = 
   const roots: Set<string> = new Set()
   const refs = new Set(Object.values(await readWasiImage(cas, image, 'public')))
   if (shell !== null) refs.add(shell)
-  for (const ref of refs) {
-    const node = await cas.get(ref.slice('cas:sha256-'.length), 'public')
+  const hashes = [...refs].map(ref => ref.slice('cas:sha256-'.length))
+  const nodes = typeof cas.getMany === 'function'
+    ? await cas.getMany(hashes, 'public', { view: true })
+    : await Promise.all(hashes.map(h => cas.get(h, 'public')))
+  for (const node of nodes) {
     let pkg: ReturnType<typeof decodePackageNode> | null = null
     try { pkg = node === null ? null : decodePackageNode(node.bytes) } catch { pkg = null }
     for (const build of Object.values(pkg?.tool?.builds ?? {})) roots.add(build.slice('cas:sha256-'.length))
@@ -558,10 +576,16 @@ export async function storeImageBuilds(cas: Cas, roots: readonly string[], { dir
       return putWasmContinuationProgram(cas, readContinuationFile(JSON.parse(new TextDecoder().decode(read(`${file}.json`))), read(`${file}.wasm`), file), 'public')
     } })
   }
+  const candidates = roots.filter(root => builds.has(root))
+  const loaded = candidates.length > 0 && typeof cas.ensureLoadedMany === 'function'
+    ? await cas.ensureLoadedMany(candidates, 'public')
+    : null
   const stored: string[] = []
-  for (const root of roots) {
-    const build = builds.get(root)
-    if (build === undefined || await cas.get(root, 'public') !== null) continue
+  for (let i = 0; i < candidates.length; i++) {
+    const root = candidates[i]!
+    const build = builds.get(root)!
+    const held = loaded !== null ? loaded[i] === true : await cas.get(root, 'public') !== null
+    if (held) continue
     if (await build.store() !== casRef(root)) throw new Error(`IMAGE_BUILD_MISMATCH:${build.key}`)
     stored.push(root)
   }
@@ -613,7 +637,14 @@ export async function installOsHost(cas: Cas, { packages, shellWasmBytes = null,
     return root !== null ? { ...host, jobs: root.jobs, programs: root.programs, osImage: root.ref }
       : { ...host, jobs: {}, programs: Object.keys(packages ?? {}), ...(own.image !== undefined ? { packagesImage: own.image } : {}) }
   })()
-  if (useCache) installed.set(cas, promise)
+  if (useCache) {
+    const guarded = promise.catch(error => {
+      if (installed.get(cas) === guarded) installed.delete(cas)
+      throw error
+    })
+    installed.set(cas, guarded)
+    return guarded
+  }
   return promise
 }
 
@@ -703,7 +734,7 @@ function imageIndexes() {
     buildManifests[`${program}.continuation.wasm`] = { moduleHash: manifest.moduleHash ?? null, sourceHash: manifest.sourceHash ?? null }
   }
   return {
-    preinstalled: read('preinstalled.json'), python: read('python.json'), clang: installedClangIndex(PREINSTALLED_DIR), rust: installedRustIndex(PREINSTALLED_DIR), node: installedNodeIndex(PREINSTALLED_DIR), jobs,
+    preinstalled: read('preinstalled.json'), python: read('python.json'), clang: installedClangIndex(PREINSTALLED_DIR), rust: installedRustIndex(PREINSTALLED_DIR), node: installedNodeIndex(PREINSTALLED_DIR), bun: installedBunIndex(PREINSTALLED_DIR), jobs,
     toolBuilds: read('tool-builds.json'),
     builds: buildManifests,
     nixCatalogue: shippedNixCatalogue().root,
@@ -870,54 +901,6 @@ export function prepareOsServiceBindings(app: Pick<OsBindApp, 'cas' | 'session'>
   return prepareOsServiceBindingsFromBytes(app, { ...options, accountsTopic })
 }
 
-export interface InstallOsPackageOptions {
-  name: string // the OS's
-  pkgName: string
-  operationId?: string
-  wasmBytes?: Uint8Array | null // the program, or `ref`
-  ref?: CasRef | null
-  description?: string | null
-  schema?: JsonObject | null
-}
-/**
- * Hot-install a raw `.wasm` binary (or `chronolog-pkg/v1` ref) as `/pkg/<pkgName>` on `os/<name>`.
- * Zero reboots, zero topic rebinds, immediately available across all replicas.
- */
-export async function installOsPackage(app: OsApp & Pick<Session, 'cas' | 'sync'>, {
-  name,
-  pkgName,
-  operationId,
-  wasmBytes = null,
-  ref = null,
-  description = null,
-  schema = null,
-}: InstallOsPackageOptions = ({} as InstallOsPackageOptions)) {
-  const topic = osTopic(name)
-  let pkgRef = ref
-  if (pkgRef === null) {
-    if (!(wasmBytes instanceof Uint8Array)) throw new Error('OS_PACKAGE_BYTES_OR_REF_REQUIRED')
-    const { hash } = await putBlobDag(app.cas, wasmBytes, 'public')
-    pkgRef = casRef(hash)
-  }
-  const hash = pkgRef.slice('cas:sha256-'.length)
-  const { accepted, reason } = await write(app, {
-    operationId,
-    updates: [{
-      topic,
-      command: 'installPackage',
-      input: {
-        name: pkgName,
-        ref: pkgRef,
-        ...(description !== null ? { description } : {}),
-        ...(schema !== null ? { schema } : {}),
-      },
-    }],
-    content: [hash],
-  })
-  if (!accepted) throw new Error(`OS_INSTALL_PACKAGE_REFUSED:${reason}`)
-  return { name: pkgName, ref: pkgRef }
-}
-
 /** Query the unified `chronolog-tool/v1` contract descriptor for `os/<name>`. */
 export async function describeOs(app: OsApp, { name }: { name: string }): Promise<OsDescription> {
   return (await app.query(osTopic(name), { query: 'describe' }) as OsDescription)
@@ -926,7 +909,7 @@ export async function describeOs(app: OsApp, { name }: { name: string }): Promis
 /**
  * One-call Node bootstrap for an agentic P2P coding sandbox: ensures the default OS (`os/<name>`)
  * is created and bound if not already present, optionally converges an environment preset (such as
- * `'coding'` or `'data-science'`), and returns an opened `openSandbox()` handle. The options it
+ * `'coding'` or `'data'`), and returns an opened `openSandbox()` handle. The options it
  * does not read itself go to `createOs`.
  */
 export async function createSandbox(app: OsBindApp & OsApp, {
@@ -939,7 +922,7 @@ export async function createSandbox(app: OsBindApp & OsApp, {
   caughtUp = true,
   ...osOptions
 }: Omit<CreateOsOptions, 'name'> & { name?: string, preset?: string | import('./env.ts').EnvManifest | null,
-   envOptions?: Omit<Partial<Parameters<typeof applyEnv>[1]>, 'lock' | 'manifest'>, latency?: boolean, caughtUp?: boolean } = {}) {
+   envOptions?: Omit<Partial<Parameters<typeof import('./env.ts').applyEnv>[1]>, 'lock' | 'manifest'>, latency?: boolean, caughtUp?: boolean } = {}) {
   const topic = osTopic(name)
   const bindings = app?.session?.authority?.latest?.()?.registers?.bindings
   const bound = bindings instanceof Map ? bindings.has(topic) : false
@@ -947,6 +930,7 @@ export async function createSandbox(app: OsBindApp & OsApp, {
     await createOs(app, { name, drive, procs, ...osOptions })
   }
   if (preset !== null && preset !== undefined) {
+    const { applyEnv, ENV_PRESETS } = await import('./env.ts')
     const manifest = typeof preset === 'string' ? (ENV_PRESETS as Record<string, import('./env.ts').EnvManifest | undefined>)[preset] : preset
     if (!manifest) {
       throw Object.assign(new Error(`Unknown sandbox preset: ${typeof preset === 'string' ? preset : JSON.stringify(preset)}`), { code: 'SANDBOX_UNKNOWN_PRESET' })

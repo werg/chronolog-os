@@ -119,9 +119,9 @@ function hashFileIfExists(hash: import('node:crypto').Hash, label: string, path:
 
 /** What decides an image besides the files that its indexes name: the modules that store and bind it, and what Python starts with. */
 export const IMAGE_SOURCES = Object.freeze([
-  'os.mjs', 'os-browser.mjs', 'os-topic.mjs', 'accounts.mjs', 'processes.mjs', 'preinstalled.mjs', 'program-forms.mjs', 'continuation-file.mjs',
-  'clang-image.mjs', 'rust-image.mjs', 'node-image.mjs', 'jobs.mjs', 'nix-catalogue.mjs', 'wasi-package.mjs',
-  'cpython.mjs', 'starter-packages.mjs', 'effect-jobs.mjs', 'start-files.generated.mjs',
+  'os.mjs', 'os-browser.mjs', 'os-name.mjs', 'os-topic.mjs', 'accounts.mjs', 'processes.mjs', 'preinstalled.mjs', 'program-forms.mjs', 'program-limits.mjs', 'continuation-file.mjs',
+  'clang-image.mjs', 'rust-image.mjs', 'node-image.mjs', 'bun-image.mjs', 'jobs.mjs', 'nix-catalogue.mjs', 'wasi-package.mjs',
+  'cpython.mjs', 'starter-packages.mjs', 'effect-jobs.mjs', 'start-files.mjs', 'start-files.generated.mjs',
   'chronolog.py', 'chronolog_ipython.py', 'chronolog_kernel.py', 'chronolog_pip.py',
   'sitecustomize.py', 'chronolog_pytest.py', 'chronolog_hot.py', 'chronolog_jit.py', 'chronolog_kernels.py', 'chronolog_adapt.py',
 ])
@@ -140,15 +140,16 @@ export interface ComputeImageCacheKeyOptions {
 export function computeImageCacheKey({ dir, shellWasmPath, osTopicPath, accountsPath }: ComputeImageCacheKeyOptions) {
   const hash = createHash('sha256')
   hash.update(IMAGE_CAS_PACK_FORMAT + '\0')
+  let jobsBytes: Buffer | null = null
   for (const name of existsSync(dir) ? readdirSync(dir).filter(file => file.endsWith('.json') && file !== 'package.json').sort() : []) {
     const bytes = hashFileIfExists(hash, name, resolve(dir, name))
+    if (name === 'jobs.json') jobsBytes = bytes
     try {
       // A toolchain that is named and not fetched is not in the image
       const at = (JSON.parse(bytes!.toString('utf8')) as { dir?: unknown } | null)?.dir
       if (typeof at === 'string') hash.update(`installed:${existsSync(resolve(dir, 'artifacts', at))}\0`)
     } catch { /* Its bytes are in the key */ }
   }
-  const jobsBytes = hashFileIfExists(hash, 'jobs', resolve(dir, 'jobs.json'))
   if (jobsBytes) {
     try {
       const jobs = JSON.parse(jobsBytes.toString('utf8'))
@@ -164,13 +165,12 @@ export function computeImageCacheKey({ dir, shellWasmPath, osTopicPath, accounts
     } catch {}
   }
   hashFileIfExists(hash, 'shell', shellWasmPath)
-  hashFileIfExists(hash, 'osTopic', osTopicPath)
-  hashFileIfExists(hash, 'accounts', accountsPath)
   const srcDir = dirname(osTopicPath)
   const srcExt = osTopicPath.endsWith('.ts') ? '.ts' : osTopicPath.endsWith('.mjs') ? '.mjs' : '.js'
+  const customPaths: Record<string, string> = { 'os-topic.mjs': osTopicPath, 'accounts.mjs': accountsPath }
   for (const name of [...IMAGE_SOURCES, 'nix-catalogue.json']) {
-    const file = name.endsWith('.mjs') ? name.slice(0, -4) + srcExt : name
-    hashFileIfExists(hash, `src:${name}`, resolve(srcDir, file))
+    const file = customPaths[name] ?? resolve(srcDir, name.endsWith('.mjs') ? name.slice(0, -4) + srcExt : name)
+    hashFileIfExists(hash, `src:${name}`, file)
   }
   for (const name of Object.keys(STARTER_PACKAGES).sort()) {
     const spec = STARTER_PACKAGES[name]
@@ -308,9 +308,14 @@ export async function saveImageCasPack(cas: ContentAddressedStore, key: string, 
   try {
     // A pinned build the store lacks (a prebuilt tool build, which preparation pins without
     // storing: storeOsImageBuilds) is left out, not a reason to keep no pack.
+    const buildCandidates = (Array.isArray(root.builds) ? root.builds : []).filter(h => HEX64.test(h))
+    const loadedBuilds = buildCandidates.length > 0 && typeof cas.ensureLoadedMany === 'function'
+      ? await cas.ensureLoadedMany(buildCandidates, 'public')
+      : null
     const builds: string[] = []
-    for (const h of Array.isArray(root.builds) ? root.builds : []) {
-      if (HEX64.test(h) && await cas.get(h, 'public') !== null) builds.push(h)
+    for (let i = 0; i < buildCandidates.length; i++) {
+      const h = buildCandidates[i]!
+      if (loadedBuilds !== null ? loadedBuilds[i] === true : await cas.get(h, 'public') !== null) builds.push(h)
     }
     const roots = [root.ref.slice('cas:sha256-'.length), ...builds].filter(h => HEX64.test(h))
     // The store's own stored bodies, as it holds them, neither hashed nor decoded again: this

@@ -16,7 +16,8 @@ export async function tryAhead(app: Pick<OsApp, 'simulate'>, updates: LogTopicUp
 
 /**
  * Start `argv` of `os/<name>` ahead, with what its launch (`execOnOs`) will name: a launch with another
- * terminal size, directory or environment is another start. Whether that launch would be taken.
+ * terminal size, directory or environment is another start. Pass the planned `pid` when starting a
+ * shell on `proc-tree/` so `CHRONOLOG_PROCESS` matches the real launch. Whether that launch would be taken.
  */
-export const startAhead = (app: Pick<OsApp, 'simulate'>, { signal, ...launch }: Omit<LaunchOptions, 'pid'> & { signal?: AbortSignal | null }): Promise<boolean> =>
-  tryAhead(app, launchUpdates({ ...launch, pid: `ahead-${globalThis.crypto.randomUUID()}` }), { signal })
+export const startAhead = (app: Pick<OsApp, 'simulate'>, { signal, pid = `ahead-${globalThis.crypto.randomUUID()}`, ...launch }: Omit<LaunchOptions, 'pid'> & { pid?: string, signal?: AbortSignal | null }): Promise<boolean> =>
+  tryAhead(app, launchUpdates({ ...launch, pid }), { signal })

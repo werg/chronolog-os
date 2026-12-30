@@ -129,8 +129,15 @@ export function createControlSurface({ root = document, onAction, settleMs = 80 
       for (const node of foundRoots) {
         if (watched.has(node)) continue;
         for (const event of ['input', 'change', 'click']) node.addEventListener(event, capture, true);
+        let refreshScheduled = false;
         const observer = new browser.MutationObserver(() => {
-          try { getRecords({ attach: true }); } catch { /* The next explicit read reports the bounds. */ }
+          if (refreshScheduled) return;
+          refreshScheduled = true;
+          queueMicrotask(() => {
+            refreshScheduled = false;
+            if (!watched.has(node)) return;
+            try { getRecords({ attach: true }); } catch { /* The next explicit read reports the bounds. */ }
+          });
         });
         observer.observe(node, { childList: true, subtree: true });
         watched.set(node, observer);

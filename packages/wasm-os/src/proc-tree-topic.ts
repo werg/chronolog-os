@@ -387,14 +387,18 @@ function passSignals(result: ProcOutcome, tx: ProcTx, ctx: ProcContext): ProcOut
   if (sent === null) return refuse('invalid_signal')
   const here = tx.updates[tx.updateIndex]?.topic, own = sent.filter(({ topic }) => topic === here).flatMap(({ commands }) => commands)
   let { state } = result
+  const events = [...(result.events ?? [])]
+  const extraApplies: (readonly SentCommands[] | undefined)[] = [sent.filter(({ topic }) => topic !== here)]
   for (const { arguments: args } of own) {
     if (!liveProc(procOf(state, args.pid))) continue
     const signalled = reduceProc(state, { ...tx, payload: { ...args, action: 'signal' } }, ctx)
     if (!signalled.ok) return signalled
     ;({ state } = signalled)
+    events.push(...(signalled.events ?? []))
+    if (signalled.applies?.length) extraApplies.push(signalled.applies)
   }
-  const { applies: _, ...rest } = result, applies = sent.filter(({ topic }) => topic !== here)
-  return { ...rest, state, ...(applies.length > 0 ? { applies } : {}) }
+  const { applies: _, ...rest } = result
+  return { ...rest, state, events, ...sentBy(extraApplies) }
 }
 
 /** The processes that ran in this part, which wrote files, name the step (`savedStep`). */

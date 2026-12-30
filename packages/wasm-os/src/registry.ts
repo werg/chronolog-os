@@ -7,10 +7,10 @@
 
 import { observeOperation, submitOperation } from './operation.ts'
 import { principalOf } from './principal.ts'
-import { createHash } from 'node:crypto'
+import { bytesToHex, sha256Sync, utf8 } from '@chronolog/peer-session/canonical'
 import { parseCasRef, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { assertMount, ensurePackages } from './converge.ts'
-import { installOsPackage } from './os.ts'
+import { installOsPackage } from './os-browser.ts'
 import { releaseRevoked, verifyRelease } from './release-trust.ts'
 import { putWasiToolPackage } from './wasi-package.ts'
 
@@ -171,7 +171,7 @@ async function settlePublication(app: Session, op: LogOperation, { topic, name, 
 
 /** The stable operation id of this device's publish of one release (`app.operations.get`). */
 export function publishOperationId({ topic, name, version, pkgRef }: PublicationKey) {
-  return 'registry-publish:' + createHash('sha256').update(JSON.stringify([topic, name, version, pkgRef])).digest('hex').slice(0, 48)
+  return 'registry-publish:' + bytesToHex(sha256Sync(utf8(JSON.stringify([topic, name, version, pkgRef])))).slice(0, 48)
 }
 
 /**

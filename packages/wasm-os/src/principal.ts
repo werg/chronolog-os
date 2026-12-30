@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 // How the log names whoever signs: what a program sees as `tx.author`, what a release or a drive entry
 // records and what a grant names is the id of a key, not the key.
-import { deviceSubjectOf } from '@chronolog/peer-session/rules'
+import { principalOf as canonicalPrincipalOf } from '@chronolog/peer-session/canonical'
 import type { OsApp } from './shapes.ts'
 
 /**
  * The id of a key; an id stays as it is. A session has its own as `app.id`, a tab's client only
  * `app.publicKeyHex`.
  */
-export const principalOf = (keyOrId: string | undefined): string => deviceSubjectOf((keyOrId as string)).slice('pid:'.length)
+export const principalOf = (keyOrId: string | undefined): string => canonicalPrincipalOf((keyOrId as string))
 
 /**
  * The account that what this device signs counts for, as a process's `owner` and `waitsFor` name it: the one it

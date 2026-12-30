@@ -26,17 +26,25 @@ const SRC = join(WASM_OS, 'src')
 const NEW_IMAGE = 'the workflow "OS image" makes one from the pushed commit, `node scripts/image.ts build` one here, with Nix'
 const sha256Hex = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
-/** Recursively check whether a module graph under `SRC` imports any `node:*` builtin. */
+/** Recursively check whether a module graph under `SRC` imports any `node:*` builtin (static, bare, or dynamic). */
 function findNodeImports(entryFile: string, visited = new Set()) {
   const abs = resolve(entryFile)
   if (visited.has(abs) || !existsSync(abs)) return []
   visited.add(abs)
   const text = readFileSync(abs, 'utf8')
   const hits: string[] = []
+  const specs = new Set<string>()
   // `import type` is gone in what a browser gets
   for (const match of text.matchAll(/^(?:import|export)\s+(?!type\b)[^'"]*?\bfrom\s+['"]([^'"]+)['"]/gmu)) {
-    const spec = match[1]
-    if (!spec) continue
+    if (match[1]) specs.add(match[1])
+  }
+  for (const match of text.matchAll(/^import\s+['"]([^'"]+)['"]/gmu)) {
+    if (match[1]) specs.add(match[1])
+  }
+  for (const match of text.matchAll(/\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/gu)) {
+    if (match[1]) specs.add(match[1])
+  }
+  for (const spec of specs) {
     if (spec.startsWith('node:')) hits.push(`${abs}: ${spec}`)
     else if (spec.startsWith('./') || spec.startsWith('../')) {
       hits.push(...findNodeImports(resolve(dirname(abs), spec), visited))
@@ -110,10 +118,17 @@ export async function checkBarrelsAndDocs() {
   assert.deepEqual(extraDocs, [], `packages/wasm-os/README.md documents non-existent exports: ${extraDocs.join(', ')}`)
 
   const barrels = [
-    { file: 'procs.ts', subpath: './procs', browserSafe: false },
+    { file: 'procs.ts', subpath: './procs', browserSafe: true },
     { file: 'notebook.ts', subpath: './notebook', browserSafe: true },
     { file: 'verify.ts', subpath: './verify', browserSafe: true },
   ]
+  const nodeOnlyExports = new Set(['.', './packages', './env', './oci', './nix-catalogue-node', './interactive-apps', './package.json', './registry'])
+  for (const [subpath, target] of Object.entries(pkg.exports) as [string, string | { default: string }][]) {
+    if (nodeOnlyExports.has(subpath) || typeof target === 'string') continue
+    const srcFile = join(SRC, target.default.replace(/^\.\/dist\//u, '').replace(/\.js$/u, '.ts'))
+    const nodeImports = findNodeImports(srcFile)
+    assert.deepEqual(nodeImports, [], `${subpath} must be browser-safe but imports node:*: ${nodeImports.join('; ')}`)
+  }
   for (const { file, subpath, browserSafe } of barrels) {
     const abs = join(SRC, file)
     const text = readFileSync(abs, 'utf8')

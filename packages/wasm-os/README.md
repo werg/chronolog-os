@@ -604,6 +604,7 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 |---|---|
 | `@chronolog/wasm-os` | Node host API (`createOs`, `upgradeOs`, `runOnOs`, `createSandbox`, `bindOsServices`, `osImageRoot`) |
 | `@chronolog/wasm-os/browser` | Browser / Workers-safe helpers (zero `node:*` imports) |
+| `@chronolog/wasm-os/settlement` | Zero-session leaf for OS topic names and settlement policies (`osTopic`, `OWNER_SETTLEMENT`, `osSettlement`) |
 | `@chronolog/wasm-os/sandbox` | Browser-safe high-level Agentic P2P Coding Sandbox SDK (`openSandbox`, VFS helpers, speculative forks, `agentTools`) |
 | `@chronolog/wasm-os/accounts` | Account principal helpers, `sudoView`, and fuel/limit constants (`MEMBER_MAX_FUEL`, etc.) |
 | `@chronolog/wasm-os/packages` | Optional `/pkg/*` starter artifact resolution & `installStarterPackages` |
@@ -623,7 +624,8 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/provenance` | Browser-safe file and run provenance queries (`runProvenance`, `pathProvenance`, `fileHistory`) |
 | `@chronolog/wasm-os/fork` | O(1) `forkComputer` (VFS + SQL + Git + suspended `proc-tree`) |
 | `@chronolog/wasm-os/timeline` | The machine's moments (`machineMoments`), the machine at one of them (`openPast`), restoring a file or folder from it (`restoreFromPast`) and the difference between two machines (`diffMachines`) |
-| `@chronolog/wasm-os/procs` | Cohesive process-tree entrypoint re-exporting `proc-tree`, `interactive-apps`, `start-ahead`, `proc-coprocessor`, `slice-fuel`, `proc-interactions`, `jobs`, `effect-jobs`, `typed-input`, `continuation-file`, `run-output`, `stopped`, `step-refusals`, `http`, `interaction`, `control-surface`, and `persistent-surface` |
+| `@chronolog/wasm-os/procs` | Browser-safe cohesive process-tree entrypoint re-exporting `proc-tree`, `start-ahead`, `proc-coprocessor`, `slice-fuel`, `proc-interactions`, `jobs`, `effect-jobs`, `typed-input`, `continuation-file`, `run-output`, `stopped`, `step-refusals`, `http`, `interaction`, `control-surface`, and `persistent-surface` |
+| `@chronolog/wasm-os/interactive-apps` | Node loader for optional precompiled interactive apps from `@chronolog/wasm-os-apps` (`INTERACTIVE_APPS`, `readInteractiveAppProgram`) |
 | `@chronolog/wasm-os/live-session` | A page's side of a process that runs live: `openLiveSession` (`onEnd`: the process ended, by a signal say), seats (`takeSeat`, `leaveSeat`), `openLiveProcessIn`, `liveTree` |
 | `@chronolog/wasm-os/live-lines` | The lines by which a game or a simulation is told its ticks and answers with pictures, events and digests: `liveLines` and what reads the answers |
 | `@chronolog/wasm-os/live-process` | The worker's side: `serveLiveProcesses()` runs the process between two commands of the log, with nothing signed or stored |
@@ -639,6 +641,8 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/run-output` | Browser-safe streaming/truncated process output readers (`followOutput`, `stepOutputReader`, `readRunOutput`) |
 | `@chronolog/wasm-os/stopped` | Browser-safe inspection and moderation for commands that stopped a fold (`stoppedCommands`, `takeBackCommand`) |
 | `@chronolog/wasm-os/step-refusals` | Browser-safe backoff and retry classification for refused process steps (`stepRefusals`, `failsAlways`, `overBudget`), and what a step has to find (`stepFence`) |
+| `@chronolog/wasm-os/slice-fuel` | Zero-session browser-safe adaptive process quantum sizing (`sliceFuel`, `MAX_SLICE_FUEL`, `MIN_SLICE_FUEL`) |
+| `@chronolog/wasm-os/waits-for` | Zero-dep browser-safe predicate checking whether a live process waits for an account (`waitsForAccount`) |
 | `@chronolog/wasm-os/notebook` | Browser-safe cohesive notebook entrypoint re-exporting `notebook-kernel` and `notebook-outputs` |
 | `@chronolog/wasm-os/notebook-kernel` | Browser-safe shared CPython notebook kernel protocol and lifecycle helpers |
 | `@chronolog/wasm-os/notebook-outputs` | Browser-safe notebook output files: plots stored on the shared drive by sha256 and read back when shown |
@@ -658,6 +662,7 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/drive-watch` | `createDriveWatch(app, { mine })` wakes programs that watch the drive (`fs.watch`, inotify) when somebody changes what they watch |
 | `@chronolog/wasm-os/run-record` | Records of runs: `recordsOf`, `exportRun` and `checkRun`, with which anybody can run one again without the log and compare |
 | `@chronolog/wasm-os/shapes` | Shared JSDoc/TypeScript type definitions only (no runtime exports) |
+| `@chronolog/wasm-os/package.json` | Package manifest metadata |
 
 See the [sandbox guide](../../docs/AGENTIC_SANDBOX_GUIDE.md) for CPython,
 mediated HTTP and preview publication. The [specialty

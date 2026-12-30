@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-// Host review boundary between guest build products and immutable public tools.
-import { createHash } from 'node:crypto'
+// Browser-safe host review boundary between guest build products and immutable public tools.
 import { assertMount } from './converge.ts'
-import { installOsPackage, osTopic } from './os.ts'
+import { sha256Hex } from './internal/util.ts'
+import { installOsPackage } from './os-browser.ts'
+import { osTopic } from './os-name.ts'
 import { readDriveFile } from './drive-read.ts'
-import { putWasiToolPackage } from './registry.ts'
+import { putWasiToolPackage } from './wasi-package.ts'
 import { admitWasmProgram } from './wasm-admit.ts'
 
 export type Session = import('./shapes.ts').Session
@@ -43,7 +44,7 @@ export async function installOsPackageFromVfs(app: Session, {
   } finally {
     view.release()
   }
-  if (createHash('sha256').update(bytes).digest('hex') !== sha256) throw new Error('OS_BUILD_DIGEST_MISMATCH')
+  if (await sha256Hex(bytes) !== sha256) throw new Error('OS_BUILD_DIGEST_MISMATCH')
   // A program with exceptions or threads runs lowered to plain Wasm (Chronolog's wasi-proc-v3), so it is
   // checked the way it will run.
   try {

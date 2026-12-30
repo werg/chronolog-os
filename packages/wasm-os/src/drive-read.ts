@@ -60,18 +60,32 @@ export async function readDriveFile(app: BlobApp, query: DriveQuery, drive: stri
   }
   const { size, version, pageRoot, ref } = want
   if (!isCount(size)) throw new Error(changed)
+  const checkPart = (part: VfsRange | null, offset: number, length: number): part is VfsRange =>
+    part !== null && part.size === size && part.offset === offset && part.length === length &&
+    (version === undefined || (part.version === version && (part.pageRoot ?? null) === (pageRoot ?? null) &&
+      (!pageRoot ? part.ref === ref : true)))
+  const firstLength = Math.min(partBytes, size)
+  const first = await readDriveRange(app, query, drive, { path, offset: 0, length: firstLength }, blobs)
+  if (!checkPart(first, 0, firstLength) || typeof first.base64 !== 'string') throw new Error(changed)
+  // A file stored by reference already has its whole verified blob cached in `blobs` after `readDriveRange(0)`.
+  // Return a fresh copy directly instead of issuing O(size / partBytes) redundant VFS queries + base64 round-trips.
+  if (!first.pageRoot && typeof first.ref === 'string') {
+    const whole = blobs.get(first.ref)
+    if (whole && whole.byteLength === size) return new Uint8Array(whole)
+  }
   const bytes = new Uint8Array(size)
+  const firstDecoded = base64ToBytes(first.base64)
+  if (firstDecoded.length !== firstLength) throw new Error(changed)
+  bytes.set(firstDecoded, 0)
+  if (size <= partBytes) return bytes
   const readPart = async (offset: number) => {
     const length = Math.min(partBytes, size - offset)
     const part = await readDriveRange(app, query, drive, { path, offset, length }, blobs)
-    if (part?.size !== size || part.offset !== offset || part.length !== length || typeof part.base64 !== 'string' ||
-        (version !== undefined && (part.version !== version || (part.pageRoot ?? null) !== (pageRoot ?? null) ||
-          (!pageRoot && part.ref !== ref)))) throw new Error(changed)
+    if (!checkPart(part, offset, length) || typeof part.base64 !== 'string') throw new Error(changed)
     const decoded = base64ToBytes(part.base64)
     if (decoded.length !== length) throw new Error(changed)
     bytes.set(decoded, offset)
   }
-  await readPart(0)
   const rest: number[] = []
   for (let offset = partBytes; offset < size; offset += partBytes) rest.push(offset)
   await Promise.all(rest.map(readPart))

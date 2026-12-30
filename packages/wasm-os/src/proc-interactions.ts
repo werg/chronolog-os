@@ -3,6 +3,9 @@
 // process submission preparation, terminal foreground job updates, and room permission rules.
 // Presentation, window managers, and browser retry journals stay in the host application.
 import { operation } from './operation.ts'
+import { processRefusal } from './proc-errors.ts'
+
+export { processRefusal }
 
 import type { CommandUpdate, ExpectedProcess, LogTopicUpdate, ProcPermissions, ProcRecord, ProcStep, ProcTreeState, ProcView, SentCommands, StagedCommand, Tty, VfsEntry } from './shapes.ts'
 import type { StepExpectation } from './proc-tree-topic.ts'
@@ -46,10 +49,6 @@ export function sameProcBasis(left: ProcBasis, right: ProcBasis) {
 }
 const success = (result: { outcome?: string } | null | undefined) => result?.outcome === 'accepted'
 
-export function processRefusal(reason: string): Error & { outcome: 'rejected' } {
-  return Object.assign(new Error(reason), { outcome: ('rejected' as const) })
-}
-
 export function processNotSent(error: unknown) {
   return Object.assign(new Error((error as Error | null)?.message ?? 'Process input was not sent.', { cause: error }), { unsent: true })
 }
@@ -88,7 +87,7 @@ function sameFileGuard(left: FileGuard | null, right: FileGuard | null) {
 
 // The drive takes the process's actual writes right after the step, and ignores their own basedOnReads.
 // Guard those paths (including missing files) in the same operation, before the step.
-export function guardSave(commands: readonly StagedCommand[], expected: DriveReads | null | undefined, reads: DriveReads | null | undefined): CommandUpdate {
+export function guardSave(commands: readonly StagedCommand[], expected: DriveReads | null | undefined, reads: DriveReads | null | undefined, drive = 'vfs'): CommandUpdate {
   if (!expected || !reads) throw processRefusal('vfs:stale_read')
   const basedOnReads: Record<string, FileGuard | null> = {}
   for (const staged of commands) {
@@ -110,7 +109,7 @@ export function guardSave(commands: readonly StagedCommand[], expected: DriveRea
       }
     }
   }
-  return { topic: 'vfs', command: 'assertReads', input: { command: 'assertReads', arguments: { basedOnReads } } }
+  return { topic: drive, command: 'assertReads', input: { command: 'assertReads', arguments: { basedOnReads } } }
 }
 
 export function guardProcessInput(updates: readonly CommandUpdate[], { pid, proc, topic }: { pid: string, proc: ProcView, topic: string }): CommandUpdate[] {
@@ -225,7 +224,7 @@ export async function prepareProcessSubmission({
     const commands = saved(preview)
     // A save that lands only on the files the person saw: they are checked before the program writes
     if (conditional && commands.length) {
-      submission.updates = [guardSave(commands, expectedReads, reads), ...submission.updates]
+      submission.updates = [guardSave(commands, expectedReads, reads, drive), ...submission.updates]
       preview = await run()
       assertPreview(preview, submission.updates.length)
       if (JSON.stringify(commands) !== JSON.stringify(saved(preview))) {
@@ -283,7 +282,7 @@ export async function planProcOperation({
   return includePreview ? { task, preview: next } : task
 }
 
-export function validProcSubmission(task: { id: string, intent: { pid?: string, submission?: Partial<ProcessSubmission> } }, processTopic: string) {
+export function validProcSubmission(task: { id: string, intent: { pid?: string, submission?: Partial<ProcessSubmission> } }, processTopic: string, driveTopic = 'vfs') {
   const { pid, submission } = task.intent
   if (submission?.operationId !== task.id ||
       !Array.isArray(submission.updates) || submission.updates.length === 0 ||
@@ -292,7 +291,7 @@ export function validProcSubmission(task: { id: string, intent: { pid?: string, 
   return submission.expects.length === 0 &&
     updates.every(({ topic, command, input }, index) => {
       if (input?.command !== command) return false
-      if (topic === 'vfs') {
+      if (topic === driveTopic) {
         const basedOnReads = (input.arguments?.basedOnReads as Record<string, unknown> | undefined)
         if (command !== 'assertReads' || index !== 0 || updates.length < 2 || !basedOnReads) return false
         let count = 0

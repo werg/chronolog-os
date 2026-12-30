@@ -4,7 +4,7 @@
 // pass by themselves: content still on its way, a key another member shares. A `host-fault` stays
 // until an update of the page can finish the command, or until somebody who may moderate takes that
 // one command back. Here is which command it is, who may take it back, and doing it.
-import { ERROR_MESSAGES, passesByItself } from './friendly-errors.ts'
+import { passesByItself, STOP_MESSAGES } from './stop-codes.ts'
 import { principalOf } from './principal.ts'
 
 import type { OsApp } from './shapes.ts'
@@ -74,7 +74,7 @@ const exactly: When = ms => `on ${new Date(ms).toISOString().slice(0, 16).replac
 const sentence = (names: readonly string[]) => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`
 
 function describe(app: OsApp, { domain, factId, message }: Interruption): StoppedCommand {
-  const words = ERROR_MESSAGES.FOLD_STOPPED
+  const words = STOP_MESSAGES.FOLD_STOPPED
   const base = { code: 'FOLD_STOPPED', codes: ['FOLD_STOPPED'], kind: words?.kind ?? 'error', details: message.slice(0, 300), domain }
   if (factId === undefined) {
     return { ...base, title: 'This page stopped: this device cannot load one of its programs.', next: 'An update of the page may fix it. Reload the page to get the current version.',
@@ -140,7 +140,7 @@ export const stopSummary = ({ factId, what, title, next, author, atMs, takeBack,
 })
 
 function failure(code: string, said?: string, fields: { stopped?: StoppedCommand, sent?: boolean } = {}): StoppedError {
-  const entry = ERROR_MESSAGES[code]
+  const entry = STOP_MESSAGES[code]
   const title = entry?.title ?? code
   const next = entry?.next ?? ''
   return Object.assign(new Error(`${code}: ${said ?? `${title} ${next}`}`), { code, ...fields })
@@ -218,7 +218,7 @@ export async function takeBackCommand(app: OsApp & Partial<Pick<import('./shapes
     throw failure('OS_TAKE_BACK_NOT_STOPPED')
   }
   if (!at.takeBack.allowed || !app.withdraw) {
-    throw failure('OS_TAKE_BACK_DENIED', `${ERROR_MESSAGES.OS_TAKE_BACK_DENIED?.title ?? 'OS_TAKE_BACK_DENIED'} ${at.next}`, { stopped: at })
+    throw failure('OS_TAKE_BACK_DENIED', `${STOP_MESSAGES.OS_TAKE_BACK_DENIED?.title ?? 'OS_TAKE_BACK_DENIED'} ${at.next}`, { stopped: at })
   }
   if (confirmed !== true) throw failure('OS_TAKE_BACK_UNCONFIRMED', at.takeBack.confirm, { stopped: at })
   await app.withdraw([factId])

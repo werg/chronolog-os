@@ -56,7 +56,7 @@ for (const [i, { output, prepared }] of parts.packages.entries()) {
   if (commands.length === 0) throw new Error(`no use of ${attr} is written in packages/nix-autoport/real-uses.ts`)
   copyTree(join('artifacts', attr), output)
   packages.push({ attr, target, pname, version, primary, narHash: narHashes[i]!, data, overlaySha256, commands })
-  bytes += [...all.filter(c => c.aliasOf === undefined).map(c => join('bin', c.name)), ...data].reduce((n, file) => n + readFileSync(join(output, file)).length, 0)
+  bytes += [...all.filter(c => c.aliasOf === undefined).map(c => join('bin', c.name)), ...data].reduce((n, file) => n + statSync(join(output, file)).size, 0)
   for (const { name } of commands) {
     if (taken.has(name)) continue
     taken.add(name)
@@ -89,7 +89,7 @@ for (const [name, file, named] of [['python3', 'jobs/cpython-python3.continuatio
   copy(file.replace(/wasm$/u, 'json'), join(made, 'json'))
   Object.assign(jobs, named(file, read<{ sourceHash: string }>(made, 'json').sourceHash))
 }
-index('jobs.json', { format: JOBS_FORMAT, programs: Object.fromEntries(Object.entries(jobs).sort(([a], [b]) => a.localeCompare(b))) }, 2)
+index('jobs.json', { format: JOBS_FORMAT, programs: Object.fromEntries(Object.entries(jobs).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) }, 2)
 
 index('tool-builds.json', toolBuilds(parts.tools, out))
 console.log(`${packages.length} packages, ${Object.keys(jobs).length} terminal commands, ${Object.keys(parts.tools).length} tools`)

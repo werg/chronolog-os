@@ -7,8 +7,9 @@
 import { casRef, encodeTreeNode, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { withCasBatch } from './internal/util.ts'
 import { pythonEnv } from './jobs.ts'
-import { COMMAND_MEMORY_BYTES, LEAF_COMMAND_FUEL, PYTHON_LIMITS } from './program-forms.ts'
-import { pinnedWasiToolBuilds, putWasiToolPackage, startFiles, toolLimits, wasmImportNames } from './wasi-package.ts'
+import { COMMAND_MEMORY_BYTES, LEAF_COMMAND_FUEL, PYTHON_LIMITS } from './program-limits.ts'
+import { startFiles } from './start-files.ts'
+import { pinnedWasiToolBuilds, putWasiToolPackage, toolLimits, wasmImportNames } from './wasi-package.ts'
 
 import type { ContentAddressedStore } from '@chronolog/peer-session/kernel'
 import type { ProgramLimits, ToolBuildsIndex } from './wasi-package.ts'
@@ -87,7 +88,7 @@ export async function putConvertedPackage(cas: ContentAddressedStore, pkg: Prein
       ? await pinnedWasiToolBuilds(toolBuilds, bytes, { maxMemoryBytes: finalLimits.maxMemoryBytes })
       : null
     commands[command.name] = (await putWasiToolPackage(cas, {
-      name: command.name, version: pkg.version, wasmRef: ref, binName: command.name, libRoot, startOf: pkg.attr,
+      name: command.name, version: pkg.version, wasmRef: ref, binName: command.name, libRoot, ...(libRoot !== null ? { files: startFiles(pkg.attr) } : {}),
       description: `${pkg.pname} ${pkg.version} (nixpkgs ${pkg.attr})`,
       limits: finalLimits,
       builds,
@@ -281,22 +282,12 @@ export async function wheelFilesTree(cas: ContentAddressedStore, wheels: Record<
     }
     const refs: [path: string, ref: string][] = new Array(kept.length)
     let whole = true
-    if (typeof inflateRaw === 'function') {
-      for (let i = 0; i < kept.length; i++) {
-        const member = kept[i]
-        if (member === undefined) continue
-        const data = await zipMemberBytes(bytes, member, inflateRaw)
-        if (data === null) { whole = false; break }
-        refs[i] = [`${file}/${member.name}`, casRef((await putBlobDag(cas, data, 'public')).hash)]
-      }
-    } else {
-      await mapBounded(kept, PAGE_CONCURRENCY, async (member, i) => {
-        if (!whole) return
-        const data = await zipMemberBytes(bytes, member, null)
-        if (data === null) { whole = false; return }
-        refs[i] = [`${file}/${member.name}`, casRef((await putBlobDag(cas, data, 'public')).hash)]
-      })
-    }
+    await mapBounded(kept, PAGE_CONCURRENCY, async (member, i) => {
+      if (!whole) return
+      const data = await zipMemberBytes(bytes, member, typeof inflateRaw === 'function' ? inflateRaw : null)
+      if (data === null) { whole = false; return }
+      refs[i] = [`${file}/${member.name}`, casRef((await putBlobDag(cas, data, 'public')).hash)]
+    })
     if (whole) for (const [path, ref] of refs) entries[path] = ref
   }
   if (Object.keys(entries).length === 0) return null

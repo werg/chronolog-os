@@ -299,11 +299,21 @@ export async function importLibraryTreeToCas(cas: ContentAddressedStore, {
  * looks through /pkg. Each package's node must be in `cas` (ENV_PACKAGE_UNAVAILABLE).
  */
 export async function pythonLibraryDirs(cas: ContentAddressedStore, packages?: Readonly<Record<string, string | { ref?: string }>> | null) {
+  const entries = Object.entries(packages ?? {})
+    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    .flatMap(([mount, item]) => {
+      const ref = typeof item === 'string' ? item : item?.ref
+      return typeof ref === 'string' ? [[mount, parseCasRef(ref)] as const] : []
+    })
+  if (entries.length === 0) return ''
+  const hashes = entries.map(([, hash]) => hash)
+  const nodes = typeof cas.getMany === 'function'
+    ? await cas.getMany(hashes, 'public', { view: true })
+    : await Promise.all(hashes.map(hash => cas.get(hash, 'public')))
   const dirs: string[] = []
-  for (const [mount, item] of Object.entries(packages ?? {}).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
-    const ref = typeof item === 'string' ? item : item?.ref
-    if (typeof ref !== 'string') continue
-    const node = await cas.get(parseCasRef(ref), 'public')
+  for (let i = 0; i < entries.length; i++) {
+    const mount = entries[i]![0]
+    const node = nodes[i]
     if (!node) throw new Error('ENV_PACKAGE_UNAVAILABLE:' + mount)
     const tool = decodePackageNode(node.bytes).tool
     if (tool?.libRoot && !(tool.bin && Object.keys(tool.bin).length)) dirs.push('/pkg/' + mount + '/lib')
@@ -431,6 +441,9 @@ export async function lockEnv(manifest: EnvManifest, {
     fetchFn, precompile)
   let specIndex = 0
   const nixPackages: { key: string, spec: string, resolved: import('./nix/resolve.ts').ResolvedNixPackage }[] = []
+  let cachedNodeImage: ReturnType<typeof import('./os.ts').preinstalledNode> | null = null
+  let cachedBunImage: ReturnType<typeof import('./os.ts').preinstalledBun> | null = null
+  let cachedPythonImage: ReturnType<typeof import('./os.ts').preinstalledPython> | null = null
   for (const [mountName, spec] of sortedSpecs) {
     specIndex++
     const progress = { phase: ('lock' as const), name: mountName, spec, index: specIndex, total: sortedSpecs.length }
@@ -449,17 +462,23 @@ export async function lockEnv(manifest: EnvManifest, {
       lockedPackages[mountName] = lib
       continue
     }
-    // The image's Python (python.json) and Node.js (node.json), the ones the OS runs: the same packages.
+    // The image's Python (python.json), Node.js (node.json), and Bun (bun.json): memoized per lockEnv call.
     if (spec === 'image:node' && ['node', 'npm', 'npx'].includes(mountName)) {
-      const { preinstalledNode } = await import('./os.ts')
-      const { index, packages: image } = await preinstalledNode(cas)
+      cachedNodeImage ??= import('./os.ts').then(({ preinstalledNode }) => preinstalledNode(cas))
+      const { index, packages: image } = await cachedNodeImage
       lockedPackages[mountName] = { ref: image[mountName]!, source: spec, version: mountName === 'node' ? index.node : index.npm }
+      continue
+    }
+    if (spec === 'image:bun' && ['bun', 'bunx'].includes(mountName)) {
+      cachedBunImage ??= import('./os.ts').then(({ preinstalledBun }) => preinstalledBun(cas))
+      const { index, packages: image } = await cachedBunImage
+      lockedPackages[mountName] = { ref: image[mountName]!, source: spec, version: index.bun }
       continue
     }
     if (spec.startsWith('image:')) {
       if (spec !== 'image:python3' || !['python3', 'python', 'py'].includes(mountName)) throw new Error('ENV_IMAGE_SPEC_INVALID:' + spec)
-      const { preinstalledPython } = await import('./os.ts')
-      const { index, packages: image } = await preinstalledPython(cas)
+      cachedPythonImage ??= import('./os.ts').then(({ preinstalledPython }) => preinstalledPython(cas))
+      const { index, packages: image } = await cachedPythonImage
       const pythonRef = image.python3
       if (!pythonRef) throw new Error('ENV_IMAGE_MISSING_PYTHON')
       lockedPackages[mountName] = { ref: pythonRef, source: spec, version: index.python.version }
@@ -504,7 +523,7 @@ export async function lockEnv(manifest: EnvManifest, {
       const match = /^pypi:([^=]+)==([^=]+)$/u.exec(spec)
       if (!match || !match[1] || !match[2]) throw new Error('PYPI_EXACT_VERSION_REQUIRED')
       const kept = previous?.packages?.[mountName]
-      if (kept?.source === spec && !precompile && await cas.get(parseCasRef(kept.ref), 'public') !== null) {
+      if (kept?.source === spec && await cas.get(parseCasRef(kept.ref), 'public') !== null) {
         lockedPackages[mountName] = kept
         continue
       }

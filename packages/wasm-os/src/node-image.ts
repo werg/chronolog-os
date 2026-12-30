@@ -9,7 +9,8 @@
 //   lib/programs/    programs of the OS under the names that npm packages look for
 import { casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { withCasBatch } from './internal/util.ts'
-import { NODE_LIMITS } from './program-forms.ts'
+import { NODE_LIMITS } from './program-limits.ts'
+import { startFiles } from './start-files.ts'
 import { pinnedWasiToolBuilds, putWasiToolPackage, toolLimits } from './wasi-package.ts'
 
 import type { ContentAddressedStore } from '@chronolog/peer-session/kernel'
@@ -56,13 +57,23 @@ export async function nodeImagePackages(cas: ContentAddressedStore, { index, rea
     return bytes
   }
   return withCasBatch(cas, async (store: ContentAddressedStore) => {
-    const lib: Record<string, Uint8Array> = {}
-    for (const path of Object.keys(files).sort()) if (path.startsWith('lib/')) lib[path.slice(4)] = await read(path)
-    const libRoot = (await putTreeDag(store, lib, 'public')).ref
-    const bytes = await read(NODE_PROGRAM), wasmRef = casRef((await putBlobDag(store, bytes, 'public')).hash)
+    const libPaths = Object.keys(files).filter(path => path.startsWith('lib/')).sort()
+    const libEntries: [string, Uint8Array][] = new Array(libPaths.length)
+    let next = 0
+    await Promise.all(Array.from({ length: Math.min(24, libPaths.length) }, async () => {
+      while (next < libPaths.length) {
+        const i = next++
+        const path = libPaths[i]!
+        libEntries[i] = [path.slice(4), await read(path)]
+      }
+    }))
+    const lib = Object.fromEntries(libEntries)
+    const [libTree, bytes] = await Promise.all([putTreeDag(store, lib, 'public'), read(NODE_PROGRAM)])
+    const libRoot = libTree.ref
+    const wasmRef = casRef((await putBlobDag(store, bytes, 'public')).hash)
     const builds = await pinnedWasiToolBuilds(toolBuilds, bytes, { maxMemoryBytes: limits.maxMemoryBytes ?? NODE_LIMITS.maxMemoryBytes })
     const { ref } = await putWasiToolPackage(store, {
-      name: 'node', version: node, wasmRef, binName: 'node', commands: NODE_COMMANDS, libRoot, startOf: 'node', limits, builds, continuation,
+      name: 'node', version: node, wasmRef, binName: 'node', commands: NODE_COMMANDS, libRoot, files: startFiles('node'), limits, builds, continuation,
       description: `Node.js ${node} with npm ${index.npm}`,
     })
     return Object.fromEntries(NODE_COMMANDS.map(command => [command, ref]))

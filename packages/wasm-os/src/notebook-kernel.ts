@@ -347,17 +347,17 @@ export function kernelLiveStatus(proc: KernelProc | null | undefined, { deviceKe
   const state = isEnded ? 'ended' : isHttp ? 'waiting_http' : isYielded ? 'yielded' : isWaitingForWriter ? 'waiting_writer' : 'idle'
   const waitingForOtherOwner = live.waitingForOtherOwner
   let waiting: string | null = null
-  const frames = parseKernelFrames(proc.stdout ?? proc.stdoutDelta)
-  if (isHttp) {
-    const lastFetch = frames
-      .findLast(frame => frame.type === 'progress' && frame.event === 'fetch' && typeof frame.url === 'string')
-    if (lastFetch) {
-      waiting = decodeURIComponent((String(lastFetch.url).split(/[?#]/u)[0] ?? '').split('/').filter(Boolean).at(-1) ?? (lastFetch.url as string))
-    }
-  }
   let liveStreams: KernelStream[] = []
   let activeCell: string | null = null
-  if (isYielded || isHttp || isWaitingForWriter) {
+  if (isHttp || isYielded || isWaitingForWriter) {
+    const frames = parseKernelFrames(proc.stdout ?? proc.stdoutDelta)
+    if (isHttp) {
+      const lastFetch = frames
+        .findLast(frame => frame.type === 'progress' && frame.event === 'fetch' && typeof frame.url === 'string')
+      if (lastFetch) {
+        waiting = decodeURIComponent((String(lastFetch.url).split(/[?#]/u)[0] ?? '').split('/').filter(Boolean).at(-1) ?? (lastFetch.url as string))
+      }
+    }
     let lastTerminal = -1
     for (let i = frames.length - 1; i >= 0; i--) {
       const type = frames[i]?.type
@@ -388,6 +388,23 @@ export function kernelLiveStatus(proc: KernelProc | null | undefined, { deviceKe
   }
 }
 
+/** Read only the last valid JSON kernel frame from the tail of `stdout`, avoiding O(N) full-history parsing. */
+function lastKernelFrame(stdout: unknown): (Record<string, unknown> & { type: string }) | undefined {
+  if (typeof stdout !== 'string' || !stdout) return undefined
+  let end = stdout.length
+  while (end > 0) {
+    const nl = stdout.lastIndexOf('\n', end - 1)
+    const line = stdout.slice(nl + 1, end).trim()
+    end = nl
+    if (!line || line[0] !== '{') continue
+    try {
+      const parsed = JSON.parse(line)
+      if (record(parsed) && typeof parsed.type === 'string') return (parsed as Record<string, unknown> & { type: string })
+    } catch { /* ignore non-JSON tail lines */ }
+  }
+  return undefined
+}
+
 /**
  * The kernel as it was at `atMs`: the last retained step at or before that time that ended
  * between cells (the last frame it wrote is a reply or the ready frame), as a state a fork can name. Null
@@ -402,7 +419,7 @@ export function kernelPointAt(proc: KernelProc | null | undefined, atMs: number,
     if (!CHECKPOINT.test(entry.checkpointRoot ?? '')) continue
     // A step's output is the process output so far: it ended between cells when the last thing
     // the kernel wrote is a reply (or its ready frame), not a request it waits on.
-    const last = parseKernelFrames(entry.stdout).at(-1)
+    const last = lastKernelFrame(entry.stdout)
     const between = last?.type === 'ready' || last?.type === 'execute_reply' || last?.type === 'refused'
     if (between && (!point || entry.step > point.step)) {
       point = { pid, incarnation: proc.incarnation ?? null, step: entry.step, checkpointRoot: (entry.checkpointRoot as CasRef),

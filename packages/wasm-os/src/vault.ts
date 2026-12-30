@@ -7,6 +7,7 @@
 // header, or as the whole value of a token field of a JSON or form body. In any other place, as in a prompt that
 // quotes a configuration file, the placeholder stays what it is.
 import { base64ToBytes, bytesToBase64 } from './base64.ts'
+import { concatBytes } from './internal/util.ts'
 
 /** One value, and the origins (`https://host`) that may get it. */
 export interface Secret {
@@ -145,14 +146,18 @@ export function exposedIn(headers: HeaderList): { header: string, value: string 
  * The head of an answer from `origin` as the program gets it: known values and cookies are placeholders. What is new is kept
  * for that origin.
  */
-export async function concealHead(vault: Vault, origin: string, headers: HeaderList): Promise<HeaderList> {
+export async function concealHead(vault: Vault, origin: string, headers: HeaderList, knownSecrets?: readonly Secret[]): Promise<HeaderList> {
+  const current = knownSecrets ? [...knownSecrets] : [...await vault.all()]
   const out: (readonly [string, string])[] = []
   for (const [name, value] of headers) {
     const cookie = name.toLowerCase() === 'set-cookie' ? /^([^=;]+)=([^;]*)(.*)$/su.exec(value) : null
     if (cookie?.[2] !== undefined && cookie[2].length >= LEAST) {
       const secret = await keepSecret(vault, cookie[2], [origin], `cookie ${cookie[1]!.trim()} of ${origin}`)
+      const existing = current.findIndex(s => s.placeholder === secret.placeholder)
+      if (existing >= 0) current[existing] = secret
+      else current.push(secret)
       out.push([name, `${cookie[1]}=${secret.placeholder}${cookie[3]}`])
-    } else out.push([name, replaceValues(await vault.all(), value)])
+    } else out.push([name, replaceValues(current, value)])
   }
   return out
 }
@@ -169,11 +174,25 @@ export const mayIssue = (method: string, status: number, headers: HeaderList): b
 
 /** The whole body of such an answer, its tokens kept for `origin` and placeholders in their place. */
 export async function concealIssued(vault: Vault, origin: string, headers: HeaderList, body: Uint8Array): Promise<Uint8Array> {
+  const type = typeOf(headers)
+  if (!body.length || body.length > 1 << 20 || !isJson(type)) return body
+  let object: unknown
+  try { object = JSON.parse(decoder.decode(body)) } catch { return body }
+  if (!isObject(object)) return body
   const issued = new Map<string, string>()
-  inBody(typeOf(headers), body, ISSUED_FIELDS, (value, field) => { if (value.length >= LEAST) issued.set(value, field); return undefined })
+  for (const [field, value] of Object.entries(object)) {
+    if (ISSUED_FIELDS.has(field.toLowerCase()) && typeof value === 'string' && value.length >= LEAST) issued.set(value, field)
+  }
+  if (issued.size === 0) return body
   const placeholders = new Map<string, string>()
   for (const [value, field] of issued) placeholders.set(value, (await keepSecret(vault, value, [origin], `${field} of ${origin}`)).placeholder)
-  return inBody(typeOf(headers), body, ISSUED_FIELDS, value => placeholders.get(value)) ?? body
+  for (const [field, value] of Object.entries(object)) {
+    if (ISSUED_FIELDS.has(field.toLowerCase()) && typeof value === 'string') {
+      const replacement = placeholders.get(value)
+      if (replacement !== undefined) object[field] = replacement
+    }
+  }
+  return encoder.encode(JSON.stringify(object))
 }
 
 /**
@@ -182,6 +201,7 @@ export async function concealIssued(vault: Vault, origin: string, headers: Heade
  */
 export function concealing(secrets: readonly Secret[]): { push: (bytes: Uint8Array) => Uint8Array, end: () => Uint8Array } {
   const values = secrets.filter(({ value }) => value.length >= LEAST).map(({ value, placeholder }) => ({ from: encoder.encode(value), to: encoder.encode(placeholder) }))
+  const firsts = new Set(values.map(({ from }) => from[0]))
   let held = new Uint8Array(0)
   const matches = (bytes: Uint8Array, at: number, value: Uint8Array): number => {
     let n = 0
@@ -190,8 +210,7 @@ export function concealing(secrets: readonly Secret[]): { push: (bytes: Uint8Arr
   }
   const pass = (bytes: Uint8Array, last: boolean): Uint8Array => {
     if (!values.length) return bytes
-    const all = held.length ? concat([held, bytes]) : bytes, parts: Uint8Array[] = []
-    const firsts = new Set(values.map(({ from }) => from[0]))
+    const all = held.length ? concatBytes([held, bytes]) : bytes, parts: Uint8Array[] = []
     let from = 0, at = 0
     for (; at < all.length; at++) {
       if (!firsts.has(all[at])) continue
@@ -209,14 +228,7 @@ export function concealing(secrets: readonly Secret[]): { push: (bytes: Uint8Arr
     }
     parts.push(all.subarray(from, at))
     held = all.slice(at)
-    return parts.length === 1 ? parts[0]! : concat(parts)
+    return parts.length === 1 ? parts[0]! : concatBytes(parts)
   }
   return { push: bytes => pass(bytes, false), end: () => pass(new Uint8Array(0), true) }
-}
-
-function concat(parts: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
-  const out = new Uint8Array(parts.reduce((n, part) => n + part.length, 0))
-  let at = 0
-  for (const part of parts) { out.set(part, at); at += part.length }
-  return out
 }

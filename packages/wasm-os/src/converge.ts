@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Keep this module browser-safe. The lock and all source bytes are supplied by the caller.
 import { decodePackageNode, parseCasRef } from '@chronolog/peer-session/kernel'
+import { canonicalJson } from './internal/util.ts'
 import { observeOperation, submitOperation, mergeFields, operation } from './operation.ts'
-import { bindOsTopic, osTopic } from './os-browser.ts'
+import { osTopic } from './os-name.ts'
 import { joinRequiredBy, planRemoval, removalRefusal } from './package-needs.ts'
 import { assertRuntimeProvides } from './wasi-ext.ts'
 
@@ -10,7 +11,7 @@ export { joinRequiredBy, planRemoval, removalNote, removalRefusal } from './pack
 
 import type { Cas, CasRef, CasSource, OsApp, OsPackage, ProcRecord, VfsEntry } from './shapes.ts'
 import type { EnvLock, LockedPackage } from './env.ts'
-export type DagStore = Pick<Cas, 'get' | 'putManyVerified'> & Partial<Pick<Cas, 'getSyncView'>>
+export type DagStore = Pick<Cas, 'get' | 'putManyVerified'> & Partial<Pick<Cas, 'getSyncView' | 'getMany'>>
 export type EnvUpdate = { topic: string, command: string, input: Record<string, unknown> }
 /** A resident program an environment starts, by its pid. */
 export interface EnvDaemon {
@@ -53,8 +54,7 @@ export type AppliedEnv = { osName: string, operationId: string | null, installed
 
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const keys = (v: object) => Object.keys(v).sort()
-const normalize = (v: unknown): string => JSON.stringify(v, (_, item) => object(item)
-  ? Object.fromEntries(keys(item).map(k => [k, item[k]])) : item)
+const normalize = (v: unknown): string => canonicalJson(v)
 
 export function assertMount(name: string) {
   if (!/^[A-Za-z0-9._+-]{1,64}$/u.test(name) || name === '.' || name === '..' || Object.hasOwn(Object.prototype, name)) {
@@ -171,9 +171,10 @@ export async function diffEnv(app: Pick<OsApp, 'query' | 'applicationId'>, { loc
     if (typeof descriptorRef !== 'string') throw new Error('ENV_DAEMON_INVALID:' + pid)
     parseCasRef(descriptorRef)
   }
+  const procTopic = current.processes && !current.processes.endsWith('/') ? current.processes : 'procs'
   const [seedStats, daemonProcs, sqlMigId] = await Promise.all([
     (Promise.all(seedPaths.map(path => app.query(current.drive, { query: 'stat', arguments: { path: path.slice(4) } }))) as Promise<(VfsEntry | null)[]>),
-    (Promise.all(daemonPids.map(pid => app.query('procs', { query: 'get', arguments: { pid } }))) as Promise<(ProcRecord | null)[]>),
+    (Promise.all(daemonPids.map(pid => app.query(procTopic, { query: 'get', arguments: { pid } }))) as Promise<(ProcRecord | null)[]>),
     lock.sql ? migrationId(lock.sql) : null,
   ])
   const seeds: Record<string, string> = {}
@@ -208,7 +209,7 @@ export async function diffEnv(app: Pick<OsApp, 'query' | 'applicationId'>, { loc
     }
     // The proc-tree binding enforces its descriptor list. Start paused so the first
     // quantum cannot stage VFS writes before the drive has applied its seed files.
-    add('procs', 'spawn', { pid, lifecycle: 'resident', descriptorRef: spec.descriptorRef,
+    add(procTopic, 'spawn', { pid, lifecycle: 'resident', descriptorRef: spec.descriptorRef,
       ...(spec.capabilities !== undefined ? { capabilities: spec.capabilities } : {}),
       permissions: spec.permissions ?? {}, argv: spec.argv ?? [pid], env: spec.env ?? {}, runFirstQuantum: false })
   }
@@ -247,27 +248,18 @@ export async function copyDags(cas: DagStore, refs: readonly CasRef[], sourceCas
     const slice = queue.slice(head, Math.min(queue.length, head + 64))
     head += slice.length
     const missing: string[] = []
-    if (typeof cas.getSyncView === 'function') {
-      const asyncHashes: string[] = []
-      for (const hash of slice) {
-        const node = cas.getSyncView(hash, 'public')
-        if (node) visit(node)
-        else asyncHashes.push(hash)
-      }
-      if (asyncHashes.length) {
-        const nodes = await Promise.all(asyncHashes.map(hash => cas.get(hash, 'public', { cache: false })))
-        for (let i = 0; i < asyncHashes.length; i++) {
-          const hash = asyncHashes[i]
-          if (hash === undefined) continue
-          const node = nodes[i]
-          if (node) visit(node)
-          else missing.push(hash)
-        }
-      }
-    } else {
-      const nodes = await Promise.all(slice.map(hash => cas.get(hash, 'public', { cache: false })))
-      for (let i = 0; i < slice.length; i++) {
-        const hash = slice[i]
+    const asyncHashes: string[] = []
+    for (const hash of slice) {
+      const node = cas.getSyncView?.(hash, 'public') ?? null
+      if (node) visit(node)
+      else asyncHashes.push(hash)
+    }
+    if (asyncHashes.length) {
+      const nodes = typeof cas.getMany === 'function'
+        ? await cas.getMany(asyncHashes, 'public', { cache: false, view: true })
+        : await Promise.all(asyncHashes.map(hash => cas.get(hash, 'public', { cache: false })))
+      for (let i = 0; i < asyncHashes.length; i++) {
+        const hash = asyncHashes[i]
         if (hash === undefined) continue
         const node = nodes[i]
         if (node) visit(node)
@@ -276,13 +268,19 @@ export async function copyDags(cas: DagStore, refs: readonly CasRef[], sourceCas
     }
     if (!missing.length) continue
     if (!sourceCas || sourceCas === own) throw new Error('ENV_CAS_MISSING:' + missing[0])
-    const batch = await Promise.all(missing.map(async hash => {
-      const bytes = await sourceCas.getRaw(hash, 'public')
+    const batchSource = sourceCas as CasSource & Partial<Pick<Cas, 'getRawMany'>>
+    const rawList = typeof batchSource.getRawMany === 'function'
+      ? await batchSource.getRawMany(missing.map(hash => ({ hash, partition: ('public' as const) })))
+      : await Promise.all(missing.map(hash => sourceCas.getRaw(hash, 'public')))
+    const batch = missing.map((hash, i) => {
+      const bytes = rawList[i]
       if (!bytes) throw new Error('ENV_CAS_MISSING:' + hash)
       return { hash, bytes, partition: ('public' as const) }
-    }))
+    })
     await cas.putManyVerified(batch)
-    const verified = await Promise.all(missing.map(hash => cas.getSyncView?.(hash, 'public') ?? cas.get(hash, 'public')))
+    const verified = typeof cas.getMany === 'function'
+      ? await cas.getMany(missing, 'public', { view: true })
+      : await Promise.all(missing.map(hash => cas.getSyncView?.(hash, 'public') ?? cas.get(hash, 'public')))
     for (let i = 0; i < missing.length; i++) {
       const node = verified[i]
       if (!node) throw new Error('ENV_CAS_MISSING:' + missing[i])
@@ -306,7 +304,7 @@ export async function applyEnv(app: EnvApp, options: ApplyEnvOptions = ({} as Ap
   const { sourceCas = null, lock, onProgress = null } = options
   if (options.ensureTopics !== false && Array.isArray(lock?.topics) && lock.topics.length && app.session?.bindTopic) {
     onProgress?.({ phase: 'topics', topics: lock.topics })
-    const { seedStandardModules } = await import('@chronolog/peer-session/kernel')
+    const [{ seedStandardModules }, { bindOsTopic }] = await Promise.all([import('@chronolog/peer-session/kernel'), import('./os-browser.ts')])
     const bindings = app.session.authority?.latest()?.registers?.bindings ?? null
     let std: Record<string, string> | null = null
     let boundAny = false

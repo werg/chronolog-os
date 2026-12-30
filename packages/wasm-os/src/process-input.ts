@@ -105,8 +105,8 @@ export function actUpdates(pid: string, acts: readonly ProcessAct[], topic = 'pr
   })
 }
 
-/** Whether a command is input that the process names as its last (`lastInput`): a delivery or an interrupt key, not a size or another signal. */
-const isInput = ({ command, input }: CommandUpdate) => command === 'deliver' ||
+/** Whether a command is input that the process names as its last (`lastInput`): a delivery, checked interaction, or interrupt key, not a size or another signal. */
+const isInput = ({ command, input }: CommandUpdate) => command === 'deliver' || command === 'interact' ||
   command === 'signal' && /^SIG(INT|QUIT)$/.test(String((input as { arguments?: { signal?: unknown } }).arguments?.signal))
 
 /** Whether what is typed into it now is a line that the program gets when it is finished: until then nothing of it is worth a run. */

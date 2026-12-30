@@ -33,17 +33,15 @@ const KINDS = Object.freeze(({
   'image/gif': { extension: 'gif', binary: true },
   'image/svg+xml': { extension: 'svg', binary: false },
 } as Record<string, { extension: string, binary: boolean }>))
-const SHA256 = /^[a-f0-9]{64}$/u
-const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
-const fromBase64 = (text: string) => Uint8Array.from(atob(String(text).replace(/\s/gu, '')), c => c.charCodeAt(0))
-function toBase64(bytes: Uint8Array) {
-  let text = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  return btoa(text)
-}
+import { base64ToBytes, bytesToBase64 } from './base64.ts'
 import { sha256Hex } from './internal/util.ts'
 
 export { sha256Hex }
+
+const SHA256 = /^[a-f0-9]{64}$/u
+const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
+const fromBase64 = (text: string) => base64ToBytes(String(text).replace(/\s/gu, ''))
+const toBase64 = (bytes: Uint8Array) => bytesToBase64(bytes)
 
 /**
  * Move each output representation larger than `limit` out of `outputs` into a file. Returns
@@ -119,10 +117,14 @@ export async function inlineOutputs(outputs: readonly NotebookOutput[], read: (p
     const data = { ...output.data }
     const metadataOf = (output.metadata as Record<string, unknown>) // it has refs
     const kept = { ...(metadataOf[OUTPUT_FILES] as Record<string, OutputFileRef>) }
-    for (const [mime, ref] of refs) {
+    const loaded = await Promise.all(refs.map(async ([mime, ref]) => {
       const bytes = await read(ref.path)
-      if (!bytes) continue
-      data[mime] = await outputValue(mime, ref, bytes)
+      return bytes ? [mime, await outputValue(mime, ref, bytes)] as const : null
+    }))
+    for (const item of loaded) {
+      if (!item) continue
+      const [mime, value] = item
+      data[mime] = value
       delete kept[mime]
     }
     const { [OUTPUT_FILES]: _, ...metadata } = metadataOf

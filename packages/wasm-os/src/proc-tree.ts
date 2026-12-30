@@ -8,12 +8,14 @@
 import { observeOperation, write } from './operation.ts'
 import { sha256Hex } from './internal/util.ts'
 import { COMMAND_SENDERS, isProcessTreeTopic, PROCESS_TREE_PREFIX, processTreeTopic, RUN_CLOCK } from './jobs.ts'
-import { REDUCERS } from './reducers.generated.ts'
+import { ProcRefused, submissionError } from './proc-errors.ts'
 import { movedOn, overBudget, stepBasis, stepFence, stepRefusals } from './step-refusals.ts'
 import { sliceFuel } from './slice-fuel.ts'
 import { deviceAccount, waitsForAccount } from './principal.ts'
-import { processRefusal } from './proc-interactions.ts'
+import { processRefusal } from './proc-errors.ts'
 import { createTypedInput, isLongInput } from './typed-input.ts'
+
+export { submissionError }
 import {
   compileWasmContinuation,
   putPackageDag,
@@ -34,6 +36,7 @@ export interface ProcCallOptions {
 }
 
 export async function putProcTreeProgram(cas: Session['cas']) {
+  const { REDUCERS } = await import('./reducers.generated.ts')
   const { ref } = await putPackageDag(cas, {
     name: 'chronolog-os/proc-tree-topic', version: '1.0.0', runtime: 'esm-quickjs',
     files: {
@@ -155,13 +158,6 @@ export async function bindProcTree(app: BindApp, {
   }
   await app.sync()
   return { topic, programRef: firstProgramRef, descriptorRef: firstDescriptorRef, descriptors, programs: byName }
-}
-
-class ProcRefused extends Error {}
-
-export function submissionError(refused: boolean, reason: string | null | undefined, operationId: string | undefined) {
-  const ErrorType = refused ? ProcRefused : Error
-  return Object.assign(new ErrorType(`PROC_TREE_REFUSED:${reason ?? 'refused'}`), { reason, operationId, phase: 'materialized', ...(refused && { outcome: 'rejected' }) })
 }
 
 export type SubmitProcActionOptions = ProcCallOptions & { input: Record<string, unknown> }
@@ -440,7 +436,7 @@ const onlyHttp = (proc: ProcRecord) => typeof proc.waitReason === 'string' && pr
 
 export type DueProc = { pid: string, reason: 'writer' | 'ready' | 'yielded' | 'running' | 'inbox' | 'deadline', proc: ProcRecord }
 async function inspectSchedule(app: Pick<OsApp, 'query'>, topic: string, nowMs: number, account: string | undefined, only?: string): Promise<{ due: DueProc[], deadline: number }> {
-  const state = (await app.query(topic, { query: 'list', arguments: {} }) as ProcTreeState | null)
+  const state = (await app.query(topic, { query: 'list', arguments: { history: 'refs' } }) as ProcTreeState | null)
   let deadline = Infinity
   const procs = state && typeof state.procs === 'object' && state.procs !== null ? Object.values(state.procs) : []
   const due: DueProc[] = []
@@ -611,7 +607,7 @@ export function createProcTreeDriver(app: DriverApp, {
   async function processWatches(topicsFilter: Set<string> | null) {
     // Watches wake on this device's provisional state. The wake is a normal write fenced by the
     // cursor it read, so a reorder that changes the observation is a refused wake and a rescan.
-    const procs = (await app.query(topic, { query: 'list', arguments: {} }) as ProcTreeState | null)?.procs ?? {}
+    const procs = (await app.query(topic, { query: 'list', arguments: { history: 'refs' } }) as ProcTreeState | null)?.procs ?? {}
     for (const w of watches) {
       if (!w?.pid || !w?.topic) continue
       if (topicsFilter !== null && !topicsFilter.has(w.topic)) continue

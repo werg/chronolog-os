@@ -5,8 +5,8 @@
 //! (`reducers.generated.mjs`), the same bytes here and on Node, loaded when an OS is made.
 
 import { observeOperation, operationError, submitOperation, write } from './operation.ts'
-import { DEFAULT_PROGRAM_BUILTINS, notaryPolicy } from '@chronolog/peer-session'
-import { allowedRows, SHOWN_ROUNDS, showRows, type ShowsOption } from './shown-rows.ts'
+import { DEFAULT_RUNTIME_MANIFEST } from '@chronolog/peer-session/rules'
+import { allowedRows, showRows, type ShowsOption } from './shown-rows.ts'
 import { base64ToBytes, bytesToBase64 } from './base64.ts'
 import {
   casRef,
@@ -21,24 +21,24 @@ import {
 } from '@chronolog/peer-session/kernel'
 import { FIRST_UID, MEMBER_MAX_FUEL, normalizeAnonymousNamesConfig, normalizeOwnersConfig, RESULTS_KEPT } from './accounts.ts'
 import { COMMAND_SENDERS, RUN_CLOCK } from './jobs.ts'
+import { osSettlement, osTopic, OWNER_SETTLEMENT, type OsSettlementPolicy } from './os-name.ts'
 import { binaryOutputNote, isSealed, readRunOutput } from './run-output.ts'
 import { bringing, givenAnswer, lackingPackages, preparePackages, submitRun, type ProvidePackages, type SubmitRunOptions } from './run-write.ts'
-import { notRecorded } from './stopped.ts'
-import { SHELL_LIMITS } from './program-forms.ts'
+import { SHELL_LIMITS } from './program-limits.ts'
 import { putWasiToolPackage } from './wasi-package.ts'
 import { admitWasmProgram } from './wasm-admit.ts'
 import { canonicalJson } from './internal/util.ts'
 
-import type { BindTopicParams, BoundOs, Cas, CasRef, JobMap, JobSpec, KeptRun, LogBranchSubmitResult, OsAccounts, OsApp, OsConfig, OsInstalls, OsOwner, OsPackage, OsRun, OsState, OsSubmission, OsSummary, PackageRefs, RunRecord, RunResult, Session } from './shapes.ts'
+import type { BindTopicParams, BoundOs, Cas, CasRef, JobMap, JobSpec, JsonObject, KeptRun, LogBranchSubmitResult, OsAccounts, OsApp, OsConfig, OsInstalls, OsOwner, OsPackage, OsRun, OsState, OsSubmission, OsSummary, PackageRefs, RunRecord, RunResult, Session } from './shapes.ts'
 /** a session that may bind topics */
 export type OsBindApp = Pick<Session, 'cas' | 'sync' | 'caughtUp' | 'query'> & { session: Pick<import('./shapes.ts').LogSession, 'bindTopic' | 'bindTopics' | 'domainOf' | 'fetchContent'> & Partial<Pick<import('./shapes.ts').LogSession, 'authority'>> }
 
-export { base64ToBytes }
+export { base64ToBytes, osSettlement, osTopic, OWNER_SETTLEMENT }
+export type { OsSettlementPolicy }
 export { stoppedCommands, takeBackCommand } from './stopped.ts'
 export { binaryOutputNote, readRunOutput }
 export { bringing, givenAnswer, lackingPackages, preparePackages, submitRun }
 export type { GivenAnswer, OutsideAnswer, OutsideRequest } from './run-write.ts'
-export { openSandbox, normalizeDrivePath, toGuestPath } from './sandbox.ts'
 export {
   classifyEffectCommand,
   describeJobEffects,
@@ -69,36 +69,6 @@ export {
 export { deviceAccount, waitsForAccount } from './principal.ts'
 export { describeOsProgram, PROGRAM_INTERACTION_PROFILES } from './jobs.ts'
 
-/** a policy with signers (never `'none'`) */
-export type OsSettlementPolicy = Exclude<import('@chronolog/peer-session').SettlementPolicy, 'none'>
-
-/**
- * Self-hosted or serverless settlement: the log's owner and admin devices vote on it (majority),
- * so no service is trusted. Nothing becomes final while too few of them are online, which only
- * delays transactions that opt into finality (registry claims). `osSettlement`
- * falls back to it only when the host offers no voter key.
- */
-export const OWNER_SETTLEMENT: OsSettlementPolicy = Object.freeze({
-  signers: Object.freeze({ roles: Object.freeze((['owner', 'admin'] as const)) }),
-  quorum: 'majority',
-})
-
-/**
- * Settlement for a log (or a domain) that hosts an OS: pass the result as `createLog`'s `finality` or
- * as the `order` of a topic's settings.
- *
- * A host that votes (`info.voterId`, e.g. a Tendriller page service) is the notary by default: it
- * votes alone, only when the log changed, so finality never depends on the owner being online.
- * The log does not depend on it: its order is authored, and with no voter this returns
- * `OWNER_SETTLEMENT`. `overrides` adjusts when votes are given (tests vote soon).
- */
-export function osSettlement(info?: { voterId?: string } | null, overrides: Omit<Partial<OsSettlementPolicy>, 'signers' | 'quorum'> = {}): OsSettlementPolicy {
-  const voter = info?.voterId
-  if (typeof voter !== 'string' || !voter) return Object.keys(overrides).length ? { ...OWNER_SETTLEMENT, ...overrides } : OWNER_SETTLEMENT
-  return (notaryPolicy(voter, overrides) as OsSettlementPolicy)
-}
-
-const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/u
 // The OS's caps: what its largest programs may use (2 GiB: CPython, the compilers, node) and what a member's run may
 // (os-topic.mjs gives a visitor less). Each program runs within its package's own limits
 // (`tool.limits`): the shell and the image's tools in 1 GiB, the compiler in 2 GiB. A run's fuel is
@@ -123,11 +93,6 @@ export const SHELL_COMMANDS = Object.freeze(('arch awk base64 basename bash cal 
   'test timeout touch tput tr true truncate tsort tty uname unexpand uniq unlink unzstd wc which whoami xargs yes zcat zstd zstdcat').split(' '))
 const TEXT_DECODER = new TextDecoder()
 const TEXT_ENCODER = new TextEncoder()
-
-export function osTopic(name: unknown): string {
-  if (typeof name !== 'string' || !NAME_RE.test(name)) throw new Error(`OS_NAME_INVALID:${name}`)
-  return `os/${name}`
-}
 
 export function osTopicState({ drive = 'vfs', packages = {} }: { drive?: string, packages?: Record<string, OsPackage> } = {}): OsState {
   return {
@@ -173,13 +138,26 @@ export function osTopicConfig(descriptor: CasRef, {
 }
 
 /** Whether `cas` holds the whole DAG under `hash` (in its store, not only in this process's index). */
-async function holdsDag(cas: Cas, hash: string, seen: Set<string> = new Set()): Promise<boolean> {
-  if (seen.has(hash)) return true
-  seen.add(hash)
-  if (!await cas.ensureLoaded(hash, 'public')) return false
-  const node = await cas.get(hash, 'public')
-  if (node === null) return false
-  return (await Promise.all(node.links.map(link => holdsDag(cas, link, seen)))).every(Boolean)
+async function holdsDag(cas: Cas, root: string): Promise<boolean> {
+  const seen = new Set<string>([root])
+  const queue = [root]
+  let head = 0
+  while (head < queue.length) {
+    const batch = queue.slice(head, head + 64)
+    head += batch.length
+    const loaded = typeof cas.ensureLoadedMany === 'function'
+      ? await cas.ensureLoadedMany(batch, 'public')
+      : await Promise.all(batch.map(h => cas.ensureLoaded(h, 'public')))
+    if (loaded.some(ok => !ok)) return false
+    const nodes = typeof cas.getMany === 'function'
+      ? await cas.getMany(batch, 'public', { view: true })
+      : await Promise.all(batch.map(h => cas.get(h, 'public')))
+    for (const node of nodes) {
+      if (!node) return false
+      for (const link of node.links) if (!seen.has(link)) { seen.add(link); queue.push(link) }
+    }
+  }
+  return true
 }
 
 /** The length of a stored blob's chunks. */
@@ -268,8 +246,6 @@ export async function installOsHostFromBytes(cas: Cas, { shellWasmBytes = null, 
 export const OS_IMAGE_ROOT_FORMAT = 'chronolog-os-image-root/v1'
 const CAS_REF = /^cas:sha256-([0-9a-f]{64})$/u
 export type OsImageRoot = { format: string, image: CasRef, shell: CasRef, descriptor: CasRef, jobs: JobMap, programs: readonly string[] }
-const sortedJson = (value: unknown) => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
-  ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v)
 const jobRefs = (jobs: JobMap) => Object.values(jobs).map(job => typeof job === 'string' ? job : job?.descriptor)
 
 function validOsImageRoot(input: unknown): OsImageRoot {
@@ -289,7 +265,7 @@ const rootLinks = (root: OsImageRoot) => [...new Set([root.image, root.shell, ro
 /** Store an OS image root (`OS_IMAGE_ROOT_FORMAT`); returns its ref. */
 export async function putOsImageRoot(cas: Cas, { image, shell, descriptor, jobs = {}, programs = [] }: Omit<OsImageRoot, 'format' | 'jobs' | 'programs'> & { jobs?: JobMap, programs?: readonly string[] }): Promise<CasRef> {
   const root = validOsImageRoot({ format: OS_IMAGE_ROOT_FORMAT, image, shell, descriptor, jobs, programs: [...programs].sort() })
-  return casRef(await cas.put(TEXT_ENCODER.encode(sortedJson(root)), rootLinks(root), 'public'))
+  return casRef(await cas.put(TEXT_ENCODER.encode(canonicalJson(root)), rootLinks(root), 'public'))
 }
 
 /**
@@ -307,7 +283,7 @@ export async function readOsImageRoot(cas: Cas, ref: unknown, { fetchNode = null
   if (node === null) throw new Error(`OS_IMAGE_ROOT_MISSING:${ref}`)
   let root
   try { root = validOsImageRoot(JSON.parse(TEXT_DECODER.decode(node.bytes))) } catch { throw new Error('OS_IMAGE_ROOT_INVALID') }
-  if (sortedJson(root) !== TEXT_DECODER.decode(node.bytes) || rootLinks(root).join() !== [...node.links].join()) throw new Error('OS_IMAGE_ROOT_INVALID')
+  if (canonicalJson(root) !== TEXT_DECODER.decode(node.bytes) || rootLinks(root).join() !== [...node.links].join()) throw new Error('OS_IMAGE_ROOT_INVALID')
   return root
 }
 
@@ -352,7 +328,7 @@ function osVfsBinding(app: OsBindApp, { accountsTopic, drive, policy, imports }:
   }
   const builtins: Record<string, string> = {}
   for (const name of ['chronolog:crypto', 'chronolog:pages', 'chronolog:prolly', 'chronolog:blob']) {
-    const ref = DEFAULT_PROGRAM_BUILTINS[name]
+    const ref = DEFAULT_RUNTIME_MANIFEST.builtins[name]
     if (ref !== undefined) builtins[name] = ref
   }
   const vfsModule = imports['chronolog/vfs']
@@ -917,4 +893,53 @@ export async function installWasiToolPackage(app: OsApp & Pick<Session, 'cas'>, 
   })
   if (!accepted) throw Object.assign(new Error(reason ?? 'os:install_rejected'), { code: 'OS_INSTALL_REJECTED', reason, operationId, phase: 'settlement', outcome })
   return { name, ref: pkg.ref, wasmRef, bytes: raw.byteLength }
+}
+
+export interface InstallOsPackageOptions {
+  name: string // the OS's
+  pkgName: string
+  operationId?: string
+  wasmBytes?: Uint8Array | null // the program, or `ref`
+  ref?: CasRef | null
+  description?: string | null
+  schema?: JsonObject | null
+}
+/**
+ * Hot-install a raw `.wasm` binary (or `chronolog-pkg/v1` ref) as `/pkg/<pkgName>` on `os/<name>`.
+ * Zero reboots, zero topic rebinds, immediately available across all replicas.
+ */
+export async function installOsPackage(app: OsApp & Pick<Session, 'cas'> & Partial<Pick<Session, 'sync'>>, {
+  name,
+  pkgName,
+  operationId,
+  wasmBytes = null,
+  ref = null,
+  description = null,
+  schema = null,
+}: InstallOsPackageOptions = ({} as InstallOsPackageOptions)) {
+  const topic = osTopic(name)
+  let pkgRef = ref
+  if (pkgRef === null) {
+    if (!(wasmBytes instanceof Uint8Array)) throw new Error('OS_PACKAGE_BYTES_OR_REF_REQUIRED')
+    const part = isSealed(app, topic) ? 'private' : 'public'
+    const { hash } = await putBlobDag(app.cas, wasmBytes, part)
+    pkgRef = casRef(hash)
+  }
+  const hash = pkgRef.slice('cas:sha256-'.length)
+  const { accepted, reason } = await write(app, {
+    operationId,
+    updates: [{
+      topic,
+      command: 'installPackage',
+      input: {
+        name: pkgName,
+        ref: pkgRef,
+        ...(description !== null ? { description } : {}),
+        ...(schema !== null ? { schema } : {}),
+      },
+    }],
+    content: [hash],
+  })
+  if (!accepted) throw new Error(`OS_INSTALL_PACKAGE_REFUSED:${reason}`)
+  return { name: pkgName, ref: pkgRef }
 }
