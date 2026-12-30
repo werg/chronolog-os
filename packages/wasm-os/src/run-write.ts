@@ -10,7 +10,8 @@ import { parseCasRef } from '@chronolog/peer-session/kernel'
 import { observeOperation, operationError, refusalReason, write, type Written } from './operation.ts'
 import { notRecorded } from './stopped.ts'
 
-import type { CasRef, KeptRun, OsApp, OsConfig, OsSubmission, RunRecord, WantedRow, WantsRows } from './shapes.ts'
+import { bytesToBase64 } from './base64.ts'
+import type { AskedRequest, AsksOutside, CasRef, KeptRun, OsApp, OsConfig, OsSubmission, RunRecord, WantedRow, WantsRows } from './shapes.ts'
 
 /**
  * Puts packages into `app.cas`, from where they go to the log's host with the write:
@@ -20,6 +21,43 @@ export type ProvidePackages = (refs: CasRef[]) => Promise<void>
 
 /** How often a run may be made again: each time it asked for something else than the time before. */
 const ROUNDS = 8
+
+/** A request of a run's program to the outside, whole. */
+export interface OutsideRequest { readonly method: string, readonly url: string, readonly headers: readonly (readonly [string, string])[], readonly body: Uint8Array }
+/** What came of it. */
+export interface OutsideAnswer { readonly status: number, readonly headers?: readonly (readonly [string, string])[], readonly body?: Uint8Array }
+/** Data up to this stands in the run's write, and more is content of its own. */
+const INLINE_BYTES = 9 * 1024
+const MAX_REQUEST_BYTES = 64 * 1024 * 1024
+
+async function wholeRequest(app: OsApp, { method, url, headers, body }: AskedRequest): Promise<OutsideRequest> {
+  const { readBlobDag } = await import('@chronolog/peer-session/kernel')
+  const read = async (ref: CasRef) => {
+    const bytes = app.cas ? await readBlobDag(app.cas, parseCasRef(ref), 'any', { maxBytes: MAX_REQUEST_BYTES }) : null
+    if (bytes === null) throw new Error('OS_REQUEST_UNAVAILABLE')
+    return bytes
+  }
+  const whole = new Uint8Array(body?.bytes ?? 0)
+  let at = 0
+  for (const ref of body?.refs ?? []) {
+    const bytes = await read(ref)
+    whole.set(bytes, at)
+    at += bytes.length
+  }
+  return { method, url, headers: 'ref' in headers ? JSON.parse(new TextDecoder().decode(await read(headers.ref))) as OutsideRequest['headers'] : headers, body: whole }
+}
+
+/** `answer` as the input of a run has it. */
+async function givenTo(app: OsApp, topic: string, { digest, method, url }: AskedRequest, { status, headers = [], body = new Uint8Array(0) }: OutsideAnswer) {
+  const parts: unknown[] = [{ head: { status, headers, url } }]
+  let content: string | null = null
+  if (body.length > INLINE_BYTES) {
+    const put = await (app.content as unknown as { put(bytes: Uint8Array, options: { topic: string }): Promise<{ hash?: string, id?: string }> }).put(body, { topic })
+    content = (put.hash ?? put.id) as string
+    parts.push({ data: { bodyRef: 'cas:sha256-' + content }, size: body.length })
+  } else if (body.length > 0) parts.push({ data: bytesToBase64(body), size: body.length })
+  return { answer: { digest, method, url, parts: [...parts, { end: true }] }, content }
+}
 
 /** The packages a run would install and its write lacks. None: its answer stands. */
 export const lackingPackages = (record: unknown): readonly CasRef[] => (record as Partial<RunRecord> | null | undefined)?.brings ?? []
@@ -71,6 +109,11 @@ export interface SubmitRunOptions {
   provide?: ProvidePackages | null // leave it out where the log's host holds the packages
   /** Gets the rows of other logs and domains that the run asks for. Without it a run is shown none. */
   show?: ((rows: readonly WantedRow[]) => Promise<OsSubmission['shown']>) | null
+  /**
+   * Does what the run's programs ask of the outside (`/dev/http`), one request after the other and each once: the run is
+   * made again with what came. Without it, they are told that nobody is there. What it throws ends the run.
+   */
+  outside?: ((request: OutsideRequest) => Promise<OutsideAnswer>) | null
   /** Only says what the run would do here. Nothing is written or installed. */
   preview?: boolean
 }
@@ -78,25 +121,34 @@ export interface SubmitRunOptions {
 export type WrittenRun = Omit<Written, 'op'> & { readonly record: KeptRun | RunRecord | null }
 
 /** Say what a submission would do here, without making it. */
-async function trial(app: OsApp, asked: OsSubmission & { operationId: string }): Promise<Omit<Written, 'op'>> {
+async function trial(app: OsApp, asked: OsSubmission & { operationId: string }): Promise<Omit<Written, 'op'> & { readonly onlyRead: boolean }> {
   const { operationId } = asked
-  const { outcomes } = await app.simulate(asked).catch(async error => { throw operationError(await notRecorded(app, error, operationId), operationId, 'simulate') })
+  const { outcomes, onlyRead } = await app.simulate(asked).catch(async error => { throw operationError(await notRecorded(app, error, operationId), operationId, 'simulate') })
   const accepted = outcomes.length > 0 && outcomes.every(at => at.outcome === 'accepted'), reason = accepted ? null : refusalReason({ outcomes }) ?? 'refused'
-  return { operationId, opId: null, stored: false, accepted, outcome: accepted ? 'accepted' : 'rejected', reason, rejectionCode: reason, outcomes }
+  return { operationId, opId: null, stored: false, accepted, outcome: accepted ? 'accepted' : 'rejected', reason, rejectionCode: reason, outcomes, onlyRead }
 }
 
 /**
  * Write a run (the first update of `asked`), or answer it where it changed nothing. One that lacks packages or rows
  * changed nothing either: it is made again with them, as an operation of its own name, which a retry finds.
+ *
+ * One that may ask something of the outside goes out once it asks nothing more, and is not run again for that.
  */
-export async function submitRun(app: OsApp, asked: OsSubmission & { operationId: string }, { provide = null, show = null, preview = false }: SubmitRunOptions = {}): Promise<WrittenRun> {
+export async function submitRun(app: OsApp, asked: OsSubmission & { operationId: string }, { provide = null, show = null, outside = null, preview = false }: SubmitRunOptions = {}): Promise<WrittenRun> {
   const topic = asked.updates[0]?.topic as string, rows = new Map<string, WantedRow>(), hosted = typeof app.sync === 'function'
-  for (let next = asked, round = 0; ; round++) {
-    let done: Omit<Written, 'op'>, record: KeptRun | RunRecord | null
-    if (preview) {
-      done = await trial(app, next)
-      record = done.accepted ? done.outcomes[0]?.result as RunRecord : null
-    } else {
+  const answers: unknown[] = []
+  const answering = (submission: typeof asked): typeof asked => {
+    const [run, ...others] = submission.updates
+    return { ...submission, updates: [{ ...run, input: { ...run?.input as object, answers: [...answers] } }, ...others] } as unknown as typeof asked
+  }
+  for (let next = outside ? answering(asked) : asked, round = 0; ; round++) {
+    let done: Omit<Written, 'op'> | undefined, record: KeptRun | RunRecord | null = null
+    if (preview || (outside && hosted)) {
+      const tried = await trial(app, next)
+      record = tried.accepted ? tried.outcomes[0]?.result as RunRecord : null
+      if (preview || !tried.accepted || tried.onlyRead) done = tried
+    }
+    if (done === undefined) {
       const { op, ...made } = await write(app, { ...next, mayOnlyRead: true })
       done = made
       if (next.content?.length && made.accepted && made.stored && hosted) {
@@ -107,6 +159,16 @@ export async function submitRun(app: OsApp, asked: OsSubmission & { operationId:
       }
       record = !done.accepted ? null : made.outcomes.length > 0 ? made.outcomes[0]?.result as RunRecord
         : await observeOperation(op, 'output', () => readRunRecord(app, topic, made.operationId))
+    }
+    const asks = (record as Partial<AsksOutside> | null)?.asks
+    if (asks !== undefined && outside) {
+      const { answer, content } = await givenTo(app, topic, asks, await outside(await wholeRequest(app, asks)))
+      answers.push(answer)
+      // Stored all the same: what it read had changed by then
+      const named = done.stored ? { ...next, operationId: next.operationId + '.asked' } : next
+      next = answering(content === null || preview ? named : { ...named, content: [...new Set([...next.content ?? [], content])] } as unknown as typeof asked)
+      round--
+      continue
     }
     const refs = lackingPackages(record), wants = (record as Partial<WantsRows> | null)?.wants ?? []
     if (refs.length === 0 && wants.length === 0) return { ...done, record }

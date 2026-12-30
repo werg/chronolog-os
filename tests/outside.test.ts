@@ -13,7 +13,7 @@ import { keepSecret, memoryVault } from '../packages/wasm-os/src/vault.ts'
 
 const PIECE = 4 * 1024 * 1024
 const sha = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex')
-type Asked = { url: string, method?: string, headers?: [string, string][], body?: string }
+type Asked = { url: string, method?: string, headers?: [string, string][], body?: string, account?: string, device?: string }
 type Got = { head: string, body: Buffer, end: string | null, parts: number, approval?: string, via?: string }
 
 /** One process of a log with the rules of Chronolog's docs/PROC_HTTP.md; `reads`: whether the program reads what comes. */
@@ -21,7 +21,7 @@ function fakeLog(asked: readonly Asked[], { reads = true, refuse = (_: number): 
   const blobs = new Map<string, Uint8Array>(), listeners = new Set<(change: object) => void>(), inputs: string[] = []
   const put = (bytes: Uint8Array) => { const hash = sha(bytes); blobs.set(hash, bytes); return { hash } }
   const got: Got[] = asked.map(() => ({ head: '', body: Buffer.alloc(0), end: null, parts: 0 }))
-  let list: Exchange[] = asked.map(({ url, method = 'GET', headers = [], body }, at) => ({ id: at + 1, digest: sha(`${at}${url}`), method, url, headers, n: 0, got: 0, taken: 0,
+  let list: Exchange[] = asked.map(({ url, method = 'GET', headers = [], body, ...whose }, at) => ({ ...whose, id: at + 1, digest: sha(`${at}${url}`), method, url, headers, n: 0, got: 0, taken: 0,
     body: body === undefined ? null : { refs: Array.from({ length: Math.ceil(body.length / PIECE) }, (_, i) => `cas:sha256-${put(Buffer.from(body).subarray(i * PIECE, (i + 1) * PIECE)).hash}`), bytes: Buffer.byteLength(body) } }))
   let writes = 0
   const changed = () => { for (const listener of listeners) listener({ changedTopics: ['procs'] }) }
@@ -256,4 +256,40 @@ test('with a vault keys and tokens are never on the log', async t => {
   await until(() => no.got[0]!.end !== null)
   assert.equal(seen.length, 2)
   assert.deepEqual((await vault.all()).find(secret => secret.placeholder === other)!.origins, ['https://elsewhere.example'])
+})
+
+test('in a shared terminal, each request is for whoever typed it, on the device they typed on', async t => {
+  const base = await setUp(t, (request, response) => { response.end(request.url) }), mine = 'ab'.repeat(32), other = 'cd'.repeat(32)
+  const asked = [{ url: base + '/starter' }, { url: base + '/ben', account: 'ben' }, { url: base + '/ben-here', account: 'ben', device: mine }, { url: base + '/ben-there', account: 'ben', device: other },
+    { url: base + '/starter-there', device: other }, { url: base + '/cleo', account: 'cleo', device: other }]
+  const answered = async (options: Partial<OutsideOptions>) => {
+    const log = fakeLog(asked), it = outside(t, log, options)
+    await until(() => log.got[2]!.end !== null)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.deepEqual(it.errors, [])
+    return log.got.flatMap(({ body, end }) => end === null ? [] : [String(body)])
+  }
+  assert.deepEqual(await answered({ owner: 'ben' }), ['/ben', '/ben-here'])
+  assert.deepEqual(await answered({ owner: 'ben', adopts: () => true }), ['/ben', '/ben-here', '/ben-there'])
+  assert.deepEqual(await answered({ owner: 'ann' }), ['/starter', '/ben-here'])
+})
+
+test('a service of this device answers without the network and without a question, and what it throws is a refusal', async t => {
+  const questions: string[] = [], reached: string[] = [], seen: string[] = []
+  const log = fakeLog([{ url: 'https://tendril.internal/page/list', method: 'POST', body: '{"words":["--json"]}', headers: [['x-a', 'b']] }, { url: 'https://tendril.internal/no', method: 'POST' },
+    { url: 'https://tendril.internal.example/', method: 'POST' }])
+  const it = outside(t, log, {
+    approve: ({ request }) => { questions.push(String((request as { url: unknown }).url)); return 'origin' },
+    fetchFn: async url => { reached.push(String(url)); return new Response('net') },
+    services: { 'https://tendril.internal': async ({ method, url, headers, body, program, pid }) => {
+      seen.push([method, url.pathname, JSON.stringify(headers), body === null ? '' : new TextDecoder().decode(body), program, pid].join(' '))
+      if (url.pathname === '/no') throw new Error('You said no')
+      return Response.json({ code: 0 }, { status: 202 })
+    } },
+  })
+  await until(() => log.got.every(each => each.end !== null))
+  assert.deepEqual(seen.sort(), ['POST /no []  node p', 'POST /page/list [["x-a","b"]] {"words":["--json"]} node p'])
+  assert.deepEqual([reached, questions.length], [['https://tendril.internal.example/'], 1])
+  assert.deepEqual([JSON.parse(log.got[0]!.head).status, String(log.got[0]!.body), log.got[0]!.end, log.got[1]!.end], [202, '{"code":0}', 'end', 'denied'])
+  assert.deepEqual(it.errors, [])
 })
