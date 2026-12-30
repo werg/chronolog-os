@@ -36,9 +36,11 @@ const INLINE_BYTES = 9 * 1024
 const MAX_REQUEST_BYTES = 64 * 1024 * 1024
 
 async function wholeRequest(app: OsApp, { digest, method, url, headers, body }: AskedRequest): Promise<OutsideRequest> {
-  const { readBlobDag } = await import('@chronolog/peer-session/kernel')
   const read = async (ref: CasRef) => {
-    const bytes = app.cas ? await readBlobDag(app.cas, parseCasRef(ref), 'any', { maxBytes: MAX_REQUEST_BYTES }) : null
+    const hash = parseCasRef(ref)
+    const bytes = app.cas
+      ? await (await import('@chronolog/peer-session/kernel')).readBlobDag(app.cas, hash, 'any', { maxBytes: MAX_REQUEST_BYTES })
+      : await app.content?.get(hash) ?? null
     if (bytes === null) throw new Error('OS_REQUEST_UNAVAILABLE')
     return bytes
   }

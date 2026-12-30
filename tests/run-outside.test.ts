@@ -78,4 +78,24 @@ chmod +x /mnt/script; for i in a b; do x+=$(ask loop $i); done; echo "$x"; /mnt/
     await assert.rejects(run('echo no > /mnt/no; ask it', async () => { throw new Error('NOT_ALLOWED') }), /NOT_ALLOWED/u)
     assert.equal((await runOnOs(app, { name: 'dev', cmd: 'test -e /mnt/no' })).result?.exitCode, 1)
   })
+
+  await t.test('an attached session without local cas reads asked requests through app.content', async t2 => {
+    const { connectLogApplication, serveLogApplication } = await import('@chronolog/peer-session/log-service')
+    const { port1, port2 } = new MessageChannel()
+    const stop = serveLogApplication(app, port1)
+    t2.after(() => { stop(); port1.close(); port2.close() })
+    const remote = await connectLogApplication(port2)
+    const got: string[] = []
+    const done = await submitRun(remote as unknown as Parameters<typeof submitRun>[0], {
+      operationId: 'remote-outside',
+      updates: [{ topic: 'os/dev', command: 'run', input: { command: { cmd: ASK + 'ask remote hello' } } }],
+    }, {
+      outside: async req => {
+        got.push(`${req.url.slice('https://host.internal/'.length)} ${new TextDecoder().decode(req.body)}`)
+        return answer('from-remote')
+      },
+    })
+    assert.deepEqual(got, ['remote hello'])
+    assert.equal((done.record as { result: { stdout: string } }).result.stdout, 'from-remote')
+  })
 })

@@ -37,6 +37,7 @@ Chronolog 0.19.0 (image `os-image-25aea1e862c9`).
 
 - Removed custom `jq.wasm`, `sqlite3.wasm`, and the legacy built-in small `npm` subcommand from `chronolog-tools.wasm`; stock nixpkgs `jq` (1.8.2), `sqlite3` (3.54.0), and real Node `npm` in `@chronolog/wasm-os-nixpkgs` are the single source of truth.
 - Removed legacy single-slot compat shims (`image-cache.ts`, `kernel-runs.ts`, `proc-tree.ts`, `desktop-wm.ts`, `notebook-kernel.ts`).
+- Fixed `wholeRequest` in `run-write.ts` to read asked `/dev/http` request blobs via `app.content.get` when `app.cas` is absent (attached sessions via `connectLogApplication`).
 - Hardened `notebook-kernel` tail frame parsing (`lastKernelFrame`), browser-safe subpath boundaries, and sandbox/network boundary checks.
 
 ### From 0.22.0 to 0.23.0
