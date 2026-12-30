@@ -394,11 +394,11 @@ function lastKernelFrame(stdout: unknown): (Record<string, unknown> & { type: st
   let end = stdout.length
   while (end > 0) {
     const nl = stdout.lastIndexOf('\n', end - 1)
-    const line = stdout.slice(nl + 1, end).trim()
+    const line = stdout.slice(nl + 1, end)
     end = nl
-    if (!line || line[0] !== '{') continue
+    if (!line.startsWith(MARK)) continue
     try {
-      const parsed = JSON.parse(line)
+      const parsed = JSON.parse(line.slice(MARK.length))
       if (record(parsed) && typeof parsed.type === 'string') return (parsed as Record<string, unknown> & { type: string })
     } catch { /* ignore non-JSON tail lines */ }
   }

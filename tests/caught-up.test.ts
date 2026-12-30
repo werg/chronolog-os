@@ -20,8 +20,8 @@ async function checkpointedRegistry(t: { after(run: () => unknown): void }) {
   t.after(() => app.close())
   await app.sync()
   await createPackageRegistry(app, { topic: 'packages' })
-  const published = await publishRegistryPackage(app, { topic: 'packages', name: 'jq', version: '1.0.0',
-    wasmBytes: readStarterPackageBytes('jq'), binName: 'jq', description: 'JSON query tool' })
+  const published = await publishRegistryPackage(app, { topic: 'packages', name: 'rg', version: '1.0.0',
+    wasmBytes: readStarterPackageBytes('rg'), binName: 'rg', description: 'Fast search tool' })
   // The checkpoint covers final state: let the log settle the release first.
   assert.equal((await published.settlement).status, 'confirmed')
   const [checkpoint] = await app.publishCheckpoint('/')
@@ -45,8 +45,8 @@ test('a new device searches the registry only once its checkpoint is installed',
   }
   const timer = setTimeout(release, 500)
   t.after(() => clearTimeout(timer))
-  const hits = await searchRegistry(device, { query: 'jq' }) as unknown as { name: string }[]
+  const hits = await searchRegistry(device, { query: 'rg' }) as unknown as { name: string }[]
   assert.ok(reads() > 0, 'the checkpoint was read through the held store')
-  assert.deepEqual(hits.map((h: { name: string }) => h.name), ['jq'])
+  assert.deepEqual(hits.map((h: { name: string }) => h.name), ['rg'])
   assert.ok(device.session.checkpointBaseOf('/'), 'the device started from the checkpoint')
 })

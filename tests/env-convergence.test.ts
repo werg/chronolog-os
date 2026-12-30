@@ -81,10 +81,10 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
   assert.equal(present((await run('cat work/first')).result).stdout, 'edited\n')
   const stale = await app.submit({ updates: before.updates.slice(0, 1) })
   assert.notEqual((await stale.materialized()).outcome, 'accepted')
-  const smaller = { ...lock, packages: { jq: present(lock.packages.jq) } }
+  const smaller = { ...lock, packages: { rg: present(lock.packages.rg) } }
   assert.equal((await diffEnv(app, { lock: smaller })).changed, false)
-  assert.deepEqual((await applyEnv(app, { lock: smaller, prune: true })).removed, ['json'])
-  assert.deepEqual(Object.keys((await app.query('os/dev', null)).packages as Record<string, unknown>), ['jq'])
+  assert.deepEqual((await applyEnv(app, { lock: smaller, prune: true })).removed, ['search'])
+  assert.deepEqual(Object.keys((await app.query('os/dev', null)).packages as Record<string, unknown>), ['rg'])
   assert.equal(present((await listDueProcs(app))[0]).pid, 'watcher')
   assert.equal(present((await stepProc(app, { pid: 'watcher' } as Parameters<typeof stepProc>[1]))).status, 'exited')
 })

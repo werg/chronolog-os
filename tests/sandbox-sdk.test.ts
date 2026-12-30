@@ -15,7 +15,7 @@ import { present } from './present.ts'
 test('openSandbox provides zero-turn inspect, safe fs read/write/edit/search, and nearest rejections', async () => {
   const { app } = await createOsTestSession()
   await createOs(app, { name: 'dev', packages: {} })
-  await installStarterPackages(app, { name: 'dev', packages: ['js', 'jq'] })
+  await installStarterPackages(app, { name: 'dev', packages: ['js', 'rg'] })
 
   const sb = await openSandbox(app, { name: 'dev' })
   const info = await sb.inspect()

@@ -350,27 +350,27 @@ EOF
     assert.equal(rPy.result?.stdout.trim(), 'PYPI-CAS!')
 
     // 8. OCI 1.1 Wasm importer (`importOciImageToCas`) with SHA-256 verification + tamper rejection
-    const jqBytes = present(readStarterPackageBytes('jq'))
-    const jqDigest = `sha256:${createHash('sha256').update(jqBytes).digest('hex')}`
+    const rgBytes = present(readStarterPackageBytes('rg'))
+    const rgDigest = `sha256:${createHash('sha256').update(rgBytes).digest('hex')}`
     const ociManifest = JSON.stringify({
       schemaVersion: 2,
-      layers: [{ mediaType: 'application/vnd.wasm.content.layer.v1+wasm', digest: jqDigest, size: jqBytes.byteLength }],
+      layers: [{ mediaType: 'application/vnd.wasm.content.layer.v1+wasm', digest: rgDigest, size: rgBytes.byteLength }],
     })
-    const mockFetch = async (url: string | URL | Request) => new Response(String(url).includes('/manifests/') ? ociManifest : jqBytes)
+    const mockFetch = async (url: string | URL | Request) => new Response(String(url).includes('/manifests/') ? ociManifest : rgBytes)
     const manifestDigest = 'sha256:' + createHash('sha256').update(ociManifest).digest('hex')
-    const imageRef = 'oci://registry.example:8443/agent/jq@' + manifestDigest
+    const imageRef = 'oci://registry.example:8443/agent/rg@' + manifestDigest
     const pinned = await importOciImageToCas(app.cas, { imageRef, fetchFn: mockFetch })
     assert.equal(pinned.manifestDigest, manifestDigest)
     await assert.rejects(importOciImageToCas(app.cas, { imageRef, fetchFn: async () => new Response('{}') }),
       /OCI_MANIFEST_DIGEST_MISMATCH/)
-    const ociPkg = await importOciImageToCas(app.cas, { imageRef: 'oci://ghcr.io/chronolog/jq:2.2.1', fetchFn: mockFetch })
+    const ociPkg = await importOciImageToCas(app.cas, { imageRef: 'oci://ghcr.io/chronolog/rg:2.2.1', fetchFn: mockFetch })
     assert.equal(ociPkg.manifest.runtime, 'wasi-proc-v3')
-    assert.equal(ociPkg.digest, jqDigest)
+    assert.equal(ociPkg.digest, rgDigest)
 
     // Tampered OCI blob must fail digest verification!
     await assert.rejects(
       () => importOciImageToCas(app.cas, {
-        imageRef: 'oci://ghcr.io/chronolog/jq:2.2.1',
+        imageRef: 'oci://ghcr.io/chronolog/rg:2.2.1',
         fetchFn: async (url) => String(url).includes('/manifests/')
           ? mockFetch(url)
           : new Response(Uint8Array.of(0, 1, 2, 3)),

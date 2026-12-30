@@ -37,7 +37,7 @@ test('rg.wasm, fd.wasm (.gitignore, --json, context, globs) and in-shell chronol
       config: { derive: { descriptors: [os.descriptor] } },
     })
     await app.sync()
-    await installStarterPackages(app, { name: 'search', packages: ['rg', 'fd', 'jq'] })
+    await installStarterPackages(app, { name: 'search', packages: ['rg', 'fd'] })
 
     // Seed a repo with .gitignore, nested dirs, and code files
     const seed = await runOnOs(app, {

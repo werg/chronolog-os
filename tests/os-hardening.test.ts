@@ -322,7 +322,7 @@ test('caller env cannot spoof USER, UID, HOME, policy.env, CHRONOLOG_PACKAGES or
   assert.equal(line3, 'os/dev []', 'an administrator needs no vote, whatever the caller says')
   assert.equal(line1, 'alice|1001|/mnt/home/alice|/pkg:/bin:/mnt/home/alice/.local/bin|trusted-dev|preserved|C.UTF-8', 'reserved and policy env must not be spoofed')
   assert.ok(!present(line2).includes('"evil"'), 'caller must not inject CHRONOLOG_PACKAGES')
-  assert.ok(present(line2).includes('"jq"'), 'installed jq package preserved')
+  assert.ok(present(line2).includes('"rg"'), 'installed rg package preserved')
 })
 
 test('signed proc actions enforce writer and owner rules and ignore forged VFS bus entries', async t => {

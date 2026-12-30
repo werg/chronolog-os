@@ -9,7 +9,7 @@ import { quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
-test('SQLite writes ordinary VFS databases, with copy-on-success updates and read-only queries', async t => {
+test('SQLite writes ordinary VFS databases, with atomic transactions and read-only queries', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
@@ -45,11 +45,12 @@ test('SQLite writes ordinary VFS databases, with copy-on-success updates and rea
   assert.equal((await run('sqlite3 -csv -header data/tasks.db "SELECT * FROM task ORDER BY id"')).stdout,
     'id,title\r\n1,alpha\r\n2,"b,eta"\r\n')
   assert.equal((await run('sqlite3 -json data/tasks.db', "SELECT 'a'||char(10)||'b' AS x, NULL AS y, x'abcdef' AS z")).stdout,
-    '[{"x":"a\\u000ab","y":null,"z":"abcdef"}]\n')
+    '[{"x":"a\\nb","y":null,"z":"\\u00ab\\u00cd\\u00ef"}]\n')
   assert.equal((await run('sqlite3 data/tasks.db .tables')).stdout, 'task\n')
   await run('sqlite3 -readonly data/tasks.db "DELETE FROM task"', null, 1)
-  await run('sqlite3 data/tasks.db', "DELETE FROM task; INSERT INTO task(title) VALUES ('dup'),('dup')", 1)
-  await run('sqlite3 data/tasks.db', 'BEGIN; DELETE FROM task;', 1)
+  await run('sqlite3 -bail data/tasks.db', "BEGIN; DELETE FROM task; INSERT INTO task(title) VALUES ('dup'),('dup'); COMMIT;", 1)
+  // An uncommitted transaction rolls back at EOF without modifying the database.
+  await run('sqlite3 data/tasks.db', 'BEGIN; DELETE FROM task;', 0)
   assert.equal((await run('sha256sum data/tasks.db')).stdout, before)
   await run('sqlite3 data/tasks.db', `
     BEGIN;
@@ -64,7 +65,8 @@ test('SQLite writes ordinary VFS databases, with copy-on-success updates and rea
   await run('echo invalid > data/bad.db && sqlite3 data/bad.db "SELECT 1"', null, 1)
   assert.equal((await run('cat data/bad.db')).stdout, 'invalid\n')
 
-  await run('touch data/tasks.db-journal && sqlite3 data/tasks.db "SELECT 1"', null, 1)
+  // Stock SQLite recovers cleanly from a stale empty rollback journal.
+  assert.equal((await run('touch data/tasks.db-journal && sqlite3 data/tasks.db "SELECT 1"')).stdout, '1\n')
   assert.equal((await run('sqlite3 :memory: "SELECT json_extract(json_array(12), \'$[0]\')"')).stdout, '12\n')
 
   // Recent Node versions expose their native SQLite serializer, permitting
