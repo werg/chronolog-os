@@ -2,8 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  checkedInteraction, guardSave, interactionUpdates, planProcOperation, posixTerminalInputPolicy, prepareProcessSubmission,
-  validProcSubmission,
+  guardProcessInput, interactionUpdates, posixTerminalInputPolicy,
 } from '../packages/wasm-os/src/proc-interactions.ts'
 import { launchUpdates } from '../packages/wasm-os/src/jobs.ts'
 import { createProcessCoprocessor, PROC_ACTIVITY_FORMAT, processLiveStatus } from '../packages/wasm-os/src/proc-coprocessor.ts'
@@ -11,7 +10,7 @@ import { createKernelSession, KERNEL_PROTOCOL, procTreeKernelTransport, type Ker
 import type { OsApp, ProcRecord } from '../packages/wasm-os/src/shapes.ts'
 import { present } from './present.ts'
 
-test('interactions and saves guard process basis, file protection, and reject stale or unsafe inputs', async () => {
+test('interactions guard process basis, reject unsafe inputs, and launch nano file protection', async () => {
   const proc = {
     incarnation: 'inc-1',
     step: 3,
@@ -26,20 +25,14 @@ test('interactions and saves guard process basis, file protection, and reject st
     { opKind: 'stdin', data: 'hello' },
     { opKind: 'interaction', steps: [{ data: '\x18y\r', expect: { status: 'exited', write: '/shared/note.txt' } }] },
   ], 'proc-tree/p1')
-  const checked = checkedInteraction('p1', proc, updates, 'proc-tree/p1')
-  assert.equal(checked.length, 1, 'the tree names the drive that takes the file')
-  assert.equal(present(checked[0]).input.arguments.inputAfter, 'in-1')
-  assert.deepEqual(present(checked[0]).input.arguments.expectedProcess, { stateRoot: proc.stateRoot, incarnation: 'inc-1' })
+  const guarded = guardProcessInput(updates, { pid: 'p1', proc, topic: 'proc-tree/p1' })
+  assert.equal(guarded.length, 1, 'the tree names the drive that takes the file')
+  assert.equal(present(guarded[0]).input.arguments.inputAfter, 'in-1')
+  assert.deepEqual(present(guarded[0]).input.arguments.expectedProcess, { stateRoot: proc.stateRoot, incarnation: 'inc-1' })
 
-  // Nearest rejected cases: mismatched fileGuard path & non-waiting process
-  assert.throws(() => checkedInteraction('p1', { ...proc, fileGuard: { path: '/shared/other.txt', digest: '' } }, updates, 'proc-tree/p1'), /proc:file_changed/u)
-  assert.throws(() => checkedInteraction('p1', { ...proc, status: 'exited' }, updates, 'proc-tree/p1'), /proc:prompt_changed/u)
-
-  // A saved submission is replayed only on the process tree it was planned for
-  const task = await planProcOperation({ id: 'op-1', scope: 'log-1', pid: 'p1', topic: 'proc-tree/p1', updates, read: async () => ({ proc }),
-    expected: { incarnation: proc.incarnation, step: proc.step, checkpointRoot: proc.checkpointRoot, stateRoot: proc.stateRoot, lastInput: proc.lastInput ?? null } })
-  assert.equal(validProcSubmission(task, 'proc-tree/p1'), true)
-  assert.equal(validProcSubmission(task, 'proc-tree/other'), false)
+  // Nearest rejected cases: wrong topic/pid or http delivery
+  assert.throws(() => guardProcessInput(updates, { pid: 'p2', proc, topic: 'proc-tree/p1' }), /proc:prompt_changed/u)
+  assert.throws(() => guardProcessInput(updates, { pid: 'p1', proc, topic: 'proc-tree/other' }), /proc:prompt_changed/u)
 
   // nano's file is protected from concurrent changes, and Enter in a line program saves to the drive
   const started = (argv: string[], cwd?: string) => launchUpdates({ name: 'dev', argv, pid: 'nano-1', tty: { cols: 80, rows: 24 }, cwd })[1]?.input
@@ -47,38 +40,6 @@ test('interactions and saves guard process basis, file protection, and reject st
   for (const [argv, cwd] of [[['nano', '/tmp/a.txt'], '/mnt'], [['nano', '-v'], '/mnt'], [['nano', 'a.txt']], [['cat', 'a.txt'], '/mnt']] as [string[], string?][])
     assert.deepEqual(started(argv, cwd), { command: 'start', arguments: { pid: 'nano-1' } })
   assert.equal(posixTerminalInputPolicy({ data: '\r', tty: { cols: 80, rows: 24, raw: false, echo: true, blockingStdin: true } }).flushVfs, true)
-
-  // guardSave builds ancestor assertReads and rejects stale reads or directory deletes
-  const expected = ({
-    '/shared': { kind: 'dir', version: 1 },
-    '/shared/note.txt': { kind: 'file', version: 2, opId: 'op-0' },
-  } as import('../packages/wasm-os/src/proc-interactions.ts').DriveReads)
-  const guard = guardSave([{ command: 'writeFile', arguments: { path: '/shared/note.txt' } }], expected, expected)
-  assert.equal(guard.topic, 'vfs')
-  assert.equal(guard.command, 'assertReads')
-  assert.deepEqual(Object.keys((guard.input.arguments.basedOnReads as object)).sort(), ['/shared', '/shared/note.txt'])
-  assert.throws(
-    () => guardSave([{ command: 'writeFile', arguments: { path: '/shared/note.txt' } }], expected, { ...expected, '/shared/note.txt': { kind: 'file', version: 3 } }),
-    /vfs:stale_read/u,
-  )
-  assert.throws(
-    () => guardSave([{ command: 'delete', arguments: { path: '/shared' } }], expected, expected),
-    /vfs:unsupported_draft_write/u,
-  )
-
-  // prepareProcessSubmission refuses effect-boundary when process has pending HTTP request
-  await assert.rejects(
-    () => prepareProcessSubmission({
-      pid: 'p1',
-      topic: 'proc-tree/p1',
-      proc: { ...proc, httpRequest: { id: 'req-1' } },
-      updates: [{ topic: 'proc-tree/p1', command: 'deliver', input: { command: 'deliver', arguments: { pid: 'p1', data: 'a' } } }],
-      operationId: 'op-2',
-      simulate: async () => ({ outcomes: [{ outcome: 'accepted' }], states: {} }),
-      effectFree: true,
-    }),
-    /proc:effect_boundary/u,
-  )
 })
 
 test('incomplete notebook preview cannot authorize a multi-update fork', async () => {

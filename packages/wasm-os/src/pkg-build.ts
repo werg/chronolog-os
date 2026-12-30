@@ -22,7 +22,7 @@ import { admitWasmProgram } from './wasm-admit.ts'
 import { sha256Hex } from './internal/util.ts'
 
 import type { CasRef, Session, VfsEntry } from './shapes.ts'
-import type { ApproveHttp, HttpRelay } from './http.ts'
+import type { ApproveHttp } from './http.ts'
 import type { ForkedSandbox, SandboxExecResult } from './sandbox.ts'
 
 export const NIX_BUILD_FORMAT = 'chronolog-build/nix/v1'
@@ -72,7 +72,6 @@ export interface PackageBuild {
 export interface PackageBuildOptions {
   name?: string // the OS (default `dev`)
   approve: ApproveHttp // asked for each download, as in http.ts
-  relay?: HttpRelay | null
   fetchFn?: typeof fetch
   maxFuel?: number
   device?: Device // (default: this browser's `navigator`)
@@ -181,7 +180,7 @@ const isPhone = (device: Device | undefined) => device?.userAgentData?.mobile ??
  * build too. `close()` stops the build that runs.
  */
 export async function createPackageBuilder(app: Session, {
-  name = 'dev', approve, relay = null, fetchFn = globalThis.fetch, maxFuel = PKG_BUILD_FUEL, onProgress = () => {}, cacheKeys = CACHE_KEYS,
+  name = 'dev', approve, fetchFn = globalThis.fetch, maxFuel = PKG_BUILD_FUEL, onProgress = () => {}, cacheKeys = CACHE_KEYS,
   device = (globalThis.navigator as Device | undefined),
 }: PackageBuildOptions) {
   const topic = osTopic(name)
@@ -211,7 +210,7 @@ export async function createPackageBuilder(app: Session, {
 
   async function download(url: string): Promise<Uint8Array | string> {
     const request = { format: 'chronolog-http/v2', id: (await sha256(url)).slice(0, 40), url, method: ('GET' as const) }
-    const receipt = await releaseHttpRequest(local, request, { approve, relay, fetchFn, program: 'pkg build', ...DOWNLOAD })
+    const receipt = await releaseHttpRequest(local, request, { approve, fetchFn, program: 'pkg build', ...DOWNLOAD })
     if (!receipt || receipt.error !== undefined) return receipt?.error ?? 'invalid'
     return receipt.status === 200 ? readHttpBody(local, receipt, DOWNLOAD) : `status ${receipt.status}`
   }

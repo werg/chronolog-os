@@ -5,8 +5,7 @@
 //
 // A guest process asks with `chronolog_proc.await_http`, or `chronolog fetch`
 // stages a request file. Only the device of the account that made the request
-// releases it: it asks the person per origin, fetches with its own fetch, falls
-// back to a host relay only when the origin refuses cross-origin requests, and
+// releases it: it asks the person per origin, fetches with its own fetch, and
 // records the decision and the response in one receipt. The receipt travels in
 // the owner device's signed fact, so every replica replays the same response.
 import { queryOptionalTopic, refusalReason, write as submitWrite } from './operation.ts'
@@ -33,8 +32,6 @@ export type HttpApproval = 'once' | 'origin' | 'denied'
 /** `urls`: all the request asks for, of the one `origin`; `url` is the first. */
 export type ApproveHttp = (release: { origin: string, request: HttpRequest, program: string | null, pid: string | null, method: HttpMethod, url: string, urls: string[] }) =>
    HttpApproval | Promise<HttpApproval>
-export type HttpRelay = (sent: { url: URL, method: string, body: BodyInit | null | undefined, contentType: string | null, accept?: string, signal: AbortSignal }) =>
-   Promise<{ status: number, contentType: string, body: ReadableStream<Uint8Array> | null, length: string | null }>
 export type ContentReference = Awaited<ReturnType<Session['content']['put']>>
 /** What a release records, and the guest's wait receives. With `error`, no response was recorded. */
 export interface HttpReceipt {
@@ -46,7 +43,7 @@ export interface HttpReceipt {
   logId?: string
   approval: HttpApproval
   error?: string
-  via?: string // `direct` or `tendriller-relay`
+  via?: string // `direct`
   fetchedAtMs: number
   status?: number
   sha256?: string
@@ -70,7 +67,7 @@ export interface HttpJournal {
   keys: () => Promise<readonly string[]> // every row's key, of any log
 }
 export const HTTP_RECEIPT_FORMAT = 'chronolog-http-response/v2'
-/** Limits shared with the Tendriller relay: request body 1 MiB, response 8 MiB, 30 s. All responses to one request: 16 MiB, a public blob. */
+/** Limits on a single request/response: request body 1 MiB, response 8 MiB, 30 s. All responses to one request: 16 MiB, a public blob. */
 export const HTTP_LIMITS = Object.freeze({ requestBytes: 1024 * 1024, responseBytes: 8 * 1024 * 1024, allBytes: 16 * 1024 * 1024, timeoutMs: 30_000 })
 /** Fetches of one request under way at a time. */
 const FETCHES = 16
@@ -97,46 +94,9 @@ export function ownedHttpWaits<P extends Partial<ProcRecord>>(procs: Readonly<Re
 
 class HttpFailure extends Error {
   code: string
-  /** The route the failure happened on once a relay was tried; absent for a direct request. */
-  via: string | undefined = undefined
   constructor(code: string, detail?: string) {
     super(detail ?? code)
     this.code = code
-  }
-}
-
-/** Map a relay refusal to the receipt's error code. */
-function relayError(status: number, code: string | null) {
-  if (status === 429) return 'rate_limited'
-  if (status === 504) return 'timeout'
-  if (code === 'fetch_destination_blocked' || status === 403) return 'blocked'
-  if (code === 'fetch_response_too_large' || code === 'fetch_request_too_large' || status === 413) return 'too_large'
-  if (code === 'fetch_redirect_refused') return 'redirect'
-  return 'network'
-}
-
-/**
- * The Tendriller relay client: `POST <page>/_tendril/peers/fetch`. The page
- * host forwards no cookies or credentials and refuses private destinations.
- * The target travels in `Tendril-Fetch-Url` / `Tendril-Fetch-Method` (the host
- * strips the `X-Tendril-*` namespace from incoming requests); errors are
- * `{ error: { code, message } }`.
- */
-export function tendrillerRelay(endpoint: string | URL, { fetchFn = globalThis.fetch, credentials = 'same-origin', headers = {} }: { fetchFn?: typeof fetch, credentials?: RequestCredentials, headers?: Record<string, string> } = {}): HttpRelay {
-  return async ({ url, method, body, contentType, accept, signal }) => {
-    const response = await fetchFn(endpoint, {
-      method: 'POST', credentials, signal, body: body ?? null,
-      headers: { ...headers, 'tendril-fetch-url': url.href, 'tendril-fetch-method': method,
-        ...(contentType ? { 'content-type': contentType } : {}), ...(accept ? { accept } : {}) },
-    })
-    const raw = response.headers.get('x-tendril-upstream-status')
-    const upstream = raw !== null && /^[1-5]\d{2}$/u.test(raw.trim()) ? Number(raw.trim()) : NaN
-    if (response.status !== 200 || !Number.isSafeInteger(upstream)) {
-      let code: string | null = null
-      try { const error = (await response.json())?.error; code = typeof error === 'string' ? error : error?.code ?? null } catch { /* no JSON */ }
-      throw new HttpFailure(relayError(response.status, code), `relay refused: ${response.status} ${code ?? ''}`.trim())
-    }
-    return { status: upstream, contentType: response.headers.get('content-type') ?? '', body: response.body, length: response.headers.get('content-length') }
   }
 }
 
@@ -157,9 +117,6 @@ async function readBounded(body: ReadableStream<Uint8Array> | null, length: stri
   return concatBytes(chunks, bytes)
 }
 
-/** Whether a fetch failure is the browser refusing a cross-origin request (or an unreachable host). */
-const crossOriginRefusal = (error: unknown) => error instanceof TypeError
-
 export interface PerformOptions {
   url: URL
   method: HttpMethod
@@ -167,20 +124,15 @@ export interface PerformOptions {
   body: Uint8Array | undefined
   auth: Awaited<ReturnType<typeof credentialHeaders>> | null
   fetchFn: typeof fetch
-  relay: HttpRelay | null
   maxBytes: number
   signal: AbortSignal
 }
 /**
- * Perform one approved request: direct first, then the relay only when the
- * direct fetch failed with the browser's cross-origin/network `TypeError`.
+ * Perform one approved request directly with `fetchFn`.
  * Returns `{ via, status, contentType, bytes }` or throws an `HttpFailure`.
  */
-async function perform({ url, method, request, body, auth, fetchFn, relay, maxBytes, signal }: PerformOptions) {
+async function perform({ url, method, request, body, auth, fetchFn, maxBytes, signal }: PerformOptions) {
   const headers = auth?.headers ?? new Headers()
-  // Every write carries a non-safelisted content type, so the browser asks the
-  // origin first (CORS preflight). A refused preflight means the write was not
-  // sent, and only then may the relay send it.
   let contentType: string | null = null
   if ('body' in request) contentType = 'application/json'
   else if (method !== 'GET') contentType = 'application/octet-stream'
@@ -192,20 +144,7 @@ async function perform({ url, method, request, body, auth, fetchFn, relay, maxBy
     response = await fetchFn(url.href, { method, headers, body: (body as Uint8Array<ArrayBuffer> | undefined) ?? undefined, redirect: 'manual', credentials: 'omit', mode: 'cors', signal })
   } catch (error) {
     if (signal.aborted) throw signal.reason?.name === 'TimeoutError' ? new HttpFailure('timeout') : signal.reason
-    // A credential is never sent to the relay.
-    if (!crossOriginRefusal(error) || !relay || auth) throw new HttpFailure('network', (error as Error | null)?.message)
-    try {
-      const relayed = await relay({ url, method, body: (body as Uint8Array<ArrayBuffer> | undefined), contentType, accept, signal })
-      if (relayed.status >= 300 && relayed.status < 400) throw new HttpFailure('redirect')
-      return { via: 'tendriller-relay', status: relayed.status, contentType: relayed.contentType, bytes: await readBounded(relayed.body, relayed.length, maxBytes) }
-    } catch (failure) {
-      const wrapped = failure instanceof HttpFailure ? failure
-        : signal.aborted && signal.reason?.name === 'TimeoutError' ? new HttpFailure('timeout')
-          : signal.aborted ? null : new HttpFailure('network', (failure as Error | null)?.message)
-      if (!wrapped) throw signal.reason
-      wrapped.via = 'tendriller-relay'
-      throw wrapped
-    }
+    throw new HttpFailure('network', (error as Error | null)?.message)
   }
   if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
     await response.body?.cancel?.()
@@ -221,7 +160,6 @@ export interface ReleaseHttpRequestOptions {
   program?: string | null
   pid?: string | null
   fetchFn?: typeof fetch
-  relay?: HttpRelay | null
   credentials?: Map<string, HttpCredentialBinding> // by `secret:<name>`
   contentOptions?: Omit<NonNullable<Parameters<Session['content']['put']>[1]>, 'signal'>
   maxBytes?: number
@@ -239,7 +177,7 @@ export interface ReleaseHttpRequestOptions {
  * each other and answered in the order it names them.
  */
 export async function releaseHttpRequest(app: Pick<HttpApp, 'content' | 'publicKeyHex' | 'logId'>, request: HttpRequest, {
-  approve, program = null, pid = null, fetchFn = globalThis.fetch, relay = null, credentials = new Map(),
+  approve, program = null, pid = null, fetchFn = globalThis.fetch, credentials = new Map(),
   contentOptions = { visibility: 'public' }, maxBytes = HTTP_LIMITS.responseBytes, timeoutMs = HTTP_LIMITS.timeoutMs,
   now = Date.now, signal: outer = null, onDispatch = null,
 }: ReleaseHttpRequestOptions = ({} as ReleaseHttpRequestOptions)): Promise<HttpReceipt | null> {
@@ -263,7 +201,7 @@ export async function releaseHttpRequest(app: Pick<HttpApp, 'content' | 'publicK
     await onDispatch?.()
     const { parts, bytes } = await performAll(urls, each => {
       const signal = limit()
-      return perform({ url: each, method, request, body: undefined, auth: null, fetchFn, relay, maxBytes, signal })
+      return perform({ url: each, method, request, body: undefined, auth: null, fetchFn, maxBytes, signal })
         .catch(error => { throw failureOf(error, signal, outer) })
     })
     return { ...base, approval, fetchedAtMs: now(), parts, ...await recordBody(app, bytes, { ...contentOptions, signal: outer ?? undefined }) }
@@ -282,7 +220,7 @@ export async function releaseHttpRequest(app: Pick<HttpApp, 'content' | 'publicK
       try { auth = await credentialHeaders(credentials.get(payload.secret), url.hostname, signal) } catch { return refuse('invalid') }
     }
     await onDispatch?.()
-    const result = await perform({ url, method, request, body, auth, fetchFn, relay, maxBytes, signal })
+    const result = await perform({ url, method, request, body, auth, fetchFn, maxBytes, signal })
     return {
       ...base, approval, via: result.via, fetchedAtMs: now(), status: result.status,
       headers: ((result.contentType === null ? {} : { 'content-type': result.contentType.slice(0, 256) }) as Record<string, string>),
@@ -291,7 +229,7 @@ export async function releaseHttpRequest(app: Pick<HttpApp, 'content' | 'publicK
   } catch (error) {
     const failure = failureOf(error, signal, outer)
     if (!(failure instanceof HttpFailure)) throw failure
-    return { ...base, approval, via: failure.via ?? 'direct', error: failure.code, fetchedAtMs: now() }
+    return { ...base, approval, via: 'direct', error: failure.code, fetchedAtMs: now() }
   }
 }
 
@@ -336,7 +274,7 @@ async function performAll(urls: readonly URL[], fetchOne: (url: URL) => ReturnTy
   const bodies: Uint8Array[] = []
   const parts = urls.map((_, at) => {
     const answer = answers[at]
-    if (answer instanceof HttpFailure) return { via: answer.via ?? 'direct', error: answer.code }
+    if (answer instanceof HttpFailure) return { via: 'direct', error: answer.code }
     if (!answer || length + answer.bytes.length > HTTP_LIMITS.allBytes) return { error: 'deferred' }
     bodies.push(answer.bytes)
     length += answer.bytes.length

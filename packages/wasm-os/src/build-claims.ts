@@ -94,6 +94,3 @@ export async function ccBuildSpec({ argv, cwd, image, reads, output }: { argv?: 
     limits: { ...CLANG_LIMITS },
   }
 }
-
-/** The claimed output of a build: its one file, by its sha256. */
-export const buildOutputRef = (sha256: string) => `cas:sha256-${sha256}`

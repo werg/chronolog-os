@@ -74,7 +74,7 @@ export function buildFailure(text: unknown, attr: string | null = null): BuildFa
   const s = String(text)
   const dep = [...s.matchAll(/builder for '\/nix\/store\/[0-9a-z]{32}-([^']+?)\.drv' failed/gu)].map(m => m[1])
     .find((name): name is string => name !== undefined && !name.startsWith('chronolog-autoport-'))
-  const pkg = dep?.replace(/-static-wasm32-unknown-wasip1|-static-riscv64-unknown-linux-musl|-riscv64-unknown-linux-musl/u, '') ?? null
+  const pkg = dep?.replace(/-static-wasm32-unknown-wasip1/u, '') ?? null
   const base = { dependency: pkg && attr && !pkg.startsWith(attr + '-') ? pkg : null }
   let m
   if ((m = /AUTOPORT_NO_EXECUTABLES (\[.*\])/u.exec(s)) && m[1] !== undefined) {

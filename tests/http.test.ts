@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The owner's device releases its own processes' HTTP requests after a per-origin
-// approval, direct first and through the host relay only when the origin refuses
-// cross-origin requests, and every replica replays the recorded receipt.
+// approval and every replica replays the recorded receipt.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import binaryen from 'binaryen'
@@ -11,7 +10,7 @@ import { seedStandardModules } from '@chronolog/materializer'
 import { bindProcTree, spawnProc } from '../packages/wasm-os/src/proc-tree.ts'
 import {
   createEgressGateway, httpRequestDigest, memoryHttpJournal, readHttpBody,
-  tendrillerRelay, verifyHttpResponseFile,
+  verifyHttpResponseFile,
 } from '../packages/wasm-os/src/http.ts'
 import type { ApproveHttp } from '../packages/wasm-os/src/http.ts'
 import { TEST_QUIET_MS, neverAnchors, promptly, quickSettlement } from './helpers.ts'
@@ -276,39 +275,6 @@ test('a denial ends the wait with an error receipt and makes no request', { time
   assert.deepEqual([receipt.approval, receipt.error, receipt.via, receipt.status], ['denied', 'denied', undefined, undefined])
   assert.equal(fetchFn.calls.length, 0)
   await assert.rejects(readHttpBody(app, receipt), /HTTP_NO_RESPONSE:denied/)
-})
-
-test('a cross-origin refusal goes through the Tendriller relay, and relay refusals are recorded', { timeout: 180000 }, async t => {
-  const { app, spawn, get } = await setup(t)
-  await spawn(app, 'writer', 'post')
-  await spawn(app, 'blocked', 'closed')
-  const direct = fetchStub(() => { throw new TypeError('Failed to fetch') })
-  const relayed = fetchStub(async (endpoint, init) => {
-    assert.equal(endpoint, 'https://host.example/s/page/_tendril/peers/fetch')
-    assert.equal(init?.method, 'POST')
-    assert.equal(init?.credentials, 'same-origin')
-    const headers = init?.headers as Record<string, string>
-    const target = headers['tendril-fetch-url']
-    if (target === requests.closed.url) return Response.json({ error: { code: 'fetch_destination_blocked', message: 'private' } }, { status: 403 })
-    assert.equal(target, requests.post.url)
-    assert.equal(headers['tendril-fetch-method'], 'POST')
-    assert.equal(headers['content-type'], 'application/json')
-    assert.equal(new TextDecoder().decode(init?.body as BufferSource), '{"title":"hi"}')
-    return new Response('created', { headers: { 'x-tendril-upstream-status': '201', 'content-type': 'text/plain' } })
-  })
-  await run(createEgressGateway(app, {
-    owner: 'alice', watchFiles: false, fetchFn: direct, approve: () => 'once',
-    relay: tendrillerRelay('https://host.example/s/page/_tendril/peers/fetch', { fetchFn: relayed }),
-  }))
-  // The write was preflighted directly: application/json is not a CORS-safelisted type.
-  const post = present(direct.calls.find(call => call.url === requests.post.url))
-  assert.equal((post.init?.headers as Headers).get('content-type'), 'application/json')
-  assert.equal(relayed.calls.length, 2)
-  const written = JSON.parse((await get('writer')).stdout as string)
-  assert.deepEqual([written.via, written.approval, written.status], ['tendriller-relay', 'once', 201])
-  assert.equal(new TextDecoder().decode(await readHttpBody(app, written)), 'created')
-  const blocked = JSON.parse((await get('blocked')).stdout as string)
-  assert.deepEqual([blocked.via, blocked.approval, blocked.error, blocked.status], ['tendriller-relay', 'once', 'blocked', undefined])
 })
 
 test('a large body goes through content, a redirect is refused and an interrupted write is never sent twice', { timeout: 180000 }, async t => {

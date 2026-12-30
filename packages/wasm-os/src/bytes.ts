@@ -1,14 +1,9 @@
 import { createHash } from 'node:crypto'
 
 const enc = new TextEncoder()
-const dec = new TextDecoder()
 
 export function utf8(s: string) {
   return enc.encode(s)
-}
-
-export function decodeUtf8(b: Uint8Array) {
-  return dec.decode(b)
 }
 
 export function bytesToHex(b: Uint8Array) {

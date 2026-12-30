@@ -20,9 +20,6 @@ type ShownWithKeys = NonNullable<Awaited<ReturnType<Show>>>
  */
 export type ShowsOption = readonly string[] | ((row: WantedRow) => LogRef | null)
 
-/** How often a command may ask for more, each time by what it found in the last rows. */
-export const SHOWN_ROUNDS = 8
-
 const refused = (code: string, detail: string) => Object.assign(new Error(`${code}: ${detail}`), { code })
 const bytesOf = (hex: string) => Uint8Array.from(hex.match(/../gu) ?? [], byte => parseInt(byte, 16))
 

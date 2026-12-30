@@ -5,8 +5,6 @@ import test from 'node:test'
 import { readRunOutput } from '../packages/wasm-os/src/os-browser.ts'
 import { present } from './present.ts'
 import {
-  isCanonicalVfsPath,
-  sameProcBasis,
   slimProcessRecord,
   slimProcessTree,
   slimStepHistory,
@@ -43,18 +41,6 @@ test('slimProcessTree and slimStepHistory preserve references when unchanged and
   assert.equal(present(slimmed.p2).stdout, 'live-2')
   // Second pass over already-slimmed tree is a zero-copy identity no-op
   assert.equal(slimProcessTree(slimmed), slimmed)
-})
-
-test('isCanonicalVfsPath and sameProcBasis match edge cases strictly', () => {
-  assert.equal(isCanonicalVfsPath('/a'), true)
-  assert.equal(isCanonicalVfsPath('/a/b/c.txt'), true)
-  assert.equal(isCanonicalVfsPath('/' + 'x'.repeat(255)), true)
-  for (const bad of ['', '/', '//a', '/a/', '/a//b', '/.', '/..', '/a/./b', '/a/../b', '/a\\b', '/a\0b', 'a/b', '/' + 'x'.repeat(256), null, 42]) {
-    assert.equal(isCanonicalVfsPath(bad), false, `expected invalid path: ${String(bad)}`)
-  }
-  const basis = { incarnation: 1, step: 2, checkpointRoot: 'c1', stateRoot: 's1', lastInput: null }
-  assert.equal(sameProcBasis(basis, { ...basis }), true)
-  assert.equal(sameProcBasis(basis, { ...basis, step: 3 }), false)
 })
 
 test('readRunOutput fetches stdoutRef and stderrRef in parallel', async () => {

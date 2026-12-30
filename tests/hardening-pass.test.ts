@@ -12,7 +12,6 @@ import { IMAGE_SOURCES } from '../packages/wasm-os/src/image-cache.ts'
 import { allowsSite, networkAccess } from '../packages/wasm-os/src/network.ts'
 import { osSettlement, osTopic, OWNER_SETTLEMENT } from '../packages/wasm-os/src/os-name.ts'
 import { createProcessCoprocessor } from '../packages/wasm-os/src/proc-coprocessor.ts'
-import { guardSave, validProcSubmission } from '../packages/wasm-os/src/proc-interactions.ts'
 import { openProcessInput, writtenAtOnce } from '../packages/wasm-os/src/process-input.ts'
 import { processesOf } from '../packages/wasm-os/src/processes.ts'
 import { concealHead, concealing, concealIssued, keepSecret, memoryVault } from '../packages/wasm-os/src/vault.ts'
@@ -153,25 +152,6 @@ test('networkAccess normalizes default ports on wildcard sites and rejects inval
   assert.equal(allowsSite(access, 'https://api.example.com'), true)
   assert.equal(allowsSite(access, 'http://api.example.com'), true)
   assert.throws(() => networkAccess(['https://*.example.com:99999']), /NETWORK_ACCESS_INVALID/)
-})
-
-test('guardSave and validProcSubmission honor custom drive topic', () => {
-  const reads = { '/a.txt': { kind: 'file' as const, version: 2, opId: 'op1', pageRoot: 'cas:sha256-' + '3'.repeat(64) } }
-  const guard = guardSave([{ command: 'writeFile', arguments: { path: '/a.txt' } }], reads, reads, 'vfs/custom')
-  assert.equal(guard.topic, 'vfs/custom')
-  const task = {
-    id: 'op-1',
-    intent: {
-      pid: 'p1',
-      submission: {
-        operationId: 'op-1',
-        expects: [] as never[],
-        updates: [guard, { topic: 'procs', command: 'deliver', input: { command: 'deliver', arguments: { pid: 'p1', kind: 'stdin', data: 'y\n', step: true } } }],
-      },
-    },
-  }
-  assert.equal(validProcSubmission(task, 'procs', 'vfs/custom'), true)
-  assert.equal(validProcSubmission(task, 'procs', 'vfs'), false)
 })
 
 test('process-input tracks interact commands in own lastInput so subsequent typing does not fail proc:input_moved', async () => {

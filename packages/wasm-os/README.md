@@ -618,7 +618,7 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/root-run` | Browser-safe: perform the root run a passed `sudo` vote allows (`runApproved`) |
 | `@chronolog/wasm-os/pkg-build` | Browser-safe: build a package from its Nix recipe in the OS and install it (`buildPackage`), or serve the terminal's `pkg build` (`servePackageBuilds`) |
 | `@chronolog/wasm-os/install-built` | Install digest-approved WASI commands from a public drive (`installOsPackageFromVfs`) |
-| `@chronolog/wasm-os/build-claims` | Browser-safe `chronolog-build/cc/v1` compile claim helpers (`ccBuildSpec`, `buildOutputRef`) |
+| `@chronolog/wasm-os/build-claims` | Browser-safe `chronolog-build/cc/v1` compile claim helpers (`ccBuildSpec`) |
 | `@chronolog/wasm-os/release-trust` | Browser-safe `verifyRelease`: trusted publishers and a quorum of builders who rebuilt it |
 | `@chronolog/wasm-os/verify` | Browser-safe cohesive verification entrypoint re-exporting `build-claims`, `release-trust`, `provenance`, `timeline`, `fork`, `friendly-errors`, `preview`, and `operation` |
 | `@chronolog/wasm-os/provenance` | Browser-safe file and run provenance queries (`runProvenance`, `pathProvenance`, `fileHistory`) |
@@ -633,7 +633,7 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/proc-tree` | Sleep-at-zero-cost resident daemons and process-tree driver (`createProcTreeDriver`). It sizes the steps of a job that runs on by this device's clock, at most about 4 s each ([`slice-fuel.ts`](src/slice-fuel.ts)) |
 | `@chronolog/wasm-os/start-ahead` | `startAhead(app, launch)`: makes the start of a likely launch before it is asked for (browser safe) |
 | `@chronolog/wasm-os/proc-coprocessor` | Browser-safe cross-peer coprocessor & live process activity tracking (`createProcessCoprocessor`) |
-| `@chronolog/wasm-os/proc-interactions` | Browser-safe process interaction protocol: basis guards, checked multi-step `interact`, file guards (`fileGuard`, `guardSave`) |
+| `@chronolog/wasm-os/proc-interactions` | Browser-safe process interaction protocol: input guards, checked multi-step `interact`, terminal policies, step-history slimming, and room permissions |
 | `@chronolog/wasm-os/jobs` | Browser-safe foreground jobs: `foregroundArgv`, `execOnOs`, `imageJobs`, `putJobProgram`; and `listProcesses`, the processes of the whole OS |
 | `@chronolog/wasm-os/effect-jobs` | Browser-safe external-effect job classification (`classifyEffectCommand`, `effectsForJob`, `TOOL_JOBS`) |
 | `@chronolog/wasm-os/typed-input` | Browser-safe chunked terminal input / paste delivery (`createTypedInput`) |
@@ -650,7 +650,7 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/interaction` | Local disposable-interpreter interaction experiments and commutation checks (`reconcileInteractions`, `compareSuccessors`) |
 | `@chronolog/wasm-os/control-surface` | Browser-safe control-driven document surface adapter (`createControlSurface`) |
 | `@chronolog/wasm-os/persistent-surface` | Browser-safe persistent surface observation, diffing, and reconciliation (`observePaths`, `observeRows`, `reconcileSurface`) |
-| `@chronolog/wasm-os/http` | Portable owner-approved HTTPS egress (direct fetch, relay fallback) with recorded receipts |
+| `@chronolog/wasm-os/http` | Portable owner-approved HTTPS egress with recorded receipts |
 | `@chronolog/wasm-os/preview` | Verify staged branch outputs and construct a preview tree (`readPreviewTree`) |
 | `@chronolog/wasm-os/friendly-errors` | Browser-safe plain words for every code the OS can surface (`explainFailure`), the time and memory limits, and real suggestions for a missing command or Python module |
 | `@chronolog/wasm-os/requests` | What programs ask a person to do with their own key: `openRequests` and `answerRequest` |

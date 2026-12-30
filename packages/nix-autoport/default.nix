@@ -2,7 +2,6 @@
 # Automatic nixpkgs -> Chronolog OS conversion.
 #
 #   autoport.wasi.<attr>      converted WASI Preview 1 commands (wasm32-wasip1, `wasi-proc-v3`)
-#   autoport.rv64.<attr>      converted static riscv64 Linux executables (run in a reducer machine)
 #   autoport.raw.<target>.<attr>  the unconverted nixpkgs build for that target
 #   autoport.recipe           what a converted output's identity covers
 #
@@ -245,14 +244,7 @@ let
     });
   };
 
-  rv64Set = keep: import nixpkgs {
-    localSystem = system;
-    # nixpkgs' own static musl platform (pkgsStatic), so package recipes see isStatic.
-    crossSystem = lib.systems.examples.riscv64-musl // { isStatic = true; };
-    crossOverlays = [ (prune keep) ];
-  };
-
-  sets = { wasi = wasiSet {}; rv64 = rv64Set; }
+  sets = { wasi = wasiSet {}; }
     // lib.optionalAttrs (posixHook != null) { wasi-posix = wasiSet { posix = true; }; };
   targets = lib.attrNames sets;
   shared = lib.mapAttrs (_: f: f null) sets;
@@ -378,9 +370,9 @@ let
   rawFor = target: attr:
     let
       nativeDrv = lib.attrByPath (lib.splitString "." attr) null native;
-    in if target != "rv64" && nativeDrv != null && lib.isDerivation nativeDrv && isGoDrv nativeDrv
+    in if nativeDrv != null && lib.isDerivation nativeDrv && isGoDrv nativeDrv
       then goWasiDrv attr
-      else if target != "rv64" && rustWasi != null && nativeDrv != null && lib.isDerivation nativeDrv && isRustDrv nativeDrv
+      else if rustWasi != null && nativeDrv != null && lib.isDerivation nativeDrv && isRustDrv nativeDrv
       then rustWasiDrv attr
       else lib.getAttrFromPath (lib.splitString "." attr) (setFor target attr);
 
@@ -395,17 +387,15 @@ let
     drv = rawFor target attr;
     outs = map (o: drv.${o}) (drv.outputs or [ "out" ]);
     binOut = lib.getBin drv;
-    tools = if target == "rv64" then [ shared.rv64.stdenv.cc.bintools.bintools ] else [ native.binaryen ];
-    format = if target == "rv64" then "rv64" else "wasi";
-    strip = lib.optionalString (target == "rv64") "${shared.rv64.stdenv.cc.targetPrefix}strip";
+    tools = [ native.binaryen ];
     name = "chronolog-autoport-${target}-${lib.replaceStrings ["."] ["-"] attr}";
     # Without the overlay's hash, so that a change to the overlay optimises only the programs it changes.
     optimized = native.runCommand "${name}-optimized" { nativeBuildInputs = [ native.nodejs_24 ] ++ tools; } ''
-      node ${./postprocess.mjs} --target ${format} --variant ${target} --attr ${lib.escapeShellArg attr} \
+      node ${./postprocess.mjs} --target wasi --variant ${target} --attr ${lib.escapeShellArg attr} \
         --pname ${lib.escapeShellArg (drv.pname or (lib.getName drv))} \
         --version ${lib.escapeShellArg (drv.version or (lib.getVersion drv))} \
         --bin ${binOut} ${lib.concatMapStringsSep " " (o: "--output ${o}") outs} \
-        --stubs ${./compat-stubs.json} ${lib.optionalString (strip != "") "--strip ${strip}"} \
+        --stubs ${./compat-stubs.json} \
         --nixpkgs-rev ${nixpkgsRev} --overlay @overlaySha256@ \
         ${lib.optionalString (commandMemory ? ${attr}) "--memory ${toString commandMemory.${attr}}"} --out "$out"
     '';

@@ -2,7 +2,7 @@
 // Runs inside the Nix build of `autoport.<target>.<attr>`: turns a nixpkgs output into the files a
 // Chronolog package is made of, and records what it kept, changed and dropped in autoport.json.
 //
-//   bin/<name>      one file per distinct executable (wasm32-wasip1 module or static rv64 ELF)
+//   bin/<name>      one file per distinct executable (wasm32-wasip1 module)
 //   share/...       data files the executables read (no man, info, doc, locale or completions)
 //   autoport.json   chronolog-autoport-output/v1
 //
@@ -96,31 +96,6 @@ export function wasmSections(bytes) {
   return { sections, imports, functionNames, usesExceptions: sections.some(s => s.id === 13) }
 }
 
-/** Static means no PT_INTERP and no DT_NEEDED. Returns `{ machine, static, reason? }`. */
-export function elfInfo(bytes) {
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  if (bytes[4] !== 2 || bytes[5] !== 1) return { machine: null, static: false, reason: 'not a 64-bit little-endian ELF' }
-  const machine = dv.getUint16(18, true)
-  const phoff = Number(dv.getBigUint64(32, true))
-  const phentsize = dv.getUint16(54, true)
-  const phnum = dv.getUint16(56, true)
-  let dynamic = null
-  for (let i = 0; i < phnum; i++) {
-    const at = phoff + i * phentsize
-    const type = dv.getUint32(at, true)
-    if (type === 3) return { machine, static: false, reason: 'has a program interpreter (dynamically linked)' }
-    if (type === 2) dynamic = { offset: Number(dv.getBigUint64(at + 8, true)), size: Number(dv.getBigUint64(at + 32, true)) }
-  }
-  if (dynamic) {
-    for (let at = dynamic.offset; at + 16 <= dynamic.offset + dynamic.size; at += 16) {
-      const tag = dv.getBigInt64(at, true)
-      if (tag === 0n) break
-      if (tag === 1n) return { machine, static: false, reason: 'needs shared libraries (DT_NEEDED)' }
-    }
-  }
-  return { machine, static: true }
-}
-
 /**
  * Replace each `<own store path>/share/<dir>` the package carries with `<prefix>` padded by extra
  * slashes to the same length, so string literals keep their size. With `commands`, a program in a
@@ -153,10 +128,10 @@ export function rewriteStorePaths(bytes, /** @type {{ ownPaths?: any, carried?: 
   return { bytes: new Uint8Array(out), rewritten: [...rewritten].sort(), unresolved: [...unresolved].sort() }
 }
 
-/** Split bin/ into executables of the target's format and dropped entries (scripts and the rest). */
-export function sortExecutables(binDir, target) {
+/** Split bin/ into Wasm executables and dropped entries (scripts and the rest). */
+export function sortExecutables(binDir) {
   const entries = existsSync(binDir) ? readdirSync(binDir).sort() : []
-  const want = target === 'wasi' ? 'wasm' : 'elf'
+  const want = 'wasm'
   const candidates = []
   /** @type {{ name: string, reason: string, interpreter?: string, detail?: string }[]} */
   const dropped = []
@@ -187,7 +162,7 @@ export async function main(argv) {
   const { values } = parseArgs({ args: argv, options: {
     target: { type: 'string' }, variant: { type: 'string' }, attr: { type: 'string' }, pname: { type: 'string' }, version: { type: 'string' },
     bin: { type: 'string' }, output: { type: 'string', multiple: true, default: [] }, stubs: { type: 'string' },
-    strip: { type: 'string' }, 'nixpkgs-rev': { type: 'string' }, overlay: { type: 'string' }, memory: { type: 'string' }, out: { type: 'string' },
+    'nixpkgs-rev': { type: 'string' }, overlay: { type: 'string' }, memory: { type: 'string' }, out: { type: 'string' },
   } })
   const { target, attr, pname, version, bin, out } = values
   const stubs = JSON.parse(readFileSync(values.stubs, 'utf8'))
@@ -211,11 +186,11 @@ export async function main(argv) {
     walk(join(out, 'share'))
   }
 
-  const { candidates, dropped } = sortExecutables(join(bin, 'bin'), target)
+  const { candidates, dropped } = sortExecutables(join(bin, 'bin'))
   const primary = candidates.length ? primaryName(candidates.map(c => c.name), { pname, attr }) : null
   // The names that share a program (coreutils) are aliases of the primary one when it is among them.
   candidates.sort((a, b) => Number(b.name === primary) - Number(a.name === primary))
-  const prefix = target === 'wasi' ? `/pkg/${primary}/lib` : `/mnt/pkg/${primary}/lib`
+  const prefix = `/pkg/${primary}/lib`
 
   /** @type {Record<string, any>[]} entries of autoport.json: a converted binary or an alias of one */
   const binaries = []
@@ -226,37 +201,26 @@ export async function main(argv) {
     const sourceSha256 = sha256(bytes)
     const same = byDigest.get(sourceSha256)
     if (same) { binaries.push({ name, aliasOf: same }); continue }
-    let final
-    const entry = { name, kind: target === 'wasi' ? 'wasm' : 'elf', sourceSha256, sourceBytes: bytes.length }
-    if (target === 'wasi') {
-      const { functionNames, usesExceptions } = wasmSections(bytes)
-      // wasi-posix links libchronolog-posix in place of compat; its CONTRACT.md says what each call does.
-      entry.compatStubs = values.variant === 'wasi-posix' ? [] : Object.keys(stubs).filter(s => functionNames.includes(s) || functionNames.includes('__wrap_' + s)).sort()
-      const featureFlags = ['--strip-debug', '--strip-producers', '--enable-bulk-memory', '--enable-sign-ext',
-        '--enable-nontrapping-float-to-int', '--enable-mutable-globals',
-        ...(usesExceptions ? ['--enable-exception-handling', '--enable-reference-types'] : [])]
-      // Heavy -Oz optimization can OOM/stall on large (>12 MiB) Go/multi-crate Wasm binaries;
-      // still run wasm-opt with the exact feature flags to validate and strip debug/producers.
-      const flags = bytes.length <= 12 * 1024 * 1024 ? ['-Oz', ...featureFlags] : featureFlags
-      const tmp = join(out, `.${name}.opt`)
-      try {
-        execFileSync('wasm-opt', [...flags, path, '-o', tmp], { stdio: ['ignore', 'ignore', 'pipe'] })
-      } catch (error) {
-        const stderr = String(error.stderr ?? '').trim()
-        dropped.push({ name, reason: 'wasm-opt rejected the module (features outside the runtime profile)', detail: (stderr || error.message || '').slice(0, 400) })
-        continue
-      }
-      final = new Uint8Array(readFileSync(tmp))
-      execFileSync('rm', ['-f', tmp])
-    } else {
-      const info = elfInfo(bytes)
-      if (info.machine !== 243) { dropped.push({ name, reason: `ELF machine ${info.machine}, not RISC-V (243)` }); continue }
-      if (!info.static) { dropped.push({ name, reason: info.reason }); continue }
-      const tmp = join(out, `.${name}.strip`)
-      execFileSync(values.strip, ['--strip-all', '-o', tmp, path])
-      final = new Uint8Array(readFileSync(tmp))
-      execFileSync('rm', ['-f', tmp])
+    const entry = { name, kind: 'wasm', sourceSha256, sourceBytes: bytes.length }
+    const { functionNames, usesExceptions } = wasmSections(bytes)
+    // wasi-posix links libchronolog-posix in place of compat; its CONTRACT.md says what each call does.
+    entry.compatStubs = values.variant === 'wasi-posix' ? [] : Object.keys(stubs).filter(s => functionNames.includes(s) || functionNames.includes('__wrap_' + s)).sort()
+    const featureFlags = ['--strip-debug', '--strip-producers', '--enable-bulk-memory', '--enable-sign-ext',
+      '--enable-nontrapping-float-to-int', '--enable-mutable-globals',
+      ...(usesExceptions ? ['--enable-exception-handling', '--enable-reference-types'] : [])]
+    // Heavy -Oz optimization can OOM/stall on large (>12 MiB) Go/multi-crate Wasm binaries;
+    // still run wasm-opt with the exact feature flags to validate and strip debug/producers.
+    const flags = bytes.length <= 12 * 1024 * 1024 ? ['-Oz', ...featureFlags] : featureFlags
+    const tmp = join(out, `.${name}.opt`)
+    try {
+      execFileSync('wasm-opt', [...flags, path, '-o', tmp], { stdio: ['ignore', 'ignore', 'pipe'] })
+    } catch (error) {
+      const stderr = String(error.stderr ?? '').trim()
+      dropped.push({ name, reason: 'wasm-opt rejected the module (features outside the runtime profile)', detail: (stderr || error.message || '').slice(0, 400) })
+      continue
     }
+    const final = new Uint8Array(readFileSync(tmp))
+    execFileSync('rm', ['-f', tmp])
     const fixed = rewriteStorePaths(final, { ownPaths, carried, prefix, commands: values.variant === 'wasi-posix' })
     for (const r of fixed.rewritten) rewrites.add(r)
     for (const u of fixed.unresolved) unresolvedRefs.add(u)

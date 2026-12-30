@@ -641,12 +641,11 @@ Run the [gateway](../packages/wasm-os/src/http.ts) where that person is.
 The same module runs in a browser tab and in Node.
 
 ```js
-import { createEgressGateway, tendrillerRelay } from '@chronolog/wasm-os/http'
+import { createEgressGateway } from '@chronolog/wasm-os/http'
 
 const gateway = createEgressGateway(app, {
   owner: accountId, // the account the process tree records as proc.owner
   approve: ({ origin, program, method, url }) => person.ask(origin, program), // 'once' | 'origin' | 'denied'
-  relay: tendrillerRelay(new URL('_tendril/peers/fetch', pageBase).href), // optional
   journal, // durable dispatch journal; defaults to memory
 })
 gateway.start()
@@ -657,16 +656,12 @@ For each of the owner's waiting processes (and each request file the device
 wrote) the gateway shows the request's origin, `https://host[:port]`, and
 asks. A remembered `origin` approval is the caller's to keep. It then fetches
 with the platform's `fetch` (`credentials: 'omit'`, `redirect: 'manual'`).
-Every write carries a non-safelisted content type, so a browser asks the
-origin first and a refused preflight means nothing was sent. Only when that
-direct fetch fails with a `TypeError` (a refused cross-origin request or an
-unreachable host) does the gateway use `relay`; the receipt records which
-path served it. Redirects are not followed. Requests are `https:` only:
+Redirects are not followed. Requests are `https:` only:
 a page served over https cannot reach an `http:` origin directly.
 
 The result is a `chronolog-http-response/v2` receipt with the request
 digest, the approved `origin`, the `approval` (`once`, `origin` or
-`denied`), `via` (`direct` or `tendriller-relay`), and either the status,
+`denied`), `via` (`direct`), and either the status,
 SHA-256, content type and body (inline up to 4 KiB, otherwise in domain
 content storage), or an `error` (`denied`, `invalid`, `blocked`, `network`,
 `timeout`, `redirect`, `too_large`, `rate_limited`, `uncertain`,
