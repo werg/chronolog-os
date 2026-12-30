@@ -30,6 +30,15 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### From 0.21.3 to 0.22.0
+
+0.22.0 goes with `@chronolog/wasm-os-tools` 0.15.0, `@chronolog/wasm-os-apps` 0.10.0 and `@chronolog/wasm-os-nixpkgs` 0.10.0, on
+Chronolog 0.19.0.
+
+- **Breaking:** Chronolog 0.19.0 speaks protocol 9 and opens no log made with 0.17 or earlier. `zk.wasm` in `@chronolog/wasm-os-tools` is rebuilt for it.
+- In a shared terminal, `createOutside` checks each exchange's `account` and `device`, so a starter's device never sends or unlocks keys for a guest's request and still answers its own. `serveNetwork` defaults `owner` to `deviceAccount(app)`.
+- Cold starts list files whose size alone is asked during boot, cutting first-run fetches with Chronolog 0.19.0.
+
 ### 0.21.3
 
 - A page that imports the job and process-reading modules no longer loads the session library with them. A Desktop
