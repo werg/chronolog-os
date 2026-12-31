@@ -47,12 +47,46 @@ function toUint8Array(bytes: Uint8Array | BufferSource): Uint8Array<ArrayBuffer>
   return new Uint8Array(bytes)
 }
 
-/** The `module.name` of every import of a Wasm module, read via `WebAssembly.Module.imports`. */
+/** Whether an error is a WebAssembly compile failure caused by missing `exnref` exception-handling support. */
+export function isExnrefCompileError(cause: unknown): boolean {
+  if (!(cause instanceof Error)) return false
+  const isCompile = cause instanceof WebAssembly.CompileError || cause.name === 'CompileError'
+  if (!isCompile) return false
+  return /\bexnref\b|value type ['"]?exn['"]?|try_table|throw_ref|exception handling/iu.test(cause.message)
+}
+
+/** Actionable guidance when an un-lowered `exnref` Wasm module cannot be compiled by the host engine. */
+export const EXNREF_UNSUPPORTED_MESSAGE =
+  'This program requires WebAssembly exception handling (exnref), which this browser or engine does not support. ' +
+  'Open in Chrome/Edge 137+, Firefox 131+, Safari 18.4+, or Electron 37+, or in older Electron/Chromium pass ' +
+  "app.commandLine.appendSwitch('js-flags', '--experimental-wasm-exnref')."
+
+function exnrefOrRejectedError(cause: unknown) {
+  if (isExnrefCompileError(cause)) {
+    return admitError('WASM_EXNREF_UNSUPPORTED', `WASM_EXNREF_UNSUPPORTED: ${EXNREF_UNSUPPORTED_MESSAGE}`, cause)
+  }
+  return admitError('WASM_MODULE_REJECTED', `WASM_MODULE_REJECTED: ${(cause as { message?: string } | null)?.message ?? cause}`, cause)
+}
+
+/**
+ * The `module.name` of every import of a Wasm module, read via `WebAssembly.Module.imports`.
+ * On engines without native `exnref` support (e.g. Electron 33 / Chromium 130), falls back to
+ * `loweredProgram(raw)` so raw `exnref` binaries can still be inspected and installed cleanly.
+ */
 export function wasmImportNames(bytes: Uint8Array | BufferSource): string[] {
+  const raw = toUint8Array(bytes)
   try {
-    const mod = new WebAssembly.Module(toUint8Array(bytes))
+    const mod = new WebAssembly.Module(raw)
     return WebAssembly.Module.imports(mod).map(({ module, name }) => `${module}.${name}`)
   } catch (cause) {
+    if (isExnrefCompileError(cause)) {
+      try {
+        const mod = new WebAssembly.Module(loweredProgram(raw))
+        return WebAssembly.Module.imports(mod).map(({ module, name }) => `${module}.${name}`)
+      } catch (lowerCause) {
+        throw exnrefOrRejectedError(lowerCause)
+      }
+    }
     throw admitError('WASM_MODULE_REJECTED', `WASM_MODULE_REJECTED: ${(cause as { message?: string } | null)?.message ?? cause}`, cause)
   }
 }
@@ -100,6 +134,7 @@ export function admitWasmProgram(bytes: Uint8Array | BufferSource, {
   try {
     mod = validateWasiAbi(lowered, allowedImports(profile, allow))
   } catch (cause) {
+    if (isExnrefCompileError(cause)) throw exnrefOrRejectedError(cause)
     throw admitError('WASM_ADMIT_ABI_INVALID', (cause as { message?: string } | null)?.message ?? String(cause), cause)
   }
 

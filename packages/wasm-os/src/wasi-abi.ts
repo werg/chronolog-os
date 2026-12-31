@@ -14,7 +14,20 @@ const dlopenAbi = new Set(['dlopen', 'dlsym', 'dlclose', 'dlerror', 'dladdr', 'd
  * instantiating an untrusted module could execute a start section.
  */
 export function validateWasiAbi(bytes: BufferSource, allow: Pick<readonly string[], 'includes'> = []) {
-  const mod = new WebAssembly.Module(bytes)
+  let mod: WebAssembly.Module
+  try {
+    mod = new WebAssembly.Module(bytes)
+  } catch (cause) {
+    if (cause instanceof Error && (cause instanceof WebAssembly.CompileError || cause.name === 'CompileError') &&
+      /\bexnref\b|value type ['"]?exn['"]?|try_table|throw_ref|exception handling/iu.test(cause.message)) {
+      throw Object.assign(new Error(
+        'WASM_EXNREF_UNSUPPORTED: This program requires WebAssembly exception handling (exnref), which this browser or engine does not support. ' +
+        "Use Chrome/Edge 137+, Firefox 131+, Safari 18.4+, or Electron 37+, or in older Electron/Chromium pass app.commandLine.appendSwitch('js-flags', '--experimental-wasm-exnref').",
+        { cause },
+      ), { code: 'WASM_EXNREF_UNSUPPORTED' })
+    }
+    throw cause
+  }
   for (const [name, kind] of [['_start', 'function'], ['memory', 'memory']]) {
     if (!WebAssembly.Module.exports(mod).some(e => e.name === name && e.kind === kind)) {
       throw new Error(`Missing ${WASI_ABI} ${kind} export: ${name}`)
