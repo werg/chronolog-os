@@ -1,20 +1,54 @@
 # Browser support for the Desktop
 
-What Chronolog Desktop needs from a browser, what differs between Chrome, Firefox and Safari, and what is done about each difference. Paths starting with `templates/` and `shared/` are in Tendriller's `docs/tutorial`. This note is from the 2026-12-14 audit.
+What Chronolog Desktop needs from a browser, what differs between Chrome, Firefox and Safari, and what is done about each difference. Paths starting with `templates/` and `shared/` are in Tendriller's `docs/tutorial`. Originally from the 2026-12-14 audit, updated 2026-12-31 for Electron / embedded Chromium `exnref` compatibility.
 
 ## Minimum versions
 
-The Desktop runs Wasm guests built with the exception-handling proposal's `exnref` form. Older engines cannot compile them:
+Older Desktop builds compiled raw `exnref` Wasm guests directly in the browser, which set the minimum versions below. Since `@chronolog/materializer` added `lowerWasmExceptions`, Chronolog lowers `try_table` / `throw` / `throw_ref` / `exnref` out of every guest binary into plain MVP Wasm before execution:
 
-| Browser | First version that runs the guests |
-| --- | --- |
-| Chrome, Edge | 137 |
-| Firefox | 131 |
-| Safari (macOS, iOS, iPadOS) | 18.4 |
+| Browser / runtime | Native `exnref` support | Notes |
+| --- | --- | --- |
+| Chrome, Edge | 137+ | Full native `exnref` |
+| Firefox | 131+ | Full native `exnref` |
+| Safari (macOS, iOS, iPadOS) | 18.4+ | Full native `exnref` |
+| Electron | 37+ (Chromium 137+) | Older Electron (e.g. Electron 33 / Chromium 130) can also pass `app.commandLine.appendSwitch('js-flags', '--experimental-wasm-exnref')` before `app.whenReady()` |
 
-A few platform calls set a lower minimum: `AbortSignal.any` needs Safari 17.4 and Firefox 124, `Promise.withResolvers` (`shared/helpers/gui-replay.mjs`) needs Safari 17.4 and Firefox 121. Both are below the Wasm minimum.
+A few platform calls set a lower floor: `AbortSignal.any` needs Safari 17.4 and Firefox 124, `Promise.withResolvers` (`shared/helpers/gui-replay.mjs`) needs Safari 17.4 and Firefox 121. Both are below the native `exnref` versions.
 
-Before it boots, the Desktop validates one tiny module per Wasm feature the image is built with (`templates/desktop/engine-support.mjs`): exnref exceptions, multi-value, reference types, bulk memory, sign extension, saturating float-to-int and mutable global exports. It also looks up `AbortSignal.any`, `Promise.withResolvers` and Web Crypto. If one is missing, a full-page card says "This demo needs a newer browser" with the versions above, and lists what is missing under **What this browser is missing**. No WebAssembly at all (Lockdown Mode on an iPhone, iPad or Mac) and a page without HTTPS get their own words. `scripts/test/desktop-engine.test.mjs` runs the exnref module in V8 with exnref turned off and expects exactly that feature to be reported.
+### Pre-render feature check
+
+In Tendriller's Desktop template (`templates/desktop/engine-support.mjs`), run the engine-support check **before** mounting or rendering desktop chrome so an unsupported browser never flashes the full desktop for 1–2 seconds before showing the compatibility screen.
+
+The check validates tiny probes for the Wasm features the image and runtime use (multi-value, reference types, bulk memory, sign extension, saturating float-to-int, mutable global exports, and optionally `exnref`) plus `AbortSignal.any`, `Promise.withResolvers` and Web Crypto. No WebAssembly at all (Lockdown Mode on an iPhone, iPad or Mac) and a page without HTTPS get their own cards. `scripts/test/desktop-engine.test.mjs` verifies the `exnref` probe under V8 with `--no-experimental-wasm-exnref`.
+
+### Electron and embedded Chromium guidance
+
+Embedded Chromium shells (such as Electron 33 / Chromium 130) often lag desktop Chrome's Chromium version:
+
+- **Native support:** Upgrade to **Electron 37+** (Chromium 137+).
+- **Workaround on older Electron (e.g. Electron 33 / Chromium 130):** Enable V8's `exnref` flag before `app.whenReady()`:
+  ```js
+  app.commandLine.appendSwitch('js-flags', '--experimental-wasm-exnref')
+  ```
+- **Running without native `exnref` (degraded / lowered mode):** Because `@chronolog/materializer`'s `lowerWasmExceptions` lowers `exnref` to plain Wasm for every guest build (`wasiProcV3Build`, `compileWasmContinuation`, and `loweredProgram`), browsers and Electron versions without native `exnref` can continue without blocking the Desktop, provided the other baseline Wasm + JS features are present.
+
+### Which binaries contain `exnref` vs. run without it
+
+Audited directly under Node 24 with `--no-experimental-wasm-exnref`:
+
+- **Zero `exnref` (validate and run natively even without lowering):**
+  - Shell & coreutils: `chronolog-shell.wasm`
+  - All 13 starter tools (`packages/wasm-os-tools/artifacts/*`): `js` / `node` (QuickJS-NG), `rg`, `fd`, `tendril-build` / `oxc`, `tree-sitter`, `wasm-tools`, `wcc`, `chronolog-tools`, `pkg-build`, `rustc`, `zk`, and their `.continuation.wasm` jobs
+  - All 3 interactive apps (`packages/wasm-os-apps/artifacts/*`): `pi`, `freedoom`, `life`
+  - CPython interpreter (`python3.wasm`, `_sqlite3.so`), all 183 `python-builds`, and all 182 `python-job-builds`
+  - All 18 prebuilt continuation jobs (`packages/nix-autoport/jobs/*.continuation.wasm`, including `sh`, `cpython-python3`, `node`, `bun`, `less`, `ed`, `gawk`, `bc`, `dc`, `perl`, `nano`, `sqlite3`, `bison`, `mpg123`, `zip`, `unzip`) and all 12 prebuilt `tool-builds`
+  - All 14 `@chronolog/*` internal `.wasm` modules (`engine.wasm`, `quickjs.wasm`, `sqlite-cas.wasm`, `mldsa65.wasm`, `wasm-passes.wasm`, `wasm-native-checker-metered.wasm`, etc.)
+  - Most preinstalled nixpkgs utilities (`bison`, `brotli`, `bzip2`, `clang` / `cc.wasm` / `llvm.wasm`, `cmark`, `cmp`, `diff3`, `sdiff`, `dos2unix`, `figlet`, `flac`, `getopt`, `gifsicle`, `grep`, `gzip`, `jq`, `m4`, `make`, `nano`, `patch`, `pkgconf`, `scdoc`, `sed`, `sqlite3`, `tree`, `unzip`, `which`, `xxd`, `xz`, `zip`, `zstd`, etc.)
+- **24 raw upstream nixpkgs binaries that contain `exnref` before lowering (all 24 lower cleanly to valid non-`exnref` Wasm via `loweredProgram` / `lowerWasmExceptions`):**
+  - `bc`, `dc`, `bun.wasm`, `diff`, `duk` (duktape), `ed`, `flex`, `gawk`, `less`, `lua` / `luac` (5.1, 5.2, 5.3, 5.4), `mawk`, `node.wasm`, `optipng`, `perl`, `pngcrush`, `re2c`, `mrustc.wasm`
+- **Runtime behavior in `@chronolog/wasm-os`:**
+  - `wasmImportNames` (`packages/wasm-os/src/wasm-admit.ts`) and `isTerminalProgram` (`packages/wasm-os/src/program-forms.ts`) do not fail when inspecting raw `exnref` binaries on engines without native `exnref` (`wasmImportNames` falls back to `loweredProgram(raw)` on an `exnref` `CompileError`, and `isTerminalProgram` scans Wasm section 2 directly without compiling function bodies).
+  - If any direct compilation path (`validateWasiAbi`, or a fallback failure on an un-lowerable `exnref` module) encounters a missing-`exnref` `WebAssembly.CompileError`, it surfaces structured error code `WASM_EXNREF_UNSUPPORTED` (handled by `explainFailure` in `packages/wasm-os/src/friendly-errors.ts`) with actionable guidance naming supported browser versions and the Electron `--experimental-wasm-exnref` switch rather than an opaque `CompileError`.
 
 ## Determinism: nothing browser-specific is recorded
 

@@ -13,25 +13,37 @@ export * from './program-limits.ts'
  * a run takes it wherever the tool runs.
  */
 const TOOL_LOWERING = 'stopping'
-const DLOPEN = [3, ...new TextEncoder().encode('env'), 6, ...new TextEncoder().encode('dlopen'), 0]
+const encoder = new TextEncoder()
+const importPattern = (mod: string, name: string) => [mod.length, ...encoder.encode(mod), name.length, ...encoder.encode(name), 0]
+const DLOPEN = importPattern('env', 'dlopen')
+const TTY_IMPORTS = [importPattern('wasi_ext', 'tty_get'), importPattern('wasi_ext', 'tty_set')]
 
-/** The form a run of this tool takes: one that loads libraries has only one, `main`. */
-export function toolLowering(bytes: Uint8Array): 'main' | 'stopping' {
+/** Whether the Wasm import section (section 2) contains any of `patterns`, without compiling function bodies. */
+function importSectionHas(bytes: Uint8Array, patterns: readonly (readonly number[])[]): boolean {
   let at = 8
   while (at < bytes.length) {
     const id = bytes[at++]
     let size = 0, shift = 0, byte
     do { byte = bytes[at++] ?? 0; size += (byte & 127) * 2 ** shift; shift += 7 } while (byte & 128)
     if (id === 2) {
-      const dlopen0 = DLOPEN[0]!
-      for (let from = at; (from = bytes.indexOf(dlopen0, from)) !== -1 && from < at + size; from++) {
-        if (DLOPEN.every((b, i) => bytes[from + i] === b)) return 'main'
+      const end = Math.min(at + size, bytes.length)
+      for (const pattern of patterns) {
+        const first = pattern[0]!
+        for (let from = at; (from = bytes.indexOf(first, from)) !== -1 && from + pattern.length <= end; from++) {
+          if (pattern.every((b, i) => bytes[from + i] === b)) return true
+        }
       }
+      return false
     }
     if (id !== undefined && id >= 2) break
     at += size
   }
-  return TOOL_LOWERING
+  return false
+}
+
+/** The form a run of this tool takes: one that loads libraries has only one, `main`. */
+export function toolLowering(bytes: Uint8Array): 'main' | 'stopping' {
+  return importSectionHas(bytes, [DLOPEN]) ? 'main' : TOOL_LOWERING
 }
 
 /** The key a run asks for the build of a tool by. */
@@ -46,6 +58,5 @@ export const jobForm = (maxMemoryBytes = JOB_MEMORY_BYTES) => ({ maxMemoryBytes,
 /** A program that asks for its terminal, so the image has it as a job; interpreters whose prompt reads lines are named. */
 const TERMINAL_INTERPRETERS = ['bc']
 export function isTerminalProgram(bytes: Uint8Array<ArrayBuffer>, name: string) {
-  return TERMINAL_INTERPRETERS.includes(name) ||
-    WebAssembly.Module.imports(new WebAssembly.Module(bytes)).some(i => i.module === 'wasi_ext' && (i.name === 'tty_get' || i.name === 'tty_set'))
+  return TERMINAL_INTERPRETERS.includes(name) || importSectionHas(bytes, TTY_IMPORTS)
 }

@@ -159,6 +159,10 @@ export const ERROR_MESSAGES = Object.freeze(({
   TOOL_BUILDS_INDEX_INVALID: internal('The prebuilt tool index for this OS image is not valid.'),
   IMAGE_BUILD_FILE_MISSING: internal('A prebuilt tool file for this OS image is missing.'),
   IMAGE_BUILD_MISMATCH: internal('A prebuilt tool file did not match its expected checksum.'),
+  WASM_EXNREF_UNSUPPORTED: unavailable(
+    'This program requires WebAssembly exception handling (exnref), which this browser or engine does not support.',
+    "Open in Chrome/Edge 137+, Firefox 131+, Safari 18.4+, or Electron 37+. In older Electron or embedded Chromium, pass app.commandLine.appendSwitch('js-flags', '--experimental-wasm-exnref').",
+  ),
   WASM_MODULE_REJECTED: denied('This program uses something the OS cannot run safely, so it was not started.', 'Rebuild it for wasm32-wasi without that feature, or use another program.'),
   'wasi:module_rejected': denied('This program uses something the OS cannot run safely, so it was not started.', 'Rebuild it for wasm32-wasi without that feature, or use another program.'),
   // The program's resumable build is of a transformation this Chronolog does not run.
