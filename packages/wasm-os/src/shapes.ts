@@ -205,6 +205,8 @@ export interface ProcRecord {
   step: number
   checkpointRoot: CasRef | null
   ramRoot: CasRef | null
+  /** Persisted `/tmp` snapshot (`chronolog-proc-tmp/v4`) on exit when `persistTmp` or `tmpRoot` was supplied and `/tmp` is non-empty. */
+  tmpRoot?: CasRef | null
   stepHistory: ProcStep[]
   savedStep?: number // its last step that wrote files
   pendingContinuation: PendingContinuation | null // what the next step must name (its fence)

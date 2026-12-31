@@ -30,6 +30,12 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### 0.25.2
+
+- Added optional `tmpRoot` / `persistTmp` plumbing to foreground job launches (`os/<name>` `exec`, `launchUpdates`, `execOnOs`, `proc-tree-topic`, `ProcRecord`) so `/tmp` persists seamlessly across one-shot commands and foreground jobs on Chronolog 0.22.2.
+- Added `@chronolog/wasm-os/terminal-protocols` (OSC 7501 program status and OSC 7577 resume hints) and `@chronolog/wasm-os/terminal-capture` (stream scanning, clean text capture, and wait predicates).
+- Rebuilt `chronolog-shell.wasm` and starter tools (`@chronolog/wasm-os-tools` 0.17.1) with renamed-cwd tracking, `/dev/fd/<n>` redirections, inherited fds >= 4, and Electron `exnref` compatibility.
+
 ### 0.25.1
 
 - Added optional `tmpRoot` / `persistTmp` plumbing to `os/<name>` `run` and `runOnOs` so one-shot local terminal commands can persist `/tmp` across lines and reloads (with Chronolog 0.21.6).
@@ -687,6 +693,8 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/device-store` | `deviceStore(name)`: what stays on this device, such as the vault, in IndexedDB |
 | `@chronolog/wasm-os/drive-watch` | `createDriveWatch(app, { mine })` wakes programs that watch the drive (`fs.watch`, inotify) when somebody changes what they watch |
 | `@chronolog/wasm-os/run-record` | Records of runs: `recordsOf`, `exportRun` and `checkRun`, with which anybody can run one again without the log and compare |
+| `@chronolog/wasm-os/terminal-protocols` | Browser-safe OSC 7501 program status and OSC 7577 resume hint parsers, formatters, and state trackers |
+| `@chronolog/wasm-os/terminal-capture` | Browser-safe terminal output stream scanner, clean capture buffer, and wait predicates |
 | `@chronolog/wasm-os/shapes` | Shared JSDoc/TypeScript type definitions only (no runtime exports) |
 | `@chronolog/wasm-os/package.json` | Package manifest metadata |
 

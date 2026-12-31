@@ -171,7 +171,7 @@ const MAX_REQUIRED_BY = 512
 /** Why a package is installed (package-needs.ts): names of packages, and ASKED. */
 const isRequiredBy = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.length <= MAX_REQUIRED_BY && v.every(by => by === ASKED || isMount(by))
 const COMMAND_FIELDS = new Set(['cmd', 'argv', 'stdin', 'stdinBase64', 'cwd', 'env', 'name'])
-const EXEC_FIELDS = new Set(['command', 'pid', 'tty', 'permissions', 'writes'])
+const EXEC_FIELDS = new Set(['command', 'pid', 'tty', 'permissions', 'writes', 'tmpRoot', 'persistTmp'])
 const PID_RE = /^[A-Za-z0-9._-]{1,64}$/u
 const PERMISSION_KEYS = ['compute', 'deliver', 'signal', 'fork']
 const PERMISSION_RULES: ReadonlySet<unknown> = new Set(['owner', 'writers', 'anyone'])
@@ -564,6 +564,11 @@ function execCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, 
 
   if (input.answers !== undefined && !Array.isArray(input.answers)) return { ok: false, code: 'os:invalid_answers' }
 
+  const inputTmpRoot = input.tmpRoot === undefined || input.tmpRoot === null ? undefined : (typeof input.tmpRoot === 'string' && CAS_REF_RE.test(input.tmpRoot) ? input.tmpRoot as CasRef : null)
+  if (inputTmpRoot === null) return { ok: false, code: 'os:invalid_tmp_root' }
+  if (input.persistTmp !== undefined && typeof input.persistTmp !== 'boolean') return { ok: false, code: 'os:invalid_tmp_root' }
+  const persistTmp = input.persistTmp === true || inputTmpRoot !== undefined
+
   const resolved = resolveAccountForRun(state, tx, ctx, command.name, { systemNames: SYSTEM_NAMES, codePrefix: 'os', sha256 })
   if (!resolved.ok) return { ok: false, code: (resolved.code as string) }
   // ok: the fields are set
@@ -589,6 +594,8 @@ function execCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, 
     // Installed packages, mounted at /pkg over the image's, which the job's descriptor pins.
     packages: pkgRefs,
     ...(writes.length > 0 ? { capabilities: { topicWrites: [...new Set([state.drive, ...writes])].sort() } } : {}),
+    ...(inputTmpRoot !== undefined ? { tmpRoot: inputTmpRoot } : {}),
+    ...(persistTmp ? { persistTmp: true } : {}),
   }
   return {
     ok: true,

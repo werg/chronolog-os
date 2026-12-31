@@ -45,8 +45,13 @@ const procOf = (state: { procs?: Record<string, ProcRecord> } | null | undefined
 const liveProc = (proc: ProcRecord | null): proc is ProcRecord => proc !== null && proc.status !== 'killed' && proc.status !== 'exited'
 const refuse = (code: string): Refusal => ({ ok: false, code: 'proc:' + code })
 const SPAWN_FIELDS = ['pid', 'descriptorRef', 'lifecycle', 'entry', 'wasi', 'argv', 'env', 'tty', 'halt', 'permissions', 'runFirstQuantum', 'packages']
-// An exec with `writes` also narrows the process's capabilities (topicWrites).
-const SPAWN_WITH_CAPABILITIES = [...SPAWN_FIELDS, 'capabilities']
+// An exec with `writes` or persistent `/tmp` also carries optional fields.
+const SPAWN_OPTIONAL_FIELDS = new Set(['capabilities', 'tmpRoot', 'persistTmp'])
+const matchesOsSpawn = (input: Record<string, unknown> | undefined): input is Record<string, unknown> => {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return false
+  const keys = Object.keys(input)
+  return SPAWN_FIELDS.every(k => Object.hasOwn(input, k)) && keys.every(k => SPAWN_FIELDS.includes(k) || SPAWN_OPTIONAL_FIELDS.has(k))
+}
 
 function watchKey({ pid, subject, prefix }: Record<string, unknown>) {
   if ([pid, subject, prefix].some(value => typeof value !== 'string' || value.length === 0 || value.length > 512)) return null
@@ -207,6 +212,8 @@ export interface JobSpawn {
   permissions: Partial<import('./shapes.ts').ProcPermissions>
   runFirstQuantum: boolean
   capabilities?: import('./shapes.ts').ProcCapabilities
+  tmpRoot?: import('./shapes.ts').CasRef
+  persistTmp?: boolean
 }
 // Capture only the destination and its ancestors, never the drive root. The
 // guest still has to produce exactly this write and VFS still authorizes it.
@@ -349,8 +356,7 @@ function applyFrom(state: TreeState, tx: ProcTx, ctx: ProcContext): ProcOutcome 
   const source = (tx.from as { topic: string }).topic
   return applySent(state, tx, (next, command, input) => {
     // An OS topic's exec: its reducer chose the job build, account environment and budget, and checked that a `start` follows.
-    if (command === 'spawn' && source.startsWith('os/') &&
-        (fieldsMatch(input, SPAWN_FIELDS) || fieldsMatch(input, SPAWN_WITH_CAPABILITIES))) {
+    if (command === 'spawn' && source.startsWith('os/') && matchesOsSpawn(input)) {
       const spawn = withSignals((input as unknown) as JobSpawn, next, ctx) // the OS reducer wrote these fields
       if (own(next?.launches, spawn.pid) !== null) return refuse('pid_exists')
       return { ok: true, state: { ...next, launches: { ...next?.launches, [spawn.pid]: { source, spawn } } }, events: [] }

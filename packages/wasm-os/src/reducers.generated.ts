@@ -1066,7 +1066,7 @@ const MAX_REQUIRED_BY = 512
 
 const isRequiredBy = (v ) => Array.isArray(v) && v.length > 0 && v.length <= MAX_REQUIRED_BY && v.every(by => by === ASKED || isMount(by))
 const COMMAND_FIELDS = new Set(['cmd', 'argv', 'stdin', 'stdinBase64', 'cwd', 'env', 'name'])
-const EXEC_FIELDS = new Set(['command', 'pid', 'tty', 'permissions', 'writes'])
+const EXEC_FIELDS = new Set(['command', 'pid', 'tty', 'permissions', 'writes', 'tmpRoot', 'persistTmp'])
 const PID_RE = /^[A-Za-z0-9._-]{1,64}$/u
 const PERMISSION_KEYS = ['compute', 'deliver', 'signal', 'fork']
 const PERMISSION_RULES = new Set(['owner', 'writers', 'anyone'])
@@ -1459,6 +1459,11 @@ u.input?.arguments?.pid === input.pid)) return { ok: false, code: 'os:exec_unsta
 
 if (input.answers !== undefined && !Array.isArray(input.answers)) return { ok: false, code: 'os:invalid_answers' }
 
+const inputTmpRoot = input.tmpRoot === undefined || input.tmpRoot === null ? undefined : (typeof input.tmpRoot === 'string' && CAS_REF_RE.test(input.tmpRoot) ? input.tmpRoot : null)
+if (inputTmpRoot === null) return { ok: false, code: 'os:invalid_tmp_root' }
+if (input.persistTmp !== undefined && typeof input.persistTmp !== 'boolean') return { ok: false, code: 'os:invalid_tmp_root' }
+const persistTmp = input.persistTmp === true || inputTmpRoot !== undefined
+
 const resolved = resolveAccountForRun(state, tx, ctx, command.name, { systemNames: SYSTEM_NAMES, codePrefix: 'os', sha256 })
 if (!resolved.ok) return { ok: false, code: (resolved.code ) }
 
@@ -1484,6 +1489,8 @@ permissions, runFirstQuantum: true,
 
 packages: pkgRefs,
 ...(writes.length > 0 ? { capabilities: { topicWrites: [...new Set([state.drive, ...writes])].sort() } } : {}),
+...(inputTmpRoot !== undefined ? { tmpRoot: inputTmpRoot } : {}),
+...(persistTmp ? { persistTmp: true } : {}),
 }
 return {
 ok: true,
@@ -1838,7 +1845,12 @@ const liveProc = (proc ) => proc !== null && proc.status !== 'killed' && proc.st
 const refuse = (code ) => ({ ok: false, code: 'proc:' + code })
 const SPAWN_FIELDS = ['pid', 'descriptorRef', 'lifecycle', 'entry', 'wasi', 'argv', 'env', 'tty', 'halt', 'permissions', 'runFirstQuantum', 'packages']
 
-const SPAWN_WITH_CAPABILITIES = [...SPAWN_FIELDS, 'capabilities']
+const SPAWN_OPTIONAL_FIELDS = new Set(['capabilities', 'tmpRoot', 'persistTmp'])
+const matchesOsSpawn = (input ) => {
+if (!input || typeof input !== 'object' || Array.isArray(input)) return false
+const keys = Object.keys(input)
+return SPAWN_FIELDS.every(k => Object.hasOwn(input, k)) && keys.every(k => SPAWN_FIELDS.includes(k) || SPAWN_OPTIONAL_FIELDS.has(k))
+}
 
 function watchKey({ pid, subject, prefix } ) {
 if ([pid, subject, prefix].some(value => typeof value !== 'string' || value.length === 0 || value.length > 512)) return null
@@ -2002,6 +2014,8 @@ return { ...result, state: { ...result.state, procs,
 
 
 
+
+
 function fileBasis(state , ctx , path ) {
 const root = (ctx.topic(state.drive ?? 'vfs') )?.treeRoot
 const entries = []
@@ -2141,8 +2155,7 @@ function applyFrom(state , tx , ctx ) {
 const source = (tx.from ).topic
 return applySent(state, tx, (next, command, input) => {
 
-if (command === 'spawn' && source.startsWith('os/') &&
-(fieldsMatch(input, SPAWN_FIELDS) || fieldsMatch(input, SPAWN_WITH_CAPABILITIES))) {
+if (command === 'spawn' && source.startsWith('os/') && matchesOsSpawn(input)) {
 const spawn = withSignals((input ) , next, ctx)
 if (own(next?.launches, spawn.pid) !== null) return refuse('pid_exists')
 return { ok: true, state: { ...next, launches: { ...next?.launches, [spawn.pid]: { source, spawn } } }, events: [] }

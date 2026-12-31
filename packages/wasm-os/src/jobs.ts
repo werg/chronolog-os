@@ -376,6 +376,10 @@ export interface LaunchOptions {
   /** The drive's file that is refused when somebody else changed it since; by default the one that nano opens. */
   protectFile?: string
   procs?: string
+  /** Optional `/tmp` snapshot (`chronolog-proc-tmp/v4`) to hydrate before the first quantum. */
+  tmpRoot?: string | null
+  /** Persist `/tmp` on exit into `proc.tmpRoot` (automatic when `tmpRoot` is supplied). */
+  persistTmp?: boolean
 }
 /** The file of the drive that `argv` edits, where that is known before it runs. */
 function editedFile(argv: readonly string[], cwd: string | null): string | undefined {
@@ -390,10 +394,14 @@ function editedFile(argv: readonly string[], cwd: string | null): string | undef
   return parts[0] === 'mnt' && parts.length > 1 && parts.length <= 33 && path.length <= 1024 && parts.every(part => part.length <= 255) && !/[\0\\]/u.test(path) ? path : undefined
 }
 /** The two updates that start `argv` as a foreground job of `os/<name>` (`execOnOs` says what each option is). */
-export function launchUpdates({ name, argv, pid, tty, cwd = null, env = null, permissions, writes = null, protectFile = editedFile(argv, cwd), procs = 'procs' }: LaunchOptions): import('./shapes.ts').LogTopicUpdate[] {
+export function launchUpdates({ name, argv, pid, tty, cwd = null, env = null, permissions, writes = null, protectFile = editedFile(argv, cwd), procs = 'procs', tmpRoot = null, persistTmp = false }: LaunchOptions): import('./shapes.ts').LogTopicUpdate[] {
   const input = {
     command: { argv: argv.map(String), ...(cwd !== null ? { cwd } : {}), ...(env !== null ? { env } : {}) },
-    pid, tty: { cols: tty.cols, rows: tty.rows }, ...(permissions ? { permissions } : {}), ...(writes ? { writes } : {}),
+    pid, tty: { cols: tty.cols, rows: tty.rows },
+    ...(permissions ? { permissions } : {}),
+    ...(writes ? { writes } : {}),
+    ...(tmpRoot ? { tmpRoot } : {}),
+    ...(persistTmp ? { persistTmp: true } : {}),
   }
   return [
     { topic: `os/${name}`, command: 'exec', input },
