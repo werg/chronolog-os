@@ -1505,3 +1505,47 @@ fn tr_repeats_a_character_as_often_as_the_other_set_wants() {
     assert_eq!(out("printf 'a1 b.c' | tr -c '[:alpha:]' '[-*]'"), "a--b-c");
     assert_eq!(out("echo ab | tr '[x*]' ab; echo $?"), "1\n");
 }
+
+#[test]
+fn dev_fd_tracks_consumption_and_rejects_write_only_descriptors() {
+    // Both operand orders with buffered stdin consume stdin once, not twice.
+    assert_eq!(run("cat - /dev/fd/0", "payload", 0), "payload");
+    assert_eq!(run("cat /dev/fd/0 -", "payload", 0), "payload");
+    assert_eq!(run("cat - /proc/self/fd/0", "payload", 0), "payload");
+
+    // Partial read via `head -n 1 /dev/fd/4` preserves unread lines for `read -u 4`.
+    let dir = std::env::temp_dir().join(format!("chronolog-shell-devfd-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let d = dir.to_string_lossy().into_owned();
+    assert_eq!(
+        run(&format!("cd '{d}'; printf 'first\\nsecond\\nthird\\n' > f; exec 4<f; head -n 1 /dev/fd/4; read -u 4 line; echo \"next:$line\"; cat /dev/fd/4"), "", 0),
+        "first\nnext:second\nthird\n"
+    );
+    // Same partial read through /dev/fd/0 preserves unread lines for `read`.
+    assert_eq!(
+        run("head -n 1 /dev/fd/0; read line; echo \"next:$line\"", "one\ntwo\n", 0),
+        "one\nnext:two\n"
+    );
+
+    // Write-only descriptor must error rather than return EOF/success.
+    let (status, out, err) = run_both(&format!("cd '{d}'; printf 'kept\\n' > w; exec 4>>w; cat /dev/fd/4"), "");
+    assert_ne!(status, 0, "cat on write-only /dev/fd/4 must fail");
+    assert_eq!(out, "");
+    assert!(err.contains("/dev/fd/4"), "expected error mentioning /dev/fd/4, got: {err:?}");
+
+    // Closed descriptor must error too, and source on write-only descriptor must fail.
+    let (status, out, err) = run_both("cat /dev/fd/9", "");
+    assert_ne!(status, 0);
+    assert_eq!(out, "");
+    assert!(err.contains("/dev/fd/9"));
+
+    let (status, out, err) = run_both(&format!("cd '{d}'; printf 'x=ok\\n' > s; exec 4<s; source /dev/fd/4; echo $x"), "");
+    assert_eq!((status, out.as_str(), err.as_str()), (0, "ok\n", ""));
+
+    let (status, _, err) = run_both(&format!("cd '{d}'; exec 4>>w; source /dev/fd/4"), "");
+    assert_ne!(status, 0);
+    assert!(err.contains("Bad file descriptor"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

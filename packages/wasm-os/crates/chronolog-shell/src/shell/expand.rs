@@ -308,11 +308,17 @@ impl Shell {
     /// The output of `script` run in a child, without the newlines it ends with.
     fn substitute(&mut self, script: &str, stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> String {
         let mut bytes = Vec::new();
-        let mut child = self.child();
-        child.capture();
-        child.errexit &= self.shopts.inherit_errexit;
-        self.substitution_status = Some(child.run_script(script, stdin, &mut bytes, stderr));
-        self.clock = child.clock;
+        let (status, clock) = {
+            let _dir = super::sdk::DirGuard::save();
+            let mut child = self.child();
+            child.capture();
+            child.errexit &= self.shopts.inherit_errexit;
+            let status = child.run_script(script, stdin, &mut bytes, stderr);
+            (status, child.clock)
+        };
+        self.sync_cwd();
+        self.substitution_status = Some(status);
+        self.clock = clock;
         let text = String::from_utf8_lossy(&bytes);
         text.trim_end_matches('\n').to_string()
     }

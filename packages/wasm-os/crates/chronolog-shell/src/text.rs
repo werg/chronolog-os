@@ -1081,15 +1081,28 @@ pub fn ends(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut V
         // `/dev/zero` and `/dev/urandom` have no end
         // Of an input that is still coming, `head` and `tail -n +N` take what they need as it comes
         let counts_from_start = if cmd == "head" { !count.starts_with('-') } else { count.starts_with('+') };
-        if file == "-" && counts_from_start && stdin.live() {
+        let fd_res = if file == "-" { None } else { fs::open_fd_input(&resolve_path(cwd, file)) };
+        if let Some(Err(e)) = fd_res {
+            let _ = writeln!(stderr, "{cmd}: {file}: {}", crate::coreutils::reason(&e));
+            rc = 1;
+            continue;
+        }
+        let fd_input: Option<&Input> = if file == "-" {
+            Some(stdin)
+        } else if let Some(Ok(ref inp)) = fd_res {
+            Some(inp)
+        } else {
+            None
+        };
+        if let Some(inp) = fd_input.filter(|inp| counts_from_start && inp.live()) {
             if (inputs.len() > 1 || verbose) && !quiet {
                 if i > 0 { stdout.push(b'\n'); }
-                let _ = writeln!(stdout, "==> standard input <==");
+                let _ = writeln!(stdout, "==> {} <==", if file == "-" { "standard input" } else { file });
             }
             // How many lines or bytes are still to be passed or taken
             let mut left = if cmd == "head" { n } else { n.saturating_sub(1) };
             if cmd == "head" && left == 0 { continue; }
-            crate::stream::pieces(stdin, stdout, &mut |piece, stdout| {
+            crate::stream::pieces(inp, stdout, &mut |piece, stdout| {
                 let end = match unit {
                     'c' => {
                         let taken = left.min(piece.len());
@@ -1109,11 +1122,20 @@ pub fn ends(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut V
                 stdout.extend_from_slice(&piece[..end]);
                 (left == 0).then(|| piece.len() - end)
             });
+            inp.settle();
             continue;
         }
-        let some = crate::coreutils::source(cwd, file).ok().filter(|_| cmd == "head" && unit == 'c' && !count.starts_with('-') && file != "-");
+        let some = if fd_input.is_some() {
+            None
+        } else {
+            crate::coreutils::source(cwd, file).ok().filter(|_| cmd == "head" && unit == 'c' && !count.starts_with('-'))
+        };
         let mut first = Vec::new();
-        let data = if some.is_some_and(|f| f.take(n as u64).read_to_end(&mut first).is_ok()) { first.into() } else {
+        let data: std::borrow::Cow<'_, [u8]> = if let Some(inp) = fd_input {
+            std::borrow::Cow::Borrowed(&**inp)
+        } else if some.is_some_and(|f| f.take(n as u64).read_to_end(&mut first).is_ok()) {
+            first.into()
+        } else {
             match read_inputs(std::slice::from_ref(file), cwd, stdin, stderr, cmd) {
                 Ok(data) => data,
                 Err(code) => {
@@ -1126,7 +1148,6 @@ pub fn ends(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut V
             if i > 0 { stdout.push(b'\n'); }
             let _ = writeln!(stdout, "==> {} <==", if file == "-" { "standard input" } else { file });
         }
-        let from_stdin = file == "-";
         // Where the n-th line from the start or the end begins
         let from_start = |n: usize| match (unit, n) {
             ('c', n) => n.min(data.len()),
@@ -1142,13 +1163,18 @@ pub fn ends(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut V
             }
         };
         // `head -n N` stops at its last line; `-n -N` reads to the end to find where that is
-        if from_stdin && cmd == "head" && !count.starts_with('-') { stdin.leave(data.len() - from_start(n)); }
+        if let Some(inp) = fd_input {
+            if cmd == "head" && !count.starts_with('-') { inp.leave(data.len() - from_start(n)); }
+        }
         stdout.extend_from_slice(match (cmd, count.chars().next()) {
             ("head", Some('-')) => &data[..from_end(n)],
             ("head", _) => &data[..from_start(n)],
             (_, Some('+')) => &data[from_start(n.saturating_sub(1))..],
             _ => &data[from_end(n)..],
         });
+        if let Some(inp) = fd_input {
+            inp.settle();
+        }
     }
     let follows = cmd == "tail" && found.iter().any(|(c, _)| matches!(c, 'f' | 'F'));
     // What is named by a path goes on: what is written to it from here on is shown

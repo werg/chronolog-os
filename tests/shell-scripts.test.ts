@@ -393,3 +393,107 @@ test('scripts as agents write them print what bash prints', async t => {
     })
   }
 })
+
+test('wasm shell syncs renamed cwd, isolates in-process subshells and env -C, reads /dev/fd, and inherits fds >= 4', async t => {
+  const { app } = await openOs(t)
+
+  // Tiny WASI guest utilities to exercise inherited fds >= 4 directly in Wasm.
+  const putWasm = async (path: string, wat: string) => {
+    const mod = binaryen.parseText(wat)
+    const bytes = mod.emitBinary()
+    mod.dispose()
+    const written = await (await app.submit({
+      updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: { path, base64: Buffer.from(bytes).toString('base64'), mode: 0o755 } } }],
+    })).materialized()
+    assert.equal(written.outcome, 'accepted')
+  }
+
+  // Reads up to 64 bytes from fd 4 (prints to stdout) and optionally 1 byte each from fd 4 and fd 5.
+  await putWasm('/read4', `(module
+    (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+    (memory (export "memory") 1)
+    (func (export "_start") (local $rc i32)
+      (i32.store (i32.const 0) (i32.const 64))
+      (i32.store (i32.const 4) (i32.const 64))
+      (local.set $rc (call $read (i32.const 4) (i32.const 0) (i32.const 1) (i32.const 16)))
+      (if (i32.ne (local.get $rc) (i32.const 0)) (then (call $exit (i32.const 1))))
+      (i32.store (i32.const 4) (i32.load (i32.const 16)))
+      (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 20)))))`)
+
+  // Reads 1 byte from fd 4, then 1 byte from fd 5, and writes both bytes to stdout.
+  await putWasm('/read45', `(module
+    (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+    (memory (export "memory") 1)
+    (func (export "_start")
+      (i32.store (i32.const 0) (i32.const 64)) (i32.store (i32.const 4) (i32.const 1))
+      (drop (call $read (i32.const 4) (i32.const 0) (i32.const 1) (i32.const 16)))
+      (i32.store (i32.const 0) (i32.const 65)) (i32.store (i32.const 4) (i32.const 1))
+      (drop (call $read (i32.const 5) (i32.const 0) (i32.const 1) (i32.const 20)))
+      (i32.store (i32.const 0) (i32.const 64))
+      (i32.store (i32.const 4) (i32.add (i32.load (i32.const 16)) (i32.load (i32.const 20))))
+      (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 24)))))`)
+
+  // Writes its first byte of stdin to fd 4 (exercises shared read-write offset across successive children).
+  await putWasm('/write4', `(module
+    (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+    (memory (export "memory") 1)
+    (func (export "_start")
+      (i32.store (i32.const 0) (i32.const 64)) (i32.store (i32.const 4) (i32.const 16))
+      (drop (call $read (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 16)))
+      (i32.store (i32.const 4) (i32.load (i32.const 16)))
+      (drop (call $write (i32.const 4) (i32.const 0) (i32.const 1) (i32.const 20)))))`)
+
+  // Writes "to5\n" to fd 5 and "to1\n" to fd 1 (exercises copied output stream across stdout redirection).
+  await putWasm('/write5', `(module
+    (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+    (memory (export "memory") 1)
+    (data (i32.const 64) "to5\\nto1\\n")
+    (func (export "_start")
+      (i32.store (i32.const 0) (i32.const 64)) (i32.store (i32.const 4) (i32.const 4))
+      (drop (call $write (i32.const 5) (i32.const 0) (i32.const 1) (i32.const 16)))
+      (i32.store (i32.const 0) (i32.const 68)) (i32.store (i32.const 4) (i32.const 4))
+      (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 16)))))`)
+
+  // 1. Renamed cwd tracking via `mv`, subshell isolation, parent dir rename inside subshell, detached dir, and `env -C`.
+  assert.deepEqual(await run(app, `mkdir -p /mnt/r1; cd /mnt/r1; mv /mnt/r1 /mnt/r2; echo "$PWD|$(pwd)"`),
+    { exitCode: 0, stdout: '/mnt/r2|/mnt/r2\n', stderr: '' })
+  assert.deepEqual(await run(app, `mkdir -p /mnt/sub; cd /mnt/sub; (cd /tmp); x=$(cd /tmp; pwd); mv /mnt/nope /mnt/nope2 2>/dev/null; echo "$x|$PWD|$(pwd)"`),
+    { exitCode: 0, stdout: '/tmp|/mnt/sub|/mnt/sub\n', stderr: '' })
+  assert.deepEqual(await run(app, `mkdir -p /mnt/mvsub; cd /mnt/mvsub; (mv /mnt/mvsub /mnt/mvsub2; cd /tmp); echo "$PWD|$(pwd)"`),
+    { exitCode: 0, stdout: '/mnt/mvsub2|/mnt/mvsub2\n', stderr: '' })
+  assert.deepEqual(await run(app, `cd /mnt; env -C /tmp sh -c 'touch a; mv a b; pwd'; echo "after:$PWD"`),
+    { exitCode: 0, stdout: '/tmp\nafter:/mnt\n', stderr: '' })
+  // Detached directory: nearest rejected case when spawning a child after rmdir of cwd.
+  const detached = await run(app, `mkdir -p /mnt/gone; cd /mnt/gone; rmdir /mnt/gone; /mnt/read4`)
+  assert.equal(detached.exitCode, 127)
+  assert.match(detached.stderr, /the current directory is gone/)
+
+  // 2. /dev/fd/<n> consumption tracking and nearest rejected cases (write-only & closed).
+  assert.deepEqual(await run(app, `printf 'payload' | cat - /dev/fd/0; echo; printf 'payload' | cat /dev/fd/0 -; echo`),
+    { exitCode: 0, stdout: 'payload\npayload\n', stderr: '' })
+  assert.deepEqual(await run(app, `printf 'one\\ntwo\\nthree\\n' > /mnt/lines; exec 4</mnt/lines; head -n 1 /dev/fd/4; read -u 4 mid; echo "mid:$mid"; cat /dev/fd/4`),
+    { exitCode: 0, stdout: 'one\nmid:two\nthree\n', stderr: '' })
+  const writeOnly = await run(app, `printf 'kept\\n' > /mnt/wo; exec 4>>/mnt/wo; cat /dev/fd/4`)
+  assert.notEqual(writeOnly.exitCode, 0)
+  assert.equal(writeOnly.stdout, '')
+  assert.match(writeOnly.stderr, /\/dev\/fd\/4/)
+  const closedFd = await run(app, `cat /dev/fd/9`)
+  assert.notEqual(closedFd.exitCode, 0)
+  assert.equal(closedFd.stdout, '')
+
+  // 3. Inherited fds >= 4: aliased shared offset, successive rw writes, copied stdin, copied stream, and closed fd refusal.
+  assert.deepEqual(await run(app, `printf 'abc' > /mnt/ali; exec 4</mnt/ali; exec 5<&4; /mnt/read45; read -u 4 tail; echo ":$tail"`),
+    { exitCode: 0, stdout: 'ab:c\n', stderr: '' })
+  assert.deepEqual(await run(app, `printf 'abc' > /mnt/rw; exec 4<>/mnt/rw; printf 'X' | /mnt/write4; printf 'Y' | /mnt/write4; cat /mnt/rw; echo`),
+    { exitCode: 0, stdout: 'XYc\n', stderr: '' })
+  assert.deepEqual(await run(app, `printf 'copied7' | { exec 4<&0; /mnt/read4; }; echo`),
+    { exitCode: 0, stdout: 'copied7\n', stderr: '' })
+  assert.deepEqual(await run(app, `out=$(exec 5>&1; /mnt/write5 > /mnt/redir1); printf '%s|%s' "$out" "$(cat /mnt/redir1)"`),
+    { exitCode: 0, stdout: 'to5|to1', stderr: '' })
+  const closedChild = await run(app, `/mnt/read4`)
+  assert.equal(closedChild.exitCode, 1)
+})
