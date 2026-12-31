@@ -89,7 +89,7 @@ export function createTypedInput({ send, getProc, interrupt, onWaiting = () => {
     const proc = await getProc()
     if (drops !== before) return
     const smaller = Math.max(Math.min(MIN_PIECE_BYTES, size), size >> 1)
-    if (proc?.waitReason?.startsWith('http:') || proc?.inbox?.length) {
+    if ((Array.isArray(proc?.exchanges) && proc.exchanges.length > 0) || proc?.waitReason?.startsWith('http:') || proc?.inbox?.length) {
       onWaiting({ left: rest.length })
       try { await untilMoved(proc.stateRoot, before) } finally { onWaiting(null) }
     } else if (full && smaller === size) throw error

@@ -114,7 +114,8 @@ export function noteKernelRuns<P extends Partial<import('./shapes.ts').ProcRecor
       changed = true
     }
     const ref = proc.stdoutDeltaRef
-    if (ref !== undefined && proc.status === 'waiting' && (proc.waitReason === 'stdin' || proc.waitReason === 'input') && runs.some(open)) {
+    const waitingHttp = Array.isArray((proc as { exchanges?: unknown }).exchanges) && ((proc as { exchanges?: unknown[] }).exchanges?.length ?? 0) > 0
+    if (ref !== undefined && !waitingHttp && proc.status === 'waiting' && (proc.waitReason === 'stdin' || proc.waitReason === 'input') && runs.some(open)) {
       runs = runs.map(run => open(run) ? { ...run, replyRef: ref } : run)
       changed = true
     }

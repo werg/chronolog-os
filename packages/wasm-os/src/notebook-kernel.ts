@@ -171,9 +171,13 @@ const basisOf = (proc: KernelProc | null | undefined, pid: string) => (kernelBas
 export const sameKernelState = (a: Partial<KernelState> | null | undefined, b: Partial<KernelState> | null | undefined) => !!a && !!b && a.pid === b.pid &&
   a.step === b.step && a.checkpointRoot === b.checkpointRoot && (a.incarnation ?? null) === (b.incarnation ?? null)
 
-const waitingForInput = (proc: KernelProc | null | undefined) => proc?.status === 'waiting' && ['stdin', 'input'].includes((proc.waitReason as string))
 /** A cell that fetches (`%pip install` from PyPI) waits for its owner's HTTP receipt mid-cell. */
-export const waitingForHttp = (proc: KernelProc | null | undefined) => proc?.status === 'waiting' && String(proc.waitReason ?? '').startsWith('http:')
+export const waitingForHttp = (proc: KernelProc | null | undefined) => proc?.status === 'waiting' && (
+  (Array.isArray(proc.exchanges) && proc.exchanges.length > 0) ||
+  Boolean(proc.frame?.request) ||
+  String(proc.waitReason ?? '').startsWith('http:')
+)
+const waitingForInput = (proc: KernelProc | null | undefined) => proc?.status === 'waiting' && !waitingForHttp(proc) && ['stdin', 'input'].includes((proc.waitReason as string))
 /** Whether the process's last step used its whole quantum: for a kernel, the cell's budget. */
 const spentQuantum = (proc: KernelProc | null | undefined) => {
   try {
