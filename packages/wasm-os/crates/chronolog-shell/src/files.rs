@@ -2,10 +2,50 @@
 //! `std::fs` for the shell's own commands, and the mask of modes: what they make, and the programs they start, get what a
 //! script's `umask` leaves. The process has one, a subshell without a process of its own another.
 pub use std::fs::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::path::Path;
+use std::rc::Rc;
+
+type FdReader = Rc<dyn Fn(u8) -> Option<Vec<u8>>>;
 
 thread_local! {
     static MASK: Cell<Option<u32>> = const { Cell::new(None) };
+    static FD_READER: RefCell<Option<FdReader>> = const { RefCell::new(None) };
+}
+
+pub struct FdScope(Option<FdReader>);
+
+impl Drop for FdScope {
+    fn drop(&mut self) {
+        FD_READER.with(|slot| *slot.borrow_mut() = self.0.take());
+    }
+}
+
+pub fn with_fd_reader(reader: FdReader) -> FdScope {
+    let prev = FD_READER.with(|slot| slot.borrow_mut().replace(reader));
+    FdScope(prev)
+}
+
+fn parse_dev_fd(path: &Path) -> Option<u8> {
+    let s = path.to_str()?;
+    s.strip_prefix("/dev/fd/").or_else(|| s.strip_prefix("/proc/self/fd/"))?.parse().ok()
+}
+
+pub fn read_fd<P: AsRef<Path>>(path: P) -> Option<Vec<u8>> {
+    let fd = parse_dev_fd(path.as_ref())?;
+    FD_READER.with(|slot| slot.borrow().as_ref().and_then(|f| f(fd)))
+}
+
+pub fn read<P: AsRef<Path>>(path: P) -> std::io::Result<Vec<u8>> {
+    if let Some(bytes) = read_fd(path.as_ref()) { return Ok(bytes); }
+    std::fs::read(path)
+}
+
+pub fn read_to_string<P: AsRef<Path>>(path: P) -> std::io::Result<String> {
+    if let Some(bytes) = read_fd(path.as_ref()) {
+        return String::from_utf8(bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e));
+    }
+    std::fs::read_to_string(path)
 }
 
 /// The process's mask.

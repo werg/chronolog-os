@@ -363,7 +363,7 @@ fn cmd_cat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, identity:
             continue;
         }
         let p = resolve_path(cwd, f);
-        if let Some(v) = read_virtual_file(&p, cwd, env, identity) {
+        if let Some(v) = read_virtual_file(&p, cwd, env, identity).or_else(|| fs::read_fd(&p)) {
             out.extend_from_slice(&v);
             continue;
         }

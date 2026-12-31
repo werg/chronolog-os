@@ -651,7 +651,15 @@ impl Shell {
         };
         let out = open(0);
         let err = if self.to[1].id == self.to[0].id { out } else { open(1) };
-        (sdk::Io { out, err, ..sdk::Io::default() }, files)
+        let mut extra_fds = Vec::new();
+        for (&fd, desc) in self.descriptors.iter() {
+            if fd < 4 { continue; }
+            if let Some((src_fd, owned)) = desc.open_for_child() {
+                extra_fds.push((src_fd, i32::from(fd)));
+                if let Some(file) = owned { files.push(file); }
+            }
+        }
+        (sdk::Io { out, err, extra_fds, ..sdk::Io::default() }, files)
     }
 
     /// Run a program with this process's own descriptors, and wait for it.
@@ -686,6 +694,7 @@ impl Shell {
             result.stderr.push(b'\n');
         }
         if result.signal == Some(SIGPIPE) { result.signal = None; }
+        self.sync_cwd();
         Ok(super::finished(argv.first().map_or(path, String::as_str), result, stdin, stdout, stderr))
     }
 

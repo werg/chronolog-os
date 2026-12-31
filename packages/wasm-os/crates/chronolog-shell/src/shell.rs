@@ -320,6 +320,20 @@ impl Shell {
         }
     }
 
+    /// Refresh cached `self.cwd` and `PWD` from the kernel's physical working directory when the
+    /// directory was renamed underneath the shell (e.g. via `mv` or a child process).
+    /// Only runs on `wasm32` where each shell owns its isolated WASI process cwd (native `cargo test`
+    /// runs multiple shells concurrently in one host process).
+    pub(super) fn sync_cwd(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(real) = chronolog_proc_sdk::try_directory() {
+            if !real.is_empty() && crate::access::real_path(&self.cwd).as_deref() != Some(real.as_str()) {
+                self.cwd = real.clone();
+                Rc::make_mut(&mut self.env).insert("PWD".to_string(), real);
+            }
+        }
+    }
+
     fn subshell(&self, pos_args: Vec<String>, arg0: String) -> Self {
         let (env, attributes) = vars::first(self.exported());
         Self {
@@ -1422,6 +1436,8 @@ impl Shell {
                 };
                 if ok {
                     if told { let _ = writeln!(stdout, "{abs}"); }
+                    #[cfg(target_arch = "wasm32")]
+                    let _ = chronolog_proc_sdk::change_directory(&abs);
                     let from = std::mem::replace(&mut self.cwd, abs.clone());
                     Rc::make_mut(&mut self.env).insert("PWD".to_string(), abs);
                     let _ = self.assign("OLDPWD", from);
@@ -1442,6 +1458,10 @@ impl Shell {
                 let script = if matches!(abs.as_str(), "/dev/stdin" | "/dev/fd/0" | "/proc/self/fd/0") {
                     let text = String::from_utf8_lossy(stdin).into_owned();
                     stdin.settle();
+                    text
+                } else if let Some(input) = abs.strip_prefix("/dev/fd/").or_else(|| abs.strip_prefix("/proc/self/fd/")).and_then(|s| s.parse::<u8>().ok()).and_then(|fd| self.reader(fd)) {
+                    let text = String::from_utf8_lossy(&input).into_owned();
+                    input.settle();
                     text
                 } else if let Some(text) = coreutils::system_text(&abs) {
                     text.into()
@@ -1720,9 +1740,29 @@ impl Shell {
         // Those that read the environment get the exported variables
         let env = if matches!(cmd, "env" | "printenv" | "jq" | "date" | "ls" | "ll" | "la" | "stat" | "diff" | "cal" | "pr" | "envsubst") { self.exported() } else { Rc::clone(&self.env) };
         if matches!(cmd, "ls" | "ll" | "la" | "stty") { crate::support::set_terminal(self.output_columns()); }
+        let fd_scope = if !self.descriptors.is_empty() || args.iter().any(|a| a.starts_with("/dev/fd/") || a.starts_with("/proc/self/fd/")) {
+            let descriptors = self.descriptors.clone();
+            let stdin_ref = Rc::clone(stdin);
+            Some(crate::files::with_fd_reader(Rc::new(move |fd| {
+                if fd == 0 {
+                    let bytes = stdin_ref.to_vec();
+                    stdin_ref.settle();
+                    return Some(bytes);
+                }
+                let input = descriptors.get(&fd)?.input();
+                let bytes = input.to_vec();
+                input.settle();
+                Some(bytes)
+            })))
+        } else {
+            None
+        };
         if let Some(rc) = coreutils::try_run(cmd, args, &self.cwd, &env, &self.identity, stdin, stdout, stderr) {
+            drop(fd_scope);
+            if cmd == "mv" { self.sync_cwd(); }
             return rc;
         }
+        drop(fd_scope);
 
         // 4. The program of a package
         if let Some(rc) = self.run_package(cmd, args, stdin, stdout, stderr) { return rc; }

@@ -778,8 +778,8 @@ fn catch(taken: u64, ignored: u64) {
     let _ = (taken, ignored);
 }
 
-/// The directory this program is in.
-pub fn directory() -> String {
+/// The directory this program is in, or `None` when the current directory has been detached/removed.
+pub fn try_directory() -> Option<String> {
     #[cfg(target_arch = "wasm32")]
     {
         let (mut room, mut len) = (vec![0u8; 1024], 0u32);
@@ -787,15 +787,19 @@ pub fn directory() -> String {
             let rc = unsafe { ext_getcwd(room.as_mut_ptr() as i32, room.len() as i32, &mut len as *mut u32 as i32) };
             if rc == 0 {
                 room.truncate(len as usize);
-                return String::from_utf8_lossy(&room).into_owned();
+                return Some(String::from_utf8_lossy(&room).into_owned());
             }
-            // One that was removed has no name
-            if rc != ERRNO_RANGE { return "/".into(); }
+            if rc != ERRNO_RANGE { return None; }
             room.resize(len as usize, 0);
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
-    std::env::current_dir().map_or_else(|_| "/".into(), |dir| dir.to_string_lossy().into_owned())
+    std::env::current_dir().ok().map(|dir| dir.to_string_lossy().into_owned())
+}
+
+/// The directory this program is in.
+pub fn directory() -> String {
+    try_directory().unwrap_or_else(|| "/".into())
 }
 
 /// The directory this program begins in. Every run begins in `/`, wherever its session is: its first program goes where `PWD` says, or to
@@ -928,12 +932,14 @@ impl Change {
     }
 }
 
-/// Where the standard outputs of a started program go, and its process group.
-#[derive(Clone, Copy, Default)]
+/// Where the standard outputs of a started program go, any extra inherited descriptors (`>= 4`), and its process group.
+#[derive(Clone, Default)]
 pub struct Io {
     /// This program's descriptor that is its 1 and 2; without one they are files that `Running::wait` reads.
     pub out: Option<i32>,
     pub err: Option<i32>,
+    /// Extra `(source_fd, target_fd)` pairs (`target_fd >= 4`, keeping WASI's preopen fd 3 intact) to inherit via `dup2`.
+    pub extra_fds: Vec<(i32, i32)>,
     /// A group that is there, or 0 for one of its own.
     pub group: Option<i32>,
     /// It begins once this program waits. Else a program that is started runs before the one that starts it.
@@ -1082,6 +1088,16 @@ pub fn start_with(
     ]);
     for fd in [io.out, io.err].into_iter().flatten().filter(|fd| *fd > 2) { actions.extend([2, fd, 0]); }
     if io.out.is_some() && io.out == io.err && io.out.is_some_and(|fd| fd > 2) { actions.truncate(actions.len() - 3); }
+    for &(from_fd, target_fd) in &io.extra_fds {
+        if target_fd >= 4 && from_fd >= 0 {
+            actions.extend([1, from_fd, target_fd]);
+        }
+    }
+    for &(from_fd, target_fd) in &io.extra_fds {
+        if target_fd >= 4 && from_fd > 3 && from_fd != target_fd && !io.extra_fds.iter().any(|&(_, t)| t == from_fd) {
+            actions.extend([2, from_fd, 0]);
+        }
+    }
     // It ignores what this program does, except these, and `more`
     let (taken, ignored, starts) = (TAKEN.load(Relaxed), IGNORED.load(Relaxed) | OWN_IGNORED.load(Relaxed), STARTS_IGNORE.load(Relaxed));
     let (except, more) = (ignored & !starts, starts & !ignored);

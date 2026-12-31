@@ -105,6 +105,37 @@ impl OpenFile {
         self.pipe.clone().filter(|_| self.writes)
     }
 
+    /// Open (or borrow) a real OS file descriptor for passing to a child process on fd >= 4.
+    pub(super) fn open_for_child(&self) -> Option<(i32, Option<fs::File>)> {
+        if let Some(pipe) = &self.pipe {
+            return Some((super::control::raw(pipe), None));
+        }
+        match &self.source {
+            Source::Null => {
+                let file = fs::OpenOptions::new().read(!self.writes || self.both).write(self.writes).open("/dev/null").ok()?;
+                let fd = super::control::raw(&file);
+                Some((fd, Some(file)))
+            }
+            Source::File(path) => {
+                let mut opts = fs::OpenOptions::new();
+                if self.both {
+                    opts.read(true).write(true);
+                } else if self.writes {
+                    opts.write(true).append(true);
+                } else {
+                    opts.read(true);
+                }
+                let mut file = opts.open(path).ok()?;
+                if self.both || !self.writes {
+                    let _ = file.seek(SeekFrom::Start(self.at.get() as u64));
+                }
+                let fd = super::control::raw(&file);
+                Some((fd, Some(file)))
+            }
+            Source::Stream => None,
+        }
+    }
+
     pub(super) fn stream() -> Rc<Self> {
         Self::new(Source::Stream, true)
     }
@@ -215,6 +246,9 @@ impl Shell {
             Given::File(name) => name,
         };
         if name == "/dev/null" { return Ok(Input::none()); }
+        if let Some(fd) = name.strip_prefix("/dev/fd/").or_else(|| name.strip_prefix("/proc/self/fd/")).and_then(|s| s.parse::<u8>().ok()) {
+            if let Some(input) = self.reader(fd) { return Ok(input); }
+        }
         let path = coreutils::resolve_path(&self.cwd, &name);
         if let Some(bytes) = coreutils::read_virtual_file(&path, &self.cwd, &self.env, &self.identity) { return Ok(Input::of(bytes)); }
         let failed = |e: std::io::Error| format!("{name}: {}", coreutils::reason(&e));
