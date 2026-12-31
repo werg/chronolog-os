@@ -658,6 +658,8 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/process-input` | `openProcessInput`: what somebody types into or does to a process, as drafts of the log that the others see at once (browser safe) |
 | `@chronolog/wasm-os/proc-tree` | Sleep-at-zero-cost resident daemons and process-tree driver (`createProcTreeDriver`). It sizes the steps of a job that runs on by this device's clock, at most about 4 s each ([`slice-fuel.ts`](src/slice-fuel.ts)) |
 | `@chronolog/wasm-os/start-ahead` | `startAhead(app, launch)`: makes the start of a likely launch before it is asked for (browser safe) |
+| `@chronolog/wasm-os/terminal-capture` | Browser-safe programmatic terminal screen/scrollback capture and structured wait conditions (`captureTerminal`, `waitForTerminal`) for agents interacting with `proc-tree` jobs |
+| `@chronolog/wasm-os/terminal-protocols` | Browser-safe parser/scanner for Program Status Protocol (OSC 7501), Program Resume Protocol (OSC 7577), and Shell Integration prompt markers (OSC 133) |
 | `@chronolog/wasm-os/proc-coprocessor` | Browser-safe cross-peer coprocessor & live process activity tracking (`createProcessCoprocessor`) |
 | `@chronolog/wasm-os/proc-interactions` | Browser-safe process interaction protocol: input guards, checked multi-step `interact`, terminal policies, step-history slimming, and room permissions |
 | `@chronolog/wasm-os/jobs` | Browser-safe foreground jobs: `foregroundArgv`, `execOnOs`, `imageJobs`, `putJobProgram`; and `listProcesses`, the processes of the whole OS |
