@@ -44,3 +44,5 @@ packages/nix-autoport/.image*
 /packages/wasm-os/dist/
 # CPython's own test suite, fetched by scripts/cpython-tests.ts
 /.cpython-tests/
+
+__pycache__/
