@@ -270,7 +270,15 @@
       "types": "./dist/friendly-errors.d.ts",
       "default": "./dist/friendly-errors.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./terminal-protocols": {
+      "types": "./dist/terminal-protocols.d.ts",
+      "default": "./dist/terminal-protocols.js"
+    },
+    "./terminal-capture": {
+      "types": "./dist/terminal-capture.d.ts",
+      "default": "./dist/terminal-capture.js"
+    }
   },
   "files": [
     "dist/",
