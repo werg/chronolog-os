@@ -313,7 +313,7 @@ test('kernel state says when another owner\'s device must release the HTTP reque
   await createOs(app, { name: 'dev', packages: {} })
   const sb = await openSandbox(app, { name: 'dev' })
   const waiting = (ownerKey: string) => sb.kernel({ pid: 'kernel-a', transport: {
-    async get() { return { pid: 'kernel-a', status: 'waiting', waitReason: 'http:1', ownerKey, step: 1 } },
+    async get() { return { pid: 'kernel-a', status: 'waiting', waitReason: 'input', ownerKey, step: 1, exchanges: [{ id: 1, url: 'https://pypi.org/simple/', method: 'GET', account: ownerKey, digest: '0'.repeat(64), headers: [], body: null, n: 0, got: 0, taken: 0 }] } },
     async apply() { return {} },
   } })
   assert.equal(present((await waiting('f'.repeat(64)).state())).waitingForOtherOwner, true)

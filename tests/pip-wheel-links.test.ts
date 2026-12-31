@@ -200,24 +200,29 @@ for name, wants in needs.items():
         sha = hashlib.sha256(metadata.encode()).hexdigest()
         links.append(f'<a href="{url}#sha256={hashlib.sha256(data.getvalue()).hexdigest()}" data-core-metadata="sha256={sha}">{name}-{version}-py3-none-any.whl</a>')
     pages[f'https://pypi.org/simple/{name}/'] = ('<!DOCTYPE html><html><body>' + ''.join(links) + '</body></html>').encode()
-asked = []
-def exchange(payload):  # what /dev/chronolog answers
-    request = payload['request']
-    urls = [request['url'], *request.get('also', ())]
-    asked.append([url.rsplit('/simple/')[-1].rsplit('/', 1)[-1] or url.rsplit('/', 2)[-2] for url in urls])
-    if mode == 'halves' and len(urls) > 1:
-        return b'{"error":"http:undeliverable"}\\n'
-    parts, body = [], b''
-    for at, url in enumerate(urls):
-        if mode == 'deferred' and at:
-            parts.append({'error': 'http:deferred'})
-            continue
-        found = pages.get(url)
-        parts.append({'status': 404 if found is None else 200, 'headers': {'content-type': 'text/html'}, 'length': len(found or b'')})
-        body += found or b''
-    value = {**parts[0]} if len(urls) == 1 else {'parts': parts, 'length': len(body)}
-    return json.dumps({'value': value}).encode() + b'\\n' + body
-chronolog._exchange = exchange
+asked, pending, open_fds, next_fd = [], [], {}, 10000
+def short(url):
+    return url.rsplit('/simple/')[-1].rsplit('/', 1)[-1] or url.rsplit('/', 2)[-2]
+def open_http(url, method='GET', body=None, headers=None):
+    global next_fd
+    fd = next_fd
+    next_fd += 1
+    pending.append(short(url))
+    open_fds[fd] = (url, len(pending) - 1)
+    return fd
+def read_http(fd):
+    if pending:
+        asked.append(list(pending))
+        pending.clear()
+    url, _at = open_fds.pop(fd)
+    found = pages.get(url)
+    return chronolog.Response(404 if found is None else 200, {'content-type': 'text/html'}, found or b'')
+real_close = os.close
+os.close = lambda fd: None if fd >= 10000 else real_close(fd)
+chronolog._open_http = open_http
+chronolog._read_http = read_http
+if mode == 'chunked':
+    chronolog.BATCH_FDS = 2
 import importlib
 import pip
 chronolog_pip.patch('pip', pip)
@@ -244,11 +249,9 @@ test('pip asks together for the pages, the metadata and the wheels of a tree, an
   assert.deepEqual(run.asked.slice(0, -1), [['top'], [metadata('top')], ['left', 'right'], ['left', 'right'].map(metadata),
     ['shared', 'leaf'], ['shared', 'leaf'].map(metadata)])
   assert.deepEqual(run.asked.at(-1).sort(), ['leaf', 'left', 'right', 'shared', 'top'].map(name => `${name}-1.0-py3-none-any.whl`), 'every wheel in one request')
-  // Nearest cases: a receipt with room for one answer, a process that takes one, and a package nobody has
-  for (const mode of ['deferred', 'halves']) {
-    const { status, installed } = await together(mode)
-    assert.deepEqual([status, installed], [0, tree], mode)
-  }
+  // Nearest cases: chunked batches (BATCH_FDS < wheel count) and a package nobody has
+  const chunked = await together('chunked')
+  assert.deepEqual([chunked.status, chunked.installed], [0, tree], 'chunked')
   const missing = await together('missing')
   assert.notEqual(missing.status, 0)
   assert.match(missing.stderr, /No matching distribution found for nothing/u)

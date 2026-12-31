@@ -60,8 +60,9 @@ export function processLiveStatus(proc: ProcView | null | undefined, { deviceKey
   const ownerKey = typeof proc.ownerKey === 'string' && proc.ownerKey
     ? proc.ownerKey
     : askingAccount
-  const caller = account ?? deviceKey
-  const waitingForOtherOwner = Boolean(isHttp && typeof caller === 'string' && caller && askingAccount && askingAccount !== caller && ownerKey !== caller)
+  const isMine = (who: string | null) => Boolean(who && ((typeof account === 'string' && account && who === account) || (typeof deviceKey === 'string' && deviceKey && who === deviceKey)))
+  const hasCaller = Boolean((typeof account === 'string' && account) || (typeof deviceKey === 'string' && deviceKey))
+  const waitingForOtherOwner = Boolean(isHttp && hasCaller && (askingAccount || ownerKey) && !isMine(askingAccount) && !isMine(ownerKey))
   const state = proc.status === 'yielded' ? 'yielded'
     : isHttp ? 'waiting-http'
     : proc.status === 'waiting' && (waitReason === 'stdin' || waitReason === 'input') ? 'waiting-input'
