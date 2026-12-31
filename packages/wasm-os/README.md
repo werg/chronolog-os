@@ -30,6 +30,14 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### From 0.24.1 to 0.25.0
+
+0.25.0 goes with `@chronolog/wasm-os-tools` 0.17.0, `@chronolog/wasm-os-apps` 0.10.0 and `@chronolog/wasm-os-nixpkgs` 0.11.0, on
+Chronolog 0.21.1 (image `os-image-6e06f8188568`).
+
+- **Breaking:** Chronolog 0.21.1 speaks protocol 10 and removes the legacy `await_http` host import. All guest HTTP (`chronolog.py` / `pip`, `chronolog-tools`, `curl`, `pkg-build`) now goes through `/dev/http` exclusively, with no loss of concurrency, headers, streaming, or response size limits. `zk.wasm` and `chronolog-tools.continuation.wasm` in `@chronolog/wasm-os-tools` are rebuilt for 0.21.1.
+- Fixed `createOutside` `idle()` so denied HTTP exchanges always stir and deliver cleanly before `idle()` returns, and updated `waitingForHttp`, `typed-input`, and `kernel-runs` to recognize `/dev/http` `exchanges`.
+
 ### 0.24.1
 
 - Fixed `commandNames()` in `effect-jobs.ts` so arithmetic expansions containing command substitutions (`$(( $(mytool) + 1 ))`) still surface the substituted command name.
