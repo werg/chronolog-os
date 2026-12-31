@@ -266,20 +266,20 @@ export async function osGroup({ rounds = 9, shared = false, shellOnly = false }:
     results['shell-write'] = { wallMs: round2(median(millis) ?? 0), samples: millis.length, usage, counters: perRound(await counters(), rounds) }
   }
 
-  // --- package install: hot-install jq into os/inst, then its first run
+  // --- package install: hot-install rg into os/inst, then its first run
   await bounded(os.createOs(app, { name: 'inst' }), 'createOs inst')
   {
-    const jq = pkgs.readStarterPackageBytes('jq')
-    assert.ok(jq, 'no starter package jq')
+    const rg = pkgs.readStarterPackageBytes('rg')
+    assert.ok(rg, 'no starter package rg')
     await begin('install')
     const t = performance.now()
-    await bounded(os.installOsPackage(app, { name: 'inst', pkgName: 'jq', wasmBytes: jq }), 'installOsPackage')
+    await bounded(os.installOsPackage(app, { name: 'inst', pkgName: 'rg', wasmBytes: rg }), 'installOsPackage')
     const tInstalled = performance.now()
-    const run = await bounded(os.runOnOs(app, { name: 'inst', cmd: 'echo \'{"a":[1,2,3]}\' | jq -c ".a | add"' }), 'jq first run')
+    const run = await bounded(os.runOnOs(app, { name: 'inst', cmd: 'printf "alpha\\nbeta\\n" | rg beta' }), 'rg first run')
     const tRun = performance.now()
-    assert.equal(run.result?.stdout, '6\n', run.result?.stderr ?? run.code)
+    assert.equal(run.result?.stdout, 'beta\n', run.result?.stderr ?? run.code)
     results['install'] = {
-      wallMs: round2(tInstalled - t), firstRunMs: round2(tRun - tInstalled), packageBytes: jq.byteLength,
+      wallMs: round2(tInstalled - t), firstRunMs: round2(tRun - tInstalled), packageBytes: rg.byteLength,
       usage: run.result.usage, counters: await counters(),
     }
   }
