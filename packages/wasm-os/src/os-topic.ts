@@ -122,6 +122,7 @@ export interface DerivedRun {
   stdoutRef?: CasRef
   stderrRef?: CasRef
   cwd?: string
+  tmpRoot?: CasRef
   usage?: RunUsage
   commands?: readonly StagedCommand[] // for the drive
   writes?: Record<string, readonly StagedCommand[]> // for other topics
@@ -654,6 +655,10 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
   const ceiling = fuelCeiling(state, ctx, tx)
   const maxFuel = typeof input.maxFuel === 'number' && Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
 
+  const inputTmpRoot = input.tmpRoot === undefined || input.tmpRoot === null ? undefined : (typeof input.tmpRoot === 'string' && CAS_REF_RE.test(input.tmpRoot) ? input.tmpRoot as CasRef : null)
+  if (inputTmpRoot === null) return { ok: false, code: 'os:invalid_tmp_root' }
+  const persistTmp = input.persistTmp === true || inputTmpRoot !== undefined
+
   const drive = ctx.topic(state.drive)
   const answer = derive<{ output: DerivedRun, reads: { entries?: ReadSet } | null }>({
     fn,
@@ -662,6 +667,8 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
       args,
       env,
       ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
+      ...(inputTmpRoot !== undefined ? { tmpRoot: inputTmpRoot } : {}),
+      ...(persistTmp ? { persistTmp: true } : {}),
       writes: [...writes, ...(self !== null && !pureMode && !needsVote.includes(EVERY_NAME) ? [self] : []), ...(pureMode ? [] : [SIGNALS_TOPIC]), ...(input.asks === true ? [SHOWN_TOPIC] : [])],
       // What its programs asked of the outside, and got (Chronolog docs/PROC_HTTP.md, "In a one-shot run")
       ...(input.answers !== undefined ? { answers: input.answers } : {}),
@@ -721,6 +728,7 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
     ...(typeof out.stdoutRef === 'string' ? { stdoutRef: out.stdoutRef } : {}),
     ...(typeof out.stderrRef === 'string' ? { stderrRef: out.stderrRef } : {}),
     cwd: out.cwd ?? '/',
+    ...(typeof out.tmpRoot === 'string' ? { tmpRoot: out.tmpRoot } : {}),
     user,
     usage: out.usage ?? null,
     ...runReads(answer.reads),

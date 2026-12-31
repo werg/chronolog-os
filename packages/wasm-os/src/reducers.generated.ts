@@ -1025,6 +1025,7 @@ import { processesOf, sendSignals, SIGNALS_TOPIC } from './processes.mjs'
 
 
 
+
 export const OS_TOPIC_FORMAT = 'chronolog-os/v1'
 export const TOOL_CONTRACT_FORMAT = 'chronolog-tool/v1'
 export { FIRST_UID, RESULTS_KEPT } from './accounts.mjs'
@@ -1549,6 +1550,10 @@ const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cm
 const ceiling = fuelCeiling(state, ctx, tx)
 const maxFuel = typeof input.maxFuel === 'number' && Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
 
+const inputTmpRoot = input.tmpRoot === undefined || input.tmpRoot === null ? undefined : (typeof input.tmpRoot === 'string' && CAS_REF_RE.test(input.tmpRoot) ? input.tmpRoot : null)
+if (inputTmpRoot === null) return { ok: false, code: 'os:invalid_tmp_root' }
+const persistTmp = input.persistTmp === true || inputTmpRoot !== undefined
+
 const drive = ctx.topic(state.drive)
 const answer = derive ({
 fn,
@@ -1557,6 +1562,8 @@ inputs: {
 args,
 env,
 ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
+...(inputTmpRoot !== undefined ? { tmpRoot: inputTmpRoot } : {}),
+...(persistTmp ? { persistTmp: true } : {}),
 writes: [...writes, ...(self !== null && !pureMode && !needsVote.includes(EVERY_NAME) ? [self] : []), ...(pureMode ? [] : [SIGNALS_TOPIC]), ...(input.asks === true ? [SHOWN_TOPIC] : [])],
 
 ...(input.answers !== undefined ? { answers: input.answers } : {}),
@@ -1616,6 +1623,7 @@ stderr: out.stderr ?? '',
 ...(typeof out.stdoutRef === 'string' ? { stdoutRef: out.stdoutRef } : {}),
 ...(typeof out.stderrRef === 'string' ? { stderrRef: out.stderrRef } : {}),
 cwd: out.cwd ?? '/',
+...(typeof out.tmpRoot === 'string' ? { tmpRoot: out.tmpRoot } : {}),
 user,
 usage: out.usage ?? null,
 ...runReads(answer.reads),

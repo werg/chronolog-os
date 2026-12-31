@@ -318,6 +318,8 @@ export interface RunResult {
   stderrRef?: CasRef
   binary?: BinaryOutput // the streams that are not text: `stdout` / `stderr` then say so
   cwd: string
+  /** Persisted `/tmp` snapshot (`chronolog-proc-tmp/v4`) when `persistTmp` or `tmpRoot` was supplied and `/tmp` is non-empty. */
+  tmpRoot?: CasRef
   user: string
   usage: RunUsage | null
   reads?: Record<string, DriveRead | null> // the drive paths it looked up

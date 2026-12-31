@@ -186,7 +186,7 @@ For example, save the following as `report.env.json` and run
 {
   "format": "chronolog-env/v1",
   "runtime": "wasm-os",
-  "packages": { "jq": "starter:jq", "sqlite3": "starter:sqlite3", "figlet": "nixpkgs:figlet" },
+  "packages": { "jq": "starter:jq", "sqlite3": "nixpkgs:sqlite", "figlet": "nixpkgs:figlet" },
   "seeds": { "/mnt/work/input.json": "{\"count\":42}\n" },
   "sql": ["CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY, payload TEXT)"],
   "policy": { "writes": ["db"], "env": { "PROJECT": "reports" } }
@@ -251,7 +251,7 @@ console.log(result.stdout)
 | `starter:jq` | JSON filters via jaq. |
 | `starter:tendril-build`, `starter:oxc`, `starter:ast` | Oxc page builds, transforms, diagnostics and outlines. Aliases reuse the binary. |
 | `starter:tree-sitter` | Syntax checks, outlines, queries and capture replacements for Python, Rust, Go, C, JavaScript, TypeScript and JSON. |
-| `starter:sqlite3` | Batch and interactive SQL, JSON, CSV, FTS5 and RTree. Opening `/db/main.sqlite` (or writing to `/db/exec`) forwards committed transactions directly to the bound `chronolog/sql` topic while discarding rolled-back transactions. They are applied when the command ends, so a second `sqlite3` in the same command line does not see them yet: put the statements in one call, or in two commands; opening ordinary `.sqlite` files under `/mnt` operates on drive files up to 8 MiB separately from the SQL topic. |
+| `nixpkgs:sqlite` (`sqlite3`) | Stock SQLite 3.54.0 with batch and interactive SQL, dot-commands (`.tables`, `.schema`, `.mode`), JSON, CSV, FTS5 and RTree. Opening `/db/main.sqlite` (or writing to `/db/exec`) forwards committed transactions directly to the bound `chronolog/sql` topic while discarding rolled-back transactions. They are applied when the command ends, so a second `sqlite3` in the same command line does not see them yet: put the statements in one call, or in two commands; opening ordinary `.sqlite` files under `/mnt` operates on drive files up to 8 MiB separately from the SQL topic. |
 | `starter:wasm-tools` | Parse WAT, print and validate core Wasm. |
 | `starter:rg`, `starter:fd` | Search text and find files, leaving out what `.gitignore` names. |
 | `starter:rustc`, `starter:cargo` | Rust 1.90.0 with its real standard library: `cargo new`, `build`, `run`, `test` and packages from `crates.io`. They need the image's `mrustc` and `cc`. |

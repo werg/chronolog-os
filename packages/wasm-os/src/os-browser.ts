@@ -684,6 +684,10 @@ export interface RunOnOsOptions {
   shows?: ShowsOption | null // rows of other domains that the program may be shown when it asks for them (shown-rows.ts)
   outside?: SubmitRunOptions['outside'] // does what the command's programs ask of the outside (`/dev/http`), once each: the command runs again with what came
   provide?: ProvidePackages | null // brings packages that the command installs (`pkg add`), where the log's host doesn't hold the catalogue
+  /** Persisted `/tmp` snapshot (`chronolog-proc-tmp/v4`) from an earlier run on this terminal. */
+  tmpRoot?: string | null
+  /** Persist `/tmp` across one-shot runs (returns `result.tmpRoot` when `/tmp` is non-empty). */
+  persistTmp?: boolean
   signal?: AbortSignal // stops a command that hasn't gone out yet. What may take long and is to be stopped is a process (`execOnOs`).
 }
 async function runCommand(app: OsApp, {
@@ -691,7 +695,7 @@ async function runCommand(app: OsApp, {
   // What the run may write besides the drive (`run.writes`); by default every topic of the OS's
   // domain its policy lets a run write. Never inferred from the command text.
   writes = null,
-  maxFuel = null, pure = false, terminal = false, also = [], operationId, preview = false, wait = true, shows = null, outside = null, provide = null, signal,
+  maxFuel = null, pure = false, terminal = false, also = [], operationId, preview = false, wait = true, shows = null, outside = null, provide = null, tmpRoot = null, persistTmp = false, signal,
 }: RunOnOsOptions & { operationId: string }): Promise<OsRun> {
   const topic = osTopic(name)
   const command = {
@@ -710,6 +714,8 @@ async function runCommand(app: OsApp, {
     ...(pure ? { pure: true } : {}),
     ...(terminal ? { terminal: true } : {}),
     ...(shows !== null ? { asks: true } : {}),
+    ...(tmpRoot !== null ? { tmpRoot } : {}),
+    ...(persistTmp ? { persistTmp: true } : {}),
   }
   // The run is the write's one signed part: the OS applies the drive and every topic the run
   // writes to right after it (derived applies), so its signed write set is exact.
@@ -848,6 +854,102 @@ async function prefetchShellContent(app: OsApp, {
   }
   if (driveFailure) throw driveFailure
   return { queued, hasDriveRoot: Boolean(driveRoot) }
+}
+
+const NODE_HOT_LIB_FILES = Object.freeze([
+  'node-lib.qjsb',
+  'node-lib.qjsb.index',
+  'node-lib/internal/bootstrap/node.js',
+])
+
+/**
+ * Idle-prefetch Node.js (`bin/node.wasm`, its continuation program if present, and hot bootstrap
+ * library files — without pulling ICU/include/npm) after desktop ready so first `node` runs fast
+ * without impacting cold boot. Uses Chronolog's idle `app.prefetch` priority so demand reads
+ * always preempt it.
+ */
+export async function prefetchOsNode(app: OsApp & Partial<Pick<Session, 'cas'>>, {
+  osTopic = 'os/desktop',
+  priority = 'idle',
+  signal,
+}: { osTopic?: string, priority?: string, signal?: AbortSignal } = {}): Promise<{ queued: number }> {
+  signal?.throwIfAborted()
+  if (typeof app?.prefetch !== 'function') return { queued: 0 }
+  const binding = app?.session?.authority?.latest?.()?.registers?.bindings?.get(osTopic)
+  if (!binding) return { queued: 0 }
+  const readJsonNode = async (ref: string | null): Promise<Record<string, unknown> | null> => {
+    const casRefVal = toCasRef(ref)
+    if (!casRefVal) return null
+    const hash = casRefVal.slice('cas:sha256-'.length)
+    let bytes: Uint8Array | null = null
+    if (app.cas) {
+      let node = await app.cas.get(hash, 'public').catch(() => null)
+      if (!node && typeof app.session?.fetchContent === 'function') {
+        await app.session.fetchContent([hash], undefined, { links: false }).catch(() => {})
+        node = await app.cas.get(hash, 'public').catch(() => null)
+      }
+      bytes = node?.bytes ?? null
+    }
+    if (!bytes) return null
+    try { return JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown> } catch { return null }
+  }
+
+  // Locate `node` package ref from OS topic packages (installed or default descriptor packages)
+  let nodePkgRef: string | null = null
+  try {
+    const state = await app.query(osTopic, null) as { packages?: Record<string, { ref?: string }> } | null
+    nodePkgRef = toCasRef(state?.packages?.node?.ref ?? null)
+  } catch { /* ignore */ }
+  if (!nodePkgRef) {
+    const config = (binding.config as { derive?: { descriptors?: readonly (string | { ref?: string } | null)[] } } | undefined)
+    const descriptors = Array.isArray(config?.derive?.descriptors) ? config.derive.descriptors : []
+    const rawDesc = descriptors.find(d => typeof d === 'string' && HEX_CAS_RE.test(d))
+      ?? (descriptors[0] && typeof descriptors[0] === 'object' ? (descriptors[0].ref ?? null) : null)
+    const desc = await readJsonNode(rawDesc)
+    const pkgs = desc?.packages as Record<string, unknown> | undefined
+    nodePkgRef = toCasRef(pkgs?.node ?? null)
+    if (!nodePkgRef && typeof desc?.image === 'string') {
+      const img = await readJsonNode(desc.image)
+      const imgPkgs = img?.packages as Record<string, unknown> | undefined
+      nodePkgRef = toCasRef(imgPkgs?.node ?? null)
+    }
+  }
+  if (!nodePkgRef) return { queued: 0 }
+  signal?.throwIfAborted()
+
+  const pkg = await readJsonNode(nodePkgRef)
+  if (!pkg) return { queued: 0 }
+  const refs = new Set<string>()
+  const fileRefs = pkg.fileRefs as Record<string, unknown> | undefined
+  const wasmRef = toCasRef(fileRefs?.['bin/node.wasm'] ?? null)
+  if (wasmRef) refs.add(wasmRef)
+  const tool = pkg.tool as { continuation?: unknown, libRoot?: unknown, builds?: Record<string, unknown> } | undefined
+  const contRef = toCasRef(tool?.continuation ?? null)
+  if (contRef) refs.add(contRef)
+  // Also prefetch pinned prebuilt wasm variants if named on the package
+  if (tool?.builds && typeof tool.builds === 'object') {
+    for (const val of Object.values(tool.builds)) {
+      const bRef = toCasRef(val)
+      if (bRef) refs.add(bRef)
+    }
+  }
+  // Read libRoot tree node alone to queue only the hot bootstrap files (not icu/include/npm)
+  const libRootRef = toCasRef(tool?.libRoot ?? null)
+  if (libRootRef) {
+    const libTree = await readJsonNode(libRootRef)
+    const entries = libTree?.entries as Record<string, unknown> | undefined
+    if (entries && typeof entries === 'object') {
+      for (const hot of NODE_HOT_LIB_FILES) {
+        const entry = entries[hot]
+        const ref = toCasRef(typeof entry === 'string' ? entry : (entry as { ref?: unknown } | null)?.ref ?? null)
+        if (ref) refs.add(ref)
+      }
+    }
+  }
+  if (refs.size === 0) return { queued: 0 }
+  signal?.throwIfAborted()
+  trackPrefetch(app.prefetch([...refs], { priority: prefetchPriority(priority) }), signal)
+  return { queued: refs.size }
 }
 
 export interface InstallWasiToolPackageOptions {

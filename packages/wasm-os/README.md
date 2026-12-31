@@ -30,6 +30,12 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### 0.25.1
+
+- Added optional `tmpRoot` / `persistTmp` plumbing to `os/<name>` `run` and `runOnOs` so one-shot local terminal commands can persist `/tmp` across lines and reloads (with Chronolog 0.21.6).
+- Added `prefetchOsNode` (`@chronolog/wasm-os/browser` and `@chronolog/wasm-os`) to idle-prefetch `bin/node.wasm`, `tool.continuation`, and hot `libRoot` startup files after desktop boot.
+- Unified `"private terminal"` copy to `"local terminal"` in `friendly-errors.ts` and cleaned stale `sqlite3.wasm` doc mentions.
+
 ### From 0.24.1 to 0.25.0
 
 0.25.0 goes with `@chronolog/wasm-os-tools` 0.17.0, `@chronolog/wasm-os-apps` 0.10.0 and `@chronolog/wasm-os-nixpkgs` 0.11.0, on
