@@ -212,6 +212,7 @@ pub fn read_inputs<'a>(files: &[String], cwd: &str, stdin: &'a Input, stderr: &m
     for f in files {
         if f == "-" {
             out.extend_from_slice(stdin);
+            stdin.settle();
         } else {
             let p = resolve_path(cwd, f);
             match fs::read(&p) {
@@ -329,26 +330,48 @@ fn cmd_cat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, identity:
     if given.names.is_empty() { given.names.push("-".into()); }
     let changes = "nbsvetAET".chars().any(|flag| given.has(flag));
     // An input that is still coming goes out piece by piece, after what is named before it
-    if given.names.iter().any(|f| f == "-") && stdin.live() {
+    let any_live = given.names.iter().any(|f| {
+        if f == "-" { return stdin.live(); }
+        let p = resolve_path(cwd, f);
+        matches!(fs::open_fd_input(&p), Some(Ok(ref inp)) if inp.live())
+    });
+    if any_live {
         let mut shown = Shown::default();
         for f in &given.names {
-            if f == "-" && !changes {
-                crate::stream::pieces(stdin, stdout, &mut |piece, stdout| {
-                    stdout.extend_from_slice(piece);
-                    None
-                });
-            } else if f == "-" {
-                crate::stream::lines(stdin, b'\n', stdout, &mut |data, stdout| {
-                    shown.show(&given, data, stdout);
-                    None
-                });
+            let p = if f == "-" { None } else { Some(resolve_path(cwd, f)) };
+            let fd_res = p.as_deref().and_then(fs::open_fd_input);
+            if let Some(Err(e)) = fd_res {
+                let _ = writeln!(stderr, "cat: {f}: {}", reason(&e));
+                rc = 1;
+                continue;
+            }
+            let stream_in: Option<&Input> = if f == "-" {
+                Some(stdin)
+            } else if let Some(Ok(ref inp)) = fd_res {
+                Some(inp)
             } else {
-                let p = resolve_path(cwd, f);
-                match read_virtual_file(&p, cwd, env, identity).map_or_else(|| fs::read(&p), Ok) {
+                None
+            };
+            if let Some(inp) = stream_in {
+                if !changes {
+                    crate::stream::pieces(inp, stdout, &mut |piece, stdout| {
+                        stdout.extend_from_slice(piece);
+                        None
+                    });
+                } else {
+                    crate::stream::lines(inp, b'\n', stdout, &mut |data, stdout| {
+                        shown.show(&given, data, stdout);
+                        None
+                    });
+                }
+                inp.settle();
+            } else {
+                let p = p.as_deref().unwrap_or("");
+                match read_virtual_file(p, cwd, env, identity).map_or_else(|| fs::read(p), Ok) {
                     Ok(data) if changes => shown.show(&given, &data, stdout),
                     Ok(mut data) => stdout.append(&mut data),
                     Err(e) => {
-                        let _ = writeln!(stderr, "cat: {f}: {}", if Path::new(&p).is_dir() { "Is a directory".into() } else { reason(&e) });
+                        let _ = writeln!(stderr, "cat: {f}: {}", if Path::new(p).is_dir() { "Is a directory".into() } else { reason(&e) });
                         rc = 1;
                     }
                 }
@@ -360,11 +383,25 @@ fn cmd_cat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, identity:
     for f in &given.names {
         if f == "-" {
             out.extend_from_slice(stdin);
+            stdin.settle();
             continue;
         }
         let p = resolve_path(cwd, f);
-        if let Some(v) = read_virtual_file(&p, cwd, env, identity).or_else(|| fs::read_fd(&p)) {
+        if let Some(v) = read_virtual_file(&p, cwd, env, identity) {
             out.extend_from_slice(&v);
+            continue;
+        }
+        if let Some(res) = fs::open_fd_input(&p) {
+            match res {
+                Ok(inp) => {
+                    out.extend_from_slice(&inp);
+                    inp.settle();
+                }
+                Err(e) => {
+                    let _ = writeln!(stderr, "cat: {f}: {}", reason(&e));
+                    rc = 1;
+                }
+            }
             continue;
         }
         if out.is_empty() {
@@ -2053,7 +2090,14 @@ pub fn source(cwd: &str, name: &str) -> std::io::Result<Box<dyn Read>> {
     Ok(match name {
         "/dev/zero" => Box::new(std::io::repeat(0)),
         "/dev/urandom" | "/dev/random" => Box::new(Random),
-        _ => Box::new(fs::File::open(resolve_path(cwd, name))?),
+        _ => {
+            let path = resolve_path(cwd, name);
+            if let Some(res) = fs::open_fd_input(&path) {
+                Box::new(res?.into_reader())
+            } else {
+                Box::new(fs::File::open(path)?)
+            }
+        }
     })
 }
 

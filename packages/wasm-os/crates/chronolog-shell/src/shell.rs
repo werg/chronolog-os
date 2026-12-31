@@ -327,7 +327,8 @@ impl Shell {
     pub(super) fn sync_cwd(&mut self) {
         #[cfg(target_arch = "wasm32")]
         if let Some(real) = chronolog_proc_sdk::try_directory() {
-            if !real.is_empty() && crate::access::real_path(&self.cwd).as_deref() != Some(real.as_str()) {
+            let current = crate::access::real_path(&self.cwd).map(|r| if r.is_empty() { "/".to_string() } else { r });
+            if !real.is_empty() && current.as_deref() != Some(real.as_str()) {
                 self.cwd = real.clone();
                 Rc::make_mut(&mut self.env).insert("PWD".to_string(), real);
             }
@@ -428,12 +429,17 @@ impl Shell {
             let argv: Vec<String> = std::iter::once(name.to_string()).chain(args.iter().cloned()).collect();
             if self.go_beside(&slot, name, "/pkg/sh", &argv, self.spawn_env(), stdin, [&*stdout, &*stderr]).is_ok() { return 0; }
         }
-        let mut shell = self.subshell(Vec::new(), name.into());
-        // While it runs the signals are its own
-        shell.is_process = self.is_process;
-        let status = shell.invoke(args, stdin, stdout, stderr);
+        let (status, clock) = {
+            let _dir = sdk::DirGuard::save();
+            let mut shell = self.subshell(Vec::new(), name.into());
+            // While it runs the signals are its own
+            shell.is_process = self.is_process;
+            let status = shell.invoke(args, stdin, stdout, stderr);
+            (status, shell.clock)
+        };
+        self.sync_cwd();
         self.tell_signals();
-        self.clock += shell.clock;
+        self.clock += clock;
         status
     }
 
@@ -526,12 +532,14 @@ impl Shell {
                 let slot = beside::lone_command(&tokens[start..end]).then(beside::Slot::job);
                 if slot.is_some() { self.make_room(stdout, stderr); }
                 let status = {
+                    let _dir = sdk::DirGuard::save();
                     let mut child = self.child();
                     child.beside = slot.clone();
                     child.apart = true;
                     let status = child.exec_list(&tokens[start..end], &mut 0, &[], stdin, stdout, stderr);
                     child.finish(status, stdin, stdout, stderr)
                 };
+                self.sync_cwd();
                 let started = slot.and_then(|slot| slot.take());
                 self.started(&tokens[start..end], status, started, stdin, stderr);
                 *pos = end + 1;
@@ -665,27 +673,32 @@ impl Shell {
                 endless.push(false);
                 break;
             }
-            let mut child = if idx == 0 { self.child() } else { self.child_of_rest() };
-            child.ignore_errexit |= !last;
-            child.piped |= !last;
-            if !last { child.capture(); }
-            child.apart |= !last;
-            if last && self.merged() { stdout.append(stderr); }
             let piped = (idx > 0).then(|| Input::of(std::mem::take(&mut input)));
             let read = piped.as_ref().unwrap_or(stdin);
-            let rc = if last {
-                let rc = child.exec_simple(stage, read, stdout, stderr);
-                child.finish(rc, read, stdout, stderr)
-            } else {
-                output.clear();
-                let rc = child.exec_simple(stage, read, &mut output, stderr);
-                child.finish(rc, read, &mut output, stderr)
+            let (rc, child_clock) = {
+                let _dir = sdk::DirGuard::save();
+                let mut child = if idx == 0 { self.child() } else { self.child_of_rest() };
+                child.ignore_errexit |= !last;
+                child.piped |= !last;
+                if !last { child.capture(); }
+                child.apart |= !last;
+                if last && self.merged() { stdout.append(stderr); }
+                let rc = if last {
+                    let rc = child.exec_simple(stage, read, stdout, stderr);
+                    child.finish(rc, read, stdout, stderr)
+                } else {
+                    output.clear();
+                    let rc = child.exec_simple(stage, read, &mut output, stderr);
+                    child.finish(rc, read, &mut output, stderr)
+                };
+                (rc, child.clock)
             };
+            self.sync_cwd();
             left.push(idx > 0 && read.has_rest());
             // The last stage's `yes` is for the pipeline around this one to judge
             endless.push(!last && take_endless());
             statuses.push(rc);
-            if last { self.clock = child.clock; } else { longest = f64::max(longest, child.clock - self.clock); }
+            if last { self.clock = child_clock; } else { longest = f64::max(longest, child_clock - self.clock); }
             std::mem::swap(&mut input, &mut output);
             // Its room is for what the next one writes
             if let Some(read) = piped.and_then(|piped| Rc::try_unwrap(piped).ok()) { output = read.into_bytes(); }
@@ -1191,14 +1204,20 @@ impl Shell {
         let rc = if let Some(code) = self.exit_requested {
             code
         } else if let Some(Token::Group(script)) = group {
-            let mut child = self.child();
-            if std::mem::take(&mut self.sole) {
-                self.is_process = false;
-                child.is_process = true;
-                child.tell_signals();
-            }
-            let rc = child.run_script(script, &effective_in, out, err);
-            self.clock = child.clock;
+            let sole = std::mem::take(&mut self.sole);
+            let (rc, clock) = {
+                let _dir = (!sole).then(sdk::DirGuard::save);
+                let mut child = self.child();
+                if sole {
+                    self.is_process = false;
+                    child.is_process = true;
+                    child.tell_signals();
+                }
+                let rc = child.run_script(script, &effective_in, out, err);
+                (rc, child.clock)
+            };
+            if !sole { self.sync_cwd(); }
+            self.clock = clock;
             rc
         } else if let Some(Token::Condition(test)) = group {
             self.condition(test, &effective_in, err)
@@ -1459,7 +1478,11 @@ impl Shell {
                     let text = String::from_utf8_lossy(stdin).into_owned();
                     stdin.settle();
                     text
-                } else if let Some(input) = abs.strip_prefix("/dev/fd/").or_else(|| abs.strip_prefix("/proc/self/fd/")).and_then(|s| s.parse::<u8>().ok()).and_then(|fd| self.reader(fd)) {
+                } else if let Some(fd) = abs.strip_prefix("/dev/fd/").or_else(|| abs.strip_prefix("/proc/self/fd/")).and_then(|s| s.parse::<u8>().ok()) {
+                    let Some(input) = self.reader(fd) else {
+                        let _ = writeln!(stderr, "sh: {file}: Bad file descriptor");
+                        return 1;
+                    };
                     let text = String::from_utf8_lossy(&input).into_owned();
                     input.settle();
                     text
@@ -1731,28 +1754,31 @@ impl Shell {
             let args = crate::support::short_options(cmd, args);
             let (cwd, env) = (self.cwd.clone(), self.exported());
             return crate::awk::run(&args, &cwd, &env, &mut |command, given, stdout, stderr| {
-                let mut shell = self.subshell(Vec::new(), "sh".into());
-                let status = shell.eval(command, &given.map_or_else(|| Rc::clone(stdin), Input::of), stdout, stderr);
-                self.clock += shell.clock;
+                let (status, clock) = {
+                    let _dir = sdk::DirGuard::save();
+                    let mut shell = self.subshell(Vec::new(), "sh".into());
+                    let status = shell.eval(command, &given.map_or_else(|| Rc::clone(stdin), Input::of), stdout, stderr);
+                    (status, shell.clock)
+                };
+                self.sync_cwd();
+                self.clock += clock;
                 status
             }, stdin, stdout, stderr);
         }
         // Those that read the environment get the exported variables
         let env = if matches!(cmd, "env" | "printenv" | "jq" | "date" | "ls" | "ll" | "la" | "stat" | "diff" | "cal" | "pr" | "envsubst") { self.exported() } else { Rc::clone(&self.env) };
         if matches!(cmd, "ls" | "ll" | "la" | "stty") { crate::support::set_terminal(self.output_columns()); }
-        let fd_scope = if !self.descriptors.is_empty() || args.iter().any(|a| a.starts_with("/dev/fd/") || a.starts_with("/proc/self/fd/")) {
+        let fd_scope = if !self.descriptors.is_empty() || args.iter().any(|a| a.contains("/dev/fd/") || a.contains("/proc/self/fd/")) {
             let descriptors = self.descriptors.clone();
             let stdin_ref = Rc::clone(stdin);
-            Some(crate::files::with_fd_reader(Rc::new(move |fd| {
+            Some(crate::files::with_fd_lookup(Rc::new(move |fd| {
                 if fd == 0 {
-                    let bytes = stdin_ref.to_vec();
-                    stdin_ref.settle();
-                    return Some(bytes);
+                    return Ok(Rc::clone(&stdin_ref));
                 }
-                let input = descriptors.get(&fd)?.input();
-                let bytes = input.to_vec();
-                input.settle();
-                Some(bytes)
+                match descriptors.get(&fd) {
+                    Some(file) if file.is_readable() => Ok(file.input()),
+                    _ => Err(std::io::Error::from_raw_os_error(libc::EBADF)),
+                }
             })))
         } else {
             None
@@ -1998,19 +2024,26 @@ impl Shell {
             return 0;
         };
         if end == "\0" { return refuse("cannot specify --null (-0) with command".into()); }
-        if let Some(directory) = directory {
-            let path = coreutils::resolve_path(&self.cwd, &directory);
-            let why = match fs::metadata(&path) {
-                Ok(meta) if meta.is_dir() => None,
-                Ok(_) => Some("Not a directory"),
-                Err(_) => Some("No such file or directory"),
+        let rc = {
+            let _dir = if let Some(directory) = directory {
+                let path = coreutils::resolve_path(&self.cwd, &directory);
+                let why = match fs::metadata(&path) {
+                    Ok(meta) if meta.is_dir() => None,
+                    Ok(_) => Some("Not a directory"),
+                    Err(_) => Some("No such file or directory"),
+                };
+                if let Some(why) = why { return refuse(format!("cannot change directory to '{directory}': {why}")); }
+                // A shell that starts there finds that `PWD` is not where it is, and corrects it
+                if child.env.contains_key("PWD") { Rc::make_mut(&mut child.env).insert("PWD".into(), path.clone()); }
+                child.cwd = path.clone();
+                sdk::DirGuard::enter(&path)
+            } else {
+                sdk::DirGuard::save()
             };
-            if let Some(why) = why { return refuse(format!("cannot change directory to '{directory}': {why}")); }
-            // A shell that starts there finds that `PWD` is not where it is, and corrects it
-            if child.env.contains_key("PWD") { Rc::make_mut(&mut child.env).insert("PWD".into(), path.clone()); }
-            child.cwd = path;
-        }
-        child.dispatch(command, &args[i + 1..], stdin, stdout, stderr)
+            child.dispatch(command, &args[i + 1..], stdin, stdout, stderr)
+        };
+        self.sync_cwd();
+        rc
     }
 
     fn builtin_xargs(&mut self, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {

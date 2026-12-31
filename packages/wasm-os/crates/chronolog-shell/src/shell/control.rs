@@ -147,6 +147,18 @@ impl Member {
     }
 }
 
+/// Resources created to forward shell-managed descriptors (`Source::Stream` and `Source::Copied`)
+/// into a child process, settled when the child finishes.
+#[derive(Default)]
+pub(super) struct ChildExtra {
+    /// Captured outputs for `Source::Stream` descriptors not mapped directly to process stdio.
+    stream_spools: Vec<(Rc<fds::OpenFile>, sdk::Spool)>,
+    /// Materialized `Source::Copied` buffered inputs whose read offset is synced back after child exit.
+    copied_spools: Vec<(Rc<Input>, sdk::Spool)>,
+    /// `Source::Copied` file-backed inputs with their starting offset.
+    copied_files: Vec<(Rc<Input>, fs::File, u64)>,
+}
+
 pub(super) struct Job {
     pub number: usize,
     group: i32,
@@ -158,6 +170,8 @@ pub(super) struct Job {
     told: State,
     /// Where what its members wrote into files of the run goes.
     to: [Rc<fds::OpenFile>; 2],
+    /// Extra descriptor spools/copied inputs held for the job until it completes.
+    extra: Option<ChildExtra>,
     /// The shell that added it (`Shell::part`).
     owner: u32,
 }
@@ -481,6 +495,7 @@ impl Shell {
             mode: None,
             told: State::Running,
             to: self.to.clone(),
+            extra: None,
             owner: self.part,
         };
         let mut before: Option<fs::File> = None;
@@ -547,6 +562,8 @@ impl Shell {
         }
         let statuses = job.statuses();
         self.deliver_job(&mut job, stdout, stderr);
+        self.sync_cwd();
+        self.sync_descriptor_positions();
         let last = match state { State::Done(status) => status & 0x7f, _ => 0 };
         if job.members.iter().any(|m| matches!(m.state, State::Done(s) if s & 0x7f == SIGINT)) && self.ctl.interactive.get() {
             self.ctl.interrupted.set(true);
@@ -570,6 +587,9 @@ impl Shell {
             let written = self.deliver(&job.to[0], &result.stdout, stdout, stderr).and(self.deliver(&job.to[1], &result.stderr, stdout, stderr));
             if let Err(why) = written { let _ = writeln!(stderr, "sh: {why}"); }
         }
+        if let Some(extra) = job.extra.take() {
+            self.finish_child_extra(extra, stdout, stderr);
+        }
     }
 
     /// Run the pipeline or command in the foreground as a job. None where no process can be started.
@@ -591,13 +611,17 @@ impl Shell {
             self.fork_job(&stages, false, stdin, stdout, stderr)
         } else if one && self.program_alone(tokens) {
             let slot = super::beside::Slot::job();
-            let mut child = self.child();
-            child.beside = Some(slot.clone());
-            child.apart = true;
-            let status = child.exec_list(tokens, &mut 0, &[], stdin, stdout, stderr);
-            let status = child.finish(status, stdin, stdout, stderr);
+            let status = {
+                let _dir = sdk::DirGuard::save();
+                let mut child = self.child();
+                child.beside = Some(slot.clone());
+                child.apart = true;
+                let status = child.exec_list(tokens, &mut 0, &[], stdin, stdout, stderr);
+                child.finish(status, stdin, stdout, stderr)
+            };
+            self.sync_cwd();
             match slot.take().and_then(|beside| beside.leave()) {
-                Some((running, to)) => Ok(Job {
+                Some((running, to, extra)) => Ok(Job {
                     number: 0,
                     group: running.pid(),
                     members: vec![Member::new(running)],
@@ -605,6 +629,7 @@ impl Shell {
                     mode: None,
                     told: State::Running,
                     to,
+                    extra,
                     owner: self.part,
                 }),
                 // Nothing was started: it failed before
@@ -638,7 +663,7 @@ impl Shell {
 
     /// The descriptors of this process that a program's 1 and 2 are, whose output else goes to the buffers `out`, and the
     /// files that were opened for them. A buffer that is not written out first gets the program's too: what it holds comes before.
-    pub(super) fn descriptors_of(&self, out: [&Vec<u8>; 2]) -> (sdk::Io, Vec<fs::File>) {
+    pub(super) fn descriptors_of(&self, out: [&Vec<u8>; 2]) -> (sdk::Io, Vec<fs::File>, ChildExtra) {
         let mut files = Vec::new();
         let mut open = |index: usize| -> Option<i32> {
             if let Some(own) = self.own_descriptor(out[index]) { return Some(own); }
@@ -649,24 +674,95 @@ impl Shell {
             files.push(file);
             Some(fd)
         };
-        let out = open(0);
-        let err = if self.to[1].id == self.to[0].id { out } else { open(1) };
+        let out_fd = open(0);
+        let err_fd = if self.to[1].id == self.to[0].id { out_fd } else { open(1) };
         let mut extra_fds = Vec::new();
+        let mut extra = ChildExtra::default();
+        // Deduplicate created spools/files by `OpenFile::id` so aliased fds (`exec 5>&1; exec 6>&5`)
+        // share one underlying open-file description in the child.
+        let mut id_to_fd: Vec<(u32, i32)> = Vec::new();
+        let own_ids = self.ctl.ids.get();
+        let can_use_own_stream = !self.captured && self.has_own_buffers();
         for (&fd, desc) in self.descriptors.iter() {
             if fd < 4 { continue; }
-            if let Some((src_fd, owned)) = desc.open_for_child() {
-                extra_fds.push((src_fd, i32::from(fd)));
-                if let Some(file) = owned { files.push(file); }
+            if let Some(&(_, reused_fd)) = id_to_fd.iter().find(|&&(id, _)| id == desc.id) {
+                extra_fds.push((reused_fd, i32::from(fd)));
+                continue;
+            }
+            let Some(child_fd) = desc.open_for_child() else { continue };
+            let src_fd = match child_fd {
+                fds::ChildFd::Borrowed(src_fd) => src_fd,
+                fds::ChildFd::Owned(file) => {
+                    let src_fd = raw(&file);
+                    files.push(file);
+                    src_fd
+                }
+                fds::ChildFd::CopiedFile(input, file, start) => {
+                    let src_fd = raw(&file);
+                    extra.copied_files.push((input, file, start));
+                    src_fd
+                }
+                fds::ChildFd::CopiedSpool(input, spool) => {
+                    let src_fd = raw(spool.file());
+                    extra.copied_spools.push((input, spool));
+                    src_fd
+                }
+                fds::ChildFd::Stream => {
+                    let no_held = self.held.borrow().get(&desc.id).is_none_or(Vec::is_empty);
+                    if can_use_own_stream && no_held && desc.id == own_ids[0] {
+                        1
+                    } else if can_use_own_stream && no_held && desc.id == own_ids[1] {
+                        2
+                    } else if let Ok(spool) = sdk::Spool::new() {
+                        let src_fd = raw(spool.file());
+                        extra.stream_spools.push((Rc::clone(desc), spool));
+                        src_fd
+                    } else {
+                        continue;
+                    }
+                }
+            };
+            id_to_fd.push((desc.id, src_fd));
+            extra_fds.push((src_fd, i32::from(fd)));
+        }
+        (sdk::Io { out: out_fd, err: err_fd, extra_fds, ..sdk::Io::default() }, files, extra)
+    }
+
+    /// Synchronize shared open-file descriptor positions after child execution.
+    pub(super) fn sync_descriptor_positions(&self) {
+        for desc in self.descriptors.values() {
+            desc.sync_position();
+        }
+    }
+
+    /// Drain stream spools and sync copied-input positions after a child exits.
+    pub(super) fn finish_child_extra(&self, extra: ChildExtra, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+        use std::io::Seek;
+        for (desc, mut spool) in extra.stream_spools {
+            if let Ok(bytes) = spool.read() {
+                if let Err(why) = self.deliver(&desc, &bytes, stdout, stderr) {
+                    let _ = writeln!(stderr, "sh: {why}");
+                }
             }
         }
-        (sdk::Io { out, err, extra_fds, ..sdk::Io::default() }, files)
+        for (input, spool) in extra.copied_spools {
+            if let Ok(pos) = spool.file().stream_position() {
+                input.read_by_program(Some(pos as usize));
+            }
+        }
+        for (input, mut file, start) in extra.copied_files {
+            if let Ok(pos) = file.stream_position() {
+                input.read_by_program(Some(pos.saturating_sub(start) as usize));
+            }
+        }
+        self.sync_descriptor_positions();
     }
 
     /// Run a program with this process's own descriptors, and wait for it.
     pub(super) fn run_direct(&mut self, path: &str, argv: &[String], env: &BTreeMap<String, String>, stdin: &Rc<Input>, out: [&mut Vec<u8>; 2]) -> Result<i32, String> {
         let [stdout, stderr] = out;
         self.write_out(stdout, stderr);
-        let (mut io, files) = self.descriptors_of([&*stdout, &*stderr]);
+        let (mut io, files, extra) = self.descriptors_of([&*stdout, &*stderr]);
         let job = self.foreground_jobs();
         if job { io.group = Some(0); }
         let mut running = sdk::start_with(path, argv, env, &self.cwd, stdin.for_program(), io)?;
@@ -675,7 +771,7 @@ impl Shell {
             let group = running.pid();
             sdk::set_process_group(group, group);
             let text = if self.job_text.is_empty() { argv.join(" ") } else { self.job_text.clone() };
-            let job = Job { number: 0, group, members: vec![Member::new(running)], text, mode: None, told: State::Running, owner: self.part, to: self.to.clone() };
+            let job = Job { number: 0, group, members: vec![Member::new(running)], text, mode: None, told: State::Running, owner: self.part, to: self.to.clone(), extra: Some(extra) };
             stdin.read_by_program(None);
             return Ok(self.foreground(job, stdout, stderr));
         }
@@ -695,7 +791,9 @@ impl Shell {
         }
         if result.signal == Some(SIGPIPE) { result.signal = None; }
         self.sync_cwd();
-        Ok(super::finished(argv.first().map_or(path, String::as_str), result, stdin, stdout, stderr))
+        let rc = super::finished(argv.first().map_or(path, String::as_str), result, stdin, stdout, stderr);
+        self.finish_child_extra(extra, stdout, stderr);
+        Ok(rc)
     }
 
     /// Ask what became of the jobs.
@@ -1068,6 +1166,7 @@ mod tests {
             mode: None,
             told: State::Running,
             to: [fds::OpenFile::stream(), fds::OpenFile::stream()],
+            extra: None,
             owner: 0,
         }
     }

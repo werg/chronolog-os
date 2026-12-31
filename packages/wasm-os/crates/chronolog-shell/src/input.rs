@@ -253,6 +253,9 @@ impl Input {
 
     pub fn reader(&self) -> Reader<'_> { Reader(self) }
 
+    /// An owned streaming reader that tracks consumption on `self` without eagerly reading live pipes to EOF.
+    pub fn into_reader(self: Rc<Self>) -> OwnedReader { OwnedReader(self) }
+
     /// Write this program's own input to `out` as it comes: who writes a line to `cat` and waits for
     /// it would otherwise wait for ever. None where it is given or was read.
     pub fn pass_on(&self, out: &mut impl Write) -> Option<io::Result<()>> {
@@ -290,17 +293,58 @@ fn copy(from: &mut impl Read, out: &mut impl Write) -> io::Result<()> {
     }
 }
 
+/// Read at most `out.len()` bytes from `input`, advancing its position and never blocking a live
+/// pipe or stdin for EOF once bytes are available.
+fn read_streaming(input: &Input, out: &mut [u8]) -> io::Result<usize> {
+    if out.is_empty() { return Ok(0); }
+    match &input.content {
+        Content::Pipe { file, first, all } if all.get().is_none() => {
+            let first = first.borrow();
+            let at = input.at.get();
+            if at < first.len() {
+                let take = (first.len() - at).min(out.len());
+                out[..take].copy_from_slice(&first[at..at + take]);
+                input.at.set(at + take);
+                return Ok(take);
+            }
+            drop(first);
+            Patient(&**file).read(out)
+        }
+        Content::Own { first, all, .. } if all.get().is_none() => {
+            let first = first.borrow();
+            let at = input.at.get();
+            if at < first.len() {
+                let take = (first.len() - at).min(out.len());
+                out[..take].copy_from_slice(&first[at..at + take]);
+                input.at.set(at + take);
+                return Ok(take);
+            }
+            drop(first);
+            Patient(&mut *own_file()).read(out)
+        }
+        _ => {
+            let read = input.rest().read(out)?;
+            input.at.set(input.at.get() + read);
+            Ok(read)
+        }
+    }
+}
+
 /// Reads an input piece by piece, and the rest is left for others.
 pub struct Reader<'a>(&'a Input);
 
 impl Read for Reader<'_> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        if let Content::Own { all, .. } = &self.0.content {
-            if all.get().is_none() { return Patient(&mut *own_file()).read(out); }
-        }
-        let read = self.0.rest().read(out)?;
-        self.0.at.set(self.0.at.get() + read);
-        Ok(read)
+        read_streaming(self.0, out)
+    }
+}
+
+/// Owned streaming reader over an `Rc<Input>`.
+pub struct OwnedReader(Rc<Input>);
+
+impl Read for OwnedReader {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        read_streaming(&self.0, out)
     }
 }
 

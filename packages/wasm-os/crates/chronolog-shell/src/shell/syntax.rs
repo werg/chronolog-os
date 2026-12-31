@@ -465,9 +465,12 @@ impl ProcessFiles {
             let path = match token {
                 Token::Process(script) => {
                     let mut bytes = Vec::new();
-                    let mut child = sh.child();
-                    child.capture();
-                    child.run_script(script, stdin, &mut bytes, stderr);
+                    {
+                        let _dir = super::sdk::DirGuard::save();
+                        let mut child = sh.child();
+                        child.capture();
+                        child.run_script(script, stdin, &mut bytes, stderr);
+                    }
                     self.file(&bytes)?
                 }
                 Token::Sink(script) => {
@@ -486,6 +489,7 @@ impl ProcessFiles {
     pub(super) fn finish(&mut self, sh: &Shell, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
         for (path, script) in std::mem::take(&mut self.sinks) {
             let bytes = fs::read(&path).unwrap_or_default();
+            let _dir = super::sdk::DirGuard::save();
             sh.child_of_rest().run_script(&script, &Input::of(bytes), stdout, stderr);
         }
     }

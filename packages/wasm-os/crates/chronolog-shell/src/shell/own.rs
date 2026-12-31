@@ -45,6 +45,9 @@ impl Shell {
         self.own.buffers.is_some_and(|[_, err]| std::ptr::eq(err, buffer))
     }
 
+    /// Whether this shell writes to this process's own stdout/stderr buffers.
+    pub(super) fn has_own_buffers(&self) -> bool { self.own.buffers.is_some() }
+
     /// This program's own descriptor that `buffer` is for, if it is.
     pub(super) fn own_descriptor(&self, buffer: &Vec<u8>) -> Option<i32> {
         if self.is_own_output(buffer) { Some(1) } else if self.is_own_errors(buffer) { Some(2) } else { None }

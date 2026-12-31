@@ -93,9 +93,13 @@ impl Shell {
         }
         for (mut files, to) in self.late.take() {
             self.settle_sinks(&files, stdout, stderr);
-            let mut outer = self.child();
-            outer.to = to;
-            files.finish(&outer, stdout, stderr);
+            {
+                let _dir = super::sdk::DirGuard::save();
+                let mut outer = self.child();
+                outer.to = to;
+                files.finish(&outer, stdout, stderr);
+            }
+            self.sync_cwd();
         }
         self.settle_at_end(stdout, stderr);
         self.exit_requested.unwrap_or(status)

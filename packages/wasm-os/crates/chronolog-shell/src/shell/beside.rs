@@ -60,6 +60,8 @@ pub(super) struct Beside {
     reads: Option<Rc<Input>>,
     /// Where its output and its errors go.
     to: [Rc<fds::OpenFile>; 2],
+    /// Extra descriptor spools/copied inputs held until the child completes.
+    extra: RefCell<Option<super::control::ChildExtra>>,
     /// The shell that started it has ended, so nobody says how it ends.
     orphan: Cell<bool>,
 }
@@ -75,6 +77,7 @@ impl Beside {
             text: text.into(),
             reads: None,
             to,
+            extra: RefCell::new(None),
             orphan: Cell::new(false),
         }
     }
@@ -89,8 +92,8 @@ impl Beside {
     }
 
     /// Its program and where its output goes, for another to keep.
-    pub(super) fn leave(&self) -> Option<(sdk::Running, [Rc<fds::OpenFile>; 2])> {
-        self.running.take().map(|running| (running, self.to.clone()))
+    pub(super) fn leave(&self) -> Option<(sdk::Running, [Rc<fds::OpenFile>; 2], Option<super::control::ChildExtra>)> {
+        self.running.take().map(|running| (running, self.to.clone(), self.extra.take()))
     }
 
     pub(super) fn kill(&self, signal: i32) -> bool {
@@ -161,7 +164,7 @@ impl Shell {
     /// Start the program at `path` and leave it in `slot`. It has no terminal to ask anything of.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn go_beside(&self, slot: &Slot, name: &str, path: &str, argv: &[String], mut env: BTreeMap<String, String>, stdin: &Rc<Input>, out: [&Vec<u8>; 2]) -> Result<(), String> {
-        let (mut io, files) = if self.ctl.direct.get() { self.descriptors_of(out) } else { Default::default() };
+        let (mut io, files, extra) = if self.ctl.direct.get() { self.descriptors_of(out) } else { Default::default() };
         io.behind = slot.behind;
         if self.controls() && !slot.waited { io.group = Some(0); }
         if io.out.is_none() { env.remove("CHRONOLOG_TERMINAL"); }
@@ -175,6 +178,7 @@ impl Shell {
             text: argv.join(" "),
             reads: slot.waited.then(|| Rc::clone(stdin)),
             to: self.to.clone(),
+            extra: RefCell::new(Some(extra)),
             orphan: Cell::new(false),
         }));
         Ok(())
@@ -199,6 +203,12 @@ impl Shell {
         };
         let written = self.deliver(&beside.to[0], &out, stdout, stderr).and(self.deliver(&beside.to[1], &err, stdout, stderr));
         let status = self.said(status, written, stderr);
+        if let Some(extra) = beside.extra.take() {
+            self.finish_child_extra(extra, stdout, stderr);
+        } else {
+            self.sync_descriptor_positions();
+        }
+        self.sync_cwd();
         if self.merged() { stdout.append(stderr); }
         beside.status.set(status);
         status

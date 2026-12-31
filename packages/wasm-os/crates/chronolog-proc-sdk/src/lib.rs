@@ -86,6 +86,8 @@ extern "C" {
     fn ext_dup2(from: i32, to: i32, flags: i32) -> i32;
     #[link_name = "proc_chdir"]
     fn ext_chdir(dir: i32, path: i32, len: i32) -> i32;
+    #[link_name = "path_hold"]
+    fn ext_path_hold(dir: i32, flags: i32, path: i32, len: i32, out: i32) -> i32;
     #[link_name = "proc_getcwd"]
     fn ext_getcwd(out: i32, cap: i32, len: i32) -> i32;
     #[link_name = "proc_umask"]
@@ -619,13 +621,14 @@ fn fd_file(_fd: i32) -> std::fs::File {
 
 /// A file of the run's own for what a pipe has no room for. It keeps its name as long as it is used:
 /// a runtime may find an open file by it, and nobody else may take it.
-struct Spool {
+/// A temporary spool file in `/tmp` whose backing path is removed on drop.
+pub struct Spool {
     file: std::fs::File,
     path: String,
 }
 
 impl Spool {
-    fn new() -> std::io::Result<Self> {
+    pub fn new() -> std::io::Result<Self> {
         let mut n = 0;
         loop {
             let path = format!("/tmp/.spawn-{n}");
@@ -637,13 +640,17 @@ impl Spool {
         }
     }
 
+    pub fn file(&self) -> &std::fs::File { &self.file }
+
+    pub fn file_mut(&mut self) -> &mut std::fs::File { &mut self.file }
+
     /// Opened once more, to be read from the beginning.
     fn reader(&self) -> std::io::Result<std::fs::File> {
         std::fs::File::open(&self.path)
     }
 
     /// All that was written; its cursor is also that of who wrote.
-    fn read(&mut self) -> std::io::Result<Vec<u8>> {
+    pub fn read(&mut self) -> std::io::Result<Vec<u8>> {
         use std::io::{Read, Seek};
         let mut bytes = Vec::new();
         self.file.rewind()?;
@@ -821,6 +828,74 @@ pub fn change_directory(path: &str) -> Result<(), i32> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     std::env::set_current_dir(path).map_err(|_| ERRNO_NOENT)
+}
+
+/// Go to the directory open on `fd`, whatever its current name is.
+pub fn change_directory_fd(fd: i32) -> Result<(), i32> {
+    if fd < 0 { return Err(8); }
+    #[cfg(target_arch = "wasm32")]
+    match unsafe { ext_chdir(fd, 0, 0) } {
+        0 => Ok(()),
+        errno => Err(errno),
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = fd;
+        Err(52)
+    }
+}
+
+/// Saves the process's current directory identity on `wasm32` (preserving identity across renames
+/// via `path_hold` with `O_CLOEXEC`) and restores it on drop. No-op on non-`wasm32` hosts where
+/// unit tests run multiple shells concurrently inside one process.
+pub struct DirGuard {
+    #[cfg(target_arch = "wasm32")]
+    saved_fd: Option<std::fs::File>,
+    #[cfg(target_arch = "wasm32")]
+    saved_path: Option<String>,
+}
+
+impl DirGuard {
+    /// Save the current process directory so it is restored when this guard drops.
+    pub fn save() -> Self {
+        #[cfg(target_arch = "wasm32")]
+        {
+            const HOLD_DIRECTORY: i32 = 2;
+            const CLOEXEC: i32 = 524_288;
+            let mut fd = -1i32;
+            let dot = b".";
+            let rc = unsafe { ext_path_hold(-100, HOLD_DIRECTORY | CLOEXEC, dot.as_ptr() as i32, dot.len() as i32, &mut fd as *mut i32 as i32) };
+            if rc == 0 && fd >= 0 {
+                return Self { saved_fd: Some(fd_file(fd)), saved_path: None };
+            }
+            return Self { saved_fd: None, saved_path: try_directory() };
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Self {}
+    }
+
+    /// Save the current process directory, then enter `path`.
+    pub fn enter(path: &str) -> Self {
+        let guard = Self::save();
+        #[cfg(target_arch = "wasm32")]
+        let _ = change_directory(path);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = path;
+        guard
+    }
+}
+
+impl Drop for DirGuard {
+    fn drop(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Some(ref file) = self.saved_fd {
+                let _ = change_directory_fd(raw(file));
+            } else if let Some(ref path) = self.saved_path {
+                let _ = change_directory(path);
+            }
+        }
+    }
 }
 
 /// The bits that what this program makes, and what it starts, does not get, and other ones from here on. 022 where a run keeps none.
@@ -1075,29 +1150,18 @@ pub fn start_with(
     for a in args { argv.extend_from_slice(a.as_bytes()); argv.push(0); }
     let mut envs = Vec::new();
     for (k, v) in env { envs.extend_from_slice(k.as_bytes()); envs.push(b'='); envs.extend_from_slice(v.as_bytes()); envs.push(0); }
-    let mut actions: Vec<i32> = Vec::new();
-    if let Some(fd) = given.fd() { actions.extend([1, fd, 0, 2, fd, 0]); }
-    let mut outputs = [[1, io.out.unwrap_or_else(|| raw(&out.file)), 1], [1, io.err.unwrap_or_else(|| raw(&err.file)), 2]];
-    // `2>&1 >file`: what is 1 now goes to 2 before 1 is another
-    if outputs[1][1] == 1 && outputs[0][1] != 1 { outputs.swap(0, 1); }
-    actions.extend(outputs.as_flattened());
-    actions.extend([
-        2, raw(&out.file), 0, 2, raw(&err.file), 0,
-        3, envs.as_ptr() as i32, envs.len() as i32,
-        4, cwd.as_ptr() as i32, cwd.len() as i32,
-    ]);
-    for fd in [io.out, io.err].into_iter().flatten().filter(|fd| *fd > 2) { actions.extend([2, fd, 0]); }
-    if io.out.is_some() && io.out == io.err && io.out.is_some_and(|fd| fd > 2) { actions.truncate(actions.len() - 3); }
-    for &(from_fd, target_fd) in &io.extra_fds {
-        if target_fd >= 4 && from_fd >= 0 {
-            actions.extend([1, from_fd, target_fd]);
-        }
-    }
-    for &(from_fd, target_fd) in &io.extra_fds {
-        if target_fd >= 4 && from_fd > 3 && from_fd != target_fd && !io.extra_fds.iter().any(|&(_, t)| t == from_fd) {
-            actions.extend([2, from_fd, 0]);
-        }
-    }
+    let mut actions = build_fd_actions(
+        given.fd(),
+        io.out,
+        io.err,
+        raw(&out.file),
+        raw(&err.file),
+        &io.extra_fds,
+        envs.as_ptr() as i32,
+        envs.len() as i32,
+        cwd.as_ptr() as i32,
+        cwd.len() as i32,
+    );
     // It ignores what this program does, except these, and `more`
     let (taken, ignored, starts) = (TAKEN.load(Relaxed), IGNORED.load(Relaxed) | OWN_IGNORED.load(Relaxed), STARTS_IGNORE.load(Relaxed));
     let (except, more) = (ignored & !starts, starts & !ignored);
@@ -1130,6 +1194,79 @@ pub fn start_with(
     if more != 0 { catch(taken, ignored); }
     if rc != 0 { return Err(format!("errno:{rc}")) }
     Ok(Running { pid, status: None, out, err, given })
+}
+
+/// Build ordered `posix_spawn` / `proc_exec` file actions, staging every distinct extra-fd source
+/// above all sources and targets before stdio setup so overlapping sources/targets and descriptors
+/// shared with stdin/stdout/stderr never clobber or close a required source prematurely.
+#[allow(clippy::too_many_arguments)]
+fn build_fd_actions(
+    given_fd: Option<i32>,
+    io_out: Option<i32>,
+    io_err: Option<i32>,
+    out_spool_fd: i32,
+    err_spool_fd: i32,
+    extra_fds: &[(i32, i32)],
+    envs_ptr: i32,
+    envs_len: i32,
+    cwd_ptr: i32,
+    cwd_len: i32,
+) -> Vec<i32> {
+    let valid_extras: Vec<(i32, i32)> = extra_fds
+        .iter()
+        .copied()
+        .filter(|&(from_fd, target_fd)| target_fd >= 4 && from_fd >= 0)
+        .collect();
+    let mut actions: Vec<i32> = Vec::new();
+    let mut staged: Vec<(i32, i32)> = Vec::new();
+    if !valid_extras.is_empty() {
+        let mut max_fd = 3i32.max(out_spool_fd).max(err_spool_fd);
+        for fd in [given_fd, io_out, io_err].into_iter().flatten() {
+            max_fd = max_fd.max(fd);
+        }
+        for &(from_fd, target_fd) in &valid_extras {
+            max_fd = max_fd.max(from_fd).max(target_fd);
+        }
+        let mut next_temp = max_fd + 1;
+        for &(from_fd, _) in &valid_extras {
+            if !staged.iter().any(|&(src, _)| src == from_fd) {
+                staged.push((from_fd, next_temp));
+                actions.extend([1, from_fd, next_temp]);
+                next_temp += 1;
+            }
+        }
+    }
+    if let Some(fd) = given_fd { actions.extend([1, fd, 0, 2, fd, 0]); }
+    let mut outputs = [[1, io_out.unwrap_or(out_spool_fd), 1], [1, io_err.unwrap_or(err_spool_fd), 2]];
+    // `2>&1 >file`: what is 1 now goes to 2 before 1 is another
+    if outputs[1][1] == 1 && outputs[0][1] != 1 { outputs.swap(0, 1); }
+    actions.extend(outputs.as_flattened());
+    actions.extend([
+        2, out_spool_fd, 0, 2, err_spool_fd, 0,
+        3, envs_ptr, envs_len,
+        4, cwd_ptr, cwd_len,
+    ]);
+    for fd in [io_out, io_err].into_iter().flatten().filter(|fd| *fd > 2) { actions.extend([2, fd, 0]); }
+    if io_out.is_some() && io_out == io_err && io_out.is_some_and(|fd| fd > 2) { actions.truncate(actions.len() - 3); }
+    for &(from_fd, target_fd) in &valid_extras {
+        if let Some(&(_, temp_fd)) = staged.iter().find(|&&(src, _)| src == from_fd) {
+            actions.extend([1, temp_fd, target_fd]);
+        }
+    }
+    for &(_, temp_fd) in &staged {
+        actions.extend([2, temp_fd, 0]);
+    }
+    for &(from_fd, _) in &staged {
+        let closed_by_stdio = given_fd == Some(from_fd)
+            || io_out == Some(from_fd)
+            || io_err == Some(from_fd)
+            || from_fd == out_spool_fd
+            || from_fd == err_spool_fd;
+        if from_fd > 3 && !closed_by_stdio && !valid_extras.iter().any(|&(_, t)| t == from_fd) {
+            actions.extend([2, from_fd, 0]);
+        }
+    }
+    actions
 }
 
 /// Put the program at `path` in the place of this one, with all it has open. Comes back only with why it couldn't.
@@ -1314,6 +1451,54 @@ mod tests {
             assert_eq!(b64_decode(encoded).unwrap(), bytes);
         }
         assert!(b64_decode("!m9v").is_err());
+    }
+
+    /// Simulate ordered `[op, a, b]` spawn actions on a virtual descriptor table mapping fd -> tag.
+    fn simulate_actions(initial: &[(i32, &str)], actions: &[i32]) -> std::collections::BTreeMap<i32, String> {
+        let mut table: std::collections::BTreeMap<i32, String> = initial.iter().map(|&(fd, tag)| (fd, tag.to_string())).collect();
+        for chunk in actions.chunks_exact(3) {
+            match chunk[0] {
+                1 => {
+                    let src = table.get(&chunk[1]).unwrap_or_else(|| panic!("dup2 from closed fd {}", chunk[1])).clone();
+                    table.insert(chunk[2], src);
+                }
+                2 => { table.remove(&chunk[1]); }
+                3 | 4 => {}
+                other => panic!("unexpected action {other}"),
+            }
+        }
+        table
+    }
+
+    #[test]
+    fn build_fd_actions_stages_overlapping_and_stdio_shared_extra_fds() {
+        // Overlapping targets: (4 -> 5) and (5 -> 6) must each receive their original file.
+        let actions = build_fd_actions(None, None, None, 8, 9, &[(4, 5), (5, 6)], 0, 0, 0, 0);
+        let after = simulate_actions(&[(0, "in"), (1, "out"), (2, "err"), (3, "root"), (4, "f4"), (5, "f5"), (8, "sout"), (9, "serr")], &actions);
+        assert_eq!(after.get(&5).map(String::as_str), Some("f4"));
+        assert_eq!(after.get(&6).map(String::as_str), Some("f5"));
+        assert!(!after.contains_key(&4));
+        assert!(!after.contains_key(&10) && !after.contains_key(&11));
+
+        // Swap: (4 -> 5) and (5 -> 4).
+        let actions = build_fd_actions(None, None, None, 8, 9, &[(4, 5), (5, 4)], 0, 0, 0, 0);
+        let after = simulate_actions(&[(0, "in"), (1, "out"), (2, "err"), (3, "root"), (4, "f4"), (5, "f5"), (8, "sout"), (9, "serr")], &actions);
+        assert_eq!(after.get(&4).map(String::as_str), Some("f5"));
+        assert_eq!(after.get(&5).map(String::as_str), Some("f4"));
+
+        // Source shared with stdin (e.g. `exec 4<fifo; prog <&4`): stdin closes fd 7, but staged copy installs fd 4.
+        let actions = build_fd_actions(Some(7), None, None, 8, 9, &[(7, 4)], 0, 0, 0, 0);
+        let after = simulate_actions(&[(0, "in"), (1, "out"), (2, "err"), (3, "root"), (7, "fifo"), (8, "sout"), (9, "serr")], &actions);
+        assert_eq!(after.get(&0).map(String::as_str), Some("fifo"));
+        assert_eq!(after.get(&4).map(String::as_str), Some("fifo"));
+        assert!(!after.contains_key(&7));
+
+        // Source copied from stdout before `> file`: fd 5 keeps original stdout while fd 1 is redirected.
+        let actions = build_fd_actions(None, Some(7), None, 8, 9, &[(1, 5)], 0, 0, 0, 0);
+        let after = simulate_actions(&[(0, "in"), (1, "orig_out"), (2, "err"), (3, "root"), (7, "redir"), (8, "sout"), (9, "serr")], &actions);
+        assert_eq!(after.get(&1).map(String::as_str), Some("redir"));
+        assert_eq!(after.get(&5).map(String::as_str), Some("orig_out"));
+        assert!(!after.contains_key(&7));
     }
 
 }
