@@ -24,6 +24,7 @@
 import { waitsForAccount } from './waits-for.ts'
 import { movedOn, overBudget, stepBasis, stepRefusals } from './step-refusals.ts'
 import { sliceFuel, type Sliced } from './slice-fuel.ts'
+import { soon } from './internal/soon.ts'
 
 const PID_RE = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,64}$/u
 import type { ProcHttpRequest, ProcRecord, ProcView } from './shapes.ts'
@@ -180,7 +181,7 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
   let burstSteps = 0
   let lastSteppedStep: number | null = null
   let remoteLease: StepLease | null = null
-  let wakeTimer: ReturnType<typeof setTimeout> | null = null
+  let wakeCancel: (() => void) | null = null
   const refusals = stepRefusals({ now })
   const slices = sized ? sliceFuel() : null
   const abortController = new AbortController()
@@ -188,7 +189,8 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
   let interrupts = 0
 
   function clearWake() {
-    if (wakeTimer !== null) { clearTimeout(wakeTimer); wakeTimer = null }
+    wakeCancel?.()
+    wakeCancel = null
   }
 
   function report(error: unknown, operation: string) {
@@ -237,7 +239,10 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
   function schedule(delayMs: number) {
     if (stopped) return
     clearWake()
-    wakeTimer = setTimeout(() => { wakeTimer = null; backgroundTick() }, Math.max(0, delayMs))
+    const wake = () => { wakeCancel = null; backgroundTick() }
+    if (delayMs <= 0) { wakeCancel = soon(wake); return }
+    const timer = setTimeout(wake, delayMs)
+    wakeCancel = () => { clearTimeout(timer) }
   }
 
   async function tick(): Promise<CoprocessorTick<P>> {
@@ -306,7 +311,11 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
     } catch (error) {
       if (stopped) return { action: 'stopped' }
       broadcast({ status: 'idle', step: claimedStep })
-      if (step.signal.aborted) return { action: 'interrupted', step: claimedStep }
+      if (step.signal.aborted) {
+        // What interrupted it may be over already, and its wake found this step still here
+        if (interrupts === 0) schedule(0)
+        return { action: 'interrupted', step: claimedStep }
+      }
       if (slices?.less(sliced, error)) { schedule(0); return { action: 'smaller', step: claimedStep } }
       if (overBudget(error) && killProc !== null) {
         await Promise.resolve(killProc(pid, proc)).catch(failure => report(failure, 'Stopping over-budget process'))

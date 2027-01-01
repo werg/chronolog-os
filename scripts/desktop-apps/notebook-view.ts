@@ -400,7 +400,26 @@ function askTrust(cell: NotebookCell, key: string, again = false) {
   runDigests(cell).then(digests => connection!.kernel({ op: 'trust', pid: run.pid, request: run.request, ...digests })).then(
     answer => { if (latest()) recordTrust(cell, answer) },
     () => { if (latest()) trusted.set(key, { state: 'unknown', label: 'Not checked' }) },
-  ).finally(() => { if (latest()) asked.delete(key); render() })
+  ).finally(() => { if (latest()) asked.delete(key); scheduleRender() })
+}
+
+let renderQueued = false
+function scheduleRender() {
+  if (renderQueued) return
+  renderQueued = true
+  queueMicrotask(() => { renderQueued = false; render() })
+}
+
+const outputArrayIds = new WeakMap<readonly NotebookOutputLike[], number>()
+let nextOutputArrayId = 1
+function outputsSignature(outputs: readonly NotebookOutputLike[], isLive: boolean): string {
+  if (outputs.length === 0) return ''
+  let id = outputArrayIds.get(outputs)
+  if (id === undefined) outputArrayIds.set(outputs, id = nextOutputArrayId++)
+  if (!isLive) return `s:${id}:${outputs.length}`
+  const tail = outputs[outputs.length - 1]
+  const tailLen = tail?.output_type === 'stream' ? String(tail.text ?? '').length : 0
+  return `l:${id}:${outputs.length}:${tailLen}`
 }
 
 function renderCompare(cell: NotebookCell, into: HTMLElement) {
@@ -642,7 +661,7 @@ function drainQueueIfIdle() {
   void execute(next, rewound ? 'restore' : 'run')
 }
 
-function updateView(cell: NotebookCell, view: NotebookCellView) {
+function updateView(cell: NotebookCell, view: NotebookCellView, index = position(cell.id)) {
   if (view.type !== cell.cell_type) {
     view.editorView?.destroy()
     view.editorView = null
@@ -655,9 +674,9 @@ function updateView(cell: NotebookCell, view: NotebookCellView) {
   const isQueued = queue.includes(cell.id)
   view.el.className = 'cell ' + cell.cell_type + (cell.id === selected ? ' selected' : '') + (isRunning ? ' running' : '') +
     (remoteRun ? ' peer-running' : '') + (isQueued ? ' queued' : '') + (cell.id === revealed ? ' revealed' : '')
-  view.el.dataset.cellNumber = String(position(cell.id) + 1)
   // Named for screen readers; the [n]: prompt is visual only
-  const number = position(cell.id) + 1
+  const number = index + 1
+  view.el.dataset.cellNumber = String(number)
   view.tool('up').disabled = number <= 1
   view.tool('down').disabled = number >= doc.cells.length
   view.tool('delete').disabled = isLocalRunning
@@ -684,10 +703,11 @@ function updateView(cell: NotebookCell, view: NotebookCellView) {
   if (cell.cell_type === 'code') {
     const live = liveStreams.get(cell.id)
     const activeOutputs = live ?? (cell.outputs ?? [])
-    const outputsKey = activeOutputs.length === 0 ? '' : JSON.stringify(activeOutputs)
+    const outputsKey = outputsSignature(activeOutputs, Boolean(live))
     if (view.lastOutputsKey !== outputsKey) {
       view.lastOutputsKey = outputsKey
       renderOutputs({ outputs: activeOutputs }, view.outputs)
+      for (const box of view.outputs.querySelectorAll('.rich')) keyboardScroll(box, outputsLabel(number, 1) + ', scrollable')
     }
     if (live) view.outputs.classList.add('streaming')
     else view.outputs.classList.remove('streaming')
@@ -744,18 +764,19 @@ function render() {
     let view = views.get(cell.id)
     if (!view) views.set(cell.id, view = cellView(cell))
     if (container.children[index] !== view.el) container.insertBefore(view.el, container.children[index] ?? null)
-    updateView(cell, view)
+    updateView(cell, view, index)
   })
   if (!find(selected)) selected = doc.cells[0]?.id ?? null
   renderKernel()
-  scrollableOutputs()
 }
 
 // A rich output wider than its cell (a table) scrolls sideways: a keyboard reaches it only if it can take focus
 function scrollableOutputs() {
-  for (const [id, view] of views) {
-    for (const box of view.outputs.querySelectorAll('.rich')) keyboardScroll(box, outputsLabel(position(id) + 1, 1) + ', scrollable')
-  }
+  doc.cells.forEach((cell, index) => {
+    const view = views.get(cell.id)
+    if (!view) return
+    for (const box of view.outputs.querySelectorAll('.rich')) keyboardScroll(box, outputsLabel(index + 1, 1) + ', scrollable')
+  })
 }
 
 function formatElapsed(startedAt: number) {

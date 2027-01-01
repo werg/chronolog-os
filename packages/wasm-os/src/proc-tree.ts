@@ -11,6 +11,7 @@ import { COMMAND_SENDERS, isProcessTreeTopic, PROCESS_TREE_PREFIX, processTreeTo
 import { ProcRefused, submissionError } from './proc-errors.ts'
 import { movedOn, overBudget, stepBasis, stepFence, stepRefusals } from './step-refusals.ts'
 import { sliceFuel } from './slice-fuel.ts'
+import { soon } from './internal/soon.ts'
 import { deviceAccount, waitsForAccount } from './principal.ts'
 import { processRefusal } from './proc-errors.ts'
 import { createTypedInput, isLongInput } from './typed-input.ts'
@@ -585,7 +586,7 @@ export function createProcTreeDriver(app: DriverApp, {
   onStep = null,
   onError = null,
 }: ProcTreeDriverOptions = {}): ProcTreeDriver {
-  let timer: ReturnType<typeof setTimeout> | undefined
+  let unschedule: (() => void) | undefined
   let unsubscribe: (() => void) | null | undefined = null
   let active = false
   let running = false
@@ -594,11 +595,15 @@ export function createProcTreeDriver(app: DriverApp, {
   const slices = sliceFuel()
   let ticks = 0
   let totalSteps = 0
+  /** Ticks in a row that failed before they looked for due processes. */
+  let failures = 0
   // A device that has just come reads the log once; from then on the session tells it what is new
   let read: Promise<void> | null = null
   const watchedTopics = new Set([topic])
   let dirtyWatchTopics: Set<string> | null = null // null => scan all watches (initial / direct tick() / unknown event)
   for (const w of watches) { if (w?.topic) watchedTopics.add(w.topic) }
+  /** The incarnation whose cursor a watch has: a process that started since needs one, whatever changed. */
+  const baselined = new Map<ProcWatch, number>()
 
   async function processWatches(topicsFilter: Set<string> | null) {
     // Watches wake on this device's provisional state. The wake is a normal write fenced by the
@@ -606,9 +611,9 @@ export function createProcTreeDriver(app: DriverApp, {
     const procs = (await app.query(topic, { query: 'list', arguments: { history: 'refs' } }) as ProcTreeState | null)?.procs ?? {}
     for (const w of watches) {
       if (!w?.pid || !w?.topic) continue
-      if (topicsFilter !== null && !topicsFilter.has(w.topic)) continue
       const proc = Object.hasOwn(procs, w.pid) ? procs[w.pid] : null
       if (!proc?.incarnation || proc.status === 'exited' || proc.status === 'killed') continue
+      if (topicsFilter !== null && !topicsFilter.has(w.topic) && baselined.get(w) === proc.incarnation) continue
       const args = { pid: w.pid, subject: w.topic, prefix: w.prefix ?? '/', incarnation: proc.incarnation }
       const readCursor = (
         await app.query(topic, { query: 'watchCursor', arguments: args }) as import('./proc-tree-topic.ts').WatchCursor | null)
@@ -617,30 +622,28 @@ export function createProcTreeDriver(app: DriverApp, {
         ? await app.query(w.topic, { query: 'readdir', arguments: { path: w.prefix } })
         : await app.query(w.topic, null)
       const digest = await sha256Hex(JSON.stringify(observed ?? null))
-      if (cursor?.digest === digest) continue
+      if (cursor?.digest === digest) { baselined.set(w, proc.incarnation); continue }
       const sequence = cursor?.sequence ?? -1
       const operationId = 'watch.' + await sha256Hex(JSON.stringify([topic, args, sequence, digest, proc.stateRoot ?? null]))
-      try {
-        await submitProcAction(app, { topic, operationId,
-          input: { command: 'watch', arguments: { ...args, sequence, digest } } })
-      } catch (error) {
-        dirtyWatchTopics = null
-        throw error
-      }
+      await submitProcAction(app, { topic, operationId,
+        input: { command: 'watch', arguments: { ...args, sequence, digest } } })
+      baselined.set(w, proc.incarnation)
     }
-
   }
 
   function schedule(delay: number) {
-    clearTimeout(timer)
-    timer = undefined
+    unschedule?.()
+    unschedule = undefined
     if (!active || !Number.isFinite(delay)) return
-    // Node otherwise wraps a long sleep around to a 1 ms timeout.
-    timer = setTimeout(() => {
-      timer = undefined
+    const wake = () => {
+      unschedule = undefined
       void tick().catch(err => { if (!onError) console.error(err) })
-    }, Math.min(0x7fffffff, Math.max(0, delay)))
+    }
+    if (delay <= 0) { unschedule = soon(wake); return }
+    // Node otherwise wraps a long sleep around to a 1 ms timeout.
+    const timer = setTimeout(wake, Math.min(0x7fffffff, delay))
     timer.unref?.()
+    unschedule = () => { clearTimeout(timer) }
   }
 
   function changed(event?: { changedTopics?: readonly string[] }) {
@@ -662,14 +665,16 @@ export function createProcTreeDriver(app: DriverApp, {
     dirty = false
     const topicsFilter = unsubscribe ? dirtyWatchTopics : null
     dirtyWatchTopics = unsubscribe ? new Set() : null
-    clearTimeout(timer)
-    timer = undefined
-    let next = Infinity
+    unschedule?.()
+    unschedule = undefined
+    let next = Infinity, looked = false
     try {
       ticks++
       await (read ??= app.caughtUp().catch(error => { read = null; throw error }))
       if (watches.length > 0) await processWatches(topicsFilter)
       const { stepped, idle, deadline, needsFollowUp, errors } = await runQuantum(app, { topic, nowMs: now(), account: account ?? deviceAccount(app), refusals, slices, only })
+      looked = true
+      failures = 0
       totalSteps += stepped.length
       next = needsFollowUp ? 0 : deadline
       if (!idle && onStep) onStep(stepped)
@@ -680,6 +685,11 @@ export function createProcTreeDriver(app: DriverApp, {
       }
       return { stepped, idle }
     } catch (err) {
+      if (!looked) {
+        // Nothing says what changed or which process is due: look at everything, and without waiting for another change
+        dirtyWatchTopics = null
+        next = now() + Math.min(60_000, 1000 * 2 ** Math.min(failures++, 6))
+      }
       if (onError) onError(err)
       else throw err
       return { stepped: [], idle: true, error: err }
@@ -698,8 +708,8 @@ export function createProcTreeDriver(app: DriverApp, {
 
   function stop() {
     active = false
-    clearTimeout(timer)
-    timer = undefined
+    unschedule?.()
+    unschedule = undefined
     unsubscribe?.()
     unsubscribe = null
   }

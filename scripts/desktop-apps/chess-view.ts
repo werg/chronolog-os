@@ -83,10 +83,12 @@ class Engine {
     worker.onmessage = ({ data }: MessageEvent<unknown>) => { if (typeof data === 'string') this.#lines?.(data) }
     worker.onerror = () => this.stop()
     const ready = this.#listen(/^uciok/, 20000)
-    worker.postMessage(this.#wasm.slice())
+    const copy = this.#wasm.slice()
+    worker.postMessage(copy, [copy.buffer])
     worker.postMessage('uci')
     await ready
   }
+  warm() { void this.#start().catch(() => {}) }
   search(request: ChessSearchRequest): Promise<{ uci: string, analysis: EngineAnalysis | null }> {
     const run = async () => {
       await this.#start()
@@ -116,6 +118,30 @@ const search = (request: ChessSearchRequest) => engine.search(request)
 let state: Game = chess.newGame(chess.DEMO_OPENING)
 let base: Game = state, pending: ChessAction[] = [], described: { summary?: string, scope?: string, command?: unknown } = {}
 let revision = 0, savedRevision = 0, generation = 0
+let saveWaiters: Array<{ target: number; resolve: () => void }> = []
+function notifySaved() {
+  if (!saveWaiters.length) return
+  const remaining: typeof saveWaiters = []
+  for (const w of saveWaiters) {
+    if (savedRevision >= w.target) w.resolve()
+    else remaining.push(w)
+  }
+  saveWaiters = remaining
+}
+function waitSaved(target: number, timeoutMs: number): Promise<void> {
+  if (savedRevision >= target) return Promise.resolve()
+  return new Promise(resolve => {
+    const entry = { target, resolve: () => { clearTimeout(t); resolve() } }
+    const t = setTimeout(() => { saveWaiters = saveWaiters.filter(w => w !== entry); resolve() }, timeoutMs)
+    saveWaiters.push(entry)
+  })
+}
+let cachedViewState: Game | null = null
+let cachedViewValue: ReturnType<typeof chess.view> | null = null
+function viewOf(g: Game): ReturnType<typeof chess.view> {
+  if (cachedViewState !== g || !cachedViewValue) { cachedViewState = g; cachedViewValue = chess.view(g) }
+  return cachedViewValue
+}
 let thinking = false, autoplay = false, notice = '', noticeTimer: ReturnType<typeof setTimeout> | undefined
 let orientation = COLOR.white
 // Local, per-browser knowledge of engine moves, by chess.checkKey (the line, the settings and the
@@ -182,10 +208,8 @@ async function think({ auto = false } = {}) {
   render()
   try {
     const found = await search(request)
-    const connected = !!desktop
-    for (let waited = 0; connected && savedRevision < waitFor && waited < 8000; waited += 60)
-      await new Promise(resolve => setTimeout(resolve, 60))
-    if (token !== generation || chess.view(state).position !== from) return
+    if (desktop && savedRevision < waitFor) await waitSaved(waitFor, 8000)
+    if (token !== generation || viewOf(state).position !== from) return
     thinking = false
     played = local({ type: 'engine', uci: found.uci, nodes, hash: chess.ENGINE.hash, ...found.analysis }, { trigger: false })
     if (played) checks.set(chess.checkKey(chess.view(state).position, state.moves.at(-1)!), { status: 'here' })
@@ -292,7 +316,7 @@ function status(game: ChessJsInstance) {
 
 let spokenMoves = -1
 function render(animate = false) {
-  const { game, ids, fen } = chess.view(state)
+  const { game, ids, fen } = viewOf(state)
   void board.setPosition(fen, animate)
   board.removeMarkers(MARKER_TYPE.square)
   board.removeMarkers(MARKER_TYPE.circleDanger)
@@ -522,6 +546,7 @@ function reset(next: Game) {
   state = base = next
   pending = []
   savedRevision = revision
+  notifySaved()
   render()
 }
 
@@ -531,6 +556,7 @@ desktop?.register({
   save() {
     const text = documentText(state)
     savedRevision = revision
+    notifySaved()
     described = pending.length
       ? { summary: chess.describeActions(base, pending), scope: chess.scopeOf(base, pending), command: chess.commandFor(base, pending) }
       : {}
@@ -636,3 +662,5 @@ $('#engine-network').onclick = () => {
 }
 $('#notices').textContent = assets.notices
 render()
+if (typeof requestIdleCallback === 'function') requestIdleCallback(() => engine.warm(), { timeout: 2500 })
+else setTimeout(() => engine.warm(), 800)
