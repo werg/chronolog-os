@@ -3,34 +3,7 @@
 # WebAssembly Exception Handling via pinned wasi-sdk-34.0.
 { pkgs }:
 let
-  system = pkgs.stdenv.buildPlatform.system;
-  wasiSdkSpec = {
-    x86_64-linux = {
-      name = "wasi-sdk-34.0-x86_64-linux.tar.gz";
-      sha256 = "b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4";
-    };
-    aarch64-linux = {
-      name = "wasi-sdk-34.0-arm64-linux.tar.gz";
-      sha256 = "f7e243dff54d60bcc576e94d6166b69f410f2500ae4a9ceef34315be10e77971";
-    };
-  }.${system};
-  wasiSdkTarball = pkgs.fetchurl {
-    url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/${wasiSdkSpec.name}";
-    sha256 = wasiSdkSpec.sha256;
-  };
-  wasiSdk = pkgs.stdenv.mkDerivation {
-    pname = "wasi-sdk";
-    version = "34.0";
-    src = wasiSdkTarball;
-    nativeBuildInputs = [ pkgs.autoPatchelfHook ];
-    buildInputs = [ pkgs.stdenv.cc.cc.lib pkgs.zlib pkgs.libxml2 pkgs.ncurses ];
-    dontConfigure = true;
-    dontBuild = true;
-    installPhase = ''
-      mkdir -p "$out"
-      cp -a . "$out/"
-    '';
-  };
+  wasiSdk = import ../../nix-autoport/python/wasi-sdk.nix { inherit pkgs; };
   duckdbCrate = pkgs.fetchurl {
     url = "https://static.crates.io/crates/libduckdb-sys/libduckdb-sys-1.4.4.crate";
     sha256 = "d78bacb8933586cee3b550c39b610d314f9b7a48701ac7a914a046165a4ad8da";

@@ -71,6 +71,19 @@ const run = (state: Record<string, unknown>, id: string, cell: string, text: str
   data: encodeKernelRequest({ id, cell, source: text }) }, who)
 const reply = (text: string) => sha256(replyText([{ output_type: 'stream', name: 'stdout', text }]))
 
+test('watches of processes that are gone make room for others', () => {
+  const proc = (pid: string, status: string) => ({ pid, status, incarnation: 1, owner: ADA, ownerKey: ADA, permissions: {} })
+  const cursors = (pid: string) => Object.fromEntries(Array.from({ length: 256 }, (_, i) => [sha256(pid + i), { pid, incarnation: 1, sequence: 0, digest: sha256('d') }]))
+  const procs = { live: proc('live', 'waiting'), gone: proc('gone', 'exited') }
+  const command = { action: 'watch', pid: 'live', subject: 'vfs', prefix: '/', incarnation: 1, sequence: -1, digest: sha256('now') }
+  const watch = (held: string) => procTree.reduce({ procs, watchCursors: cursors(held) }, { opId: 'o', factId: 'f', author: ADA, authorTimestampMs: 1000, operationId: 'w',
+    payload: command, updates: [{ topic: 'proc-tree/nb-1' }], updateIndex: 0 }, ctx)
+  assert.equal(watch('live').code, 'proc:watch_limit')
+  const made = watch('gone')
+  assert.equal(made.ok, true, JSON.stringify(made))
+  assert.deepEqual(Object.values(made.state.watchCursors), [{ pid: 'live', incarnation: 1, sequence: 0, digest: sha256('now') }])
+})
+
 test('the process tree records each cell run: its fact, signer, source and reply digest, from the signed facts alone', () => {
   let state = fold({}, { action: 'spawn', pid: 'nb-1' })
   state = run(state, 'r1', 'c1', 'hello', { author: ADA, factId: F1 })

@@ -110,6 +110,38 @@ test('a restore that merged local edits is acknowledged and then asks for a save
   assert.deepEqual((await once(peer, 'message'))[0], { id:2, label:'Test', bytes:Uint8Array.of(17) })
 })
 
+test('each save of a quick series has the picture of its own state, and an unchanged state is drawn once', async t => {
+  const { installDesktopBridge } = await import('../scripts/desktop-apps/bridge.ts')
+  const { runInNewContext } = await import('node:vm')
+  for (const observed of [true, false]) {
+    const window: { name: string, chronologDesktop?: DesktopBridgeGlobal } = {name:JSON.stringify({ protocol:'chronolog-desktop/1', branch:'b', token:'t', origin:'https://desktop.example' })}
+    let sent: MessagePort | undefined
+    runInNewContext('(' + installDesktopBridge + ')()', {
+      window, parent:{postMessage(_message: unknown, _origin: string, [port]: MessagePort[]) { sent = port }}, MessageChannel, Uint8Array, clearTimeout, setTimeout, TextEncoder, crypto,
+      location:{pathname:'/'}, addEventListener() {}, document: fakeDocument(),
+    })
+    const peer = present(sent)
+    t.after(() => peer.close())
+    await once(peer, 'message')
+    let state = 1, drawn = 0, id = 0
+    present(window.chronologDesktop).register({
+      save:() => Uint8Array.of(state), restore() {},
+      ...(observed && { observe:() => String(state) }),
+      preview:() => { drawn++; return { bytes:Uint8Array.of(state), mediaType:'image/webp' } },
+    })
+    await once(peer, 'message')
+    const picture = async () => {
+      peer.postMessage({ type:'save', id:++id })
+      return (await once(peer, 'message'))[0].preview
+    }
+    assert.deepEqual(await picture(), { bytes:Uint8Array.of(1), mediaType:'image/webp' })
+    assert.deepEqual(await picture(), { bytes:Uint8Array.of(1), mediaType:'image/webp' })
+    assert.equal(drawn, observed ? 1 : 2, 'a state that cannot be observed is always drawn')
+    state = 2
+    assert.deepEqual(await picture(), { bytes:Uint8Array.of(2), mediaType:'image/webp' })
+  }
+})
+
 test('a notebook sends kernel runs through the bridge and gets the reply, the refusal or an abort', async t => {
   const { installDesktopBridge } = await import('../scripts/desktop-apps/bridge.ts')
   const { runInNewContext } = await import('node:vm')

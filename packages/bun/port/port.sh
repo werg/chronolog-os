@@ -5,7 +5,7 @@
 #
 # Wants in the environment:
 #   BUN_SRC        Bun v1.5.0 sources, `bun install --frozen-lockfile` done; its vendor/ is filled in
-#   WEBKIT         oven-sh/WebKit at the revision build-jsc.sh names
+#   WEBKIT         oven-sh/WebKit at the revision that ../sources.json names
 #   SDK            wasi-sdk 34
 #   POSIX_INCLUDE  include/ of the built C library (packages/wasi-posix, as build-jsc.sh's `posix` step makes it)
 # and on PATH: bun (1.5.0), rustup's cargo with nightly-2026-11-14 and rust-src, bindgen 0.73, python3, patch, curl.

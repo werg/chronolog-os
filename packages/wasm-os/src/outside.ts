@@ -230,6 +230,7 @@ export function createOutside(app: GatewayApp, {
       .map(proc => ({ ...proc, exchanges: proc.exchanges?.filter(exchange => isMine(proc, exchange)) ?? [] }))
       .filter(proc => proc.exchanges.length > 0)
       .map(proc => [jobOf(proc), proc]))
+    for (const [job, { at }] of last) if (!procs.has(job) && Date.now() - at > 60_000) last.delete(job)
     const open = new Set<string>()
     for (const [job, proc] of procs) {
       for (const exchange of proc.exchanges!) {
@@ -300,8 +301,7 @@ export function createOutside(app: GatewayApp, {
         catch (error) { throw new OutsideFailure('denied', (error as Error).message) }
         return await take(answer, url, exchange.method, response, false, job)
       }
-      const allSecrets = vault ? [...await vault.all()] : []
-      const secrets = vault ? secretsIn(allSecrets, headers, body) : []
+      const secrets = vault ? secretsIn(await vault.all(), headers, body) : []
       const elsewhere = secrets.filter(secret => !secret.origins.includes(url.origin))
       const program = programOf(proc)
       answer.approval = await ask({
@@ -311,15 +311,16 @@ export function createOutside(app: GatewayApp, {
       })
       if (signal.aborted) return
       if (answer.approval !== 'once' && answer.approval !== 'origin') { answer.approval = 'denied'; throw new OutsideFailure('denied', `${url.host} was not allowed`) }
-      if (elsewhere.length > 0 && vault) {
-        const updated = elsewhere.map(secret => ({ ...secret, origins: [...secret.origins, url.origin] }))
-        await Promise.all(updated.map(secret => vault.put(secret)))
-        for (const secret of updated) {
-          const idx = allSecrets.findIndex(s => s.placeholder === secret.placeholder)
-          if (idx >= 0) allSecrets[idx] = secret
+      let sent: { headers: HeaderList, body: Uint8Array | null } = { headers, body }
+      if (vault) {
+        // The person took their time: a key may have been removed since, or allowed for another site
+        const agreed = new Set(elsewhere.map(secret => secret.placeholder)), known = [...await vault.all()]
+        for (const [index, secret] of known.entries()) {
+          if (!agreed.has(secret.placeholder) || secret.origins.includes(url.origin)) continue
+          await vault.put(known[index] = { ...secret, origins: [...secret.origins, url.origin] })
         }
+        sent = reveal(known, url.origin, headers, body)
       }
-      const sent = vault ? reveal(allSecrets, url.origin, headers, body) : { headers, body }
       if (!SAFE.has(exchange.method)) await journal?.set(key, { phase: 'dispatching' })
       if (signal.aborted) return
       answer.sent = true
@@ -413,14 +414,18 @@ export function createOutside(app: GatewayApp, {
     const whole: Uint8Array[] = []
     let held = 0
     const hide = keys ? concealing(received.some(([name]) => name.toLowerCase() === 'set-cookie') ? await keys.all() : headSecrets) : null
+    // A service's answer knows nothing of the signal: reading it ends here
+    const stop = () => { void reader.cancel().catch(() => {}) }
+    signal.addEventListener('abort', stop, { once: true })
     try {
       for (;;) {
         const { done, value } = await reader.read()
+        if (signal.aborted) return
         if (done) break
         if (issues && held < ISSUED_BYTES) { whole.push(value); held += value.length; if (held < ISSUED_BYTES) continue }
         for (const bytes of whole.length ? whole.splice(0) : [value]) answer.push(hide ? hide.push(bytes) : bytes)
         stir(job)
-        if (answer.looseBytes >= AHEAD) await new Promise<void>(resolve => { answer.room = resolve })
+        if (answer.looseBytes >= AHEAD && !signal.aborted) await new Promise<void>(resolve => { answer.room = resolve })
         if (signal.aborted) return
       }
       if (whole.length && keys) {
@@ -433,7 +438,10 @@ export function createOutside(app: GatewayApp, {
       answer.finish()
     } catch (error) {
       if (!signal.aborted) answer.fail('network', `the answer of ${url.host} broke off`)
-    } finally { void reader.cancel().catch(() => {}) }
+    } finally {
+      signal.removeEventListener('abort', stop)
+      stop()
+    }
     stir(job)
   }
 
@@ -544,7 +552,7 @@ export function createOutside(app: GatewayApp, {
     const operationId = 'outside:' + (await sha256Hex(encoder.encode(canonicalJson([app.logId, attempt, input])))).slice(0, 40)
     try {
       await submit(operationId, input)
-      refusals.keep({ has: key => key !== job })
+      refusals.forget(job)
       for (const { id, digest, parts } of arrived) {
         const end = parts.at(-1)!, answer = answers.get(keyOf(job, { id, digest }))
         if (answer && ('end' in end || 'error' in end)) onDone?.({ pid: proc.pid, id, url: proc.exchanges?.find(exchange => exchange.id === id)?.url ?? '', status: answer.status, error: 'error' in end ? end.error : null, bytes: answer.bytes })
@@ -556,7 +564,7 @@ export function createOutside(app: GatewayApp, {
       if (/^proc:(?:http_gap|http_window|terminated|already_terminated|unknown_pid)$/u.test(reason)) { await wait(50, closing.signal); return }
       if (reason === 'proc:http_owner_required') {
         report(error, job)
-        refusals.keep({ has: key => key !== job })
+        refusals.forget(job)
         for (const { id, digest, n } of arrived) {
           const answer = answers.get(keyOf(job, { id, digest }))
           if (!answer) continue
@@ -584,7 +592,7 @@ export function createOutside(app: GatewayApp, {
 
   /** The program fails on what came, for good: it reads that the answer broke off, and is ended if it fails on that too. */
   async function giveUp(job: string, proc: AskingProcess, arrived: Arrived[]) {
-    refusals.keep({ has: key => key !== job })
+    refusals.forget(job)
     const broken = arrived.every(({ parts }) => 'error' in parts[0]!)
     if (!broken) {
       for (const { id, digest, n } of arrived) {

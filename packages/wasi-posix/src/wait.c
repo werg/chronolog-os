@@ -16,7 +16,6 @@ pid_t waitpid(pid_t pid, int *status, int options) {
   }
   if (rc == EAGAIN) return 0;
   if (rc) { errno = rc; return -1; }
-  if (!WIFSTOPPED(ended[0]) && !WIFCONTINUED(ended[0])) __chronolog_child_take(ended[1]);
   /* The SIGCHLD that came with it is handled before this returns */
   __chronolog_signals_dispatch();
   if (status) *status = ended[0];

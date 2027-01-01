@@ -173,6 +173,8 @@ For each package a second build that stops at a mistake and doesn't compute on. 
 Existing test suites run on a real Linux and in the OS, and the report shows the differences: musl's `libc-test`, the Open POSIX Test Suite, the system call tests of the
 Linux Test Project, `pjdfstest` for files, and the suites that languages have for their own system layer.
 
+The beginning is there: `WASI_SDK=… node scripts/linux-parity.ts` builds the C programs of `packages/wasi-posix/tests/parity` for this Linux and for the OS and compares their output.
+
 The report is a tool, run by hand and before a release. It doesn't block a merge, and nobody keeps a list of expected failures. When we fix something, that behaviour gets its own
 test, with a success and the nearest refusal. Real programs decide what is fixed first.
 

@@ -107,7 +107,7 @@ export function createDriveWatch(app: GatewayApp, { mine, procTopic = 'procs', v
     try {
       const paths = watching.paths.map(path => path.slice(DRIVE.length))
       const { treeRoot, changed } = await app.query(vfsTopic, { query: 'changed', arguments: { since: watching.drive, paths, limit: 1 } }) as Changed
-      refusals.keep({ has: other => other !== asking })
+      refusals.forget(asking)
       if (stopped) return
       if (changed?.length === 0) { job.settled = comparison(job, treeRoot); return }
       job.restsUntil = Date.now() + everyMs
@@ -149,7 +149,7 @@ export function createDriveWatch(app: GatewayApp, { mine, procTopic = 'procs', v
     looking = (async () => {
       do {
         again = false
-        await look().then(() => refusals.keep({ has: key => key !== LOOK }), error => { unanswered(LOOK, error) })
+        await look().then(() => refusals.forget(LOOK), error => { unanswered(LOOK, error) })
       } while (again && !stopped)
     })().finally(() => { looking = null })
     return looking

@@ -57,6 +57,13 @@ test('a large plot moves to the drive by its sha256 and comes back only as it wa
   assert.deepEqual(outputFiles(partial[1]).map(([name]) => name), ['image/png'], 'a file that cannot be read stays a reference')
 })
 
+test('an output that is no base64 stays in the document, and a fetched address may be no good URL', async () => {
+  const outputs = [{ output_type: 'display_data', data: { 'image/png': '!'.repeat(INLINE_OUTPUT_BYTES * 2), 'text/plain': 'broken' }, metadata: {} }]
+  assert.deepEqual(await externalizeOutputs(outputs), { outputs, files: [] })
+  const events = [{ event: 'fetch', url: 'https://e.test/100%.whl' }, { event: 'fetched', url: 'https://e.test/100%.whl', bytes: 3 }]
+  assert.deepEqual(summarizeProgress(events as Parameters<typeof summarizeProgress>[0]).wheels, [{ file: '100%.whl', bytes: 3 }])
+})
+
 test('a cell\'s progress is the requests the kernel reported, and the reply is still its last frame', async () => {
   const id = 'r1'
   const proc = (stdout: string, waitReason: ProcWaitReason): KernelProc => ({ status: 'waiting', waitReason, step: 3, stdout, stdoutDelta: stdout })

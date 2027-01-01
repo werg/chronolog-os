@@ -169,6 +169,7 @@ const THREADS = {
   c11: 'once\n1\n1\n0', attributes: 'starts 1 0 1048576\nrenamed\nstarts starts\n0',
   timers: '0 10 -1 1 1 1 1 0\n1 1 20000 20000 5 0\n1 1 3\n0 142 142 142 1\n0', shared: '0 0 0\nturn of 2\nturn of 1\nturn of 0\n60 3\n0',
   named: '1 1 2 1 1 1\n2 0 1 3 7 1 1\n0 0 0\n0', heap: '0 1 1 1\n36\n0',
+  tables: '0 24\n0', ranges: '1 0 1 1\n3\n0',
 }
 
 // The same of packages/wasi-posix/tests/sockets-test.c

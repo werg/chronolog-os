@@ -141,7 +141,7 @@ static int named(const struct sockaddr *at, socklen_t len, char name[NAME], int 
   if (!n) {
     if (!own) return fail(EINVAL);
     name[0] = 0;
-    return 1 + snprintf(name + 1, NAME - 1, "%x.%x", (int)getpid(), ++count);
+    return 1 + snprintf(name + 1, NAME - 1, "%x.%x", (int)getpid(), __atomic_add_fetch(&count, 1, __ATOMIC_RELAXED));
   }
   if (n < 0) {
     /* An abstract one has no file. A bare NUL is one on Linux, and here none: Python sends it for "", and expects an error where it does not run on Linux */
@@ -152,7 +152,7 @@ static int named(const struct sockaddr *at, socklen_t len, char name[NAME], int 
   }
   if (own) {
     n = snprintf(name, NAME, "%s", path);
-    return n + 1 + snprintf(name + n + 1, NAME - n - 1, "%d.%u", (int)getpid(), ++count);
+    return n + 1 + snprintf(name + n + 1, NAME - n - 1, "%d.%u", (int)getpid(), __atomic_add_fetch(&count, 1, __ATOMIC_RELAXED));
   }
   struct chronolog_socket_file file;
   int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -401,7 +401,10 @@ int setsockopt(int fd, int level, int option, const void *value, socklen_t len) 
   if (bit) {
     if (len < sizeof on) return fail(EINVAL);
     memcpy(&on, value, sizeof on);
-    if (fd < DESCRIPTORS) options[fd] = on ? options[fd] | bit : options[fd] & ~bit;
+    if (fd < DESCRIPTORS) {
+      if (on) __atomic_or_fetch(&options[fd], bit, __ATOMIC_RELAXED);
+      else __atomic_and_fetch(&options[fd], ~bit, __ATOMIC_RELAXED);
+    }
     return 0;
   }
   if (level != SOL_SOCKET) return level == IPPROTO_TCP || level == IPPROTO_IP ? 0 : fail(ENOPROTOOPT);

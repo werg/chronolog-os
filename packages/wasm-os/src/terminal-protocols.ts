@@ -54,6 +54,10 @@ export interface ProgramStatusSummary {
 }
 
 const MAX_REPORT_BYTES = 4096
+const MAX_TITLE_BYTES = 256
+const MAX_MSG_BYTES = 512
+const MAX_ARGS = 64
+const MAX_ARG_BYTES = 1024
 const MAX_RECORDS = 64
 const MAX_ID_SEGMENTS = 8
 const ID_SEGMENT_RE = /^[A-Za-z0-9_.+-]{1,32}$/u
@@ -94,9 +98,20 @@ function decodeBase64Utf8(encoded: string, maxBytes = 1024): string | null {
   }
 }
 
+/** `text` on one line, without control characters, and cut between two characters to what a reader takes. */
+function oneLine(text: string, maxBytes: number): string {
+  let out = ''
+  let bytes = 0
+  for (const char of text.replace(/[\u0000-\u001f\u007f-\u009f]/gu, ' ').replace(/\s+/gu, ' ').trim()) {
+    bytes += UTF8_ENCODER.encode(char).length
+    if (bytes > maxBytes) break
+    out += char
+  }
+  return out
+}
+
 function encodeBase64Utf8(text: string): string {
-  const clean = text.replace(CONTROL_CHAR_RE, ' ').replace(/\s+/gu, ' ').trim()
-  const bytes = UTF8_ENCODER.encode(clean)
+  const bytes = UTF8_ENCODER.encode(text)
   let bin = ''
   for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!)
   return btoa(bin).replace(/=+$/u, '')
@@ -142,14 +157,14 @@ export function parseOsc7501(data: string): ProgramStatusReport | null {
 
   let title: string | undefined
   if (pairs.has('title')) {
-    const decoded = decodeBase64Utf8(pairs.get('title') ?? '', 256)
+    const decoded = decodeBase64Utf8(pairs.get('title') ?? '', MAX_TITLE_BYTES)
     if (decoded === null) return null
     title = decoded
   }
 
   let msg: string | undefined
   if (pairs.has('msg')) {
-    const decoded = decodeBase64Utf8(pairs.get('msg') ?? '', 512)
+    const decoded = decodeBase64Utf8(pairs.get('msg') ?? '', MAX_MSG_BYTES)
     if (decoded === null) return null
     msg = decoded
   }
@@ -207,8 +222,10 @@ export function formatOsc7501(options: {
     parts.push(`progress=${Math.max(0, Math.min(100, Math.round(options.progress)))}`)
   }
   if (options.app && APP_RE.test(options.app)) parts.push(`app=${options.app}`)
-  if (options.title) parts.push(`title=${encodeBase64Utf8(options.title.slice(0, 120))}`)
-  if (options.msg) parts.push(`msg=${encodeBase64Utf8(options.msg.slice(0, 240))}`)
+  const title = oneLine(options.title ?? '', MAX_TITLE_BYTES)
+  if (title) parts.push(`title=${encodeBase64Utf8(title)}`)
+  const msg = oneLine(options.msg ?? '', MAX_MSG_BYTES)
+  if (msg) parts.push(`msg=${encodeBase64Utf8(msg)}`)
   return `\x1b]7501;${parts.join(':')}\x1b\\`
 }
 
@@ -228,17 +245,19 @@ export function parseOsc7577(data: string): ProgramResumeHint | null {
   }
   const rawArgv = pairs.get('argv')
   if (!rawArgv) return null
-  const encodedArgs = rawArgv.split(',').filter(Boolean)
-  if (encodedArgs.length === 0 || encodedArgs.length > 64) return null
+  const encodedArgs = rawArgv.split(',')
+  if (encodedArgs.length > MAX_ARGS) return null
   const argv: string[] = []
   for (const piece of encodedArgs) {
-    const decoded = decodeBase64Utf8(piece, 1024)
-    if (decoded === null || decoded.length === 0) return null
+    // An argument may be empty; left out, it would make another command
+    const decoded = piece === '' ? '' : decodeBase64Utf8(piece, MAX_ARG_BYTES)
+    if (decoded === null) return null
     argv.push(decoded)
   }
+  if (!argv[0]) return null
   let cwd: string | undefined
   if (pairs.has('cwd')) {
-    const decoded = decodeBase64Utf8(pairs.get('cwd') ?? '', 1024)
+    const decoded = decodeBase64Utf8(pairs.get('cwd') ?? '', MAX_ARG_BYTES)
     if (decoded === null) return null
     cwd = decoded
   }
@@ -256,28 +275,39 @@ export function parseOsc7577(data: string): ProgramResumeHint | null {
   }
 }
 
-/** Encode an `OSC 7577` Program Resume hint sequence. */
+/**
+ * Encode an `OSC 7577` Program Resume hint sequence. The command and its directory go as they are; what a
+ * reader would refuse or read as another command throws `OSC7577_INVALID:<argv|cwd|token|size>`.
+ */
 export function formatOsc7577(hint: ProgramResumeHint): string {
+  const invalid = (what: string) => new Error(`OSC7577_INVALID:${what}`)
+  const carries = (text: string) => !CONTROL_CHAR_RE.test(text) && text.isWellFormed() && UTF8_ENCODER.encode(text).length <= MAX_ARG_BYTES
+  if (!hint.argv[0] || hint.argv.length > MAX_ARGS || !hint.argv.every(carries)) throw invalid('argv')
+  if (hint.cwd && !carries(hint.cwd)) throw invalid('cwd')
+  if (hint.token && !VALUE_RE.test(hint.token)) throw invalid('token')
   const parts: string[] = []
   if (hint.pid !== undefined) parts.push(`pid=${Math.trunc(hint.pid)}`)
   if (hint.time !== undefined) parts.push(`time=${Math.trunc(hint.time)}`)
   parts.push(`argv=${hint.argv.map(encodeBase64Utf8).join(',')}`)
   if (hint.cwd) parts.push(`cwd=${encodeBase64Utf8(hint.cwd)}`)
   if (hint.token) parts.push(`token=${hint.token}`)
-  return `\x1b]7577;${parts.join(':')}\x1b\\`
+  const data = parts.join(':')
+  if (data.length > MAX_REPORT_BYTES) throw invalid('size')
+  return `\x1b]7577;${data}\x1b\\`
 }
 
 /**
- * Opt-in trust gate for `OSC 7577` resume commands. Matches `argv[0]` basename against an
- * explicit allowlist of trusted programs (never auto-executes arbitrary commands).
+ * Opt-in trust gate for `OSC 7577` resume commands: whether `argv[0]`, as it stands, is in an
+ * explicit allowlist (never auto-executes arbitrary commands). A program on the list by its name is
+ * trusted as the one `PATH` finds; `/tmp/nvim` is another program, and only its whole path can list it.
  */
 export function isResumeTrusted(
   hint: ProgramResumeHint | null | undefined,
   trustedPrograms: ReadonlySet<string> | readonly string[],
 ): boolean {
   if (!hint || !Array.isArray(hint.argv) || hint.argv.length === 0) return false
-  const bin = hint.argv[0]!.split('/').pop() ?? ''
-  if (!bin) return false
+  const bin = hint.argv[0]
+  if (typeof bin !== 'string' || !bin) return false
   const allowed = trustedPrograms instanceof Set ? trustedPrograms : new Set(trustedPrograms)
   return allowed.has(bin)
 }
@@ -291,6 +321,17 @@ export function parseOsc133(data: string): ShellPromptEvent | null {
   if (code === 'C') return 'command-executed'
   if (code === 'D') return 'command-finished'
   return null
+}
+
+/** What a set of records says together. */
+export function summarizeProgramStatus(live: Iterable<ProgramStatusRecord>): ProgramStatusSummary {
+  // In the order of the code units, which is the same in every locale; the root record's id is empty
+  const records = [...live].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  let primary: ProgramStatusRecord | null = null
+  for (const rec of records) {
+    if (!primary || STATE_PRIORITY[rec.state] > STATE_PRIORITY[primary.state]) primary = rec
+  }
+  return { state: primary?.state ?? null, primary, records }
 }
 
 /**
@@ -374,25 +415,7 @@ export function createProgramStatusTracker() {
     return summary()
   }
 
-  function summary(): ProgramStatusSummary {
-    const list = [...records.values()].sort((a, b) => {
-      if (a.id === b.id) return 0
-      if (a.id === '') return -1
-      if (b.id === '') return 1
-      return a.id.localeCompare(b.id)
-    })
-    let primary: ProgramStatusRecord | null = null
-    for (const rec of list) {
-      if (!primary || STATE_PRIORITY[rec.state] > STATE_PRIORITY[primary.state]) {
-        primary = rec
-      }
-    }
-    return {
-      state: primary?.state ?? null,
-      primary,
-      records: list,
-    }
-  }
+  const summary = (): ProgramStatusSummary => summarizeProgramStatus(records.values())
 
   return {
     applyReport,

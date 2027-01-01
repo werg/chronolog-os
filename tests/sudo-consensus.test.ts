@@ -34,7 +34,7 @@ const stubbed = stripTypeScriptTypes(readFileSync(resolve(src, 'os-services-topi
   .replace("import { componentProgram } from 'chronolog/reducer'", 'const { componentProgram } = globalThis.__sudoTopicStubs')
   .replace("from './accounts.ts'", `from '${href('accounts.ts')}'`)
   .replace("from './staged-topic.ts'", `from '${href('staged-topic.ts')}'`)
-const { sudo } = await import(`data:text/javascript,${encodeURIComponent(stubbed)}`)
+const { sudo, requests, mail, MAILBOX_MAX, MAIL_MAX } = await import(`data:text/javascript,${encodeURIComponent(stubbed)}`)
 
 const T0 = 1_000_000
 const accounts = { ann: { user: 'ann', uid: 1001 }, bob: { user: 'bob', uid: 1002 }, cat: { user: 'cat', uid: 1003 }, dan: { user: 'dan', uid: 1004 } }
@@ -78,6 +78,68 @@ function harness({ minQuorum, voters }: { minQuorum?: number, voters?: string } 
   }
   return { act, request, execute, get: (id: string) => present(state).requests[id] }
 }
+
+/** A mail ledger that starts with `messages`, folded outside of a log. */
+function mailHarness(messages: readonly Record<string, unknown>[] = []) {
+  let state = { format: 'chronolog-mail/v1', messages }, n = 0
+  const ctx = { config: { accountsTopic: 'os/dev' }, topic: () => ({ accounts }) }
+  return {
+    act(account: string, action: string, args: Record<string, unknown>): string {
+      const opId = `op-${++n}`
+      const result = mail.reduce(state, { author: 'k'.repeat(64), account, opId, operationId: opId, authorTimestampMs: T0 + n, clockMs: T0, updateIndex: 0, payload: { action, ...args } }, ctx)
+      if (result.ok) state = result.state
+      return result.ok ? 'ok' : result.code
+    },
+    mailbox: (to: string): { id: string, body: string, bytes: number, readMs?: number }[] => mail.query(state, { query: 'mailbox', to }),
+    get count() { return state.messages.length },
+  }
+}
+const ownMail = (n: number, to: string, extra: Record<string, unknown> = {}) => Array.from({ length: n }, (_, i) => ({
+  to, body: `old ${i}`, from: { user: 'ann', uid: 1001 }, timeMs: i, id: `${to}-${i}`, bytes: 100, ...extra }))
+
+test('a full mailbox makes room with the oldest mail that was read, and never with unread mail', () => {
+  const h = mailHarness([...ownMail(MAILBOX_MAX.messages, 'bob'), ...ownMail(1, 'cat', { readMs: 1 })])
+  assert.equal(h.act('ann', 'send', { to: 'bob', body: 'new' }), 'mail:mailbox_full')
+  assert.equal(h.mailbox('bob').length, MAILBOX_MAX.messages, 'a refused message changes nothing')
+  assert.equal(h.act('ann', 'send', { to: 'cat', body: 'new' }), 'ok', 'another mailbox has room')
+  assert.equal(h.act('ann', 'read', { ids: ['bob-5'] }), 'mail:not_yours', 'only the recipient says what is read')
+  assert.equal(h.act('bob', 'read', { ids: ['bob-7', 'bob-5', 'gone'] }), 'ok')
+  assert.equal(h.act('ann', 'send', { to: 'bob', body: 'first' }), 'ok')
+  let bodies = h.mailbox('bob').map(message => message.body)
+  assert.deepEqual([bodies.length, bodies.includes('old 5'), bodies.includes('old 7'), bodies.at(-1)], [MAILBOX_MAX.messages, false, true, 'first'])
+  assert.equal(h.act('ann', 'send', { to: 'bob', body: 'second' }), 'ok')
+  assert.equal(h.act('ann', 'send', { to: 'bob', body: 'third' }), 'mail:mailbox_full', 'all that is left is unread')
+  bodies = h.mailbox('bob').map(message => message.body)
+  assert.deepEqual([bodies.includes('old 7'), bodies.includes('old 0'), bodies.at(-1)], [false, true, 'second'])
+  assert.equal(h.mailbox('cat').length, 2, 'the mail of others stays')
+})
+
+test('mail is bounded in bytes too, for one mailbox and for all', () => {
+  const half = { bytes: MAILBOX_MAX.bytes / 2 }
+  const h = mailHarness(ownMail(2, 'bob', half))
+  assert.equal(h.act('ann', 'send', { to: 'bob', body: 'x' }), 'mail:mailbox_full')
+  assert.equal(h.act('bob', 'read', { ids: ['bob-1'] }), 'ok')
+  assert.equal(h.act('ann', 'send', { to: 'bob', body: 'x' }), 'ok')
+  assert.deepEqual(h.mailbox('bob').map(message => message.body), ['old 0', 'x'])
+  // Mailboxes that are not full, together
+  const many = Array.from({ length: MAIL_MAX.bytes / half.bytes }, (_, i) => ownMail(1, `user${i}`, half)).flat()
+  assert.equal(mailHarness(many).act('ann', 'send', { to: 'bob', body: 'x' }), 'mail:store_full')
+  const read = mailHarness(many.map((message, i) => i === 3 ? { ...message, readMs: 1 } : message))
+  assert.equal(read.act('ann', 'send', { to: 'bob', body: 'x' }), 'ok')
+  assert.deepEqual([read.count, read.mailbox('user3').length, read.mailbox('user2').length], [many.length, 0, 1])
+})
+
+test('mail from before it could be marked is unread, and can be read and make room', () => {
+  const from = { user: 'ann', uid: 1001 }
+  const h = mailHarness([{ to: 'bob', body: 'grüße 🎈', from, timeMs: 1 }, { to: 'bob', body: 'two', from, timeMs: 2 }])
+  const [first, second] = h.mailbox('bob')
+  assert.equal(present(first).bytes, Buffer.byteLength(JSON.stringify({ to: 'bob', body: 'grüße 🎈', from, timeMs: 1 })))
+  assert.notEqual(present(first).id, present(second).id)
+  assert.equal(h.act('bob', 'read', { ids: [present(first).id] }), 'ok')
+  assert.deepEqual(h.mailbox('bob').map(message => [message.id, message.readMs]), [[present(first).id, T0 + 1], [present(second).id, undefined]])
+  for (const args of [{ ids: [] }, { ids: [7] }, { ids: ['x'], all: true }, {}]) assert.equal(h.act('bob', 'read', args), 'mail:invalid_read')
+  assert.equal(h.act('nobody', 'read', { ids: ['x'] }), 'mail:no_account')
+})
 
 test('a sudo vote closes at its deadline, and the bound minimum quorum raises a low one', () => {
   const h = harness()
@@ -138,6 +200,31 @@ test('an approval executes only at the end of its own root run, and only for a b
   assert.equal(h.act('ann', 'execute', { id }), 'sudo:execute_outside_run', 'execute alone does nothing')
   assert.equal(h.execute('ann', id, { at: T0 + SUDO_VOTE_MS + SUDO_EXECUTE_MS }), 'sudo:expired', 'an approval is usable for a bounded time')
   assert.equal(h.execute('ann', id), 'ok')
+})
+
+test('finished sudo requests make room, and one that can still run stays', () => {
+  const h = harness(), DAY = 24 * 60 * 60 * 1000
+  const approved = h.request('ann', 1, { opId: 'first', at: T0 })
+  for (let i = 0; i < 256; i++) h.request('bob', 2, { opId: 'op-' + i, at: T0 + 1 + i })
+  assert.equal(present(h.get(approved)).status, 'approved', 'its command may still run')
+  h.request('bob', 2, { opId: 'later', at: T0 + DAY })
+  assert.equal(h.get(approved), undefined)
+  assert.ok(h.get('later:0:0') && h.get('op-255:0:0'))
+})
+
+test('requests that nobody answered in time do not count against who asks', () => {
+  let state: { requests: Record<string, { status: string }> } | null = null, op = 0
+  const ctx = { logId: 'log', config: { accountsTopic: 'os/dev' }, topic: () => ({ accounts }) }
+  const ask = (at: number): string => {
+    const result = requests.reduce(state, { author: 'k'.repeat(64), account: 'ann', opId: 'op-' + ++op, operationId: 'o', authorTimestampMs: at, clockMs: at, updateIndex: 0,
+      payload: { action: 'request', kind: 'ledger.pay', body: {} } }, ctx)
+    if (result.ok) state = result.state
+    return result.ok ? 'ok' : result.code
+  }
+  for (let i = 0; i < 32; i++) assert.equal(ask(T0), 'ok')
+  assert.equal(ask(T0), 'requests:too_many_open')
+  assert.equal(ask(T0 + 15 * 24 * 60 * 60 * 1000), 'ok')
+  assert.equal(Object.keys(present(state as { requests: object } | null).requests).length, 1)
 })
 
 // ---- The whole path on a real log ----
@@ -353,6 +440,11 @@ test('a passed vote lets its requester run the voted command as root once, which
   assert.equal(await rootRun(cat, request), 'os:sudo_not_requester', 'a voter cannot use the approval')
   assert.equal(await rootRun(bob, request, { argv: ['sh', '-c', 'whoami'] }), 'os:sudo_command_mismatch', 'only the voted argv runs as root')
   assert.equal(await rootRun(bob, request, { cwd: '/tmp' }), 'os:sudo_command_mismatch')
+  for (const more of [{ env: { PAGER: 'sh' } }, { stdin: 'rm -rf /mnt' }]) {
+    const [run, execute] = rootRunOf(request) as [{ input: { command: object } }, LogSubmissionUpdate]
+    const added = { ...run, input: { ...run.input, command: { ...run.input.command, ...more } } } as unknown as LogSubmissionUpdate
+    assert.equal(await settle(bob, [added, execute]), 'os:sudo_command_mismatch', `${Object.keys(more)[0]} was not voted on`)
+  }
   assert.equal((await admin.query<{ packages: Record<string, unknown> }>('os/dev', null)).packages.hello, undefined)
 
   // Its write does not bring the package, so it answers that, changes nothing and leaves the approval

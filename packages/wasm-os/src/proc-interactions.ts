@@ -3,8 +3,10 @@
 // interactions, terminal foreground policies, stepHistory slimming, and room permission rules.
 // Presentation, window managers, and browser retry journals stay in the host application.
 import { processRefusal } from './proc-errors.ts'
+import { slimProcessRecord, slimStepHistory } from './processes.ts'
 
 export { processRefusal }
+export { slimProcessRecord, slimStepHistory }
 
 import type { CommandUpdate, ExpectedProcess, ProcPermissions, ProcStep, ProcView, Tty } from './shapes.ts'
 import type { StepExpectation } from './proc-tree-topic.ts'
@@ -129,38 +131,6 @@ export function terminalPreviewBarrier(proc: { status?: string } | null | undefi
 export function stepHasContent(entry: Partial<ProcStep> | null | undefined) {
   if (!entry || typeof entry !== 'object') return false
   return Object.hasOwn(entry, 'stdout') || Object.hasOwn(entry, 'frame')
-}
-
-/**
- * Strip bulky historical `stdout`/`frame` payloads from `stepHistory` while keeping all
- * rebase, timeline, and scrubber refs (`step`, `stepId`, `checkpointRoot`, `ramRoot`, `timeMs`).
- */
-export function slimStepHistory<H extends readonly ProcStep[] | null | undefined>(history: H): H | ProcStep[] {
-  if (!Array.isArray(history) || history.length === 0) return history
-  let out: ProcStep[] | null = null
-  for (let i = 0; i < history.length; i += 1) {
-    const item = history[i]
-    if (!item || typeof item !== 'object') continue
-    if (Object.hasOwn(item, 'stdout') || Object.hasOwn(item, 'frame')) {
-      out ??= history.slice()
-      const next: ProcStep = { step: item.step }
-      if (item.stepId !== undefined) next.stepId = item.stepId
-      if (item.checkpointRoot !== undefined) next.checkpointRoot = item.checkpointRoot
-      if (item.ramRoot !== undefined) next.ramRoot = item.ramRoot
-      if (item.timeMs !== undefined) next.timeMs = item.timeMs
-      out[i] = next
-    }
-  }
-  return out ?? history
-}
-
-/** Project one process record to slim `stepHistory` refs while keeping its live `stdout`/`frame` intact. */
-export function slimProcessRecord<P extends ProcView | null | undefined>(proc: P): P {
-  if (!proc || typeof proc !== 'object' || !Array.isArray(proc.stepHistory) || proc.stepHistory.length === 0) {
-    return proc
-  }
-  const slimmed = slimStepHistory(proc.stepHistory)
-  return slimmed === proc.stepHistory ? proc : { ...proc, stepHistory: slimmed }
 }
 
 /** Project every process in a `proc-tree` map to slim `stepHistory` refs. */

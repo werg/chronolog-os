@@ -14,10 +14,10 @@ import { present } from './present.ts'
 const TOOLS = resolve(import.meta.dirname, '../packages/wasm-os-tools/artifacts/chronolog-tools.continuation')
 
 test('classifyEffectCommand routes pure invocations to oneshot and external-effect invocations to jobs', () => {
-  const jobs = ['nano', 'sqlite3', 'bc', 'python3', 'pip', 'curl', 'wget', 'npm', 'git-https']
+  const jobs = ['nano', 'sqlite3', 'bc', 'python3', 'pip', 'curl', 'wget', 'node', 'npm', 'npx', 'git-https']
 
   // Pure and offline invocations stay oneshot
-  for (const cmd of ['npm run build', 'curl --help', 'git status', 'git push tendril::abc123', 'curl https://example.com | jq .']) {
+  for (const cmd of ['npm --help', 'curl --help', 'git status', 'git push tendril::abc123', 'curl https://example.com | jq .']) {
     const c = classifyEffectCommand(cmd, jobs)
     assert.equal(c.mode, 'oneshot', `${cmd} should stay oneshot, got ${JSON.stringify(c)}`)
   }
@@ -37,12 +37,13 @@ test('classifyEffectCommand routes pure invocations to oneshot and external-effe
   const npmInstall = classifyEffectCommand('npm install marked', jobs)
   assert.equal(npmInstall.mode, 'job')
   assert.equal(npmInstall.program, 'npm')
-  assert.deepEqual(npmInstall.effects, ['http', 'compute'])
+  assert.deepEqual(npmInstall.effects, ['tty', 'http', 'compute'])
   assert.deepEqual(npmInstall.argv, ['npm', 'install', 'marked'])
 
-  const npmBare = classifyEffectCommand('npm i', jobs)
-  assert.equal(npmBare.mode, 'job')
-  assert.equal(npmBare.program, 'npm')
+  // A script may ask for the network as well
+  const npmRun = classifyEffectCommand('npm run build', jobs)
+  assert.equal(npmRun.mode, 'job')
+  assert.equal(npmRun.program, 'npm')
 
   const gitClone = classifyEffectCommand('git clone https://github.com/org/repo.git /mnt/repo', jobs)
   assert.equal(gitClone.mode, 'job')
@@ -62,6 +63,7 @@ test('the names that a shell line starts programs by', () => {
     ['echo "npm; node" \'a|b\' c\\;d', ['echo']],
     ['if test -f a; then ./run.sh; else (gemini -p hi); fi', ['test', './run.sh', 'gemini']],
     ['time env X=1 pip install a # && curl b', ['pip']],
+    ['# don\'t stop here\nnpm i # it\'s slow\nls', ['npm', 'ls']],
     ['cat < npm > node', ['cat']],
     ['"my tool" a & $EDITOR b', ['my tool']],
     ['', []],

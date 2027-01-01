@@ -44,6 +44,16 @@ function fakeIndexedDb() {
   return { factory: factory as unknown as IDBFactory, state }
 }
 
+test('a later write of the same request that fails is kept, whatever the earlier one did', async () => {
+  const { factory, state } = fakeIndexedDb()
+  const { journal } = deviceStore('p', factory)
+  const first = journal.set('k', { phase: 'dispatching' }), second = journal.set('k', { phase: 'receipt', delivery: 'later' })
+  await first
+  state.full = true
+  await second
+  assert.deepEqual(await journal.get('k'), { phase: 'receipt', delivery: 'later' })
+})
+
 const secret = { placeholder: 'chronolog-secret-1', value: 'a-key-of-some-length', origins: ['https://a.test'], label: 'key' }
 
 test('secrets and sent requests are there in the next tab, and gone once deleted', async () => {

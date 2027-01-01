@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # build-jsc.sh [step…]: JavaScriptCore's shell, Bun's engine, as a program of Chronolog's process kernel, in the folder
 # BUN_BUILD (Linux, x64 or arm64; about 10 GB and, the first time, 45 minutes with 4 jobs). Result: $BUN_BUILD/jsc.wasm.
-#   src    wasi-sdk, WebKit at Bun 1.5.0's commit, Bun's release (it runs JavaScriptCore's generators), ICU's sources
+#   src    what sources.json names: wasi-sdk, WebKit at Bun 1.5.0's commit, Bun's release (it runs JavaScriptCore's generators), ICU's sources
 #   patch  webkit.patch
 #   posix  our C library, packages/wasi-posix
 #   icu    ICU with the data of root and English
@@ -14,24 +14,38 @@
 set -eu
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); export BUN_BUILD=${BUN_BUILD:?a folder for sources and objects}
 X=$BUN_BUILD; J=${J:-4}; SDK=$X/sdk
-WASI_SDK=34 WEBKIT=98ba5155977261a0fdb17431816ab17b7fff031b BUN=1.5.0 EDGE=5957e7b37fc8a84e3df4eca8d7f6f91a0c53fe5d
-SPARSE=(/CMakeLists.txt /Source/CMakeLists.txt /Source/JavaScriptCore/ /Source/WTF/ /Source/bmalloc/ /Source/cmake/ /Tools/Scripts/
-  /Source/ThirdParty/unifdef/ /Source/ThirdParty/simdutf/ /Source/WebGPU/)
 F="--target=wasm32-wasip1-threads --sysroot=$SDK/share/wasi-sysroot -pthread -O2 -D_GNU_SOURCE -D_BSD_SOURCE -isystem $X/posix/include -Wno-everything"
 mkdir -p "$X"; cd "$X"
 arch=$(uname -m)
 
+# json <file> <key>…: what is there, a list one in a line
+json() { python3 -Ic 'import json, sys
+v = json.load(open(sys.argv[1]))
+for key in sys.argv[2:]: v = v[key]
+print("\n".join(v) if isinstance(v, list) else v)' "$@"; }
+
 src() {
-  local a=$arch; [ "$a" = aarch64 ] && a=arm64
-  [ -d sdk ] || { mkdir sdk; curl -fsSL "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$WASI_SDK/wasi-sdk-$WASI_SDK.0-$a-linux.tar.gz" | tar xz -C sdk --strip-components 1; }
+  local pins=$HERE/sources.json edge=$HERE/../nodejs/sources.json rev url hash only
+  bash "$HERE/../nix-autoport/python/wasi-sdk.sh" "$X/sdk"
   if [ ! -d webkit ]; then
-    git init -q webkit; git -C webkit remote add origin https://github.com/oven-sh/WebKit
-    git -C webkit sparse-checkout set --no-cone "${SPARSE[@]}"
-    git -C webkit fetch -q --depth 1 --filter=blob:none origin $WEBKIT; git -C webkit checkout -q FETCH_HEAD
+    url=$(json "$pins" webkit url) rev=$(json "$pins" webkit rev); mapfile -t only < <(json "$pins" webkit only)
+    git init -q webkit; git -C webkit remote add origin "$url"
+    git -C webkit sparse-checkout set --no-cone "${only[@]}"
+    git -C webkit fetch -q --depth 1 --filter=blob:none origin "$rev"; git -C webkit checkout -q FETCH_HEAD
   fi
   local b=$arch; [ "$b" = x86_64 ] && b=x64
-  [ -x bun-linux-$b/bun ] || { curl -fsSLo bun.zip "https://github.com/oven-sh/bun/releases/download/bun-v$BUN/bun-linux-$b.zip"; unzip -oq bun.zip; rm bun.zip; }
-  [ -d edgejs ] || { git init -q edgejs; git -C edgejs sparse-checkout set --no-cone /deps/icu-small/; git -C edgejs fetch -q --depth 1 --filter=blob:none https://github.com/wasmerio/edgejs $EDGE; git -C edgejs checkout -q FETCH_HEAD; }
+  if [ ! -x bun-linux-$b/bun ]; then
+    url=$(json "$pins" release "$arch-linux" url) hash=$(json "$pins" release "$arch-linux" hash)
+    curl -fsSLo bun.zip "$url"
+    echo "$(printf %s "${hash#sha256-}" | base64 -d | od -An -v -tx1 | tr -d ' \n')  bun.zip" | sha256sum -c --quiet -
+    unzip -oq bun.zip; rm bun.zip
+  fi
+  # ICU, as Node.js has it
+  if [ ! -d edgejs ]; then
+    url=$(json "$edge" folders edgejs url) rev=$(json "$edge" folders edgejs rev)
+    git init -q edgejs; git -C edgejs sparse-checkout set --no-cone /deps/icu-small/
+    git -C edgejs fetch -q --depth 1 --filter=blob:none "$url" "$rev"; git -C edgejs checkout -q FETCH_HEAD
+  fi
 }
 
 patch() {

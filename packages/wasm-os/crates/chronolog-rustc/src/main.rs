@@ -10,9 +10,11 @@ mod ast;
 mod borrowck;
 mod cargo;
 mod lexer;
+mod lock;
 mod macros;
 mod os;
 mod parser;
+mod registry;
 mod toml;
 
 use std::collections::BTreeMap;

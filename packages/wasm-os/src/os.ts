@@ -16,7 +16,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
-import { casRef, decodePackageNode, putBlobDag, putTreeDag, putWasiImage, putWasmContinuationProgram, readWasiImage, seedStandardModules } from '@chronolog/peer-session/kernel'
+import { casRef, decodePackageNode, putBlobDag, putWasiImage, putWasmContinuationProgram, readWasiImage, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { commandLimits, imagePackages, PYTHON_IMAGE_FORMAT, pythonImagePackages, pythonInterpreterPackage } from './preinstalled.ts'
 import { clangImagePackages } from './clang-image.ts'
 import { rustImagePackages } from './rust-image.ts'
@@ -24,7 +24,8 @@ import { BUN_LIMITS, BUN_PROGRAM, bunImageIndex, bunImagePackages } from './bun-
 import { NODE_LIMITS, NODE_PROGRAM, nodeImageIndex, nodeImagePackages } from './node-image.ts'
 import { PROCESS_TREE_PREFIX, processTreeTopic, imageJobs, putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL, PYTHON_LIMITS, pythonEnv } from './jobs.ts'
 import { STARTER_PACKAGES } from './starter-packages.ts'
-import { pinnedWasiToolBuilds, putWasiToolPackage, toolBuildsIndex, toolLimits } from './wasi-package.ts'
+import { starterPackager, TOOL_BUILD_MIN_BYTES } from './packages.ts'
+import { pinnedWasiToolBuilds, toolBuildsIndex, toolLimits } from './wasi-package.ts'
 import { canonicalJson } from './internal/util.ts'
 export { prebuildWasiToolBuilds, putWasiToolPackage } from './wasi-package.ts'
 import {
@@ -54,14 +55,10 @@ export { imagePackages, PREINSTALLED_FORMAT, PYTHON_IMAGE_FORMAT, pythonImagePac
 export {
   execOnOs,
   foregroundArgv,
-  formatProcessAddress,
   imageJobs,
   isProcessTreeTopic,
   JOBS_FORMAT,
-  parseProcessAddress,
   PROCESS_TREE_PREFIX,
-  processGroupRoot,
-  processTopicForPid,
   processTreeRoot,
   processTreeTopic,
   putJobProgram,
@@ -145,51 +142,11 @@ function installedBunIndex(dir: string): BunImageIndex | null {
   return index && bunImageIndex(index)
 }
 
-/**
- * The preinstalled nixpkgs commands (preinstalled.json of `@chronolog/wasm-os-nixpkgs`), the
- * image's Python (python.json) and its C/C++ toolchain (clang.json), stored in `cas`, as
- * `{ command: pkgRef }`. An OS without its image is an error: install the companion package, pass
- * `packages`, or create it from an image root (`createOs({ image })`). `dir` is the image's
- * directory (PREINSTALLED_DIR).
- */
 const inflateWheelMember = (raw: Uint8Array, size: number) => inflateRawSync(raw, { maxOutputLength: Math.max(1, size) })
 
 const DEFAULT_CODING_STARTERS = Object.freeze([
   'js', 'node', 'oxc', 'tendril-build', 'ast', 'fd', 'rg', 'tree-sitter', 'wasm-tools', 'wcc', 'rustc', 'cargo', 'zk', 'chronolog-tools', 'ld.so', 'pkg-build',
 ])
-
-function extractZipEntries(zipBytes: Uint8Array) {
-  const view = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength)
-  let eocd = -1
-  for (let i = zipBytes.byteLength - 22; i >= Math.max(0, zipBytes.byteLength - 65557); i--) {
-    if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break }
-  }
-  if (eocd < 0) return {}
-  const entriesCount = view.getUint16(eocd + 10, true)
-  let pos = view.getUint32(eocd + 16, true)
-  const files: Record<string, Uint8Array> = {}
-  const dec = new TextDecoder()
-  for (let i = 0; i < entriesCount && pos + 46 <= zipBytes.byteLength; i++) {
-    if (view.getUint32(pos, true) !== 0x02014b50) break
-    const method = view.getUint16(pos + 10, true)
-    const compSize = view.getUint32(pos + 20, true)
-    const uncompSize = view.getUint32(pos + 24, true)
-    const nameLen = view.getUint16(pos + 28, true)
-    const extraLen = view.getUint16(pos + 30, true)
-    const commentLen = view.getUint16(pos + 32, true)
-    const localOff = view.getUint32(pos + 42, true)
-    const name = dec.decode(zipBytes.subarray(pos + 46, pos + 46 + nameLen))
-    pos += 46 + nameLen + extraLen + commentLen
-    if (!name || name.endsWith('/') || name.includes('..') || name.startsWith('/')) continue
-    const lNameLen = view.getUint16(localOff + 26, true)
-    const lExtraLen = view.getUint16(localOff + 28, true)
-    const dataStart = localOff + 30 + lNameLen + lExtraLen
-    const raw = zipBytes.subarray(dataStart, dataStart + compSize)
-    if (method === 0) files[name] = new Uint8Array(raw)
-    else if (method === 8) files[name] = new Uint8Array(inflateRawSync(raw, { maxOutputLength: Math.max(1, uncompSize) }))
-  }
-  return files
-}
 
 // The one-shot builds (lowered and metered, `wasiProcV3Build`) of the shell and the image's large coding tools
 // are made once, with the image (packages/image), never at image
@@ -200,7 +157,6 @@ function extractZipEntries(zipBytes: Uint8Array) {
 // device's first run of a tool fetches the build it takes instead of making it; it builds one
 // itself only when no one serves it (or the index lacks its key). Clang has none: its build is
 // 24 MB to fetch compressed, and a device makes it in about that time.
-export const TOOL_BUILD_MIN_BYTES = 512 * 1024
 export const TOOL_BUILDS_DIR = 'tool-builds'
 
 /** The image's tool-builds index (tool-builds.json), checked, or null when it has none. */
@@ -283,56 +239,26 @@ function storedShell(cas: Cas, dir: string) {
   })
 }
 
-/** The stored program of a starter package that stops where it waits (`job` in starter-packages.ts), or null. */
-export async function starterContinuation(cas: Cas, { job }: import('./starter-packages.ts').StarterPackage) {
-  const files = job === undefined ? null : toolJobFiles(job)
-  if (job === undefined || files === null) return null
-  return cached(cas, `continuation:${job}`, async () =>
-    putWasmContinuationProgram(cas, readContinuationFile(JSON.parse(readFileSync(files.json, 'utf8')), new Uint8Array(readFileSync(files.wasm)), job), 'public'))
-}
-
 /**
- * Package the directly-compiled core coding WASI tools (`@chronolog/wasm-os-tools`: js, node, oxc,
- * fd, rg, tree-sitter, wasm-tools, wcc, zk, chronolog-tools) directly into the default OS image,
- * each of TOOL_BUILD_MIN_BYTES or more pinning its prebuilt build
- * (`toolBuilds`, the image's tool-builds index): pins only, nothing is built or stored here.
+ * The coding tools of `@chronolog/wasm-os-tools` (DEFAULT_CODING_STARTERS) that are installed, as packages of
+ * the default OS image, the large ones with the pin of their build (`toolBuilds`, the image's tool-builds index).
  */
-async function defaultCodingPackages(cas: Cas, { toolBuilds = null }: { toolBuilds?: ToolBuildsIndex | null } = {}) {
-  const out: PackageRefs = {}
-  const blobs: Map<string, { ref: CasRef, limits: ReturnType<typeof commandLimits>, builds: Record<string, string> | null }> = new Map()
-  const libs: Map<string, CasRef | null> = new Map()
-  for (const name of DEFAULT_CODING_STARTERS) {
-    const spec = STARTER_PACKAGES[name]
-    if (!spec?.wasmPath || !existsSync(spec.wasmPath)) continue
-    if (!blobs.has(spec.wasmPath)) {
-      const bytes = new Uint8Array(readFileSync(spec.wasmPath))
-      const limits = { ...commandLimits(bytes), ...spec.limits }
-      const builds = bytes.byteLength >= TOOL_BUILD_MIN_BYTES
-        ? await pinnedWasiToolBuilds(toolBuilds, bytes, { maxMemoryBytes: limits.maxMemoryBytes })
-        : null
-      blobs.set(spec.wasmPath, { ref: casRef((await putBlobDag(cas, bytes, 'public')).hash), limits, builds })
-    }
-    if (spec.libZipPath && existsSync(spec.libZipPath) && !libs.has(spec.libZipPath)) {
-      const entries = extractZipEntries(new Uint8Array(readFileSync(spec.libZipPath)))
-      libs.set(spec.libZipPath, Object.keys(entries).length > 0 ? (await putTreeDag(cas, entries, 'public')).ref : null)
-    }
-  }
-  await Promise.all(DEFAULT_CODING_STARTERS.map(async name => {
-    const spec = STARTER_PACKAGES[name]
-    if (!spec?.wasmPath || !existsSync(spec.wasmPath)) return
-    const { ref, limits, builds } = (blobs.get(spec.wasmPath) as NonNullable<ReturnType<typeof blobs.get>>)
-    const libRoot = spec.libZipPath ? (libs.get(spec.libZipPath) ?? null) : null
-    out[name] = (await putWasiToolPackage(cas, {
-      name, version: spec.version ?? '0.1.0', wasmRef: ref, binName: name, libRoot,
-      description: spec.description, limits, builds, continuation: await starterContinuation(cas, spec),
-    })).ref
-  }))
-  return out
+async function defaultCodingPackages(cas: Cas, { toolBuilds = null }: { toolBuilds?: ToolBuildsIndex | null } = {}): Promise<PackageRefs> {
+  const putStarter = starterPackager(cas, { builds: { index: toolBuilds } })
+  const specs = DEFAULT_CODING_STARTERS.flatMap(name => STARTER_PACKAGES[name] ?? []).filter(spec => existsSync(spec.wasmPath))
+  return Object.fromEntries(await Promise.all(specs.map(async spec => [spec.name, (await putStarter(spec)).ref] as const)))
 }
 
 let memoShippedCatalogue: ReturnType<typeof checkNixCatalogue> | null = null
 const shippedNixCatalogue = () => memoShippedCatalogue ??= checkNixCatalogue(JSON.parse(readFileSync(resolve(import.meta.dirname, 'nix-catalogue.json'), 'utf8')))
 
+/**
+ * The preinstalled nixpkgs commands (preinstalled.json of `@chronolog/wasm-os-nixpkgs`), the
+ * image's Python (python.json) and its C/C++ toolchain (clang.json), stored in `cas`, as
+ * `{ command: pkgRef }`. An OS without its image is an error: install the companion package, pass
+ * `packages`, or create it from an image root (`createOs({ image })`). `dir` is the image's
+ * directory (PREINSTALLED_DIR).
+ */
 export function preinstalledPackages(cas: Cas, { dir = PREINSTALLED_DIR }: ImageDir = {}): Promise<PackageRefs> {
   return cached(cas, `packages:${dir}`, async () => {
     requireImageFiles(dir)
@@ -742,6 +668,8 @@ function imageIndexes() {
 }
 
 export type OsImageDigestOptions = InstallOsHostOptions & { image?: CasRef | null, jobs?: JobChanges }
+const sourcePath = (file: string) => resolve(import.meta.dirname, file.endsWith('.mjs') ? file.slice(0, -4) + SELF_EXT : file)
+
 /**
  * The `image` digest (`{ query: 'image' }` on `os/<name>`) of an OS that `createOs` or `upgradeOs`
  * binds with these options: the SHA-256 of what decides its packages, descriptors and reducer (the
@@ -750,8 +678,6 @@ export type OsImageDigestOptions = InstallOsHostOptions & { image?: CasRef | nul
  * device checks it on every open. Equal options on equal files give equal digests everywhere. With
  * `image` (an OS image root ref) the root stands for the image, the shell and the indexes.
  */
-const sourcePath = (file: string) => resolve(import.meta.dirname, file.endsWith('.mjs') ? file.slice(0, -4) + SELF_EXT : file)
-
 export function osImageDigest({ packages, shellWasmBytes = null, image = null, maxFuel, maxMemoryBytes, jobs = {} }: OsImageDigestOptions = {}) {
   return sha256(canonicalJson({
     format: 'chronolog-os-image/v1',

@@ -17,7 +17,8 @@ enum { HOST_SHARED = 1, HOST_EXCLUSIVE = 2, HOST_UNLOCK = 8, HOST_ASK = 16 };
 #define RECORDS 256
 #define LAST INT64_MAX
 
-/* `fd`: the descriptor that holds the file for the process. `last` is the last byte. */
+/* `fd`: the descriptor that holds the file for the process. `last` is the last byte. All threads have them: changed with
+ * the library's lock, which nobody keeps while it waits for the file. */
 static struct record { dev_t dev; ino_t ino; int fd, write; off_t first, last; } records[RECORDS];
 static int count;
 
@@ -26,20 +27,15 @@ static int fail(int error) {
   return -1;
 }
 
-/* A host lock; with `wait`, until it can be had or a handler ran. */
-static int hold(int fd, int operation, int wait) {
-  for (;;) {
-    int rc = __chronolog_ext_fd_lock(fd, operation);
-    if (rc != EAGAIN || !wait) return rc;
-    /* The others get to go on, and it is asked again once they wait or time has passed. */
-    if (nanosleep(&(struct timespec){.tv_nsec = 10000000}, NULL) < 0) return errno;
-  }
-}
+/* Between two attempts at a lock that another has: the others get to go on, and it is asked again once they wait or time has
+ * passed. An errno if a handler ran. */
+static int rest(void) { return nanosleep(&(struct timespec){.tv_nsec = 10000000}, NULL) < 0 ? errno : 0; }
 
 int flock(int fd, int operation) {
   int kind = operation & ~LOCK_NB;
   if (kind != LOCK_SH && kind != LOCK_EX && kind != LOCK_UN) return fail(EINVAL);
-  int rc = hold(fd, kind == LOCK_SH ? HOST_SHARED : kind == LOCK_EX ? HOST_EXCLUSIVE : HOST_UNLOCK, !(operation & LOCK_NB));
+  int asks = kind == LOCK_SH ? HOST_SHARED : kind == LOCK_EX ? HOST_EXCLUSIVE : HOST_UNLOCK, rc;
+  while ((rc = __chronolog_ext_fd_lock(fd, asks)) == EAGAIN && !(operation & LOCK_NB)) if ((rc = rest())) break;
   return rc ? fail(rc) : 0;
 }
 
@@ -55,6 +51,32 @@ static int strongest(const struct record *all, int n, const struct stat *st, int
     kind = HOST_SHARED;
   }
   return kind;
+}
+
+/* Gives the process a lock of this type on the bytes from `first` to `last`, or takes it away: 0 or an errno, EAGAIN if another
+ * process has the file. Without the library's lock the ranges could be another thread's by the time they are put down. */
+static int change(int fd, int type, const struct stat *st, off_t first, off_t last) {
+  int holder = fd, held = strongest(records, count, st, &holder);
+  /* The ranges as they will be: what overlaps gives way, and may be cut in two. */
+  static struct record next[RECORDS + 2];
+  int n = 0;
+  for (int i = 0; i < count; i++) {
+    struct record r = records[i];
+    if (!same(&r, st) || r.last < first || r.first > last) { next[n++] = r; continue; }
+    if (r.first < first) { next[n] = r; next[n++].last = first - 1; }
+    if (r.last > last && n < RECORDS + 1) { next[n] = r; next[n++].first = last + 1; }
+    if (n > RECORDS) return ENOLCK;
+  }
+  if (type != F_UNLCK) next[n++] = (struct record){st->st_dev, st->st_ino, holder, type == F_WRLCK, first, last};
+  if (n > RECORDS) return ENOLCK;
+  int wants = strongest(next, n, st, NULL);
+  if (wants != held) {
+    int rc = __chronolog_ext_fd_lock(holder, wants ? wants : HOST_UNLOCK);
+    if (rc) return rc;
+  }
+  memcpy(records, next, (size_t)n * sizeof *records);
+  count = n;
+  return 0;
 }
 
 /* F_GETLK, F_SETLK and F_SETLKW (process.c's fcntl). */
@@ -74,11 +96,13 @@ int __chronolog_record_lock(int fd, int cmd, struct flock *lock) {
   if (!lock->l_len) last = LAST;
   if (first < 0) return fail(EINVAL);
 
-  int holder = fd, held = strongest(records, count, &st, &holder);
   if (cmd == F_GETLK) {
     if (lock->l_type == F_UNLCK) return fail(EINVAL);
-    int asks = lock->l_type == F_WRLCK ? HOST_EXCLUSIVE : HOST_SHARED;
+    int asks = lock->l_type == F_WRLCK ? HOST_EXCLUSIVE : HOST_SHARED, holder = fd;
+    __chronolog_lock();
+    strongest(records, count, &st, &holder);
     int rc = __chronolog_ext_fd_lock(holder, HOST_ASK | asks);
+    __chronolog_unlock();
     if (!rc) { lock->l_type = F_UNLCK; return 0; }
     if (rc != EAGAIN) return fail(rc);
     /* Who holds it, and what of it, is not known. */
@@ -86,36 +110,28 @@ int __chronolog_record_lock(int fd, int cmd, struct flock *lock) {
     return 0;
   }
 
-  /* The ranges as they will be: what overlaps gives way, and may be cut in two. */
-  static struct record next[RECORDS + 2];
-  int n = 0;
-  for (int i = 0; i < count; i++) {
-    struct record r = records[i];
-    if (!same(&r, &st) || r.last < first || r.first > last) { next[n++] = r; continue; }
-    if (r.first < first) { next[n] = r; next[n++].last = first - 1; }
-    if (r.last > last && n < RECORDS + 1) { next[n] = r; next[n++].first = last + 1; }
-    if (n > RECORDS) return fail(ENOLCK);
+  for (;;) {
+    __chronolog_lock();
+    int rc = change(fd, lock->l_type, &st, first, last);
+    __chronolog_unlock();
+    /* What this process has may be otherwise after the wait, so it begins anew */
+    if (rc == EAGAIN && cmd == F_SETLKW && !(rc = rest())) continue;
+    return rc ? fail(rc) : 0;
   }
-  if (lock->l_type != F_UNLCK) next[n++] = (struct record){st.st_dev, st.st_ino, holder, lock->l_type == F_WRLCK, first, last};
-  if (n > RECORDS) return fail(ENOLCK);
-  int wants = strongest(next, n, &st, NULL);
-  if (wants != held) {
-    int rc = hold(holder, wants ? wants : HOST_UNLOCK, cmd == F_SETLKW);
-    if (rc) return fail(rc);
-  }
-  memcpy(records, next, (size_t)n * sizeof *records);
-  count = n;
-  return 0;
 }
 
 /* As POSIX has it: closing any descriptor of a file gives up the process's locks on it. */
 void __chronolog_locks_close(int fd) {
   struct stat st;
   int holder = fd, n = 0;
-  if (!count || fstat(fd, &st) < 0 || !strongest(records, count, &st, &holder)) return;
-  __chronolog_ext_fd_lock(holder, HOST_UNLOCK);
-  for (int i = 0; i < count; i++) if (!same(&records[i], &st)) records[n++] = records[i];
-  count = n;
+  if (!count || fstat(fd, &st) < 0) return;
+  __chronolog_lock();
+  if (strongest(records, count, &st, &holder)) {
+    __chronolog_ext_fd_lock(holder, HOST_UNLOCK);
+    for (int i = 0; i < count; i++) if (!same(&records[i], &st)) records[n++] = records[i];
+    count = n;
+  }
+  __chronolog_unlock();
 }
 
 /* A forked child has none of its parent's record locks. */

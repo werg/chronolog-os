@@ -54,7 +54,6 @@ export const SHELL_BUILTINS = Object.freeze([
 ])
 
 const HELP_FLAGS = new Set(['-h', '--help', '-V', '--version', 'help'])
-const NPM_NETWORK_SUBCMDS = new Set(['install', 'i', 'add'])
 const GIT_NETWORK_SUBCMDS = new Set(['clone', 'fetch', 'push'])
 const SQLITE_FLAGS_WITH_ARG = new Set(['-cmd', '-init', '-separator', '-newline', '-nullvalue', '-pagecache', '-lookaside', '-mmap', '-vfs', '-nonce', '-A'])
 
@@ -99,12 +98,19 @@ export function commandNames(line: string): string[] {
   // Arithmetic expansion `$((...))` without command substitution contains expressions, never commands; strip it while keeping the surrounding word.
   const cleaned = line.replace(/\$\(\((?:[^()$]|\$(?!\()|\((?:[^()$]|\$(?!\())*\))*\)\)/gu, '$0')
   // A word with its quotes, a comment, or an operator. After `<` and `>` stands a file, no command
-  const parts = cleaned.matchAll(/(?<file>[0-9&]*(?:<<<|<<-?|>>|>\||<>|[<>])&?\s*(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\|&;()<>])*)|(?<word>(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\|&;()<>])+)|(?<end>[|&;()\n]+)/gsu)
+  const part = /(?<file>[0-9&]*(?:<<<|<<-?|>>|>\||<>|[<>])&?\s*(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\|&;()<>])*)|(?<word>(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\|&;()<>])+)|(?<end>[|&;()\n]+)/gsu
   let start = true
-  for (const { groups } of parts) {
+  for (let found = part.exec(cleaned); found; found = part.exec(cleaned)) {
+    const { groups } = found
     if (groups?.end !== undefined) start = true
     const word = groups?.word
-    if (word?.startsWith('#')) break
+    if (word?.startsWith('#')) {
+      // To the end of its line, whatever quotes are in it
+      const end = cleaned.indexOf('\n', found.index)
+      if (end < 0) break
+      part.lastIndex = end
+      continue
+    }
     if (word === undefined || !start) continue
     if (/^[A-Za-z_][A-Za-z0-9_]*\+?=/u.test(word) || BEFORE_COMMAND.has(word)) continue
     start = false
@@ -118,9 +124,9 @@ export function commandNames(line: string): string[] {
  * Decide whether a shell command line should execute as an instant one-shot reducer run or as a
  * resumable external-effect `procs` job (`os/<name> exec`).
  *
- * Pure/offline invocations of dual-mode tools (`npm --help`, `npm run`, `npm test`, `curl --help`,
- * local `git status`/`commit`/`diff`) stay on the fast `oneshot` lane, while network-bearing
- * invocations (`curl https://...`, `wget ...`, `npm install ...`, `git clone https://...`) and
+ * Pure/offline invocations of dual-mode tools (`npm --help`, `curl --help`, local
+ * `git status`/`commit`/`diff`) stay on the fast `oneshot` lane, while network-bearing
+ * invocations (`curl https://...`, `wget ...`, `git clone https://...`), Node.js with its tools and
  * interactive/long-running jobs route cleanly to the pausable `procs` lane.
  *
  * On an image whose shell is a job too (`sh`), a line that needs the shell runs live as well when one of its commands is a
@@ -178,22 +184,6 @@ export function classifyEffectCommand(line: string, availableJobs: Set<string> |
   if (NODE_IMAGE_JOBS.has(prog) && jobs.has('npx') && jobs.has(prog)) {
     if (isHelpOnly) return { mode: 'oneshot', effects: [], program: prog, argv, reason: null }
     return { mode: 'job', effects: ['tty', 'http', 'compute'], program: prog, argv, reason: `${prog} runs on the terminal and can ask for the network.` }
-  }
-
-  // `npm install|i|add ...` -> external HTTP job; `npm --help`, `npm init`, `npm run`, `npm test`, `npm ls` stay oneshot.
-  if (prog === 'npm') {
-    const sub = rest[0] ?? ''
-    const hasHelp = rest.some(arg => HELP_FLAGS.has(arg))
-    if (NPM_NETWORK_SUBCMDS.has(sub) && !hasHelp && jobs.has('npm')) {
-      return {
-        mode: 'job',
-        effects: ['http', 'compute'],
-        program: 'npm',
-        argv,
-        reason: 'npm install uses the network.',
-      }
-    }
-    return { mode: 'oneshot', effects: [], program: prog, argv, reason: null }
   }
 
   // `curl` / `wget` with a target -> external HTTP job; `--help` stays oneshot.

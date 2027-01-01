@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: os
           persist-credentials: false
@@ -34,22 +34,21 @@ jobs:
           if [ "$EVENT" = schedule ]; then ref=main
           elif [ -n "$REQUESTED" ]; then ref="$REQUESTED"
           else
-            ver="$(jq -er '.dependencies["@chronolog/peer-session"]' os/package.json)"
             url="$(jq -er '.packages["node_modules/@chronolog/peer-session"].resolved' os/package-lock.json)"
             ref="$(curl -fsSL "$url" | tar -xOzf - package/provenance.json | jq -er '.source | select(test("^[0-9a-f]{40}$"))')"
           fi
           case "$ref" in ''|-*|*[!A-Za-z0-9._/-]*) echo "Invalid upstream revision: $ref" >&2; exit 1 ;; esac
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: werg/chronolog
           ref: ${{ steps.upstream.outputs.ref }}
           path: chronolog
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: chronolog/package.json
       # Packing reads Cargo offline for the notices of every crate the packages are built of

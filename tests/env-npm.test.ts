@@ -2,9 +2,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 import { pack } from 'tar-stream'
-import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
+import { ContentAddressedStore, decodePackageNode, MemoryBytesStore, parseCasRef } from '@chronolog/peer-session/kernel'
+import { starterPackager, STARTER_PACKAGES } from '../packages/wasm-os/src/packages.ts'
+import { commandLimits } from '../packages/wasm-os/src/preinstalled.ts'
+import { TOOL_BUILDS_FORMAT, toolBuildKey } from '../packages/wasm-os/src/wasi-package.ts'
 import { seedStandardModules } from '@chronolog/materializer'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.ts'
@@ -69,6 +73,34 @@ test('a shared import map locks a cyclic graph, reuses aliases and satisfies lat
   assert.ok([...reads.values()].every(n => n === 1))
   const reordered = Object.fromEntries(Object.entries(packages).reverse())
   assert.deepEqual(JSON.parse(JSON.stringify(lock)), await lockEnv({ format, packages: reordered }, { cas: store(), fetchFn }))
+})
+
+test('a locked starter has the limits, library and job program that an installed one has', async () => {
+  const cas = store()
+  const lock = await lockEnv({ format, packages: { node: 'starter:node', wcc: 'starter:wcc' } }, { cas })
+  const put = starterPackager(cas)
+  for (const name of ['node', 'wcc']) assert.equal(present(lock.packages[name]).ref, (await put(present(STARTER_PACKAGES[name]), name)).ref)
+  const tool = async (name: string) => present(decodePackageNode(present(await cas.get(parseCasRef(present(lock.packages[name]).ref), 'public')).bytes).tool)
+  assert.ok((await tool('node')).limits)
+  assert.ok((await tool('wcc')).libRoot)
+})
+
+test('a starter of an OS image has the limits of a command and the pin of its build', async () => {
+  const cas = store()
+  const toolOf = async (ref: string) => present(decodePackageNode(present(await cas.get(parseCasRef(ref), 'public')).bytes).tool)
+  const js = present(STARTER_PACKAGES.js), fd = present(STARTER_PACKAGES.fd)
+  const key = toolBuildKey(new Uint8Array(readFileSync(js.wasmPath)), present(js.limits).maxMemoryBytes)
+  const root = 'ab'.repeat(32)
+  const put = starterPackager(cas, { builds: { index: { format: TOOL_BUILDS_FORMAT, dir: 'tool-builds', programs: { [key]: { root } } } } })
+  const tool = await toolOf((await put(js)).ref)
+  assert.deepEqual(tool.builds, { [key]: `cas:sha256-${root}` })
+  assert.equal(present(tool.limits).maxMemoryBytes, present(js.limits).maxMemoryBytes)
+  const leaf = await toolOf((await put(fd)).ref)
+  assert.deepEqual(leaf.limits, commandLimits(new Uint8Array(readFileSync(fd.wasmPath))))
+  assert.equal(leaf.builds, undefined, 'the index has none for it')
+  const plain = starterPackager(cas)
+  assert.equal((await toolOf((await plain(js)).ref)).builds, undefined)
+  assert.equal((await toolOf((await plain(fd)).ref)).limits, undefined)
 })
 
 test('a remote dependency runs through QuickJS from a transferred lock without another fetch', async t => {

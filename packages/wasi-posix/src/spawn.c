@@ -128,8 +128,9 @@ static int aside(int fd, int above) {
   return moved;
 }
 
-/* `pid` is NULL for exec: the program takes this process's place instead of starting beside it. */
-static int spawn_in(char *path, pid_t *restrict pid, const char *command, const posix_spawn_file_actions_t *fa,
+/* `pid` is NULL for exec: the program takes this process's place instead of starting beside it. How many children there may be
+ * the runtime says, before one runs: EAGAIN. */
+static int spawn_in(char *path, unsigned char *state, pid_t *restrict pid, const char *command, const posix_spawn_file_actions_t *fa,
                     const posix_spawnattr_t *restrict attr, char *const argv[], char *const envp[]) {
   if (!*command) return ENOENT;
   if (strlen(command) >= PATH_MAX) return ENAMETOOLONG;
@@ -138,8 +139,6 @@ static int spawn_in(char *path, pid_t *restrict pid, const char *command, const 
   if (*command == '/') rc = __chronolog_command_path(command, path, PATH_MAX);
   else strcpy(path, command);
   if (rc) return rc;
-  /* Every child stays waitable: refuse one the child table cannot hold, before it runs. */
-  if (pid && !__chronolog_child_room()) return EAGAIN;
   /* There are no user IDs and no schedulers to set. */
   if (flags & (POSIX_SPAWN_SETSCHEDPARAM | POSIX_SPAWN_SETSCHEDULER)) return ENOTSUP;
   if (flags & POSIX_SPAWN_SETPGROUP && attr->__pgrp < 0) return EINVAL;
@@ -148,8 +147,7 @@ static int spawn_in(char *path, pid_t *restrict pid, const char *command, const 
   int count = 0, opened[64], open_count = 0, dir = AT_FDCWD;
   /* As in glibc and musl, closing a descriptor the child does not have (never open, or closed by
    * an earlier action) is no error: such a close is left out of the actions the host runs. */
-  static unsigned char state[TRACKED_FDS];
-  memset(state, FD_UNKNOWN, sizeof state);
+  memset(state, FD_UNKNOWN, TRACKED_FDS);
   for (char *const *a = argv; *a; a++) if ((rc = append(&args, *a, strlen(*a) + 1))) goto done;
   for (char *const *e = envp ? envp : environ; e && *e; e++) {
     if (!strchr(*e, '=') || **e == '=') { rc = EINVAL; goto done; }
@@ -202,10 +200,7 @@ static int spawn_in(char *path, pid_t *restrict pid, const char *command, const 
   else {
     int32_t child = 0;
     rc = __chronolog_ext_spawn(path, strlen(path), args.data ? args.data : "", args.len, actions, (size_t)count, &child);
-    if (!rc) {
-      __chronolog_child_add(child);
-      *pid = child;
-    }
+    if (!rc) *pid = child;
   }
 done:
   for (int i = 0; i < open_count; i++) close(opened[i]);
@@ -215,12 +210,13 @@ done:
   return rc;
 }
 
-/* The path's buffer is on the heap: a child may be spawned from deep in a program's stack (a signal handler, a nested popen). */
+/* The path's buffer, and the child's descriptors after it, are on the heap: a child may be spawned from deep in a program's stack
+ * (a signal handler, a nested popen). */
 static int spawn(pid_t *restrict pid, const char *command, const posix_spawn_file_actions_t *fa,
                  const posix_spawnattr_t *restrict attr, char *const argv[], char *const envp[]) {
-  char *path = malloc(PATH_MAX);
+  char *path = malloc(PATH_MAX + TRACKED_FDS);
   if (!path) return ENOMEM;
-  int rc = spawn_in(path, pid, command, fa, attr, argv, envp);
+  int rc = spawn_in(path, (unsigned char *)path + PATH_MAX, pid, command, fa, attr, argv, envp);
   free(path);
   return rc;
 }

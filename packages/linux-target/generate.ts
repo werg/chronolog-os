@@ -244,7 +244,7 @@ function generateGoTable(table: SyscallTable): string {
         : sc.status === 'refused'
           ? 'SyscallRefused'
           : 'SyscallEnosys'
-    const errnoNum = sc.refusalErrno ? LINUX_ERRNO[sc.refusalErrno] : 0
+    const errnoNum = sc.refusalErrno ? LINUX_ERRNO[sc.refusalErrno] : sc.status === 'implemented' ? 0 : LINUX_ERRNO.ENOSYS
     lines.push(
       `\tSYS_${sc.name.toUpperCase()}: {Nr: ${sc.nr}, Name: "${sc.name}", Status: ${goStatus}, Errno: ${errnoNum}},`,
     )

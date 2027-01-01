@@ -6,7 +6,7 @@ import binaryen from 'binaryen'
 import { admitPrincipal, createLog, createLogIdentity, generateEpochKey, groupEpoch, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.ts'
-import { installWasiToolPackage } from '../packages/wasm-os/src/os-browser.ts'
+import { installOsPackage } from '../packages/wasm-os/src/os-browser.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 import { quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
@@ -50,7 +50,8 @@ function secretProgram() {
 
 test('a program installed on a private page runs for its members, and none of it is public', async t => {
   const { app, bob } = await privatePage(t)
-  const { ref, wasmRef } = await installWasiToolPackage(app, { name: 'secret', bytes: secretProgram(), osTopic: 'os/dev' })
+  const { ref, wasmRef } = await installOsPackage(app, { name: 'dev', pkgName: 'secret', wasmBytes: secretProgram() })
+  assert.ok(wasmRef)
   assert.equal((await runOnOs(app, { name: 'dev', cmd: 'secret' })).result?.stdout, SECRET)
   await app.sync()
   const other = await bob()
@@ -58,4 +59,5 @@ test('a program installed on a private page runs for its members, and none of it
   for (const each of [app, other]) {
     for (const part of [ref, wasmRef]) assert.equal(await each.cas.get(part.slice(11), 'public'), null, 'not in the open')
   }
+  await assert.rejects(installOsPackage(app, { name: 'dev', pkgName: 'broken', wasmBytes: Uint8Array.of(1, 2, 3) }), (error: { code?: string }) => /^WASM_/u.test(error.code ?? ''))
 })

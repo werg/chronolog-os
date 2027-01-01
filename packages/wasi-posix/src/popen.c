@@ -12,9 +12,11 @@
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include "internal.h"
 
 struct stream {
   FILE *file;
+  int fd;          /* its own: fileno would wait for a thread that reads the stream */
   pid_t pid;       /* the finished child; 0 when the shell could not run (status 127) */
   int input;       /* writing: the pipe end the command will read */
   char *command;   /* writing: run in pclose */
@@ -33,10 +35,12 @@ static int run_shell(const char *command, posix_spawn_file_actions_t *fa, pid_t 
   char *argv[] = {"sh", "-c", (char *)command, NULL};
   /* No other stream reaches the command: neither its own end nor, for a pending writing
    * stream, the read end its command will take in pclose. */
+  __chronolog_lock();
   for (struct stream *s = streams; s; s = s->next) {
-    posix_spawn_file_actions_addclose(fa, fileno(s->file));
+    posix_spawn_file_actions_addclose(fa, s->fd);
     if (s->command) posix_spawn_file_actions_addclose(fa, s->input);
   }
+  __chronolog_unlock();
   extern char **environ;
   return posix_spawn(pid, _PATH_BSHELL, fa, NULL, argv, environ);
 }
@@ -118,8 +122,11 @@ FILE *popen(const char *command, const char *mode) {
     s->input = fds[0];
     if (!(s->command = strdup(command)) || !(s->file = fdopen(fds[1], "w"))) { rc = errno; goto fail; }
   }
+  s->fd = fileno(s->file);
+  __chronolog_lock();
   s->next = streams;
   streams = s;
+  __chronolog_unlock();
   return s->file;
 fail:
   if (reading) close(fds[0]);
@@ -132,9 +139,11 @@ fail:
 
 int pclose(FILE *file) {
   struct stream **at = &streams, *s;
+  __chronolog_lock();
   while ((s = *at) && s->file != file) at = &s->next;
+  if (s) *at = s->next;
+  __chronolog_unlock();
   if (!s) { errno = EINVAL; return -1; }
-  *at = s->next;
   int rc = 0;
   if (s->command) {
     fclose(file);

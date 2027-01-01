@@ -1031,7 +1031,12 @@ impl Shell {
                 };
                 if let Some(number) = ended { return self.wait_job(number, stdin, stdout, stderr); }
                 if !runs { return 127; }
-                if !sdk::sleep(step, true) || self.ctl.interrupted.get() || sdk::pending(SIGINT) { return 128 + SIGINT; }
+                let slept = sdk::sleep(step, true);
+                // As `wait_job`: the trap runs, and the status says which signal it was
+                let taken = self.take_signals(stdin, stdout, stderr);
+                if self.ctl.interrupted.get() || sdk::pending(SIGINT) { return 128 + SIGINT; }
+                if let Some(number) = taken { return 128 + number; }
+                if !slept { return 128 + SIGINT; }
                 step = f64::min(step * 1.5, 0.1);
             }
         }

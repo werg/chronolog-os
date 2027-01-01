@@ -68,4 +68,7 @@ test('a key that is no placeholder is told', async () => {
   const { placeholder } = await keepSecret(memoryVault(), KEY, [API], 'x-api-key')
   assert.deepEqual(exposedIn([['Authorization', `Bearer ${KEY}`], ['x-api-key', placeholder], ['accept', 'text/html, application/json'], ['x-goog-api-key', 'AIzaSyA1234567890']]),
     [{ header: 'Authorization', value: KEY }, { header: 'x-goog-api-key', value: 'AIzaSyA1234567890' }])
+  const basic = (secret: string) => ['Authorization', `Basic ${btoa('me:' + secret)}`] as const
+  assert.deepEqual(exposedIn([basic(placeholder)]), [], 'a placeholder within Basic')
+  assert.deepEqual(exposedIn([basic(KEY)]).map(({ header }) => header), ['Authorization'])
 })

@@ -422,9 +422,16 @@ impl Builder {
                 }
             }
             let kept = self.kept_at(&output.path);
-            let mut file = BufWriter::new(File::create(&kept).map_err(told(&kept))?);
-            nar::pack(path, &mut |bytes| file.write_all(bytes), &|path, _| os::is_executable(path))?;
-            file.flush().map_err(told(&kept))?;
+            // It has its name once it is whole: a part of it would be taken for the output by the next run
+            let part = PathBuf::from(format!("{}.part", kept.display()));
+            let written = (|| -> Result<(), String> {
+                let mut file = BufWriter::new(File::create(&part).map_err(told(&part))?);
+                nar::pack(path, &mut |bytes| file.write_all(bytes), &|path, _| os::is_executable(path))?;
+                file.flush().map_err(told(&part))?;
+                fs::rename(&part, &kept).map_err(told(&kept))
+            })();
+            if written.is_err() { let _ = fs::remove_file(&part); }
+            written?;
         }
         println!("{} {name}", if drv.is_fixed() { "fetched" } else { "built" });
         Ok(None)

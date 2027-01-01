@@ -101,15 +101,22 @@ export function installDesktopBridge() {
       else if (told[kind]) adapter?.[kind]?.(told[kind])
     } catch {}
   }
-  let timer: ReturnType<typeof setTimeout> | undefined, revision = 0, composing = false
+  let timer: ReturnType<typeof setTimeout> | undefined, revision = 0, settledRevision = -1, composing = false
+  let lastPreview: { observed: string, bytes: Uint8Array, mediaType: string } | null = null
   const pointers = new Set<number>()
   // Runs an app sends to its window's kernel process (a notebook), by request id.
   const kernelCalls = new Map<string, { resolve: (value: unknown) => void, reject: (reason?: unknown) => void, onProgress?: (progress: unknown) => void }>()
   let kernelSequence = 0
   // Framework signals delimit possible edits. The adapter decides which
   // observable facts matter, so blinking cursors need not prevent a rest.
-  async function rest() {
+  async function rest(alreadySettled = false) {
     if (!adapter?.observe) return null
+    if (alreadySettled && !pointers.size && !composing) {
+      const value = await adapter.observe()
+      if (typeof value !== 'string') throw Error('The app did not supply a stable observation.')
+      const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
+      return Array.from(new Uint8Array(hash), x => x.toString(16).padStart(2, '0')).join('')
+    }
     let previous: string | undefined
     for (let i = 0; i < 16; i++) {
       if (pointers.size || composing) throw Error('Finish the current interaction first.')
@@ -136,10 +143,18 @@ export function installDesktopBridge() {
   }
   // A small picture of the app for others' summaries: what `adapter.preview()` returns (a canvas,
   // or `{ bytes, mediaType }`), as WebP within 16 KiB. Optional; a failure only drops the picture.
-  async function preview() {
+  // The same observed state has the same picture; any other state, or one the app cannot
+  // observe, is drawn again, as nobody can tell which save of a quick series is the last.
+  async function preview(observed: string | null) {
     if (typeof adapter?.preview !== 'function') return null
+    if (observed && lastPreview?.observed === observed) return { bytes: new Uint8Array(lastPreview.bytes), mediaType: lastPreview.mediaType }
+    const drawn = await drawPreview(adapter)
+    lastPreview = drawn && observed ? { observed, bytes: new Uint8Array(drawn.bytes), mediaType: drawn.mediaType } : null
+    return drawn
+  }
+  async function drawPreview(app: DesktopBridgeAdapter): Promise<{ bytes: Uint8Array<ArrayBuffer>, mediaType: string } | null> {
     try {
-      const value = await adapter.preview()
+      const value = await app.preview?.()
       if (value && typeof value === 'object' && 'bytes' in value && 'mediaType' in value) {
         const v = value as { bytes: unknown, mediaType: unknown }
         if (v.bytes instanceof Uint8Array && v.bytes.length <= 16384 && typeof v.mediaType === 'string' && /^image\//.test(v.mediaType))
@@ -174,8 +189,12 @@ export function installDesktopBridge() {
     revision++
     dirty = true
     clearTimeout(timer)
+    const rev = revision
     timer = setTimeout(() => {
-      if (dirty && !running) send({ type: 'changed' })
+      if (dirty && !running) {
+        if (revision === rev) settledRevision = rev
+        send({ type: 'changed' })
+      }
     }, 150)
   }
   const bridge: DesktopBridgeApi = Object.freeze({
@@ -283,7 +302,7 @@ export function installDesktopBridge() {
         send({ id, restored: true, ...(observed && {observed}) })
       } else {
         const before = revision
-        const observed = await rest()
+        const observed = await rest(settledRevision === before)
         const value = await adapter.save()
         if (adapter.observe && before !== revision) throw Error('Waiting for the next settled change.')
         if (!(value instanceof Uint8Array) || !value.length || value.length > 32 * 1024 * 1024)
@@ -291,7 +310,7 @@ export function installDesktopBridge() {
         // Never detach a guest heap or transfer memory outside the returned view.
         const payload = new Uint8Array(value)
         const label = String(adapter.label?.() || document.title).slice(0, 100)
-        const picture = await preview()
+        const picture = await preview(observed)
         send({ id, label, bytes: payload, ...((adapter.describe || observed) && {action: {...description(), observed}}), ...(picture && { preview: picture }) },
           [payload.buffer, ...(picture ? [picture.bytes.buffer] : [])])
       }

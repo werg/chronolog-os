@@ -6,8 +6,7 @@
 //! - Signed `chronolog/registry` channels (inspired by GNU Guix Channels + Nix Flakes)
 
 import { createHash } from 'node:crypto'
-import { inflateRawSync } from 'node:zlib'
-import { casRef, decodePackageNode, parseCasRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
+import { decodePackageNode, parseCasRef, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { pythonPackages, putPythonLibraries, putWheelFiles } from './python-libs.ts'
 import { assertMount } from './converge.ts'
 import { applyEnv as applyLock } from './converge.ts'
@@ -16,8 +15,10 @@ import { nixSpecAttr } from './nix-catalogue.ts'
 import { networkAccess } from './network.ts'
 import type { NetworkAccess } from './network.ts'
 export { diffEnv, mergeLocks } from './converge.ts'
-import { readStarterPackageBytes, STARTER_PACKAGES } from './packages.ts'
-import { putWasiToolPackage } from './registry.ts'
+import { starterPackager, STARTER_PACKAGES } from './packages.ts'
+import { extractZipEntries } from './zip.ts'
+
+export { extractZipEntries, ZIP_MAX_BYTES } from './zip.ts'
 
 import type { ContentAddressedStore } from '@chronolog/peer-session/kernel'
 import type { OciMirrors } from './oci.ts'
@@ -78,11 +79,6 @@ export interface EnvLock {
   policy?: EnvPolicy
   mergePolicy?: boolean
   manifestDigest?: string // the manifest it was made from (`envDigest`), for the CLI to tell a stale lock
-}
-
-function validZipMember(name: string) {
-  return name.length <= 512 && !/[\\\0]/u.test(name) &&
-    name.split('/').every(part => part && part !== '.' && part !== '..' && part !== '__proto__')
 }
 
 export const ENV_MANIFEST_FORMAT = 'chronolog-env/v1'
@@ -178,74 +174,12 @@ function sha256Hex(bytes: Uint8Array) {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
-/**
- * Minimal deterministic ZIP reader (zero external dependencies) for unpacking
- * Python wheels and other archives into canonical CAS trees.
- */
 /** The locked `executionBackend` policy: where the environment's commands may execute. */
 export function executionPolicy(value = 'auto') {
   if (!['auto', 'wasm-only'].includes(value)) {
     throw Object.assign(new Error('EINVAL'), { code: 'EINVAL' })
   }
   return value
-}
-
-/** `extractZipEntries`' default ceiling on what it inflates. */
-export const ZIP_MAX_BYTES = 256 * 1024 * 1024
-
-/**
- * The files of a zip archive, by path. `select(path)`: inflate only the entries it accepts.
- * `maxBytes`: the most the selected entries may hold uncompressed, together (default 256 MiB: a
- * scientific wheel such as SciPy's holds over 80 MiB); more is `ZIP_TOO_LARGE`. An entry whose
- * local header disagrees with the central directory is `ZIP_INVALID_ENTRY`.
- */
-export function extractZipEntries(zipBytes: Uint8Array | ArrayBuffer, { select = () => true, maxBytes = ZIP_MAX_BYTES }: { select?: (path: string) => boolean, maxBytes?: number } = {}): Record<string, Buffer> {
-  const buf = zipBytes instanceof Uint8Array ? Buffer.from(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength) : Buffer.from(zipBytes)
-  // Locate End of Central Directory (EOCD, signature 0x06054b50)
-  let eocd = -1
-  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
-    if (buf.readUInt32LE(i) === 0x06054b50) {
-      eocd = i
-      break
-    }
-  }
-  if (eocd < 0) throw new Error('ZIP_EOCD_NOT_FOUND')
-  const cdCount = buf.readUInt16LE(eocd + 10)
-  const cdOffset = buf.readUInt32LE(eocd + 16)
-  const files: Record<string, Buffer> = Object.create(null)
-  let budget = maxBytes
-  let pos = cdOffset
-  for (let i = 0; i < cdCount; i++) {
-    if (buf.readUInt32LE(pos) !== 0x02014b50) throw new Error('ZIP_CD_SIGNATURE_INVALID')
-    const method = buf.readUInt16LE(pos + 10)
-    const originalSize = buf.readUInt32LE(pos + 24)
-    const encrypted = buf.readUInt16LE(pos + 8) & 1
-    const compSize = buf.readUInt32LE(pos + 20)
-    const nameLen = buf.readUInt16LE(pos + 28)
-    const extraLen = buf.readUInt16LE(pos + 30)
-    const commentLen = buf.readUInt16LE(pos + 32)
-    const localOff = buf.readUInt32LE(pos + 42)
-    const name = buf.subarray(pos + 46, pos + 46 + nameLen).toString('utf8')
-    pos += 46 + nameLen + extraLen + commentLen
-    if (name.endsWith('/')) continue
-    if (!validZipMember(name) || Object.hasOwn(files, name) || encrypted) {
-      throw new Error(`ZIP_UNSAFE_PATH:${name}`)
-    }
-    if (buf.readUInt32LE(localOff) !== 0x04034b50) throw new Error('ZIP_LOCAL_SIGNATURE_INVALID')
-    const lNameLen = buf.readUInt16LE(localOff + 26)
-    const lExtraLen = buf.readUInt16LE(localOff + 28)
-    const dataStart = localOff + 30 + lNameLen + lExtraLen
-    if (dataStart + compSize > cdOffset || buf.subarray(localOff + 30, localOff + 30 + lNameLen).toString('utf8') !== name) throw new Error('ZIP_INVALID_ENTRY')
-    if (!select(name)) continue
-    if (originalSize > budget) throw new Error(`ZIP_TOO_LARGE:${name}`)
-    budget -= originalSize
-    const raw = buf.subarray(dataStart, dataStart + compSize)
-    if (method === 0) files[name] = raw
-    else if (method === 8) files[name] = inflateRawSync(raw, { maxOutputLength: Math.max(1, originalSize) })
-    else throw new Error(`ZIP_UNSUPPORTED_METHOD:${method}`)
-    if (files[name].length !== originalSize) throw new Error('ZIP_SIZE_MISMATCH')
-  }
-  return files
 }
 
 /**
@@ -434,7 +368,7 @@ export async function lockEnv(manifest: EnvManifest, {
   }
   const modules: Record<string, string> = Object.create(null)
   const lockedPackages: Record<string, LockedPackage> = {}
-  const starters: Map<string, string> = new Map()
+  const putStarter = starterPackager(cas)
   const sortedSpecs = Object.entries(specs).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
   // Together, so that one run of the image's Python compiles all of them
   const pythonLibraries = await putPythonLibraries(cas, sortedSpecs.filter(([, spec]) => typeof spec === 'string' && spec.startsWith('python-lib:')),
@@ -493,20 +427,7 @@ export async function lockEnv(manifest: EnvManifest, {
       const starterName = spec.slice('starter:'.length)
       const info = STARTER_PACKAGES[starterName]
       if (!info) throw new Error(`ENV_UNKNOWN_STARTER:${starterName}`)
-      let wasmRef = starters.get(info.wasmPath)
-      if (!wasmRef) {
-        const bytes = readStarterPackageBytes(starterName)
-        if (bytes === null) throw new Error('ENV_STARTER_NOT_BUILT:' + starterName)
-        wasmRef = casRef((await putBlobDag(cas, bytes, 'public')).hash)
-        starters.set(info.wasmPath, wasmRef)
-      }
-      const stored = await putWasiToolPackage(cas, {
-        name: mountName,
-        version: info.version ?? '0.1.0',
-        wasmRef,
-        binName: mountName,
-        description: info.description,
-      })
+      const stored = await putStarter(info, mountName)
       lockedPackages[mountName] = {
         ref: stored.ref,
         source: spec,
@@ -524,7 +445,9 @@ export async function lockEnv(manifest: EnvManifest, {
       if (!match || !match[1] || !match[2]) throw new Error('PYPI_EXACT_VERSION_REQUIRED')
       const kept = previous?.packages?.[mountName]
       if (kept?.source === spec && await cas.get(parseCasRef(kept.ref), 'public') !== null) {
-        lockedPackages[mountName] = kept
+        // Why it is listed is said anew below: now somebody may ask for what only another package needed
+        const { requiredBy: _before, ...same } = kept
+        lockedPackages[mountName] = same
         continue
       }
       const { resolveWheel } = await import('./imports.ts')

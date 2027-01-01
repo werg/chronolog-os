@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* Descriptors and process identity over wasi_ext: pipe, dup, getpid, the child table. */
+/* Descriptors and process identity over wasi_ext: pipe, dup, getpid, and the lock of what the library's threads share. */
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -17,38 +17,13 @@ static int max_open_fds(void) {
   rlim_t lim = __chronolog_rlimit_cur(RLIMIT_NOFILE);
   return lim < MAX_FDS ? (int)lim : MAX_FDS;
 }
-/* As many as a `posix-processes-v1` run allows; another run's posix_spawn answers EAGAIN past 128. */
-#define MAX_CHILDREN 4096
 
-static int children[MAX_CHILDREN];
-static int child_count;
-
-/* posix_spawn refuses a child with EAGAIN when the table is full, before the child runs, so a
- * child's status is never lost: every spawned child stays waitable. */
-int __chronolog_child_room(void) { return child_count < MAX_CHILDREN; }
-
-void __chronolog_child_add(int pid) {
-  if (child_count < MAX_CHILDREN) children[child_count++] = pid;
-  else abort(); /* unreachable: spawn checks __chronolog_child_room first, wait re-adds what it took */
-}
-
-int __chronolog_child_known(int pid) {
-  for (int i = 0; i < child_count; i++) if (children[i] == pid) return 1;
-  return 0;
-}
-
-void __chronolog_child_none(void) { child_count = 0; }
-
-int __chronolog_child_take(int pid) {
-  for (int i = 0; i < child_count; i++) {
-    if (pid > 0 && children[i] != pid) continue;
-    int found = children[i];
-    memmove(children + i, children + i + 1, (size_t)(child_count - i - 1) * sizeof *children);
-    child_count--;
-    return found;
-  }
-  return 0;
-}
+#ifdef _REENTRANT
+static int shared;
+/* Not sched_yield, which runs handlers: one that forks or closes would wait here for ever, for its own thread. */
+void __chronolog_lock(void) { while (__atomic_exchange_n(&shared, 1, __ATOMIC_ACQUIRE)) __chronolog_ext_yield(); }
+void __chronolog_unlock(void) { __atomic_store_n(&shared, 0, __ATOMIC_RELEASE); }
+#endif
 
 static int fail(int error) {
   errno = error;
@@ -80,15 +55,14 @@ int pipe2(int fds[2], int flags) {
 
 int pipe(int fds[2]) { return pipe2(fds, 0); }
 
+/* The runtime says which number is free as it takes it: between two calls another thread may open a file. */
 static int dup_at(int fd, int min, int close_on_exec) {
   int lim = max_open_fds();
   if (min < 0 || min >= MAX_FDS) return fail(EINVAL);
   if (!is_open(fd)) return fail(EBADF);
-  if (min >= lim) return fail(EMFILE);
   for (int to = min; to < lim; to++) {
-    if (is_open(to)) continue;
-    int rc = __chronolog_ext_dup2(fd, to, close_on_exec ? CHRONOLOG_CLOEXEC : 0);
-    return rc ? fail(rc) : to;
+    int rc = __chronolog_ext_dup2(fd, to, CHRONOLOG_ONLY_FREE | (close_on_exec ? CHRONOLOG_CLOEXEC : 0));
+    if (rc != EEXIST) return rc ? fail(rc) : to;
   }
   return fail(EMFILE);
 }

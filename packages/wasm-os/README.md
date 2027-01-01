@@ -518,11 +518,14 @@ come with the package, so a browser and Node store the same program.
 Set either service topic to `null` to omit it. The CLI accepts
 `chronolog <mail|sudo|proc> --topic <name> …` for an alternate binding.
 
-- **Mail:** `send {to, body}` and `mailbox {to}`. The reducer records the signed
+- **Mail:** `send {to, body}`, `read {ids}` and `mailbox {to}`. The reducer records the signed
   author key, account principal, username, UID, identity kind, and effective
   transaction time. Use a subsequent command to read committed mail; the
   runtime refuses a read of a topic after staging a write to it in that run.
-  The topic is readable to log readers, not private mail.
+  The topic is readable to log readers, not private mail. A mailbox keeps 2,048 messages
+  and 2 MiB, and the topic 8,192 and 8 MiB. Past that the oldest that its recipient has read goes:
+  they say so with `chronolog mail mark-read [id...]`. Unread mail never goes. Where it
+  leaves no room, `send` is refused with `mail:mailbox_full` or `mail:store_full`.
 - **Requests** (only where `requests` names a topic): programs ask a person to do something
   with their own key, such as a payment. `@chronolog/wasm-os/requests` has the page's side
   ([how](../../docs/VERIFIABLE_COMPUTING.md#how-a-program-asks-for-a-payment)).

@@ -33,7 +33,7 @@
     "test:rust": "PATH=$HOME/.cargo/bin:$PATH node scripts/private-tmp.ts sh -c 'cargo test --locked --manifest-path packages/wasm-os/Cargo.toml -p chronolog-heap -p chronolog-proc-sdk -p chronolog-shell -p chronolog-wat -p chronolog-tools -p chronolog-build -p chronolog-pkg-build -p chronolog-rustc'",
     "typecheck": "node scripts/check-no-js.ts && node scripts/build-reducers.ts --check && node node_modules/typescript/bin/tsc -p tsconfig.json && node node_modules/typescript/bin/tsc -p tsconfig.browser.json && node node_modules/typescript/bin/tsc -p tsconfig.strict.json && node scripts/lint-types.ts",
     "lint:types": "node scripts/lint-types.ts",
-    "check:consistency": "node scripts/check-image-consistency.ts",
+    "check:consistency": "node scripts/check-image-consistency.ts && node packages/linux-target/generate.ts --check",
     "verify": "npm run check && npm run fetch && node scripts/check-wasm-os-package.ts && npm run test:models && npm run test:portable && npm run test:chaos",
     "verify:upstream": "node scripts/private-tmp.ts node scripts/verify-upstream.ts",
     "dev-battery": "node scripts/private-tmp.ts node scripts/dev-battery.ts",

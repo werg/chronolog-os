@@ -87,6 +87,33 @@ test('createProcessCoprocessor coordinates multi-quantum stepping with baton lea
   coproc.stop()
 })
 
+test('a step that settles after what interrupted it is done is taken up again', async () => {
+  let attempts = 0, finish = () => {}
+  const settled = new Promise<void>(resolve => { finish = resolve })
+  let release = () => {}
+  const late = new Promise<void>(resolve => { release = resolve })
+  const runner = createProcessCoprocessor({
+    pid: 'sh-1', peerId: 'local',
+    getProc: async () => ({ pid: 'sh-1', status: attempts > 1 ? 'waiting' : 'yielded', step: 1 }),
+    stepProc: async () => {
+      if (++attempts === 1) { await late; throw new Error('the step was interrupted') }
+      finish()
+      return { stepped: true, yielded: false, proc: { pid: 'sh-1', status: 'waiting', step: 2 } }
+    },
+  })
+  try {
+    const first = runner.tick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+    await runner.interrupt(async () => {})
+    await new Promise(resolve => setTimeout(resolve, 20)) // the wake of the interrupt finds the step still under way
+    assert.equal(attempts, 1)
+    release()
+    assert.equal((await first).action, 'interrupted')
+    await settled
+    assert.equal(attempts, 2)
+  } finally { runner.stop() }
+})
+
 test('relay ignores leases for a replaced process', async () => {
   const runner = createProcessCoprocessor({
     pid: 'editor', peerId: 'local', mode: 'relay', now: () => 100, leaseMs: 200,

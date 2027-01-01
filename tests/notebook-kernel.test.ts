@@ -457,6 +457,28 @@ test('a multi-quantum cell yields checkpointed steps that another peer cooperati
   assert.equal(text(auto.reply), '142')
 })
 
+test('a continued cell that waits for an answer runs on through the quanta that come after it', async () => {
+  const tree = stubTree()
+  const first = session(tree, 'w-later')
+  const ready = await first.execute({ cell: 'c1', source: 'n = 40' })
+  await assert.rejects(first.execute({ named: ready.kernel, cell: 'c2', source: 'fetch:n = n + 2\nn', requestId: 'later' }), (error: KernelError) => error.code === 'kernel:http')
+  // The answer's step uses its whole quantum, so the cell has more to do after the wait
+  const second = createKernelSession({
+    transport: { ...tree.transport, async settled(pid) {
+      const { fetching, ...proc } = present(tree.procs.get(pid))
+      const request = present(fetching)
+      const next: StubProc = { ...proc, status: 'yielded', waitReason: 'quantum', step: proc.step + 1, stdoutDelta: '', fuelUsed: String(proc.halt.quantumFuel),
+        pendingWork: { request: { ...request, source: request.source.slice('fetch:'.length) }, remaining: 2 } }
+      tree.procs.set(pid, next)
+      return next
+    } },
+    window: 'w-later', descriptorRef: 'cas:sha256-' + 'd'.repeat(64), newId: () => 'id' + ++ids,
+  })
+  const done = await second.continueRun({ pid: ready.kernel.pid, requestId: 'later', cell: 'c2', maxQuanta: 4 })
+  assert.equal(text(present(done.reply)), '42')
+  assert.equal(done.steps, 2)
+})
+
 test('createKernelCoprocessor avoids duplicate work via baton leases and takes over on lease expiry', async () => {
   // Two peers coprocessing a 4-quantum shared computation with virtual clock
   const tree = stubTree()

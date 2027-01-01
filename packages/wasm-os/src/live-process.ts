@@ -19,7 +19,7 @@ export interface LiveProcessArgs {
 }
 /** What a page shows of a process: its frame, and what the program says beside it (health, score). */
 export interface LivePicture { readonly frame: ProcFrame | null, readonly shown: Readonly<Record<string, unknown>> }
-interface Saved { readonly of: LiveProcess, readonly state: LiveSave, readonly tick: number }
+interface Saved { readonly of: LiveProcess, readonly state: LiveSave, readonly tick: number, readonly frame: ProcFrame | null }
 
 const refuse = (code: string): never => { throw new Error(`LIVE_PROCESS_${code}`) }
 
@@ -89,23 +89,23 @@ export function processProgram({ self, partition }: LiveProcessArgs, cas: Conten
       if (said?.tick !== tick && (ask.picture || said !== null)) refuse('PROTOCOL')
       return { events: said?.events ?? [], ...(ask.picture ? { picture: { frame, shown: said?.shown ?? {} } satisfies LivePicture } : {}) }
     },
-    save: () => ({ of: running(), state: running().save(), tick }),
+    save: () => ({ of: running(), state: running().save(), tick, frame }),
     restore(saved) {
       if (saved.of !== process) refuse('GONE')
       saved.of.restore(saved.state)
-      ;({ tick } = saved)
+      ;({ tick, frame } = saved)
     },
     // The program says its digest only while it runs: go there, ask, and come back
     async sum(saved) {
       if (saved.of !== process) refuse('GONE')
-      const here = running(), now = { state: here.save(), tick }
+      const here = running(), now = { state: here.save(), tick, frame }
       try {
         here.restore(saved.state)
         ;({ tick } = saved)
         return { tick, digest: await digest(), seats }
       } finally {
         here.restore(now.state)
-        ;({ tick } = now)
+        ;({ tick, frame } = now)
         here.drop(now.state)
       }
     },

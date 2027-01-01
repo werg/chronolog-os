@@ -49,12 +49,12 @@ py -c "import asciichartpy as a; print(a.plot([1,4,2,7,5,9], {'height': 4}))"
 
 ### Rust (`cargo`)
 ```sh
-cargo add itoa fastrand             # resolves crates.io index, verifies SHA-256 .crate tarballs
-cargo fetch                         # vendors all [dependencies] from /shared/Cargo.toml
+cargo new app && cd app             # then name a crate under [dependencies] of Cargo.toml
+cargo build                         # picks its version from the crates.io index and fetches it
 ```
-- Verifies every `.crate` tarball against its exact crates.io SHA-256 `cksum` (FOD verification).
-- Unpacks source into `/shared/vendor/<crate>-<ver>/` with `.cargo-checksum.json`.
-- Writes `/shared/Cargo.toml`, `/shared/Cargo.lock`, and `/shared/.cargo/config.toml` (`replace-with = "vendored-sources"`, `target = "wasm32-wasip1"`), making the project immediately buildable offline by Cargo or Nix (`CARGO_NET_OFFLINE=true`).
+- Downloads each `.crate` over HTTPS, checks its SHA-256 against `Cargo.lock` (or the index, for a crate that is not locked yet) and unpacks it into `$CARGO_HOME/registry/src/<crate>-<ver>/`, where later builds find it without the network. A crate unpacked there by hand, without its archive in `registry/cache`, is used unchecked.
+- Uses the versions of the `Cargo.lock` at the top of the workspace, and adds what it lacks. `--locked` makes a needed change an error, `--offline` uses no network, and `--frozen` is both.
+- `cargo add`, `cargo fetch`, and `git` or other-registry dependencies are not supported.
 
 ---
 

@@ -4,8 +4,7 @@
 // (docs/LINUX_TARGET.md, part 8). Wants a built packages/wasi-posix, and wasi-sdk as WASI_SDK. A report, not a check that a change waits for.
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import {
   casRef,
@@ -19,6 +18,7 @@ import {
   WASI_PROC_V3_PROCESSES_V1,
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
+import { ownedTempDir } from './owned-temp-dir.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const POSIX_DIR = resolve(ROOT, 'packages/wasi-posix')
@@ -72,7 +72,7 @@ async function main() {
   const sources = readdirSync(PARITY_DIR).filter(f => f.endsWith('.c')).sort()
   if (sources.length === 0) throw new Error(`No .c parity tests in ${PARITY_DIR}`)
 
-  const work = mkdtempSync(join(tmpdir(), 'chronolog-linux-parity-'))
+  const work = ownedTempDir('chronolog-linux-parity-')
   let passed = 0
   let failed = 0
   try {

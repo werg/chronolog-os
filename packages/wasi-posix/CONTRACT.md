@@ -285,6 +285,9 @@ the result. For `wasm32-wasip1` `pthread_create` fails with `ENOTSUP`.
 - **`pthread_exit`** works in the first thread too, and the program ends with status 0 when the last thread has. The functions of
   `pthread_cleanup_push` and of keys run; destructors of C++ objects in the calls that are left do not.
 - **`fork`** copies the thread that calls. `pthread_atfork` works.
+- What the library keeps for the whole program (maps, record locks, `popen`'s streams) has one lock, which `fork` takes too. `dup` and `F_DUPFD` never
+  replace a file that another thread has just opened: the runtime takes the number only if it is free (`dup2`'s flag 2), so a runtime without that flag
+  answers them `EINVAL`.
 - A thread has 2 MiB of stack unless its attributes say otherwise. Scheduling policies other than `SCHED_OTHER` are `ENOTSUP`. Robust mutexes and priority
   ceilings are not there.
 - **Semaphores** work between threads, in shared memory between processes too, and by name (`sem_open`). A program for

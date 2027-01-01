@@ -209,7 +209,7 @@ export async function createPackageBuilder(app: Session, {
   }
 
   async function download(url: string): Promise<Uint8Array | string> {
-    const request = { format: 'chronolog-http/v2', id: (await sha256(url)).slice(0, 40), url, method: ('GET' as const) }
+    const request = { format: ('chronolog-http/v2' as const), id: (await sha256(url)).slice(0, 40), url, method: ('GET' as const) }
     const receipt = await releaseHttpRequest(local, request, { approve, fetchFn, program: 'pkg build', ...DOWNLOAD })
     if (!receipt || receipt.error !== undefined) return receipt?.error ?? 'invalid'
     return receipt.status === 200 ? readHttpBody(local, receipt, DOWNLOAD) : `status ${receipt.status}`

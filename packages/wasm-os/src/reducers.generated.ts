@@ -648,6 +648,8 @@ import { applySent, fieldsMatch } from './staged-topic.mjs'
 
 
 
+
+
 const objectInput = { type: 'object', properties: {}, additionalProperties: true }
 const nameOf = (name , description ) => ({ name, description, input: objectInput })
 const validName = (name ) => typeof name === 'string' && USER_RE.test(name)
@@ -672,13 +674,64 @@ const allowed = Object.hasOwn(VOTER_KINDS, policy) ? VOTER_KINDS[policy] : undef
 return allowed !== undefined && allowed.includes(voter.identity)
 }
 
-function sendMail(state , input , tx , ctx ) {
+
+export const MAILBOX_MAX = { messages: 2_048, bytes: 2 * 1024 * 1024 }, MAIL_MAX = { messages: 8_192, bytes: 8 * 1024 * 1024 }
+
+const READ_MAX = 1_024
+
+function utf8Bytes(text ) {
+let bytes = text.length
+for (let i = 0; i < text.length; i++) {
+const code = text.charCodeAt(i)
+if (code > 0x7f) bytes += code > 0x7ff && (code < 0xd800 || code > 0xdfff) ? 2 : 1
+}
+return bytes
+}
+
+function known(message ) {
+if (message.id !== undefined && message.bytes !== undefined) return message
+const text = JSON.stringify(message)
+return { ...message, id: sha256(text), bytes: utf8Bytes(text) }
+}
+
+
+function fitted(messages , max , counts ) {
+let count = 0, bytes = 0
+for (const message of messages) if (counts(message)) { count++; bytes += message.bytes }
+const over = () => count > max.messages || bytes > max.bytes
+if (!over()) return messages
+const kept = messages.filter(message => {
+if (!over() || message.readMs === undefined || !counts(message)) return true
+count--
+bytes -= message.bytes
+return false
+})
+return over() ? null : kept
+}
+
+
+function readMail(state , input , tx , ctx ) {
+if (!fieldsMatch(input, ['ids']) || !Array.isArray(input.ids) || input.ids.length === 0 || input.ids.length > READ_MAX ||
+!input.ids.every(id => typeof id === 'string' && id.length <= 256)) return fail('mail', 'invalid_read')
+const reader = accountOf(tx, ctx)
+if (reader === null) return fail('mail', 'no_account')
+const ids = new Set(input.ids), messages = state.messages.map(known)
+if (messages.some(message => ids.has(message.id) && message.to !== reader.user)) return fail('mail', 'not_yours')
+return { ok: true, state: { ...state, messages: messages.map(message =>
+ids.has(message.id) && message.readMs === undefined ? { ...message, readMs: tx.authorTimestampMs } : message) } }
+}
+
+function sendMail(state , input , tx , ctx , index ) {
 if (!fieldsMatch(input, ['to', 'body']) || !validName(input.to) ||
 typeof input.body !== 'string' || input.body.length > 16_384) return fail('mail', 'invalid_message')
 const from = accountOf(tx, ctx)
 if (from === null) return fail('mail', 'no_account')
-const message = { to: input.to, body: input.body, from, timeMs: tx.authorTimestampMs }
-return { ok: true, state: { ...state, messages: [...state.messages, message] } }
+const { to } = input, message = { to, body: input.body, from, timeMs: tx.authorTimestampMs, id: \`\${tx.opId}:\${tx.updateIndex ?? 0}:\${index}\` }
+const all = [...state.messages.map(known), { ...message, bytes: utf8Bytes(JSON.stringify(message)) }]
+const mailbox = fitted(all, MAILBOX_MAX, other => other.to === to)
+if (mailbox === null) return fail('mail', 'mailbox_full')
+const messages = fitted(mailbox, MAIL_MAX, () => true)
+return messages === null ? fail('mail', 'store_full') : { ok: true, state: { ...state, messages } }
 }
 
 const validArgv = (argv ) => Array.isArray(argv) && argv.length > 0 && argv.length <= 128 && !!argv[0] &&
@@ -709,7 +762,22 @@ status: 'voting', ballots: {}, yes: 0, no: 0, executed: null }
 ctx.deadline(opened.deadlineMs + SUDO_EXECUTE_MS)
 
 const request = tally(opened, requestedBy, true, timeMs)
-return { ok: true, state: { ...state, requests: { ...state.requests, [id]: request } } }
+return { ok: true, state: { ...state, requests: keptSudo({ ...state.requests, [id]: request }, ctx) } }
+}
+
+
+const KEPT_SUDO = 256
+function keptSudo(requests , ctx ) {
+let over = Object.keys(requests).length - KEPT_SUDO
+if (over <= 0) return requests
+const kept = { ...requests }
+for (const request of Object.values(requests).sort((a, b) => a.timeMs - b.timeMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+if (over === 0) break
+if (request.executed === null && request.status !== 'denied' && ctx.before(request.deadlineMs + SUDO_EXECUTE_MS)) continue
+delete kept[request.id]
+over--
+}
+return kept
 }
 
 const requestOf = (state , id ) => typeof id === 'string' && Object.hasOwn(state.requests, id) ? state.requests[id] ?? null : null
@@ -787,11 +855,15 @@ describe() { return { commands: [...commands, nameOf('applyFrom', 'What a run of
 }
 
 export const mail = (signedTopic )('mail', 'v1', { messages: [] }, {
-commands: [nameOf('send', 'Send mail as the signed OS account')],
-staged: ['send'],
-queries: [nameOf('mailbox', 'Read committed mail for a recipient')],
-query: (state, req) => state.messages.filter(message => message.to === req.to),
-apply: (state, _, input, tx, ctx) => sendMail(state, input, tx, ctx),
+commands: [
+nameOf('send', 'Send mail as the signed OS account: { to, body }'),
+nameOf('read', 'Say that you have read mail of yours, which may then make room for new: { ids }'),
+],
+staged: ['send', 'read'],
+queries: [nameOf('mailbox', 'Read committed mail for a recipient; what has no readMs is unread')],
+query: (state, req) => state.messages.filter(message => message.to === req.to).map(known),
+apply: (state, action, input, tx, ctx, index) => action === 'send' ? sendMail(state, input, tx, ctx, index)
+: action === 'read' ? readMail(state, input, tx, ctx) : fail('mail', 'unknown_command'),
 })
 
 export const sudo = (signedTopic )('sudo', 'v2', { requests: {} }, {
@@ -849,13 +921,16 @@ function openRequest(state , input , tx , ctx , index ) {
 if (!fieldsMatch(input, ['kind', 'body']) || typeof input.kind !== 'string' || !/^[a-z][a-z0-9.-]{0,63}$/u.test(input.kind) || !fits(input.body)) return fail('requests', 'invalid_request')
 const requestedBy = accountOf(tx, ctx)
 if (requestedBy === null) return fail('requests', 'no_account')
-const open = Object.values(state.requests).filter(r => r.status === 'open' && r.requestedBy.principal === requestedBy.principal)
+const timeMs = tx.authorTimestampMs
+
+const kept = Object.fromEntries(Object.entries(state.requests).filter(([, r]) => r.status !== 'open' || timeMs < r.untilMs))
+const open = Object.values(kept).filter(r => r.status === 'open' && r.requestedBy.principal === requestedBy.principal)
 if (open.length >= MAX_OPEN) return fail('requests', 'too_many_open')
 const id = \`\${tx.opId}:\${tx.updateIndex ?? 0}:\${index}\`
 if (Object.hasOwn(state.requests, id)) return fail('requests', 'duplicate_request')
-const timeMs = tx.authorTimestampMs, untilMinute = Math.floor(timeMs / 60_000) + REQUEST_MINUTES
+const untilMinute = Math.floor(timeMs / 60_000) + REQUEST_MINUTES
 const request = { id, kind: input.kind, body: input.body, requestedBy, timeMs, once: onceOf(ctx, id, untilMinute), untilMs: untilMinute * 60_000, status: 'open', answer: null }
-return { ok: true, state: { ...state, requests: { ...state.requests, [id]: request } } }
+return { ok: true, state: { ...state, requests: { ...kept, [id]: request } } }
 }
 
 
@@ -1427,6 +1502,13 @@ out[(k )] = (rule )
 return out
 }
 
+
+function tmpOf({ tmpRoot, persistTmp } ) {
+if (persistTmp !== undefined && typeof persistTmp !== 'boolean') return null
+if (tmpRoot === undefined || tmpRoot === null) return persistTmp === true ? { persistTmp } : {}
+return typeof tmpRoot === 'string' && CAS_REF_RE.test(tmpRoot) ? { tmpRoot: tmpRoot , persistTmp: true } : null
+}
+
 function execCommand(state , input , tx , ctx ) {
 if (Object.keys(input).some(k => !EXEC_FIELDS.has(k))) return { ok: false, code: 'os:invalid_exec' }
 const command = commandOf(input.command)
@@ -1457,12 +1539,8 @@ const procs = route === 'proc-tree/' ? route + input.pid : route
 if (!tx.updates?.slice(tx.updateIndex + 1).some(u => u?.topic === procs && u.input?.command === 'start' &&
 u.input?.arguments?.pid === input.pid)) return { ok: false, code: 'os:exec_unstarted' }
 
-if (input.answers !== undefined && !Array.isArray(input.answers)) return { ok: false, code: 'os:invalid_answers' }
-
-const inputTmpRoot = input.tmpRoot === undefined || input.tmpRoot === null ? undefined : (typeof input.tmpRoot === 'string' && CAS_REF_RE.test(input.tmpRoot) ? input.tmpRoot : null)
-if (inputTmpRoot === null) return { ok: false, code: 'os:invalid_tmp_root' }
-if (input.persistTmp !== undefined && typeof input.persistTmp !== 'boolean') return { ok: false, code: 'os:invalid_tmp_root' }
-const persistTmp = input.persistTmp === true || inputTmpRoot !== undefined
+const tmp = tmpOf(input)
+if (tmp === null) return { ok: false, code: 'os:invalid_tmp_root' }
 
 const resolved = resolveAccountForRun(state, tx, ctx, command.name, { systemNames: SYSTEM_NAMES, codePrefix: 'os', sha256 })
 if (!resolved.ok) return { ok: false, code: (resolved.code ) }
@@ -1489,8 +1567,7 @@ permissions, runFirstQuantum: true,
 
 packages: pkgRefs,
 ...(writes.length > 0 ? { capabilities: { topicWrites: [...new Set([state.drive, ...writes])].sort() } } : {}),
-...(inputTmpRoot !== undefined ? { tmpRoot: inputTmpRoot } : {}),
-...(persistTmp ? { persistTmp: true } : {}),
+...tmp,
 }
 return {
 ok: true,
@@ -1542,6 +1619,10 @@ const request = requests && Object.hasOwn(requests, sudo) ? requests[sudo] ?? nu
 
 const denied = sudoGrantCode(request, principal, { argv: command.argv, cwd: command.cwd }, timeMs => tx.authorTimestampMs < timeMs)
 if (denied !== null) return { ok: false, code: \`os:\${denied}\` }
+
+if (Object.keys(command.env ?? {}).length > 0 || command.stdin !== undefined || command.stdinBase64 !== undefined || (input.tmpRoot ?? null) !== null) {
+return { ok: false, code: 'os:sudo_command_mismatch' }
+}
 }
 
 const pkgRefs = packageRefs(state)
@@ -1557,9 +1638,8 @@ const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cm
 const ceiling = fuelCeiling(state, ctx, tx)
 const maxFuel = typeof input.maxFuel === 'number' && Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
 
-const inputTmpRoot = input.tmpRoot === undefined || input.tmpRoot === null ? undefined : (typeof input.tmpRoot === 'string' && CAS_REF_RE.test(input.tmpRoot) ? input.tmpRoot : null)
-if (inputTmpRoot === null) return { ok: false, code: 'os:invalid_tmp_root' }
-const persistTmp = input.persistTmp === true || inputTmpRoot !== undefined
+const tmp = tmpOf(input)
+if (tmp === null) return { ok: false, code: 'os:invalid_tmp_root' }
 
 const drive = ctx.topic(state.drive)
 const answer = derive ({
@@ -1569,8 +1649,7 @@ inputs: {
 args,
 env,
 ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
-...(inputTmpRoot !== undefined ? { tmpRoot: inputTmpRoot } : {}),
-...(persistTmp ? { persistTmp: true } : {}),
+...tmp,
 writes: [...writes, ...(self !== null && !pureMode && !needsVote.includes(EVERY_NAME) ? [self] : []), ...(pureMode ? [] : [SIGNALS_TOPIC]), ...(input.asks === true ? [SHOWN_TOPIC] : [])],
 
 ...(input.answers !== undefined ? { answers: input.answers } : {}),
@@ -1801,7 +1880,7 @@ results: runsKept(ctx),
 import { componentProgram } from 'chronolog/reducer'
 import { applySent, fieldsMatch } from './staged-topic.mjs'
 import { noteKernelRuns } from './kernel-runs.mjs'
-import { sendSignals, SIGNALS_TOPIC, TREE_SIGNALS } from './processes.mjs'
+import { sendSignals, SIGNALS_TOPIC, slimProcessRecord, TREE_SIGNALS } from './processes.mjs'
 import { LIVE_ACTIONS, liveAction, } from './live-tree.mjs'
 import { get as prollyGet } from 'chronolog:prolly'
 import { canonicalJson, sha256 } from 'chronolog:crypto'
@@ -1857,6 +1936,20 @@ if ([pid, subject, prefix].some(value => typeof value !== 'string' || value.leng
 return sha256(JSON.stringify([pid, subject, prefix]))
 }
 
+
+const KEPT_RECORDS = 256
+function withRoom (records , state , pidOf = (_ , record ) => record.pid) {
+if (Object.keys(records).length < KEPT_RECORDS) return records
+const procs = Object.values(state.procs)
+return Object.fromEntries(Object.entries(records).filter(([key, record]) => {
+const pid = pidOf(key, record)
+
+if (pid === undefined) return procs.some(proc => liveProc(proc) && proc.incarnation === record.incarnation)
+const proc = procOf(state, pid)
+return liveProc(proc) && proc.incarnation === record.incarnation
+}))
+}
+
 function watch(state , tx , ctx ) {
 const { pid, digest, subject, prefix } = tx.payload
 const { incarnation, sequence } = (tx.payload )
@@ -1865,13 +1958,13 @@ const proc = procOf(state, pid)
 if (proc === null ? !ctx.can('administrator', tx.author) : !permits('owner', proc, tx, ctx)) return refuse('watch_denied')
 if (!key || typeof digest !== 'string' || !hex.test(digest) || !Number.isSafeInteger(sequence) || sequence < -1) return refuse('invalid_watch')
 if (!liveProc(proc) || incarnation !== proc.incarnation) return refuse('watch_incarnation_changed')
-const cursors = state.watchCursors ?? {}
+const held = state.watchCursors ?? {}, cursors = own(held, key) ? held : withRoom(held, state)
 const retained = own(cursors, key)
 const previous = retained?.incarnation === incarnation ? retained : null
 if (sequence !== (previous?.sequence ?? -1)) return refuse('watch_cursor_changed')
-if (!retained && Object.keys(cursors).length >= 256) return refuse('watch_limit')
+if (!retained && Object.keys(cursors).length >= KEPT_RECORDS) return refuse('watch_limit')
 if (previous?.digest === digest) return { ok: true, state }
-const next = { incarnation, sequence: sequence + 1, digest }
+const next = { pid: proc.pid, incarnation, sequence: sequence + 1, digest }
 const eventId = sha256(JSON.stringify([key, incarnation, next.sequence, digest]))
 const baseline = { ok: true, state }
 const result = previous ? reduceProc(state, { ...tx, payload: { action: 'deliver', pid, kind: 'message',
@@ -1919,7 +2012,7 @@ if (record.author !== tx.author || record.claimToken !== claimToken || record.st
 return { ok: true, state }
 }
 return { ok: true, state: { ...state,
-virtualHttp: { ...records, [pid]: { ...effect, status: 'claimed', author: tx.author, claimToken } } } }
+virtualHttp: { ...withRoom(records, state, of => of), [pid]: { ...effect, status: 'claimed', author: tx.author, claimToken } } } }
 }
 if (!(record?.id === effectId && record.author === tx.author && record.claimToken === claimToken && record.status === 'claimed')) {
 return refuse('virtual_http_claimed')
@@ -2103,22 +2196,6 @@ if (!Array.isArray(lines) || lines.length > 16 || lines.some((s, i) => typeof s 
 return result
 }
 
-function slimProcHistory (proc ) {
-if (!proc || typeof proc !== 'object' || !Array.isArray(proc.stepHistory) || proc.stepHistory.length === 0) return proc
-return {
-...proc,
-stepHistory: proc.stepHistory.map(item => (item && typeof item === 'object'
-? {
-step: item.step,
-...(item.stepId !== undefined ? { stepId: item.stepId } : {}),
-...(item.checkpointRoot !== undefined ? { checkpointRoot: item.checkpointRoot } : {}),
-...(item.ramRoot !== undefined ? { ramRoot: item.ramRoot } : {}),
-...(item.timeMs !== undefined ? { timeMs: item.timeMs } : {}),
-}
-: item)),
-}
-}
-
 
 
 function sentBy(parts ) {
@@ -2235,11 +2312,11 @@ if (query?.query === 'describe') return { ...(result ), supportsInteraction: tru
 const historyMode = query?.history ?? query?.arguments?.history
 if (historyMode === 'refs' && result && typeof result === 'object') {
 const kind = query?.query ?? query?.kind ?? 'list'
-if (kind === 'get') return slimProcHistory((result ))
+if (kind === 'get') return slimProcessRecord(result )
 const list = (result )
 if (kind === 'list' && list.procs && typeof list.procs === 'object') {
 const procs = {}
-for (const [pid, proc] of Object.entries(list.procs)) procs[pid] = slimProcHistory(proc)
+for (const [pid, proc] of Object.entries(list.procs)) procs[pid] = slimProcessRecord(proc)
 return { ...list, procs }
 }
 }
@@ -2282,6 +2359,38 @@ export const SIGNALS_TOPIC = 'chronolog/signals'
 export const TREE_SIGNALS = ['SIGHUP', 'SIGINT', 'SIGQUIT', 'SIGKILL', 'SIGUSR1', 'SIGUSR2', 'SIGTERM', 'SIGWINCH']
 
 export const isTree = (topic ) => typeof topic === 'string' && (topic === 'procs' || /^(?:procs|proc-tree)\\/[A-Za-z0-9._-]{1,64}$/u.test(topic))
+
+
+
+
+
+export function slimStepHistory (history ) {
+if (!Array.isArray(history) || history.length === 0) return history
+let out = null
+for (let i = 0; i < history.length; i += 1) {
+const item = history[i]
+if (!item || typeof item !== 'object') continue
+if (Object.hasOwn(item, 'stdout') || Object.hasOwn(item, 'frame')) {
+out ??= history.slice()
+const next = { step: item.step }
+if (item.stepId !== undefined) next.stepId = item.stepId
+if (item.checkpointRoot !== undefined) next.checkpointRoot = item.checkpointRoot
+if (item.ramRoot !== undefined) next.ramRoot = item.ramRoot
+if (item.timeMs !== undefined) next.timeMs = item.timeMs
+out[i] = next
+}
+}
+return out ?? history
+}
+
+
+export function slimProcessRecord (proc ) {
+if (!proc || typeof proc !== 'object' || !Array.isArray(proc.stepHistory) || proc.stepHistory.length === 0) {
+return proc
+}
+const slimmed = slimStepHistory(proc.stepHistory)
+return slimmed === proc.stepHistory ? proc : { ...proc, stepHistory: slimmed }
+}
 
 
 

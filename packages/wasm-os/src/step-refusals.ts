@@ -81,6 +81,8 @@ export function stepRefusals({ now = () => Date.now(), retryMs = 1000 }: { now?:
     },
     /** How often this step was refused. */
     count: (key: string, basis: string) => of(key, basis)?.count ?? 0,
+    /** Forget what was refused of `key`: it went through, or is not tried again. */
+    forget(key: string) { refused.delete(key) },
     /** Forget every key not in `keys`. */
     keep(keys: { has(key: string): boolean }) { for (const key of refused.keys()) if (!keys.has(key)) refused.delete(key) },
   }

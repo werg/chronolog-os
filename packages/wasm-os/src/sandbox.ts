@@ -22,7 +22,7 @@ import { deviceAccount, principalOf } from './principal.ts'
 import { bytesToBase64 } from './base64.ts'
 import { readDriveFile } from './drive-read.ts'
 import { forkComputer, snapshotVfsEntries } from './fork.ts'
-import { explainFailure, explainMissingCommand, HTTP_EGRESS_PRESETS, suggestRecovery } from './friendly-errors.ts'
+import { CPU_LIMIT_STATUS, explainFailure, explainMissingCommand, HTTP_EGRESS_PRESETS, suggestRecovery } from './friendly-errors.ts'
 import { createKernelCoprocessor, createKernelSession, kernelBasis, kernelLiveStatus, kernelOutputs, procTreeKernelTransport } from './notebook-kernel.ts'
 import { binaryOutputNote, osTopic, runOnOs } from './os-browser.ts'
 import { isSealed } from './run-output.ts'
@@ -44,7 +44,8 @@ export type PublishForkOptions = Parameters<ComputerFork['publish']>[0]
 export type PublishedFork = Awaited<ReturnType<ComputerFork['publish']>>
 export type KernelSession = ReturnType<typeof createKernelSession>
 
-export type PatchLine = { tag: ' ' | '-' | '+', text: string }
+/** `noNewline`: the last line of the file, which no newline ends. */
+export type PatchLine = { tag: ' ' | '-' | '+', text: string, noNewline?: true }
 export type PatchHunk = { oldStart: number, oldCount: number, newStart: number, newCount: number, lines: PatchLine[] }
 /** a null path is `/dev/null` */
 export type PatchFile = { oldPath: string | null, newPath: string | null, hunks: PatchHunk[] }
@@ -90,7 +91,7 @@ export type SandboxError = { operation: string, forked: boolean, code: string | 
 export interface SandboxExecResult {
   ok: boolean
   exitCode: number | null
-  stdout: string
+  stdout: string // of a command that used the network: both streams, in the order of writing
   stderr: string
   cwd: string
   reads: RunResult['reads'] | null
@@ -360,9 +361,16 @@ export function parseUnifiedPatch(patchText: string): PatchFile[] {
       const hunkLines: PatchLine[] = []
       let seenOld = 0
       let seenNew = 0
+      const unended = () => {
+        if (!lines[i]?.startsWith('\\ ')) return false
+        const last = hunkLines.at(-1)
+        if (last) last.noNewline = true
+        i += 1
+        return true
+      }
       while (i < lines.length && (seenOld < oldCount || seenNew < newCount)) {
         const hl = lines[i]!
-        if (hl === '\\ No newline at end of file') { i += 1; continue }
+        if (unended()) continue
         const tag = hl[0]
         if (tag === ' ') { hunkLines.push({ tag: ' ', text: hl.slice(1) }); seenOld += 1; seenNew += 1 }
         else if (tag === '-') { hunkLines.push({ tag: '-', text: hl.slice(1) }); seenOld += 1 }
@@ -374,6 +382,7 @@ export function parseUnifiedPatch(patchText: string): PatchFile[] {
       if (seenOld !== oldCount || seenNew !== newCount) {
         throw sandboxError('SANDBOX_PATCH_FAILED', `Hunk line count mismatch in ${newPath ?? oldPath}`)
       }
+      unended()
       hunks.push({ oldStart, oldCount, newStart, newCount, lines: hunkLines })
     }
     if (hunks.length === 0) throw sandboxError('SANDBOX_PATCH_FAILED', `No hunks found for ${newPath ?? oldPath}`)
@@ -388,6 +397,8 @@ function applyHunksToText(beforeText: string, hunks: PatchHunk[], pathLabel: str
   const origLines = beforeText === '' ? [] : (hadTrailingNewline ? beforeText.slice(0, -1).split('\n') : beforeText.split('\n'))
   const out: string[] = []
   let cursor = 0
+  /** Whether a newline ends the last line: a line that stays ends as it did. */
+  let ended = true
   for (const hunk of hunks) {
     const startIdx = Math.max(0, hunk.oldStart === 0 ? 0 : hunk.oldStart - 1)
     if (startIdx < cursor || startIdx > origLines.length) {
@@ -400,6 +411,7 @@ function applyHunksToText(beforeText: string, hunks: PatchHunk[], pathLabel: str
           throw sandboxError('SANDBOX_PATCH_FAILED', `Patch context mismatch at line ${cursor + 1} in ${pathLabel}`)
         }
         out.push(origLines[cursor++]!)
+        ended = cursor < origLines.length || hadTrailingNewline
       } else if (hl.tag === '-') {
         if (origLines[cursor] !== hl.text) {
           throw sandboxError('SANDBOX_PATCH_FAILED', `Patch deletion mismatch at line ${cursor + 1} in ${pathLabel}`)
@@ -407,13 +419,16 @@ function applyHunksToText(beforeText: string, hunks: PatchHunk[], pathLabel: str
         cursor += 1
       } else if (hl.tag === '+') {
         out.push(hl.text)
+        ended = !hl.noNewline
       }
     }
   }
+  if (cursor < origLines.length) ended = hadTrailingNewline
   while (cursor < origLines.length) out.push(origLines[cursor++]!)
-  return out.length === 0 ? '' : out.join('\n') + '\n'
+  return out.length === 0 ? '' : out.join('\n') + (ended ? '\n' : '')
 }
 
+const NO_NEWLINE = '\\ No newline at end of file'
 /** Generate a simple unified diff between two UTF-8 strings for one file path. */
 function makeSimpleUnifiedDiff(path: string, beforeText: string | null, afterText: string | null) {
   const aLines = beforeText === null ? [] : (beforeText.endsWith('\n') ? beforeText.slice(0, -1).split('\n') : beforeText === '' ? [] : beforeText.split('\n'))
@@ -427,7 +442,9 @@ function makeSimpleUnifiedDiff(path: string, beforeText: string | null, afterTex
     `+++ ${newHdr}`,
     `@@ -${oldStart},${aLines.length} +${newStart},${bLines.length} @@`,
     ...aLines.map(l => '-' + l),
+    ...(beforeText && !beforeText.endsWith('\n') ? [NO_NEWLINE] : []),
     ...bLines.map(l => '+' + l),
+    ...(afterText && !afterText.endsWith('\n') ? [NO_NEWLINE] : []),
   ].join('\n') + '\n'
 }
 
@@ -488,11 +505,6 @@ function vfsCommand(drive: string, command: string, args: Record<string, unknown
   return { topic: drive, command, input: { command, arguments: args } }
 }
 
-/**
- * Create a Sandbox view over an already-bound `os/<name>` on `app` (or a `forkComputer` branch).
- * Set `rootApp` to the parent `app` when wrapping a `branch`, so by-reference drive reads resolve
- * blobs through `rootApp.content`.
- */
 /**
  * Find the closest fuzzy line window in `sourceText` when an exact `oldText` edit fails.
  * Uses whitespace-normalized line & token overlap so agents recover in 1 turn.
@@ -705,11 +717,11 @@ function buildSandbox(target: SandboxApp, {
   }
 
   /** The same command as a job that this device steps and fetches for. */
-  async function executeOnline(cmdOrArgv: string | string[], access: NetworkAccess, operationId: string, { cwd: at, env, stdin, writes, signal }: SandboxExecOptions): Promise<import('./shapes.ts').OsRun> {
+  async function executeOnline(cmdOrArgv: string | string[], access: NetworkAccess, operationId: string, { cwd: at, env, stdin, writes, signal, maxFuel, accountName: as = accountName ?? undefined }: SandboxExecOptions): Promise<import('./shapes.ts').OsRun> {
     const started = at ?? cwd
     const ran = await runOnline(rootApp as Parameters<typeof runOnline>[0], { ...(Array.isArray(cmdOrArgv) ? { argv: cmdOrArgv } : { cmd: cmdOrArgv }), name, cwd: started, access, operationId,
-      ...(env ? { env } : {}), ...(stdin !== undefined ? { stdin } : {}), ...(writes ? { writes } : {}), ...(signal ? { signal } : {}) })
-    return { operationId, stored: true, modified: true, result: { exitCode: ran.exitCode, stdout: ran.output, stderr: '', cwd: started, usage: { wasmOps: ran.fuelUsed } } } as unknown as import('./shapes.ts').OsRun
+      ...(env ? { env } : {}), ...(stdin !== undefined ? { stdin } : {}), ...(writes ? { writes } : {}), ...(signal ? { signal } : {}), ...(maxFuel !== undefined ? { maxFuel } : {}), ...(as !== undefined ? { accountName: as } : {}) })
+    return { operationId, stored: true, modified: true, result: { exitCode: ran.overFuel ? CPU_LIMIT_STATUS : ran.exitCode, stdout: ran.output, stderr: '', cwd: started, usage: { wasmOps: ran.fuelUsed } } } as unknown as import('./shapes.ts').OsRun
   }
   async function executeCommand(cmdOrArgv: string | string[], opts: SandboxExecOptions = {}): Promise<SandboxExecResult> {
     const isArgv = Array.isArray(cmdOrArgv)
@@ -929,7 +941,7 @@ function buildSandbox(target: SandboxApp, {
       const parsed = parseUnifiedPatch(patchText)
       const updates: LogTopicUpdate[] = []
       const planned: PatchedFile[] = []
-      const ensuredDirs = new Set<string>()
+      const ensuredDirs = new Set<string>(), gone = new Set<string>()
       for (const entry of parsed) {
         const oldP = entry.oldPath ? normalizeDrivePath(entry.oldPath) : null
         const newP = entry.newPath ? normalizeDrivePath(entry.newPath) : null
@@ -939,6 +951,7 @@ function buildSandbox(target: SandboxApp, {
           const before = TEXT_DECODER.decode(await readDriveFile(stored, queryFn, drive, oldP, { expect: st }))
           applyHunksToText(before, entry.hunks, oldP)
           updates.push(vfsCommand(drive, 'delete', { path: oldP, recursive: false }))
+          gone.add(oldP)
           planned.push({ path: oldP, action: 'deleted', hunks: entry.hunks.length })
           continue
         }
@@ -946,6 +959,10 @@ function buildSandbox(target: SandboxApp, {
         const st = oldP ? await fsApi.stat(oldP) : null
         if (oldP && (!st || st.kind !== 'file')) {
           throw sandboxError('SANDBOX_FILE_NOT_FOUND', `File not found: ${oldP}`)
+        }
+        const renamed = oldP !== null && oldP !== targetPath
+        if ((oldP === null || renamed) && !gone.has(targetPath) && await fsApi.stat(targetPath)) {
+          throw sandboxError('SANDBOX_PATCH_FAILED', `The patch makes ${targetPath}, which is there already`)
         }
         const before = st && oldP ? TEXT_DECODER.decode(await readDriveFile(stored, queryFn, drive, oldP, { expect: st })) : ''
         const after = applyHunksToText(before, entry.hunks, targetPath)
@@ -958,9 +975,14 @@ function buildSandbox(target: SandboxApp, {
         updates.push(vfsCommand(drive, 'writeFile', {
           path: targetPath,
           base64: bytesToBase64(bytes),
-          ...(st ? { expectedVersion: st.version, onConflict: 'reject' } : {}),
+          expectedVersion: st && !renamed ? st.version : 0, onConflict: 'reject',
         }))
-        planned.push({ path: targetPath, action: st ? 'modified' : 'added', hunks: entry.hunks.length, bytes: bytes.byteLength })
+        if (renamed) {
+          updates.push(vfsCommand(drive, 'delete', { path: oldP, recursive: false }))
+          gone.add(oldP)
+          planned.push({ path: oldP, action: 'deleted', hunks: 0 })
+        }
+        planned.push({ path: targetPath, action: st && !renamed ? 'modified' : 'added', hunks: entry.hunks.length, bytes: bytes.byteLength })
       }
       const res = await writeDrive(target, { operationId, updates })
       return { files: planned, ...res }
@@ -1260,13 +1282,18 @@ function buildSandbox(target: SandboxApp, {
       ...(Array.isArray(vfsDiff.modified) ? vfsDiff.modified.map(path => ({ path, change: 'modified' })) : []),
       ...(Array.isArray(vfsDiff.deleted) ? vfsDiff.deleted.map(path => ({ path, change: 'deleted' })) : []),
     ]
-    for (const { path, change } of entries) {
-      const before = change === 'added' ? null : await fsApi.read(path)
-      const after = change === 'deleted' ? null : await spec.fork.fs.read(path)
-      if (before === null && after === null) continue
-      if ((before === null || before.length <= 128 * 1024) && (after === null || after.length <= 128 * 1024)) {
-        patches.push(makeSimpleUnifiedDiff(path, before, after))
+    try {
+      for (const { path, change } of entries) {
+        const before = change === 'added' ? null : await fsApi.read(path)
+        const after = change === 'deleted' ? null : await spec.fork.fs.read(path)
+        if (before === null && after === null) continue
+        if ((before === null || before.length <= 128 * 1024) && (after === null || after.length <= 128 * 1024)) {
+          patches.push(makeSimpleUnifiedDiff(path, before, after))
+        }
       }
+    } catch (error) {
+      await spec.discard().catch(error => recordError(error, 'Discarding speculative sandbox'))
+      throw error
     }
     const patch = patches.join('')
     const id = globalThis.crypto.randomUUID().slice(0, 12)
@@ -1777,11 +1804,13 @@ function buildSandbox(target: SandboxApp, {
         execute: async ({ cmd, publishOnPass = false }: { cmd: string, publishOnPass?: boolean }) => {
           const spec = await trySpeculative(f => f.exec(cmd))
           let published = false
-          if (publishOnPass && spec.result.ok) {
-            await spec.publish()
-            published = true
-          } else {
-            await spec.discard()
+          try {
+            if (publishOnPass && spec.result.ok) {
+              await spec.publish()
+              published = true
+            }
+          } finally {
+            if (!published) await spec.discard()
           }
           return { result: spec.result, diff: spec.diff, published }
         },
@@ -2073,7 +2102,9 @@ function buildSandbox(target: SandboxApp, {
 }
 
 /**
- * Open a high-level agentic P2P coding sandbox on an existing Chronolog `app` session.
+ * Open a high-level agentic P2P coding sandbox on an existing Chronolog `app` session, over its bound
+ * `os/<name>`. To wrap a `branch` (`forkComputer`), pass the parent session as `rootApp`: by-reference
+ * drive reads get their blobs through its `content`.
  * Waits for `app.caughtUp()` by default so fresh or reopened devices never read stale state.
  */
 export async function openSandbox(app: SandboxApp, opts: SandboxOptions & { caughtUp?: boolean } = {}): Promise<Sandbox> {

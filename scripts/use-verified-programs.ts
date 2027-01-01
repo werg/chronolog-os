@@ -12,7 +12,7 @@ const root = resolve(import.meta.dirname, '..')
 for (const dir of ['packages/wasm-os/artifacts', 'packages/wasm-os-tools/artifacts']) {
   for (const file of readdirSync(join(root, dir))) {
     // zk.wasm is Chronolog's own build; the continuations are made from the programs below
-    if (!file.endsWith('.wasm') || file === 'zk.wasm' || file.endsWith('.continuation.wasm')) continue
+    if (!(file.endsWith('.wasm') || file.endsWith('.lib.zip')) || file === 'zk.wasm' || file.endsWith('.continuation.wasm')) continue
     copyFileSync(join(from, file), join(root, dir, file))
   }
 }

@@ -28,7 +28,8 @@ const prebuildMemo: Map<string, { key: string, builtBytes: Uint8Array }> = new M
 export async function prebuildWasiToolBuilds(cas: ContentAddressedStore, wasmBytes: Uint8Array | null | undefined, {
   maxMemoryBytes = 64 * 1024 * 1024,
   minBytes = 0,
-}: { maxMemoryBytes?: number, minBytes?: number } = {}): Promise<Record<string, string> | null> {
+  part = 'public',
+}: { maxMemoryBytes?: number, minBytes?: number, part?: 'public' | 'private' } = {}): Promise<Record<string, string> | null> {
   if (!(wasmBytes instanceof Uint8Array) || wasmBytes.byteLength < minBytes) return null
   const sourceHash = await sha256Hex(wasmBytes)
   const memoKey = `${sourceHash}:${maxMemoryBytes}`
@@ -51,7 +52,7 @@ export async function prebuildWasiToolBuilds(cas: ContentAddressedStore, wasmByt
     if (prebuildMemo.size >= 128) prebuildMemo.delete((prebuildMemo.keys().next().value as string))
     prebuildMemo.set(memoKey, entry)
   }
-  const { hash } = await putBlobDag(cas, entry.builtBytes, 'public')
+  const { hash } = await putBlobDag(cas, entry.builtBytes, part)
   return { [entry.key]: casRef(hash) }
 }
 
@@ -127,6 +128,7 @@ export interface PutWasiToolPackageOptions {
   continuation?: string | null // the program that stops where it waits, for the processes of a job that start the command
   prebuild?: boolean
   files?: Record<string, string | Uint8Array> | null // extra small files stored directly in the package node (e.g. `start-files`)
+  part?: 'public' | 'private' // where all that it stores goes; `private` is encrypted
 }
 
 /**
@@ -153,18 +155,19 @@ export async function putWasiToolPackage(cas: ContentAddressedStore, {
   continuation = null,
   prebuild = false,
   files = null,
+  part = 'public',
 }: PutWasiToolPackageOptions = ({} as PutWasiToolPackageOptions)) {
   const entryPath = `bin/${binName ?? name}.wasm`, names = commands ?? [binName ?? name]
   const commandPath = script === null ? entryPath : `bin/${binName ?? name}`
   let binRef = wasmRef
   if (binRef === null) {
     if (!(wasmBytes instanceof Uint8Array)) throw new Error('WASI_TOOL_WASM_REQUIRED')
-    const { hash } = await putBlobDag(cas, wasmBytes, 'public')
+    const { hash } = await putBlobDag(cas, wasmBytes, part)
     binRef = casRef(hash)
   }
   let resolvedLibRoot = libRoot
   if (resolvedLibRoot === null && libFiles !== null && Object.keys(libFiles).length > 0) {
-    const tree = await putTreeDag(cas, libFiles, 'public')
+    const tree = await putTreeDag(cas, libFiles, part)
     resolvedLibRoot = tree.ref
   }
   const cleanLimits = limits !== null ? toolLimits(limits) : null
@@ -172,6 +175,7 @@ export async function putWasiToolPackage(cas: ContentAddressedStore, {
   if (resolvedBuilds === null && prebuild && wasmBytes instanceof Uint8Array) {
     resolvedBuilds = await prebuildWasiToolBuilds(cas, wasmBytes, {
       maxMemoryBytes: cleanLimits?.maxMemoryBytes ?? 64 * 1024 * 1024,
+      part,
     })
   }
   return putPackageDag(cas, {
@@ -191,5 +195,5 @@ export async function putWasiToolPackage(cas: ContentAddressedStore, {
       ...(resolvedBuilds !== null && Object.keys(resolvedBuilds).length > 0 ? { builds: resolvedBuilds } : {}),
       ...(continuation !== null ? { continuation: Object.fromEntries(names.map(command => [command, continuation])) } : {}),
     },
-  }, 'public')
+  }, part)
 }

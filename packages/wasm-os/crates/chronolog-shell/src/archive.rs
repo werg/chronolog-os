@@ -244,7 +244,6 @@ struct Tar {
     /// `--exclude`, and whether it holds only from the start of a name on.
     exclude: Vec<(crate::glob::Glob, bool)>,
     renames: Vec<Rename>,
-    /// `--mtime`: the time of all that a new archive has. Without it there is none.
     /// The time that `--mtime` gives all members; else each has its own.
     time: Option<u64>,
     /// `-m`: what is unpacked has the time of now.

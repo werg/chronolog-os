@@ -9,7 +9,6 @@
  * Without a second thread nothing is locked. With one, one lock covers all, since a thread's turn may end anywhere. */
 #include <errno.h>
 #include <malloc.h>
-#include <sched.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -189,7 +188,9 @@ INLINE void *zeroed(size_t n) {
 extern struct { char threaded; volatile signed char need_locks; int threads_minus_1; } __libc;
 #define SHARED UNLIKELY(__libc.need_locks)
 static int lock;
-SLOW void take(void) { while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE)) sched_yield(); }
+/* sched_yield would run handlers, and who allocates may have the library's own lock (internal.h) */
+int32_t __chronolog_ext_yield(void) __attribute__((import_module("wasi_snapshot_preview1"), import_name("sched_yield")));
+SLOW void take(void) { while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE)) __chronolog_ext_yield(); }
 SLOW void leave(void) { __atomic_store_n(&lock, 0, __ATOMIC_RELEASE); }
 
 #define LOCKED(name, args, call) SLOW void *name args { take(); void *got = call; leave(); return got; }

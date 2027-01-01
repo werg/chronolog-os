@@ -63,50 +63,6 @@ export async function listProcesses(app: Pick<import('./shapes.ts').Session, 'qu
   return trees.length === 0 ? [] : app.query<OsProcess[]>(`os/${name}`, { query: 'processes', trees, as: { ...as } })
 }
 
-/**
- * Walk a process table's `parentPid` links (or extract the root from a `proc-tree/<root>` topic)
- * to resolve the stable root PID of a process tree.
- */
-export function processGroupRoot(pid: string, procs?: Readonly<Record<string, { parentPid?: string | null }>> | null, topic?: string | null): string {
-  const fromTopic = processTreeRoot(topic)
-  if (fromTopic !== null) return fromTopic
-  let current = pid
-  const seen = new Set<string>()
-  while (typeof current === 'string' && Object.hasOwn(procs ?? {}, current) && procs?.[current]?.parentPid) {
-    if (seen.has(current)) throw new TypeError('Cyclic process ancestry')
-    seen.add(current)
-    current = (procs?.[current]?.parentPid as string) // the loop's condition
-  }
-  return current
-}
-
-/** Resolve the owning topic (`proc-tree/<root>` or `fallback`) for a PID. */
-export function processTopicForPid(pid: string, procs: Parameters<typeof processGroupRoot>[1] = null, fallback: string = 'procs') {
-  const root = processGroupRoot(pid, procs, null)
-  return typeof root === 'string' && VALID_PID.test(root) && root !== '.' && root !== '..'
-    ? PROCESS_TREE_PREFIX + root
-    : fallback
-}
-
-/** Format a human/CLI-addressable process reference (`<topic>:<pid>` or bare `<pid>` for the default topic). */
-export function formatProcessAddress(topic: string | null | undefined, pid: string, defaultTopic = 'procs') {
-  assertValidPid(pid)
-  if (typeof topic !== 'string' || !topic || topic === defaultTopic) return pid
-  return `${topic}:${pid}`
-}
-
-/** Parse `<topic>:<pid>` or bare `<pid>` into `{ topic, pid }`. */
-export function parseProcessAddress(address: unknown, fallbackTopic = 'procs') {
-  if (typeof address !== 'string' || !address) throw new TypeError('proc:invalid_address')
-  const sep = address.lastIndexOf(':')
-  if (sep > 0) {
-    const topic = address.slice(0, sep)
-    const pid = assertValidPid(address.slice(sep + 1))
-    return { topic, pid }
-  }
-  return { topic: fallbackTopic, pid: assertValidPid(address) }
-}
-
 /** `node` and `js` alone: one prompt. */
 const NODE_PROFILE = Object.freeze({
   id: 'node',
@@ -371,6 +327,8 @@ export interface LaunchOptions {
   tty: import('./shapes.ts').TtySize
   cwd?: string | null
   env?: Record<string, string> | null
+  /** The account name to take, by who has none yet. */
+  accountName?: string | null
   permissions?: Partial<import('./shapes.ts').ProcPermissions>
   writes?: readonly string[] | null
   /** The drive's file that is refused when somebody else changed it since; by default the one that nano opens. */
@@ -394,9 +352,9 @@ function editedFile(argv: readonly string[], cwd: string | null): string | undef
   return parts[0] === 'mnt' && parts.length > 1 && parts.length <= 33 && path.length <= 1024 && parts.every(part => part.length <= 255) && !/[\0\\]/u.test(path) ? path : undefined
 }
 /** The two updates that start `argv` as a foreground job of `os/<name>` (`execOnOs` says what each option is). */
-export function launchUpdates({ name, argv, pid, tty, cwd = null, env = null, permissions, writes = null, protectFile = editedFile(argv, cwd), procs = 'procs', tmpRoot = null, persistTmp = false }: LaunchOptions): import('./shapes.ts').LogTopicUpdate[] {
+export function launchUpdates({ name, argv, pid, tty, cwd = null, env = null, accountName = null, permissions, writes = null, protectFile = editedFile(argv, cwd), procs = 'procs', tmpRoot = null, persistTmp = false }: LaunchOptions): import('./shapes.ts').LogTopicUpdate[] {
   const input = {
-    command: { argv: argv.map(String), ...(cwd !== null ? { cwd } : {}), ...(env !== null ? { env } : {}) },
+    command: { argv: argv.map(String), ...(cwd !== null ? { cwd } : {}), ...(env !== null ? { env } : {}), ...(accountName !== null ? { name: accountName } : {}) },
     pid, tty: { cols: tty.cols, rows: tty.rows },
     ...(permissions ? { permissions } : {}),
     ...(writes ? { writes } : {}),

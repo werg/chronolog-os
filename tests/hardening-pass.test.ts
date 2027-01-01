@@ -234,8 +234,8 @@ test('cli --help/-h works on all subcommands and env remove reports missing mani
   await assert.rejects(() => runCli(['env', 'remove', 'jq', '--manifest', `${dir}/chronolog.env.json`]), /ENV_MANIFEST_MISSING/)
 })
 
-test('IMAGE_SOURCES tracks bun-image, program-limits, os-name, and start-files', () => {
-  for (const file of ['bun-image.mjs', 'program-limits.mjs', 'os-name.mjs', 'start-files.mjs']) {
+test('IMAGE_SOURCES tracks bun-image, program-limits, os-name, start-files and what packages the starters', () => {
+  for (const file of ['bun-image.mjs', 'program-limits.mjs', 'os-name.mjs', 'start-files.mjs', 'packages.mjs', 'zip.mjs']) {
     assert.ok(IMAGE_SOURCES.includes(file), `IMAGE_SOURCES missing ${file}`)
   }
 })

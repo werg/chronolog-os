@@ -349,7 +349,8 @@ int kill(pid_t pid, int sig) {
   if (sig != 0 && !valid(sig)) return fail(EINVAL);
   if (pid == getpid()) return sig ? to_itself(sig) : 0;
   int rc = __chronolog_ext_kill(pid, sig);
-  if (rc && !(rc == ESRCH && pid > 0 && __chronolog_child_known(pid))) return fail(rc);
+  int32_t place[2];
+  if (rc && !(rc == ESRCH && pid > 0 && !__chronolog_ext_proc_group(pid, place))) return fail(rc);
   /* In the group itself: it takes the signal before `kill` is through */
   if (pid <= 0 && sig) __chronolog_signals_dispatch();
   return 0;

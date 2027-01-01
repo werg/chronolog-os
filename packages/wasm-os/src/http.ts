@@ -14,7 +14,7 @@ import { stepRefusals } from './step-refusals.ts'
 
 export { httpRequestOrigin } from './http-policy.ts'
 
-import type { OsApp, ProcRecord, ProcHttpRequest, VfsEntry, LogBranch, OsSubmission } from './shapes.ts'
+import type { OsApp, VfsEntry, OsSubmission } from './shapes.ts'
 import type { HttpCredentialBinding, HttpMethod, HttpRequestPayload } from './http-policy.ts'
 export type Session = import('./shapes.ts').Session
 export type HttpApp = OsApp & { content: Pick<Session['content'], 'get' | 'put'> }
@@ -22,11 +22,9 @@ export type HttpApp = OsApp & { content: Pick<Session['content'], 'get' | 'put'>
 export type GatewayApp = HttpApp & Pick<Session, 'simulate' | 'onChange'> & Partial<Pick<Session, 'operations'>>
 /** A fork whose requests a gateway releases. */
 export type GatewayBranch = Pick<OsApp, 'query' | 'simulate' | 'submit' | 'onChange'>
-/** A request as a guest staged it (`checkHttpRequest` decides). */
-export type HttpRequest = HttpRequestPayload | ProcHttpRequest
 export type HttpApproval = 'once' | 'origin' | 'denied'
 /** `urls`: all the request asks for, of the one `origin`; `url` is the first. */
-export type ApproveHttp = (release: { origin: string, request: HttpRequest, program: string | null, pid: string | null, method: HttpMethod, url: string, urls: string[] }) =>
+export type ApproveHttp = (release: { origin: string, request: HttpRequestPayload, program: string | null, pid: string | null, method: HttpMethod, url: string, urls: string[] }) =>
    HttpApproval | Promise<HttpApproval>
 export type ContentReference = Awaited<ReturnType<Session['content']['put']>>
 /** What a release records, and the guest's wait receives. With `error`, no response was recorded. */
@@ -106,7 +104,7 @@ async function readBounded(body: ReadableStream<Uint8Array> | null, length: stri
 export interface PerformOptions {
   url: URL
   method: HttpMethod
-  request: HttpRequest
+  request: HttpRequestPayload
   body: Uint8Array | undefined
   auth: Awaited<ReturnType<typeof credentialHeaders>> | null
   fetchFn: typeof fetch
@@ -123,8 +121,7 @@ async function perform({ url, method, request, body, auth, fetchFn, maxBytes, si
   if ('body' in request) contentType = 'application/json'
   else if (method !== 'GET') contentType = 'application/octet-stream'
   if (contentType) headers.set('content-type', contentType)
-  const accept = (request as HttpRequestPayload).accept
-  if (accept) headers.set('accept', accept)
+  if (request.accept) headers.set('accept', request.accept)
   let response
   try {
     response = await fetchFn(url.href, { method, headers, body: (body as Uint8Array<ArrayBuffer> | undefined) ?? undefined, redirect: 'manual', credentials: 'omit', mode: 'cors', signal })
@@ -162,13 +159,12 @@ export interface ReleaseHttpRequestOptions {
  * A request with `also` is one approval, one receipt and one body: its addresses are fetched beside
  * each other and answered in the order it names them.
  */
-export async function releaseHttpRequest(app: Pick<HttpApp, 'content' | 'publicKeyHex' | 'logId'>, request: HttpRequest, {
+export async function releaseHttpRequest(app: Pick<HttpApp, 'content' | 'publicKeyHex' | 'logId'>, request: HttpRequestPayload, {
   approve, program = null, pid = null, fetchFn = globalThis.fetch, credentials = new Map(),
   contentOptions = { visibility: 'public' }, maxBytes = HTTP_LIMITS.responseBytes, timeoutMs = HTTP_LIMITS.timeoutMs,
   now = Date.now, signal: outer = null, onDispatch = null,
 }: ReleaseHttpRequestOptions = ({} as ReleaseHttpRequestOptions)): Promise<HttpReceipt | null> {
   if (typeof approve !== 'function') throw new Error('HTTP_APPROVAL_REQUIRED')
-  const payload = (request as HttpRequestPayload) // checked by checkHttpRequest before it is used
   const base = {
     format: HTTP_RECEIPT_FORMAT, id: request?.id, requestDigest: await httpRequestDigest(request),
     origin: httpRequestOrigin(request?.url), signer: principalOf(app.publicKeyHex), logId: app.logId,
@@ -177,13 +173,13 @@ export async function releaseHttpRequest(app: Pick<HttpApp, 'content' | 'publicK
   let checked
   try {
     checked = checkHttpRequest(request)
-    if (payload.secret !== undefined && !credentials.has(payload.secret)) throw new Error('HTTP_INVALID')
+    if (request.secret !== undefined && !credentials.has(request.secret)) throw new Error('HTTP_INVALID')
   } catch { return base.origin ? refuse('invalid') : null }
   const { url, urls, method, origin } = checked
   const approval = await approve({ origin, request: structuredClone(request), program, pid, method, url: url.href, urls: urls.map(each => each.href) })
   if (approval !== 'once' && approval !== 'origin') return refuse('denied')
   const limit = () => AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(outer ? [outer] : [])])
-  if (payload.also) {
+  if (request.also) {
     await onDispatch?.()
     const { parts, bytes } = await performAll(urls, each => {
       const signal = limit()
@@ -195,15 +191,15 @@ export async function releaseHttpRequest(app: Pick<HttpApp, 'content' | 'publicK
   const signal = limit()
   try {
     let body: Uint8Array | undefined
-    if (payload.bodyRef) {
+    if (request.bodyRef) {
       // A guest reference names a public blob only, never a private attachment.
-      body = (await app.content.get(payload.bodyRef.slice(11), { maxBytes: HTTP_LIMITS.requestBytes, signal })) ?? undefined
+      body = (await app.content.get(request.bodyRef.slice(11), { maxBytes: HTTP_LIMITS.requestBytes, signal })) ?? undefined
       if (!body) throw new HttpFailure('network', 'request body missing')
     } else if ('body' in request) body = encoder.encode(canonicalJson(request.body))
     if (body && body.length > HTTP_LIMITS.requestBytes) throw new HttpFailure('too_large')
     let auth: Awaited<ReturnType<typeof credentialHeaders>> | null = null
-    if (payload.secret) {
-      try { auth = await credentialHeaders(credentials.get(payload.secret), url.hostname, signal) } catch { return refuse('invalid') }
+    if (request.secret) {
+      try { auth = await credentialHeaders(credentials.get(request.secret), url.hostname, signal) } catch { return refuse('invalid') }
     }
     await onDispatch?.()
     const result = await perform({ url, method, request, body, auth, fetchFn, maxBytes, signal })
@@ -285,7 +281,7 @@ export async function readHttpBody(app: { content: Pick<Session['content'], 'get
 }
 
 export interface VerifyHttpResponseFileOptions {
-  request: HttpRequest
+  request: HttpRequestPayload
   requestEntry: Pick<VfsEntry, 'createdBy'> | null | undefined
   responseEntry: Pick<VfsEntry, 'createdBy'> | null | undefined
   receipt: HttpReceipt | null | undefined
@@ -321,28 +317,18 @@ const DELIVERY_ATTEMPTS = 8
 
 /** The rest are `releaseHttpRequest`'s options. */
 export type CreateEgressGatewayOptions = Partial<ReleaseHttpRequestOptions> & {
-   owner: string, approve: ApproveHttp, branch?: GatewayBranch | null, procTopic?: string, driveTopic?: string, watchFiles?: boolean,
+   owner: string, approve: ApproveHttp, branch?: GatewayBranch | null, driveTopic?: string,
    journal?: HttpJournal, onError?: ((error: unknown, key: string) => void) | null,
-   onReceipt?: ((receipt: HttpReceipt, about: { pid: string | null, id: string, requestEntry?: VfsEntry }) => void) | null,
-   programOf?: (proc: ProcRecord) => string }
+   onReceipt?: ((receipt: HttpReceipt, about: { pid: string | null, id: string, requestEntry?: VfsEntry }) => void) | null }
 /**
- * Release this owner's requests as they appear, without polling. `owner` is the
- * account id the process tree records as `proc.owner` (a device key for a device
- * without an account). What this device started is its own under any name: a log that admitted a
- * device by key records the key, also when the person is signed in. `approve` asks the person. Request files in the drive are
- * released only for the device that staged them.
+ * Release the request files (`/.chronolog/requests`) that this device staged on a drive, as they appear, without
+ * polling. `approve` asks the person. What a process asks for over `/dev/http` is `createOutside`'s (outside.ts).
  *
  * The gateway acts on what this device has folded, provisional or not, and never
- * waits for finality. A journal row, keyed by the intent (process incarnation,
- * request id and digest), marks a dispatch before the network call and then keeps
- * the receipt: a reordered history that moves the wait, or a refused delivery,
- * gets the same response again rather than a second fetch. After a reload, a GET
+ * waits for finality. A journal row, keyed by the request's id, marks a dispatch before the network
+ * call and then keeps the receipt: a refused delivery gets the same response again rather than a second fetch. After a reload, a GET
  * is fetched again, but an uncertain write is completed with `error: 'uncertain'`
- * instead of being sent twice. A delivery that loses its fence is dropped.
- *
- * No wait goes on for ever. A delivery the log refuses is written again, later each time, while it may
- * still pass. An answer the process never takes (`neverTaken`) is replaced by the error `undeliverable`,
- * which the program reads like a failed connection; a program that fails on that too is killed.
+ * instead of being sent twice. A delivery the log refuses is written again, later each time, while it may still pass.
  *
  * A row is deleted once its delivery is final: until then the log can still refuse the delivery (as
  * `late`, say), and the same response is delivered again as a new write. That happens in the
@@ -356,7 +342,7 @@ export type CreateEgressGatewayOptions = Partial<ReleaseHttpRequestOptions> & {
  * whose row was deleted before the fork's gateway began is a dispatch of unknown outcome to the fork.
  */
 export function createEgressGateway(app: GatewayApp, {
-  owner, approve, branch = null, driveTopic = 'vfs', watchFiles = true,
+  owner, approve, branch = null, driveTopic = 'vfs',
   journal = memoryHttpJournal(), onError = null, onReceipt = null,
   ...options
 }: CreateEgressGatewayOptions = ({} as CreateEgressGatewayOptions)) {
@@ -466,7 +452,7 @@ export function createEgressGateway(app: GatewayApp, {
     })
   }
 
-  async function uncertainReceipt(request: HttpRequest): Promise<HttpReceipt> {
+  async function uncertainReceipt(request: HttpRequestPayload): Promise<HttpReceipt> {
     return { format: HTTP_RECEIPT_FORMAT, id: request.id, requestDigest: await httpRequestDigest(request),
       origin: httpRequestOrigin(request.url), approval: 'once', via: 'direct', error: 'uncertain',
       fetchedAtMs: Date.now(), signer: principalOf(app.publicKeyHex), logId: app.logId }
@@ -529,18 +515,16 @@ export function createEgressGateway(app: GatewayApp, {
     const jobs: string[] = []
     // Without a key nothing in the log is this device's own
     const me = app.publicKeyHex === undefined ? null : principalOf(app.publicKeyHex)
-    if (watchFiles) {
-      const list = async (path: string) => (await queryOptionalTopic(target, driveTopic, { query: 'readdir', arguments: { path } }) as VfsEntry[] | null)
-      const [requests, responses] = await Promise.all([list(REQUESTS), list(RESPONSES)])
-      const answered = new Set((responses ?? []).map(row => row.path.split('/').at(-1)))
-      for (const row of requests ?? []) {
-        const name = (row.path.split('/').at(-1) as string)
-        const id = name.slice(0, -5)
-        if (row.kind !== 'file' || !name.endsWith('.json') || !validId(id) || answered.has(name) || row.createdBy !== me) continue
-        const key = 'file:' + id
-        jobs.push(key)
-        launch(key, () => fileJob(id, row))
-      }
+    const list = async (path: string) => (await queryOptionalTopic(target, driveTopic, { query: 'readdir', arguments: { path } }) as VfsEntry[] | null)
+    const [requests, responses] = await Promise.all([list(REQUESTS), list(RESPONSES)])
+    const answered = new Set((responses ?? []).map(row => row.path.split('/').at(-1)))
+    for (const row of requests ?? []) {
+      const name = (row.path.split('/').at(-1) as string)
+      const id = name.slice(0, -5)
+      if (row.kind !== 'file' || !name.endsWith('.json') || !validId(id) || answered.has(name) || row.createdBy !== me) continue
+      const key = 'file:' + id
+      jobs.push(key)
+      launch(key, () => fileJob(id, row))
     }
     refusals.keep(new Set(jobs))
     return jobs
@@ -559,7 +543,6 @@ export function createEgressGateway(app: GatewayApp, {
     })
     return scanning
   }
-  const relevant = new Set([driveTopic])
   return {
     tick,
     /** Wait for every running release to finish (tests and shutdown). */
@@ -567,7 +550,7 @@ export function createEgressGateway(app: GatewayApp, {
     start() {
       if (unsubscribe) return
       unsubscribe = target.onChange(change => {
-        if (!change?.changedTopics || change.changedTopics.some(t => relevant.has(t))) scheduleScan()
+        if (!change?.changedTopics || change.changedTopics.includes(driveTopic)) scheduleScan()
       })
       scheduleScan()
       if (!branch) void forgetDelivered()

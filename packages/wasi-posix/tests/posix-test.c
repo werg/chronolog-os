@@ -605,6 +605,13 @@ int main(int argc, char **argv, char **envp) {
     at[69999] = 'f';
     printf("grown: %c%c %d\n", at[0], at[5000], at[20000]);
     munmap(at, 70000);
+    own = mmap(NULL, 10000, PROT_READ | PROT_WRITE, MAP_PRIVATE, rd, 0);
+    check(own != MAP_FAILED && madvise(own, 10000, MADV_DONTNEED) == 0 && own[0] == 'd' && own[1] == 'a', "a file's bytes after MADV_DONTNEED");
+    munmap(own, 10000);
+    own = mmap(NULL, 10000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    own[0] = 'x';
+    check(madvise(own, 10000, MADV_DONTNEED) == 0 && own[0] == 0, "zeros after MADV_DONTNEED");
+    munmap(own, 10000);
     struct stat st;
     printf("last byte: %c, %d bytes\n", pread(again, seen, 1, 69999) == 1 ? seen[0] : '?', fstat(again, &st) ? 0 : (int)st.st_size);
     /* A map lets go of no lock. */

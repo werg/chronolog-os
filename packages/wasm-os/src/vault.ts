@@ -90,13 +90,18 @@ export function reveal(secrets: readonly Secret[], origin: string, headers: Head
   })
 }
 
+/** What a `Basic` credential says (`user:password`), or null where the value is none. */
+function basicOf(text: string): string | null {
+  const basic = /^Basic +([A-Za-z0-9+/=]+)$/iu.exec(text)?.[1]
+  if (basic === undefined) return null
+  try { return decoder.decode(base64ToBytes(basic)) } catch { return null }
+}
+
 function replaceIn(headers: HeaderList, body: Uint8Array | null, valueOf: (placeholder: string) => string | undefined): { headers: HeaderList, body: Uint8Array | null } {
   const inText = (text: string) => text.replace(PLACEHOLDER, found => valueOf(found) ?? found)
   const inHeader = (text: string) => {
-    const basic = /^Basic +([A-Za-z0-9+/=]+)$/iu.exec(text)?.[1]
-    if (basic === undefined) return inText(text)
-    let plain
-    try { plain = decoder.decode(base64ToBytes(basic)) } catch { return text }
+    const plain = basicOf(text)
+    if (plain === null) return inText(text)
     const shown = inText(plain)
     return shown === plain ? text : `Basic ${bytesToBase64(encoder.encode(shown))}`
   }
@@ -138,7 +143,7 @@ export function exposedIn(headers: HeaderList): { header: string, value: string 
   return headers.flatMap(([header, text]) => {
     if (!KEY_HEADERS.test(header)) return []
     const value = text.replace(/^(?:Bearer|Token|Basic) +/iu, '')
-    return value.length < LEAST || value.search(PLACEHOLDER) >= 0 ? [] : [{ header, value }]
+    return value.length < LEAST || (basicOf(text) ?? value).search(PLACEHOLDER) >= 0 ? [] : [{ header, value }]
   })
 }
 

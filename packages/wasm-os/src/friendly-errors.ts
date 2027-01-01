@@ -448,7 +448,6 @@ export const ERROR_MESSAGES = Object.freeze(({
   PKG_BUILD_PHONE: t('limit-memory', 'A phone has too little memory to build a package.', 'Build it on a computer. The package is here too once it is installed.'),
   PKG_BUILD_NEEDS_NIX: missing('Building a package takes the package nix.', 'Run pkg add nix first.'),
   PKG_BUILD_SOURCE_INVALID: invalid('That is no package, directory or address to build from.', 'Give a name of nixpkgs, a directory on /mnt or an https address of a tarball.'),
-  OS_INSTALL_REJECTED: invalid('The package could not be installed onto the OS.', 'Check that the program is a valid WASI package and that you have write permission.'),
   PKG_BUILD_STOPPED: unavailable('The build was stopped.', 'Start it again if you still want the package.'),
 } as Record<string, FailureEntry>))
 
@@ -472,6 +471,8 @@ export const ERROR_FAMILIES = Object.freeze(([
   ['os:', invalid('The OS refused this command.')],
   ['sudo:', denied('The root-approval vote could not complete that action.')],
   ['requests:', invalid('The request could not be processed.')],
+  ['mail:mailbox_full', conflict('This mailbox is full of unread mail.', 'Ask its owner to read it and run: chronolog mail mark-read')],
+  ['mail:store_full', conflict('There is no room for more mail: too much of it is unread.', 'Ask the people here to read theirs and run: chronolog mail mark-read')],
   ['mail:', invalid('The mail command could not be processed.')],
   ['output:', invalid('The command output could not be verified.')],
   ['kernel:', unavailable('The Python kernel could not do this.', 'Restart the kernel.')],
@@ -752,7 +753,7 @@ function resolveCommandHint(command: string, installed: Set<string>): Suggestion
     const tools: string[] = []
     if (installed.has('npm')) tools.push('npm install <pkg>')
     if (installed.has('pip') || installed.has('pip3')) tools.push('pip install <pkg>')
-    if (installed.has('cargo')) tools.push('cargo add <crate>')
+    if (installed.has('cargo')) tools.push('a line under [dependencies] of Cargo.toml')
     if (tools.length) {
       const list = tools.length === 1 ? tools[0] : `${tools.slice(0, -1).join(', ')} or ${tools.at(-1)}`
       return { kind: 'hint', text: `This sandbox runs WebAssembly packages: try ${list}.` }
@@ -860,7 +861,8 @@ export function suggestRecovery(failure: unknown, { stderr = '', code = null, mi
       suggestedFix: `Run it with network access: exec(cmd, { network: ${origin ? `['${origin}']` : "'any'"} })`,
     }
   }
-  if (errCode === 'SIGXCPU' || /status 152|fuel|OS_FUEL/iu.test(errCode + ' ' + text)) {
+  // Of what a program prints only what the shell says of the limit counts: a file may be called fuel.ts
+  if (/^SIGXCPU$|fuel/iu.test(errCode) || /\bstatus 152\b|CPU time limit exceeded|fuel_exhausted|OS_FUEL/u.test(text)) {
     return {
       code: 'FUEL_LIMIT_EXCEEDED',
       retryable: true,
@@ -868,7 +870,8 @@ export function suggestRecovery(failure: unknown, { stderr = '', code = null, mi
       suggestedFix: 'Narrow the command scope or re-run with a higher maxFuel budget',
     }
   }
-  if (/VFS_CONFLICT|expectedVersion|CONFLICT/u.test(errCode + ' ' + text)) {
+  // `CONFLICT (content)` of a git merge is none of these
+  if (/CONFLICT|expectedVersion/u.test(errCode) || /VFS_CONFLICT|expectedVersion/u.test(text)) {
     return {
       code: 'CONCURRENT_EDIT_CONFLICT',
       retryable: true,

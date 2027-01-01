@@ -7,6 +7,7 @@ import { LogApplicationSession, LogService, admitPrincipal, createLog, createLog
 import { MemoryBytesStore } from '@chronolog/records'
 import { seedStandardModules } from '@chronolog/materializer'
 import { createEgressGateway, verifyHttpResponseFile } from '../packages/wasm-os/src/http.ts'
+import type { HttpRequestPayload } from '../packages/wasm-os/src/http-policy.ts'
 import { quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
@@ -14,7 +15,7 @@ import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 const requests = {
   get: { format: 'chronolog-http/v2', id: 'news', url: 'https://api.example.org/v2/list', method: 'GET' },
   closed: { format: 'chronolog-http/v2', id: 'closed', url: 'https://closed.example.net/data', method: 'GET' },
-}
+} satisfies Record<string, HttpRequestPayload>
 
 async function setup(t: { after(run: () => unknown): void }) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })

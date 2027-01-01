@@ -204,7 +204,6 @@ pub fn tty_set(fd: i32, mode: &TtyMode, flush: bool) -> bool {
     }
 }
 
-/// The process group in the foreground of the terminal at `fd`.
 /// What the terminal at `fd` is called.
 pub fn tty_name(fd: i32) -> Option<String> {
     let mut out = [0u32; 2];
@@ -263,7 +262,7 @@ pub fn forget(number: i32) -> bool {
     CAME.fetch_and(!bit, Relaxed) & bit != 0
 }
 
-/// Which signals end or stop a program that does not take them: the stop signals.
+/// Whether the signal `number` stops a program that does not take it.
 pub fn stops(number: i32) -> bool { matches!(number, 19..=22) }
 
 const INITIAL_BUF: usize = 8192;
@@ -620,8 +619,7 @@ fn fd_file(_fd: i32) -> std::fs::File {
 }
 
 /// A file of the run's own for what a pipe has no room for. It keeps its name as long as it is used:
-/// a runtime may find an open file by it, and nobody else may take it.
-/// A temporary spool file in `/tmp` whose backing path is removed on drop.
+/// a runtime may find an open file by it, and nobody else may take it. Dropping it removes the file.
 pub struct Spool {
     file: std::fs::File,
     path: String,

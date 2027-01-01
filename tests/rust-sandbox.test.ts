@@ -602,7 +602,7 @@ fn test_bad() {
   // 4. Real crates.io crate (`itoa` — verbatim crates.io source with #[no_std], unsafe, u128, MaybeUninit)
   //    + workspace + build.rs (cargo:rustc-cfg) + [features] + Cargo.lock!
   const itoa = await cratesIoCrate('itoa', '1.0.19')
-  const ws = await sh('cd /mnt/ws && cargo test --features bonus && cd /mnt/ws/app && cargo run --features bonus && cat /mnt/ws/app/Cargo.lock', {
+  const ws = await sh('cd /mnt/ws && cargo test --features bonus && cd /mnt/ws/app && cargo run --features bonus && cat /mnt/ws/Cargo.lock && cargo run --features bonus --frozen', {
     files: {
       ...itoa,
       '/mnt/ws/Cargo.toml': '[workspace]\nmembers = ["app"]\n',

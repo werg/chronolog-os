@@ -618,8 +618,36 @@ fn cmd_mail(args: &[String], identity: &ProcessIdentity, stdout: &mut Vec<u8>, s
                 Err(e) => { let _ = writeln!(stderr, "chronolog mail: {e}"); 1 }
             }
         }
+        // Those it names, or all that are unread now. Only then may they go when the mailbox is full
+        "mark-read" => {
+            const MOST: usize = 500;
+            let target = &identity.user;
+            let (ids, more) = if args.len() > 1 {
+                (args[1..].to_vec(), 0)
+            } else {
+                let messages = match sdk::query_topic(topic, &json!({ "query": "mailbox", "arguments": { "to": target } })) {
+                    Ok(Value::Array(messages)) => messages,
+                    Ok(_) => { let _ = writeln!(stderr, "chronolog mail: bind the {topic} mail topic first"); return 1; }
+                    Err(e) => { let _ = writeln!(stderr, "chronolog mail: {e}"); return 1; }
+                };
+                let unread: Vec<&Value> = messages.iter().filter(|m| m["readMs"].is_null()).collect();
+                if unread.is_empty() {
+                    let _ = writeln!(stdout, "No unread mail for {target}.");
+                    return 0;
+                }
+                let ids: Vec<String> = unread.iter().filter_map(|m| m["id"].as_str()).take(MOST).map(String::from).collect();
+                if ids.is_empty() {
+                    let _ = writeln!(stderr, "chronolog mail: the {topic} topic has an older program (upgradeOsServices brings this one)");
+                    return 1;
+                }
+                let more = unread.len() - ids.len();
+                (ids, more)
+            };
+            let rest = if more > 0 { format!("; {more} more are unread") } else { String::new() };
+            stage_command(topic, "read", json!({ "ids": ids }), "mail", &format!("marked {} as read{rest}", ids.len()), stdout, stderr)
+        }
         other => {
-            let _ = writeln!(stderr, "chronolog mail: unknown subcommand: {other} (use send|read)");
+            let _ = writeln!(stderr, "chronolog mail: unknown subcommand: {other} (use send|read|mark-read)");
             2
         }
     }

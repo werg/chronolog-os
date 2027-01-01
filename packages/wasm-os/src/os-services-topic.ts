@@ -13,7 +13,9 @@ export type ServiceConfig = { accountsTopic: string, voters?: string, minQuorum?
 export type ServiceContext = import('./shapes.ts').OsContext<ServiceConfig>
 /** an OS account, and the write it signed */
 export type Signer = import('./shapes.ts').OsAccount & { principal: string, identity: ReturnType<typeof identityKind>, author: string }
-export type MailMessage = { to: string, body: string, from: Signer, timeMs: number }
+/** `bytes` is what it takes as JSON, `readMs` when its recipient said that they read it. A message from before has neither `id` nor `bytes` (`known`). */
+export type MailMessage = { to: string, body: string, from: Signer, timeMs: number, id?: string, bytes?: number, readMs?: number }
+type KnownMail = MailMessage & { id: string, bytes: number }
 export type MailState = { format: string, messages: readonly MailMessage[] }
 export type SudoBallot = { approve: boolean, user: string, timeMs: number }
 /** A request to run one command as root, with its votes. */
@@ -59,13 +61,64 @@ function mayVote(voter: Signer, ctx: ServiceContext) {
   return allowed !== undefined && allowed.includes(voter.identity)
 }
 
-function sendMail(state: MailState, input: unknown, tx: ServiceTx, ctx: ServiceContext): StagedOutcome<MailState> {
+/** The mail kept for one recipient, and for all. Past that the oldest that was read goes. Unread mail never does: a message that it leaves no room for is refused. */
+export const MAILBOX_MAX = { messages: 2_048, bytes: 2 * 1024 * 1024 }, MAIL_MAX = { messages: 8_192, bytes: 8 * 1024 * 1024 }
+/** How many messages one `read` may name. */
+const READ_MAX = 1_024
+
+function utf8Bytes(text: string): number {
+  let bytes = text.length
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code > 0x7f) bytes += code > 0x7ff && (code < 0xd800 || code > 0xdfff) ? 2 : 1 // a surrogate is two bytes of its pair's four
+  }
+  return bytes
+}
+
+function known(message: MailMessage): KnownMail {
+  if (message.id !== undefined && message.bytes !== undefined) return message as KnownMail
+  const text = JSON.stringify(message)
+  return { ...message, id: sha256(text), bytes: utf8Bytes(text) }
+}
+
+/** `messages` without the oldest read ones of those that `counts`, as many as must go, or null where unread ones alone are too many. */
+function fitted(messages: readonly KnownMail[], max: typeof MAIL_MAX, counts: (message: KnownMail) => boolean): readonly KnownMail[] | null {
+  let count = 0, bytes = 0
+  for (const message of messages) if (counts(message)) { count++; bytes += message.bytes }
+  const over = () => count > max.messages || bytes > max.bytes
+  if (!over()) return messages
+  const kept = messages.filter(message => {
+    if (!over() || message.readMs === undefined || !counts(message)) return true
+    count--
+    bytes -= message.bytes
+    return false
+  })
+  return over() ? null : kept
+}
+
+/** The recipient says which messages they have read, by ID: one that they have not seen is never among them. */
+function readMail(state: MailState, input: unknown, tx: ServiceTx, ctx: ServiceContext): StagedOutcome<MailState> {
+  if (!fieldsMatch(input, ['ids']) || !Array.isArray(input.ids) || input.ids.length === 0 || input.ids.length > READ_MAX ||
+      !input.ids.every(id => typeof id === 'string' && id.length <= 256)) return fail('mail', 'invalid_read')
+  const reader = accountOf(tx, ctx)
+  if (reader === null) return fail('mail', 'no_account')
+  const ids = new Set(input.ids), messages = state.messages.map(known)
+  if (messages.some(message => ids.has(message.id) && message.to !== reader.user)) return fail('mail', 'not_yours')
+  return { ok: true, state: { ...state, messages: messages.map(message =>
+    ids.has(message.id) && message.readMs === undefined ? { ...message, readMs: tx.authorTimestampMs } : message) } }
+}
+
+function sendMail(state: MailState, input: unknown, tx: ServiceTx, ctx: ServiceContext, index: number): StagedOutcome<MailState> {
   if (!fieldsMatch(input, ['to', 'body']) || !validName(input.to) ||
       typeof input.body !== 'string' || input.body.length > 16_384) return fail('mail', 'invalid_message')
   const from = accountOf(tx, ctx)
   if (from === null) return fail('mail', 'no_account')
-  const message = { to: input.to, body: input.body, from, timeMs: tx.authorTimestampMs }
-  return { ok: true, state: { ...state, messages: [...state.messages, message] } }
+  const { to } = input, message = { to, body: input.body, from, timeMs: tx.authorTimestampMs, id: `${tx.opId}:${tx.updateIndex ?? 0}:${index}` }
+  const all = [...state.messages.map(known), { ...message, bytes: utf8Bytes(JSON.stringify(message)) }]
+  const mailbox = fitted(all, MAILBOX_MAX, other => other.to === to)
+  if (mailbox === null) return fail('mail', 'mailbox_full')
+  const messages = fitted(mailbox, MAIL_MAX, () => true)
+  return messages === null ? fail('mail', 'store_full') : { ok: true, state: { ...state, messages } }
 }
 
 const validArgv = (argv: unknown): argv is string[] => Array.isArray(argv) && argv.length > 0 && argv.length <= 128 && !!argv[0] &&
@@ -96,7 +149,22 @@ function requestSudo(state: SudoState, input: unknown, tx: ServiceTx, ctx: Servi
   ctx.deadline(opened.deadlineMs + SUDO_EXECUTE_MS)   // an approved command runs before this
   // The requester's own ballot counts as yes.
   const request = tally(opened, requestedBy, true, timeMs)
-  return { ok: true, state: { ...state, requests: { ...state.requests, [id]: request } } }
+  return { ok: true, state: { ...state, requests: keptSudo({ ...state.requests, [id]: request }, ctx) } }
+}
+
+/** Requests kept: past that, the oldest go whose vote or command can come to nothing more. */
+const KEPT_SUDO = 256
+function keptSudo(requests: SudoState['requests'], ctx: ServiceContext): SudoState['requests'] {
+  let over = Object.keys(requests).length - KEPT_SUDO
+  if (over <= 0) return requests
+  const kept = { ...requests }
+  for (const request of Object.values(requests).sort((a, b) => a.timeMs - b.timeMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+    if (over === 0) break
+    if (request.executed === null && request.status !== 'denied' && ctx.before(request.deadlineMs + SUDO_EXECUTE_MS)) continue
+    delete kept[request.id]
+    over--
+  }
+  return kept
 }
 
 const requestOf = (state: SudoState, id: unknown) => typeof id === 'string' && Object.hasOwn(state.requests, id) ? state.requests[id] ?? null : null
@@ -174,11 +242,15 @@ function signedTopic<S extends { format: string }>(kind: string, version: string
 }
 
 export const mail = (signedTopic as typeof signedTopic<MailState>)('mail', 'v1', { messages: [] }, {
-  commands: [nameOf('send', 'Send mail as the signed OS account')],
-  staged: ['send'],
-  queries: [nameOf('mailbox', 'Read committed mail for a recipient')],
-  query: (state, req) => state.messages.filter(message => message.to === req.to),
-  apply: (state, _, input, tx, ctx) => sendMail(state, input, tx, ctx),
+  commands: [
+    nameOf('send', 'Send mail as the signed OS account: { to, body }'),
+    nameOf('read', 'Say that you have read mail of yours, which may then make room for new: { ids }'),
+  ],
+  staged: ['send', 'read'],
+  queries: [nameOf('mailbox', 'Read committed mail for a recipient; what has no readMs is unread')],
+  query: (state, req) => state.messages.filter(message => message.to === req.to).map(known),
+  apply: (state, action, input, tx, ctx, index) => action === 'send' ? sendMail(state, input, tx, ctx, index)
+    : action === 'read' ? readMail(state, input, tx, ctx) : fail('mail', 'unknown_command'),
 })
 
 export const sudo = (signedTopic as typeof signedTopic<SudoState>)('sudo', 'v2', { requests: {} }, {
@@ -236,13 +308,16 @@ function openRequest(state: RequestsState, input: unknown, tx: ServiceTx, ctx: S
   if (!fieldsMatch(input, ['kind', 'body']) || typeof input.kind !== 'string' || !/^[a-z][a-z0-9.-]{0,63}$/u.test(input.kind) || !fits(input.body)) return fail('requests', 'invalid_request')
   const requestedBy = accountOf(tx, ctx)
   if (requestedBy === null) return fail('requests', 'no_account')
-  const open = Object.values(state.requests).filter(r => r.status === 'open' && r.requestedBy.principal === requestedBy.principal)
+  const timeMs = tx.authorTimestampMs
+  // An open one that nobody answered in its time can't be carried out any more
+  const kept = Object.fromEntries(Object.entries(state.requests).filter(([, r]) => r.status !== 'open' || timeMs < r.untilMs))
+  const open = Object.values(kept).filter(r => r.status === 'open' && r.requestedBy.principal === requestedBy.principal)
   if (open.length >= MAX_OPEN) return fail('requests', 'too_many_open')
   const id = `${tx.opId}:${tx.updateIndex ?? 0}:${index}`
   if (Object.hasOwn(state.requests, id)) return fail('requests', 'duplicate_request')
-  const timeMs = tx.authorTimestampMs, untilMinute = Math.floor(timeMs / 60_000) + REQUEST_MINUTES
+  const untilMinute = Math.floor(timeMs / 60_000) + REQUEST_MINUTES
   const request: OsRequest = { id, kind: input.kind, body: input.body, requestedBy, timeMs, once: onceOf(ctx, id, untilMinute), untilMs: untilMinute * 60_000, status: 'open', answer: null }
-  return { ok: true, state: { ...state, requests: { ...state.requests, [id]: request } } }
+  return { ok: true, state: { ...state, requests: { ...kept, [id]: request } } }
 }
 
 /** Whoever asked, or a member, answers once. A program can't: a run may leave requests here and nothing else. */

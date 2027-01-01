@@ -106,7 +106,7 @@ export const compiledSources = (files: FileBytes) => Object.fromEntries(Object.e
  */
 async function sourceFiles(name: string, spec: string, fetchFn: typeof fetch) {
   const [{ extractZipEntries }, { download }] = await Promise.all([
-    import('./env.ts'),
+    import('./zip.ts'),
     import('./imports.ts'),
   ])
   const pin = (pins as PythonPin[]).find(x => x.name === name && spec === 'python-lib:' + x.version)

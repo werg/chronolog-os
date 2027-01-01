@@ -158,6 +158,65 @@ test('a watch wakes on provisional state, without a final read', async () => {
   assert.equal(wakes.length, 1, 'a provisional change must wake the watch at once')
 })
 
+/** Lets what is under way go on: a digest takes more than one turn. */
+const turns = async (done: () => boolean = () => false, most = 200) => { for (let i = 0; i < most && !done(); i++) await setImmediate() }
+
+/** A driver on an app with one watch of `vfs`; `reads`: how often the drive was read. */
+function watching(t: test.TestContext) {
+  const procs: Record<string, { pid: string, incarnation: number, status: string, inbox: string[] }> = {}
+  const it = { procs, reads: 0, failing: false, wakes: [] as string[], errors: [] as unknown[], change: (_: { changedTopics: string[] }) => {} }
+  const driver = driveFake({
+    async caughtUp() {},
+    onChange(listener: typeof it.change) { it.change = listener; return () => {} },
+    async query(topic: string, input: { query?: string }) {
+      if (topic === 'vfs') {
+        it.reads++
+        if (it.failing) throw new Error('the drive is not here yet')
+        return { version: 1 }
+      }
+      return input.query === 'watchCursor' ? null : { procs }
+    },
+    async submit({ updates }: { updates: { input: { arguments: { pid: string } } }[] }) {
+      it.wakes.push(present(updates[0]).input.arguments.pid)
+      return { stored: true, outcomes: [{ outcome: 'accepted' }] }
+    },
+  }, { watches: [{ topic: 'vfs', pid: 'indexer' }], onError: error => { it.errors.push(error) } })
+  t.after(driver.stop)
+  driver.start()
+  return it
+}
+
+test('a process that starts after the driver gets the baseline of its watch, and one', async t => {
+  clock(t)
+  const it = watching(t)
+  await turns()
+  assert.deepEqual(it.wakes, [])
+  it.procs.indexer = { pid: 'indexer', incarnation: 1, status: 'waiting', inbox: [] }
+  it.change({ changedTopics: ['procs'] })
+  await turns(() => it.wakes.length > 0, 5000)
+  assert.deepEqual(it.wakes, ['indexer'], 'though nothing changed on the drive')
+  await turns()
+  it.change({ changedTopics: ['procs'] })
+  await turns()
+  assert.equal(it.reads, 1, 'from then on only a change of the drive reads it')
+  assert.deepEqual(it.errors, [])
+})
+
+test('a watch that could not be read is read again without another change', async t => {
+  const advance = clock(t), it = watching(t)
+  it.procs.indexer = { pid: 'indexer', incarnation: 1, status: 'waiting', inbox: [] }
+  it.failing = true
+  await turns(() => it.errors.length > 0, 5000)
+  assert.deepEqual([it.errors.length, it.wakes], [1, []])
+  it.failing = false
+  await advance(999)
+  await turns()
+  assert.deepEqual(it.wakes, [])
+  await advance(1)
+  await turns(() => it.wakes.length > 0, 5000)
+  assert.deepEqual(it.wakes, ['indexer'])
+})
+
 test('a step that leaves another process ready has the driver step that one next', async t => {
   const advance = clock(t)
   // The writer's step writes what the reader watches

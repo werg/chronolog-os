@@ -16,6 +16,21 @@
 static inline int __chronolog_from(int fd, const char *path) { return fd == AT_FDCWD || *path == '/' ? CHRONOLOG_CWD : fd; }
 /* With this flag a call makes descriptors that close with another program. */
 #define CHRONOLOG_CLOEXEC 0x80000
+/* dup2's: only onto a number that no descriptor has, else EEXIST. */
+#define CHRONOLOG_ONLY_FREE 2
+
+/* One lock for what the threads of a program share in this library (process.c): a thread's turn may end between any two
+ * instructions. Whoever has it calls nothing that waits or runs a signal's handler, and does not take it again. It may allocate:
+ * malloc's own lock comes after it. fork takes both, so that the child finds everything whole. */
+#ifdef _REENTRANT
+void __chronolog_lock(void);
+void __chronolog_unlock(void);
+/* sched_yield without what signals do. */
+int32_t __chronolog_ext_yield(void) __attribute__((import_module("wasi_snapshot_preview1"), import_name("sched_yield")));
+#else
+static inline void __chronolog_lock(void) {}
+static inline void __chronolog_unlock(void) {}
+#endif
 
 struct chronolog_tty {
   uint32_t iflag, oflag, cflag, lflag;
@@ -36,7 +51,7 @@ int32_t __chronolog_ext_getcwd(char *path, size_t cap, uint32_t *len) CHRONOLOG_
 int32_t __chronolog_ext_umask(int32_t mask, int32_t *before) CHRONOLOG_EXT(proc_umask);
 int32_t __chronolog_ext_fd_flags(int32_t fd, int32_t flags, int32_t *before) CHRONOLOG_EXT(fd_flags);
 int __chronolog_umask(int next); /* directory.c; -1 only asks */
-/* Flags: 0 or CHRONOLOG_CLOEXEC. */
+/* Flags: 0 or CHRONOLOG_CLOEXEC, for dup2 also CHRONOLOG_ONLY_FREE. */
 int32_t __chronolog_ext_pipe(int32_t fds[2], int32_t flags) CHRONOLOG_EXT(pipe);
 int32_t __chronolog_ext_dup2(int32_t from, int32_t to, int32_t flags) CHRONOLOG_EXT(dup2);
 int32_t __chronolog_ext_spawn(const char *path, size_t path_len, const char *argv, size_t argv_len,
@@ -129,18 +144,12 @@ int32_t __chronolog_ext_mprotect(void *at, size_t len, int32_t prot) CHRONOLOG_E
 int32_t __chronolog_ext_msync(void *at, size_t len, int32_t flags) CHRONOLOG_EXT(msync);
 int32_t __chronolog_ext_fork(void *control, int32_t *pid) CHRONOLOG_EXT(fork);
 
-/* Children the process has spawned and not yet reaped (process.c). */
 /* posix_spawn's work for exec: the errno of an exec that failed. */
 int __chronolog_exec(const char *command, char *const argv[], char *const envp[]);
 /* posix_spawnp, or execvpe where `pid` is NULL. */
 #include <spawn.h>
 int __chronolog_spawn_found(pid_t *__restrict pid, const char *file, const posix_spawn_file_actions_t *,
                             const posix_spawnattr_t *__restrict, char *const argv[], char *const envp[]);
-int __chronolog_child_room(void);   /* 0 when posix_spawn must refuse with EAGAIN */
-void __chronolog_child_add(int pid);
-int __chronolog_child_take(int pid);   /* pid > 0: 1 if it was ours; pid <= 0: any child pid or 0 */
-int __chronolog_child_known(int pid);
-void __chronolog_child_none(void);   /* a forked child has none of its parent's children */
 
 /* Record locks (locks.c), linked in with fcntl. */
 struct flock;

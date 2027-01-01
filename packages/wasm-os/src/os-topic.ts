@@ -532,6 +532,13 @@ function jobPermissions(raw: unknown): Readonly<ProcPermissions> | null {
   return out
 }
 
+/** What a run or a job asks of its `/tmp`: to begin with the files of `tmpRoot`, and to keep it (which one that begins with files does). Null: nothing that can be asked. */
+function tmpOf({ tmpRoot, persistTmp }: Record<string, unknown>): { tmpRoot?: CasRef, persistTmp?: true } | null {
+  if (persistTmp !== undefined && typeof persistTmp !== 'boolean') return null
+  if (tmpRoot === undefined || tmpRoot === null) return persistTmp === true ? { persistTmp } : {}
+  return typeof tmpRoot === 'string' && CAS_REF_RE.test(tmpRoot) ? { tmpRoot: tmpRoot as CasRef, persistTmp: true } : null
+}
+
 function execCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, ctx: RunContext): OsOutcome {
   if (Object.keys(input).some(k => !EXEC_FIELDS.has(k))) return { ok: false, code: 'os:invalid_exec' }
   const command = commandOf(input.command)
@@ -562,12 +569,8 @@ function execCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, 
   if (!tx.updates?.slice(tx.updateIndex + 1).some(u => u?.topic === procs && u.input?.command === 'start' &&
       u.input?.arguments?.pid === input.pid)) return { ok: false, code: 'os:exec_unstarted' }
 
-  if (input.answers !== undefined && !Array.isArray(input.answers)) return { ok: false, code: 'os:invalid_answers' }
-
-  const inputTmpRoot = input.tmpRoot === undefined || input.tmpRoot === null ? undefined : (typeof input.tmpRoot === 'string' && CAS_REF_RE.test(input.tmpRoot) ? input.tmpRoot as CasRef : null)
-  if (inputTmpRoot === null) return { ok: false, code: 'os:invalid_tmp_root' }
-  if (input.persistTmp !== undefined && typeof input.persistTmp !== 'boolean') return { ok: false, code: 'os:invalid_tmp_root' }
-  const persistTmp = input.persistTmp === true || inputTmpRoot !== undefined
+  const tmp = tmpOf(input)
+  if (tmp === null) return { ok: false, code: 'os:invalid_tmp_root' }
 
   const resolved = resolveAccountForRun(state, tx, ctx, command.name, { systemNames: SYSTEM_NAMES, codePrefix: 'os', sha256 })
   if (!resolved.ok) return { ok: false, code: (resolved.code as string) }
@@ -594,8 +597,7 @@ function execCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, 
     // Installed packages, mounted at /pkg over the image's, which the job's descriptor pins.
     packages: pkgRefs,
     ...(writes.length > 0 ? { capabilities: { topicWrites: [...new Set([state.drive, ...writes])].sort() } } : {}),
-    ...(inputTmpRoot !== undefined ? { tmpRoot: inputTmpRoot } : {}),
-    ...(persistTmp ? { persistTmp: true } : {}),
+    ...tmp,
   }
   return {
     ok: true,
@@ -647,6 +649,10 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
     // this write: the deadline is the sudo topic's.
     const denied = sudoGrantCode(request, principal, { argv: command.argv, cwd: command.cwd }, timeMs => tx.authorTimestampMs < timeMs)
     if (denied !== null) return { ok: false, code: `os:${denied}` }
+    // The vote was on a command and its directory. What else would decide what it does was not voted on
+    if (Object.keys(command.env ?? {}).length > 0 || command.stdin !== undefined || command.stdinBase64 !== undefined || (input.tmpRoot ?? null) !== null) {
+      return { ok: false, code: 'os:sudo_command_mismatch' }
+    }
   }
 
   const pkgRefs = packageRefs(state)
@@ -662,9 +668,8 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
   const ceiling = fuelCeiling(state, ctx, tx)
   const maxFuel = typeof input.maxFuel === 'number' && Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
 
-  const inputTmpRoot = input.tmpRoot === undefined || input.tmpRoot === null ? undefined : (typeof input.tmpRoot === 'string' && CAS_REF_RE.test(input.tmpRoot) ? input.tmpRoot as CasRef : null)
-  if (inputTmpRoot === null) return { ok: false, code: 'os:invalid_tmp_root' }
-  const persistTmp = input.persistTmp === true || inputTmpRoot !== undefined
+  const tmp = tmpOf(input)
+  if (tmp === null) return { ok: false, code: 'os:invalid_tmp_root' }
 
   const drive = ctx.topic(state.drive)
   const answer = derive<{ output: DerivedRun, reads: { entries?: ReadSet } | null }>({
@@ -674,8 +679,7 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
       args,
       env,
       ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
-      ...(inputTmpRoot !== undefined ? { tmpRoot: inputTmpRoot } : {}),
-      ...(persistTmp ? { persistTmp: true } : {}),
+      ...tmp,
       writes: [...writes, ...(self !== null && !pureMode && !needsVote.includes(EVERY_NAME) ? [self] : []), ...(pureMode ? [] : [SIGNALS_TOPIC]), ...(input.asks === true ? [SHOWN_TOPIC] : [])],
       // What its programs asked of the outside, and got (Chronolog docs/PROC_HTTP.md, "In a one-shot run")
       ...(input.answers !== undefined ? { answers: input.answers } : {}),

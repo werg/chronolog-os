@@ -55,6 +55,9 @@ test('diagnostics are parsed from compiler, test runner and Python output, and f
   assert.deepEqual(recWrite.requiredWrites, ['source'])
   assert.equal(present(suggestRecovery(null, { stderr: 'curl: http:denied https://api.example.com/v1' })).origin, 'https://api.example.com')
   assert.equal(present(suggestRecovery({ code: 'SIGXCPU' }, {})).retryable, true)
+  // What a program prints about fuel or of a merge is not the OS's own limit or conflict
+  assert.notEqual(suggestRecovery(null, { stderr: 'src/fuel.ts:3:1: error: no such name' })?.action, 'increase_fuel')
+  assert.notEqual(suggestRecovery(null, { stderr: 'CONFLICT (content): Merge conflict in a.ts' })?.action, present(suggestRecovery(null, { stderr: 'VFS_CONFLICT:/mnt/a.ts' })).action)
 })
 
 test('sandbox inspect repoMap, fuzzy edit recovery, stdout spillover, telemetry, repro handle, and structured verify()', async t => {

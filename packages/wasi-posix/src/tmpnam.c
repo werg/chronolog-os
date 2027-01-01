@@ -29,9 +29,8 @@ char *tmpnam(char *buf) {
     for (const char *p = P_tmpdir "/t"; *p; p++) *at++ = *p;
     at = base36(at, pid);
     *at++ = '.';
-    at = base36(at, counter);
+    at = base36(at, __atomic_fetch_add(&counter, 1, __ATOMIC_RELAXED) % TMPNAM_COUNTER_LIMIT);
     *at = '\0';
-    counter = (counter + 1) % TMPNAM_COUNTER_LIMIT;
     struct stat st;
     if (stat(out, &st) != 0 && errno == ENOENT) return out;
   }

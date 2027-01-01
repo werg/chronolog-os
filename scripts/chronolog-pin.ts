@@ -112,14 +112,17 @@ export function check({ allowDirty = false, allowCanary = false } = {}) {
     if (!/^sha512-/u.test(lockEntry.integrity ?? '')) problems.push(`${name}: missing sha512 integrity in package-lock.json`)
 
     const provPath = join(ROOT, 'node_modules', ...name.split('/'), 'provenance.json')
-    if (existsSync(provPath)) {
-      const prov = JSON.parse(readFileSync(provPath, 'utf8'))
-      if (prov.repository !== 'werg/chronolog') problems.push(`${name}: provenance repository ${prov.repository}`)
-      if (prov.source) sources.add(prov.source)
-      if (prov.dirty) {
-        dirty = true
-        if (!allowDirty) problems.push(`${name}: DIRTY build (not reproducible from a commit)`)
-      }
+    if (!existsSync(provPath)) {
+      problems.push(`${name}: not installed, or without provenance.json: run npm ci --ignore-scripts`)
+      continue
+    }
+    const prov = JSON.parse(readFileSync(provPath, 'utf8'))
+    if (prov.repository !== 'werg/chronolog') problems.push(`${name}: provenance repository ${prov.repository}`)
+    if (/^[0-9a-f]{40}$/u.test(prov.source ?? '')) sources.add(prov.source)
+    else problems.push(`${name}: provenance names no commit (${prov.source})`)
+    if (prov.dirty) {
+      dirty = true
+      if (!allowDirty) problems.push(`${name}: DIRTY build (not reproducible from a commit)`)
     }
   }
 

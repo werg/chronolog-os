@@ -42,7 +42,8 @@ export function deviceStore(name = 'chronolog-os', factory: IDBFactory | undefin
     here.set(key, value)
     try {
       await write('requests', at => { if (value) at.put(value, key); else at.delete(key) })
-      here.delete(key)
+      // What was set meanwhile is for its own write, which may fail
+      if (here.get(key) === value) here.delete(key)
     } catch { /* `here` has it */ }
   }
   return {

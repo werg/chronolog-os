@@ -3,10 +3,16 @@ import test from 'node:test'
 import { openSandbox } from '../packages/wasm-os/src/sandbox.ts'
 import { allowsSite, isLocalHost, networkAccess, networkApprover, networkOf, serveNetwork, setNetwork } from '../packages/wasm-os/src/network.ts'
 import type { NetworkQuestion } from '../packages/wasm-os/src/network.ts'
-import { runOnline } from '../packages/wasm-os/src/run-online.ts'
+import { outputTeller, runOnline } from '../packages/wasm-os/src/run-online.ts'
 import { openJobOs } from './job-helpers.ts'
 
 const question = (origin: string, more: Partial<NetworkQuestion> = {}): NetworkQuestion => ({ origin, method: 'GET', url: `${origin}/`, urls: [`${origin}/`], program: 'node', pid: 'p', ...more })
+
+test('what a run prints is told once, also after a step that was taken back', () => {
+  const told: string[] = [], tell = outputTeller(text => told.push(text))
+  for (const text of ['one\n', 'one\ntwo\n', 'one\n', 'one\nthree\n', 'one\nthree\nfour\r', 'one\nthree\nfour\n']) tell(text)
+  assert.deepEqual(told, ['one\n', 'two\n', 'three\n', 'four\n'])
+})
 
 test('an access list takes names, hosts and origins, and nothing else', () => {
   assert.deepEqual(networkAccess(['npm', 'API.example.com', '*.example.org', 'https://a.test:8443/', 'npm']),
@@ -68,6 +74,16 @@ test('an administrator says it for the OS, and a program then fetches what is al
   const stop = new AbortController(), waiting = runOnline(os.app, { cmd: 'echo up; sleep 1000', access: 'any', pid: 'stopped', signal: stop.signal, onOutput: () => { stop.abort(new Error('enough')) } })
   await assert.rejects(waiting, /enough/u)
   assert.equal((await os.proc('stopped')).status, 'killed')
+})
+
+test('sandbox.exec with the network takes the account name and holds to maxFuel, as without it', async t => {
+  const os = await openJobOs(t, () => ({}), { os: {} }), sandbox = await openSandbox(os.app, { name: 'dev', accountName: 'ada' })
+  const who = await sandbox.exec('whoami', { network: 'any' })
+  assert.deepEqual([who.ok, who.stdout], [true, 'ada\n'])
+  // It waits with its fuel spent, and so is stopped there
+  const over = await sandbox.exec('echo up; sleep 1000', { network: 'any', maxFuel: 1 })
+  assert.deepEqual([over.ok, over.exitCode, over.failure?.code, over.telemetry.fuelLimit], [false, 152, 'SIGXCPU', 1])
+  assert.equal((await sandbox.exec('echo in time', { network: 'any', maxFuel: 1_000_000_000 })).stdout, 'in time\n')
 })
 
 test('sandbox.exec goes online where the OS says so, and stays inside otherwise', async t => {

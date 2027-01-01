@@ -14,7 +14,7 @@ In `packages/nodejs/`:
 - `build.sh`, `toolchain.cmake`, `compat.h`: fetch the sources and build.
 - `patches/`: changes to Edge.js, applied by `patch.py` to the files as fetched. Each names its reason. `src/` holds C++ that they include.
 - `quickjs-napi.patch`: the engine is QuickJS (quickjs-ng) as upstream has it, in place of the older copy that comes with Edge.js. This patch is
-  what that copy adds for native addons. The commit is `QUICKJS` in `build.sh`. The `src` step puts it there.
+  what that copy adds for native addons. `sources.json` names the commit, and the `src` step puts it there.
 - `patches/engine-*.py`: faults of the engine where it does something else than the language says, found with `test/random-programs.cjs`.
 - `lib/outside.js`: connections to other hosts.
 - `lib/stat-watcher.js`: `fs.watchFile` waits for the changes that the drive tells of, where Node.js looks at the file by a clock.

@@ -496,6 +496,16 @@ test('anonymous participants get friendly anon word-list names by default and ca
   assert.deepEqual(await cold.query(sudoTopic, null), await app.query(sudoTopic, null))
   assert.deepEqual(await cold.query('mail', null), await app.query('mail', null))
 
+  // The one it is for says that they read it
+  const unread = await runOnOs(app, { name: 'guarded', cmd: 'chronolog mail mark-read', writes: ['mail'] })
+  assert.equal(unread.result?.stdout, 'No unread mail for alice.\n', unread.code ?? unread.result?.stderr)
+  assert.equal((await submitUpdates(anonApp, [update('mail', 'send', { to: 'alice', body: 'for you' })])).outcome, 'accepted')
+  await app.sync()
+  assert.equal((await submitUpdates(anonApp, [update('mail', 'read', { ids: [(await anonApp.query('mail', { query: 'mailbox', arguments: { to: 'alice' } }) as { id: string, readMs?: number }[])[0]!.id] })])).rejectionCode, 'mail:not_yours')
+  const read = await runOnOs(app, { name: 'guarded', cmd: 'chronolog mail mark-read', writes: ['mail'] })
+  assert.equal(read.result?.stdout, 'marked 1 as read\n', read.code ?? read.result?.stderr)
+  assert.equal(typeof (await app.query('mail', { query: 'mailbox', arguments: { to: 'alice' } }) as { id: string, readMs?: number }[])[0]!.readMs, 'number')
+
   const demo = await runOnOs(anonApp, { name: 'demo', accountName: 'friendly_visitor', cmd: 'whoami' })
   assert.equal(demo.result?.exitCode, 0, demo.code ?? demo.result?.stderr)
   assert.equal(demo.result.user, 'friendly_visitor')

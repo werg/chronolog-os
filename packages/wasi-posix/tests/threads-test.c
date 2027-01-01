@@ -16,6 +16,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <threads.h>
@@ -581,6 +582,92 @@ static int heap(void) {
   return 0;
 }
 
+/* What the library keeps for the whole program: three threads open, copy and map at once, and children are forked meanwhile. A copy
+ * never gets the number of a file that another thread has just opened. A turn ends where it ends, so there are many of them. */
+static int table_pipe[2];
+static _Atomic int table_bad;
+static int is_kind(int fd, mode_t kind) {
+  struct stat st;
+  return fd >= 0 && !fstat(fd, &st) && (st.st_mode & S_IFMT) == kind;
+}
+static void *table_thread(void *arg) {
+  for (int i = 0; i < 10000; i++) {
+    int fd = open("/tmp/tables", O_RDONLY), copy = i & 1 ? dup(table_pipe[0]) : fcntl(table_pipe[0], F_DUPFD, 3);
+    if (!is_kind(fd, S_IFREG) || !is_kind(copy, S_IFIFO)) table_bad++;
+    size_t size = 65536u * (1 + (i & 3));
+    void **own_ = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    char *file = mmap(NULL, 1, PROT_READ, MAP_SHARED, fd, 0);
+    if (own_ == MAP_FAILED || file == MAP_FAILED) { table_bad++; break; }
+    *own_ = arg;
+    if (*file != 't') table_bad++;
+    if (munmap(file, 1) || *own_ != arg || munmap(own_, size)) table_bad++;
+    if (close(copy) || close(fd)) table_bad++;
+  }
+  return NULL;
+}
+static int tables(void) {
+  pthread_t t[3];
+  int fd = open("/tmp/tables", O_CREAT | O_TRUNC | O_WRONLY, 0600), ended = 0;
+  if (fd < 0 || write(fd, "t", 1) != 1 || close(fd) || pipe(table_pipe)) return 1;
+  for (uintptr_t i = 0; i < 3; i++) pthread_create(&t[i], NULL, table_thread, (void *)(i + 1));
+  for (int i = 0; i < 8; i++) {
+    sched_yield();
+    pid_t child = fork();
+    if (!child) {
+      char *p = mmap(NULL, 100000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      _exit(p != MAP_FAILED && !p[99999] && !munmap(p, 100000) && is_kind(dup(table_pipe[1]), S_IFIFO) ? 3 : 4);
+    }
+    int status;
+    waitpid(child, &status, 0);
+    ended += WEXITSTATUS(status);
+  }
+  for (int i = 0; i < 3; i++) pthread_join(t[i], NULL);
+  printf("%d %d\n", table_bad, ended);
+  return 0;
+}
+
+/* A thread waits for another process's lock on one file while the first one locks parts of another file: each keeps its own. */
+static int locked(int fd, int cmd, int type, off_t from, off_t bytes) {
+  struct flock f = {.l_type = (short)type, .l_whence = SEEK_SET, .l_start = from, .l_len = bytes};
+  return fcntl(fd, cmd, &f) ? -1 : f.l_type;
+}
+static void *waits_for_lock(void *fd) {
+  set(1);
+  return (void *)(intptr_t)locked(*(int *)fd, F_SETLKW, F_WRLCK, 0, 0);
+}
+static int ranges(void) {
+  static int a, b;
+  int fds[2], status;
+  char c;
+  void *got;
+  pthread_t t;
+  a = open("/tmp/ranges-a", O_CREAT | O_RDWR, 0600), b = open("/tmp/ranges-b", O_CREAT | O_RDWR, 0600);
+  if (a < 0 || b < 0 || pipe(fds)) return 1;
+  pid_t holds = fork();
+  if (!holds) {
+    int rc = locked(open("/tmp/ranges-a", O_RDWR), F_SETLK, F_WRLCK, 0, 0);
+    if (write(fds[1], "x", 1) != 1) _exit(1);
+    usleep(300000);
+    _exit(rc == F_WRLCK ? 0 : 1);
+  }
+  if (read(fds[0], &c, 1) != 1) return 1;
+  pthread_create(&t, NULL, waits_for_lock, &a);
+  until(1);
+  usleep(30000); /* now it waits */
+  printf("%d", locked(b, F_SETLK, F_WRLCK, 0, 10) == F_WRLCK && locked(b, F_SETLK, F_WRLCK, 20, 10) == F_WRLCK);
+  waitpid(holds, &status, 0);
+  pthread_join(t, &got);
+  printf(" %d %d", WEXITSTATUS(status), (intptr_t)got == F_WRLCK);
+  /* Given up, the first is anyone's. The second is not */
+  printf(" %d\n", locked(a, F_SETLK, F_UNLCK, 0, 0) == F_UNLCK);
+  fflush(stdout);
+  pid_t asks = fork();
+  if (!asks) _exit((locked(open("/tmp/ranges-a", O_RDWR), F_GETLK, F_WRLCK, 0, 0) == F_UNLCK) + 2 * (locked(open("/tmp/ranges-b", O_RDWR), F_GETLK, F_WRLCK, 0, 0) == F_WRLCK));
+  waitpid(asks, &status, 0);
+  printf("%d\n", WEXITSTATUS(status));
+  return 0;
+}
+
 static volatile sig_atomic_t vt_hits, prof_hits, pt_hits;
 static void on_vt(int sig) { (void)sig; vt_hits++; }
 static void on_prof(int sig) { (void)sig; prof_hits++; }
@@ -648,7 +735,8 @@ int main(int argc, char **argv) {
   static const struct { const char *name; int (*run)(void); } cases[] = {
     {"join", join}, {"reads", reads}, {"waits", waits}, {"leave", leave}, {"cancel", cancel},
     {"signals", signals}, {"fork", fork_}, {"c11", c11}, {"attributes", attributes}, {"timers", timers},
-    {"posix_timers", posix_timers}, {"shared", shared}, {"named", named}, {"heap", heap}};
+    {"posix_timers", posix_timers}, {"shared", shared}, {"named", named}, {"heap", heap},
+    {"tables", tables}, {"ranges", ranges}};
   for (size_t i = 0; argc > 1 && i < sizeof cases / sizeof *cases; i++) if (!strcmp(argv[1], cases[i].name)) return cases[i].run();
   return 64;
 }

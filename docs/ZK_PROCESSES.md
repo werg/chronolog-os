@@ -108,3 +108,5 @@ any way a file can, for instance as one vfs `writeFile { casRef }` of its blob.
   `chronolog zk verify`; the refusals; hidden runs; and what `zk check` says.
 - `tests/zk-shell.test.ts` checks `zk verify` in the OS shell, alike on two replicas.
 - `tests/run-record.test.ts` checks that a proof confirms the record of its run without running it, and no other record.
+- `node scripts/provable-commands.ts` says how many ordinary commands have a run that Wasm-native proofs can show, and why the others
+  have none. It is run by hand, beside a Chronolog checkout.

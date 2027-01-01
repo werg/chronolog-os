@@ -300,18 +300,24 @@ function coalesceStreams(events: readonly KernelEvent[]) {
   return streams
 }
 
+/** The last part of a fetched address, for people. The program reported it, so it may be no good URL. */
+function fetchedName(url: unknown) {
+  const text = String(url)
+  const last = (text.split(/[?#]/u)[0] ?? '').split('/').filter(Boolean).at(-1) ?? text
+  try { return decodeURIComponent(last) } catch { return last }
+}
+
 /** A summary of a cell's fetches and live stream output, in order. */
 export function summarizeProgress(events: readonly KernelEvent[]): KernelFetches {
   const fetched = events.filter(event => event.event === 'fetched')
   const fetchEvents = events.filter(event => event.event !== 'stream')
   const streams = coalesceStreams(events)
-  const name = (url: unknown) => decodeURIComponent((String(url).split(/[?#]/u)[0] ?? '').split('/').filter(Boolean).at(-1) ?? (url as string))
   return {
     requests: fetchEvents.filter(event => event.event === 'fetch').length,
-    wheels: fetched.filter(event => /\.whl$/u.test(name(event.url))).map(event => ({ file: name(event.url), bytes: event.bytes ?? 0 })),
+    wheels: fetched.filter(event => /\.whl$/u.test(fetchedName(event.url))).map(event => ({ file: fetchedName(event.url), bytes: event.bytes ?? 0 })),
     bytes: fetched.reduce((sum, event) => sum + (event.bytes ?? 0), 0),
-    waiting: fetchEvents.at(-1)?.event === 'fetch' ? name(fetchEvents.at(-1)?.url) : null,
-    failed: fetchEvents.filter(event => event.event === 'failed').map(event => ({ file: name(event.url), error: event.error ?? '' })),
+    waiting: fetchEvents.at(-1)?.event === 'fetch' ? fetchedName(fetchEvents.at(-1)?.url) : null,
+    failed: fetchEvents.filter(event => event.event === 'failed').map(event => ({ file: fetchedName(event.url), error: event.error ?? '' })),
     ...(streams.length > 0 && { streams }),
   }
 }
@@ -358,9 +364,7 @@ export function kernelLiveStatus(proc: KernelProc | null | undefined, { deviceKe
     if (isHttp) {
       const lastFetch = frames
         .findLast(frame => frame.type === 'progress' && frame.event === 'fetch' && typeof frame.url === 'string')
-      if (lastFetch) {
-        waiting = decodeURIComponent((String(lastFetch.url).split(/[?#]/u)[0] ?? '').split('/').filter(Boolean).at(-1) ?? (lastFetch.url as string))
-      }
+      if (lastFetch) waiting = fetchedName(lastFetch.url)
     }
     let lastTerminal = -1
     for (let i = frames.length - 1; i >= 0; i--) {
@@ -645,13 +649,18 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
     let proc = observed ?? await transport.get(pid)
     if (!proc) throw refusal('missing', 'The kernel process is gone.')
     let steps = 0
-    while (proc?.status === 'yielded' && steps < maxQuanta) {
-      if (signal && signal.aborted) throw interrupted()
+    for (;;) {
+      // What its processes or an answer do for it takes none of its quanta, and it may yield again after that
       if (kernelPending(proc)) {
         if (typeof transport.settled !== 'function') throw refusal('http', 'This cell waits for an HTTP response or for its processes, and this notebook cannot wait for them.')
-        proc = await transport.settled(pid, { signal, fromStep: proc?.step ?? null })
-        break
+        const step: number | null = proc?.step ?? null
+        proc = await transport.settled(pid, { signal, fromStep: step })
+        // Nothing came of the wait: another would be the same
+        if (kernelPending(proc) && (proc?.step ?? null) === step) break
+        continue
       }
+      if (proc?.status !== 'yielded' || steps >= maxQuanta) break
+      if (signal?.aborted) throw interrupted()
       try {
         const res = await stepOnce(pid, { signal, [observedCheckpoint]: proc })
         proc = res.proc
@@ -671,10 +680,6 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
         }
         throw error
       }
-    }
-    if (kernelPending(proc)) {
-      if (typeof transport.settled !== 'function') throw refusal('http', 'This cell waits for an HTTP response or for its processes, and this notebook cannot wait for them.')
-      proc = await transport.settled(pid, { signal, fromStep: proc?.step ?? null })
     }
     let reply: KernelReply | null = null
     if (waitingForInput(proc) && requestId) {

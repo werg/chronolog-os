@@ -198,6 +198,17 @@ test('sandbox.fs.applyPatch, sandbox.fs.symbols, and sandbox.propose support ato
     'SANDBOX_PATCH_FAILED',
   )
 
+  // A rename moves the file, and a file that is there is not made anew
+  const file = (from: string, to: string, ...hunk: string[]) => [`--- ${from}`, `+++ ${to}`, ...hunk, ''].join('\n')
+  await sb.fs.write('/src/old.txt', 'one\ntwo')
+  const moved = await sb.fs.applyPatch(file('a/src/old.txt', 'b/src/new.txt', '@@ -1,2 +1,2 @@', '-one', '+1', ' two', '\\ No newline at end of file'))
+  assert.deepEqual(moved.files.map(f => [f.path, f.action]), [['/src/old.txt', 'deleted'], ['/src/new.txt', 'added']])
+  assert.deepEqual([await sb.fs.exists('/src/old.txt'), await sb.fs.read('/src/new.txt')], [false, '1\ntwo'], 'its last line still has no newline')
+  await assert.rejects(sb.fs.applyPatch(file('/dev/null', 'b/src/new.txt', '@@ -0,0 +1 @@', '+other')), { code: 'SANDBOX_PATCH_FAILED' })
+  assert.equal(await sb.fs.read('/src/new.txt'), '1\ntwo')
+  await sb.fs.applyPatch(file('a/src/new.txt', 'b/src/new.txt', '@@ -2 +2 @@', '-two', '\\ No newline at end of file', '+2'))
+  assert.equal(await sb.fs.read('/src/new.txt'), '1\n2\n')
+
   // Reviewable proposal runs in an O(1) fork, saves under /shared/proposals/, and leaves live files untouched
   const prop = await sb.propose(async f => {
     await f.fs.edit('/src/math.js', { oldText: 'return a + b + 1', newText: 'return a * b' })

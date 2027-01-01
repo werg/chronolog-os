@@ -263,6 +263,27 @@ test('with a vault keys and tokens are never on the log', async t => {
   assert.deepEqual((await vault.all()).find(secret => secret.placeholder === other)!.origins, ['https://elsewhere.example'])
 })
 
+test('a key that the person removes while they are asked is not sent, and does not come back', async t => {
+  const KEY = 'sk-ant-api03-Zm9vYmFyYmF6cXV4', seen: unknown[] = []
+  const base = await setUp(t, (request, response) => { seen.push(request.headers['x-api-key']); response.end('ok') })
+  const vault = memoryVault(), { placeholder } = await keepSecret(vault, KEY, ['https://elsewhere.example'], 'the key')
+  const log = fakeLog([{ url: base, headers: [['x-api-key', placeholder]] }])
+  outside(t, log, { vault, approve: async () => { await vault.delete(placeholder); return 'once' as const } })
+  await until(() => log.got[0]!.end !== null)
+  assert.deepEqual(seen, [placeholder])
+  assert.deepEqual(await vault.all(), [])
+})
+
+test('a program that closes an exchange ends the reading of a service\'s answer', async t => {
+  let cancelled = false
+  const body = new ReadableStream<Uint8Array>({ start(stream) { stream.enqueue(new TextEncoder().encode('first')) }, cancel() { cancelled = true } })
+  const log = fakeLog([{ url: 'https://tendril.internal/stream' }])
+  outside(t, log, { services: { 'https://tendril.internal': async () => new Response(body) } })
+  await until(() => String(log.got[0]!.body) === 'first')
+  log.close(1)
+  await until(() => cancelled)
+})
+
 test('in a shared terminal, a starter device sends nothing for a guest request and still sends its own', async t => {
   const ANN_KEY = 'sk-ant-api03-AnnStarterSecretKey9999'
   const seen: { url: string, key: string | undefined }[] = []

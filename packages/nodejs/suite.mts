@@ -1,8 +1,8 @@
 // suite.mts <results.json> [-j N] [-w seconds] [-f fuel] [-m MiB] [-k regex] <directory or directory/file.js>…
 // Node's own tests on Chronolog's kernel. SUITE_NODE: the built program; SUITE_DATA: its data folder; SUITE_TESTS: edgejs/test.
-// Its imports are chronolog's packages: copy it into a chronolog checkout and run it there, with Node 24:
-//   cp suite.mts $CHRONOLOG/tools/.suite.mts && cd $CHRONOLOG && SUITE_NODE=$NODE_BUILD/build/edge SUITE_DATA=$NODE_BUILD/data \
-//     SUITE_TESTS=$NODE_BUILD/edgejs/test SUITE_SHELL=<chronolog-shell.wasm> node --import tsx tools/.suite.mts results.json -j 6 \
+// With Node 24, in this checkout:
+//   SUITE_NODE=$NODE_BUILD/build/edge SUITE_DATA=$NODE_BUILD/data SUITE_TESTS=$NODE_BUILD/edgejs/test \
+//     SUITE_SHELL=packages/wasm-os/artifacts/chronolog-shell.wasm node packages/nodejs/suite.mts results.json -j 6 \
 //     parallel sequential es-module module-hooks async-hooks
 // SUITE_SHELL provides sh and the commands tests start (without it those tests fail). --resume goes on from a results file.
 // Each result: status, the first error line, the end of stderr, ms. A worker takes up to -m MiB: give the run a memory limit

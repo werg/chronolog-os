@@ -2,7 +2,7 @@ import { procTreeComponent as component } from 'chronolog/proc-tree'
 import { componentProgram } from 'chronolog/reducer'
 import { applySent, fieldsMatch } from './staged-topic.ts'
 import { noteKernelRuns } from './kernel-runs.ts'
-import { sendSignals, SIGNALS_TOPIC, TREE_SIGNALS } from './processes.ts'
+import { sendSignals, SIGNALS_TOPIC, slimProcessRecord, TREE_SIGNALS } from './processes.ts'
 import { LIVE_ACTIONS, liveAction, type LiveTree } from './live-tree.ts'
 import { get as prollyGet } from 'chronolog:prolly'
 import { canonicalJson, sha256 } from 'chronolog:crypto'
@@ -13,7 +13,7 @@ export type SentCommands = import('./shapes.ts').SentCommands
 export type TopicEvent = import('./shapes.ts').TopicEvent
 export type VfsState = import('./shapes.ts').VfsState
 /** what a service process last saw of a topic it watches */
-export type WatchCursor = { incarnation: number, sequence: number, digest: string }
+export type WatchCursor = { pid?: string, incarnation: number, sequence: number, digest: string }
 /** a virtual HTTP request a process waits on */
 export type VirtualEffect = { id: string, digest: string, requestId: string, incarnation: number }
 export type VirtualHttpClaim = VirtualEffect & { status: 'claimed' | 'completed' | 'inherited', author?: string, claimToken?: string, receiptDigest?: string }
@@ -58,6 +58,20 @@ function watchKey({ pid, subject, prefix }: Record<string, unknown>) {
   return sha256(JSON.stringify([pid, subject, prefix]))
 }
 
+/** Cursors and virtual HTTP claims a tree keeps: past that, those of processes that are gone make room. */
+const KEPT_RECORDS = 256
+function withRoom<T extends { pid?: string, incarnation: number }>(records: Record<string, T>, state: TreeState, pidOf = (_: string, record: T) => record.pid): Record<string, T> {
+  if (Object.keys(records).length < KEPT_RECORDS) return records
+  const procs = Object.values(state.procs)
+  return Object.fromEntries(Object.entries(records).filter(([key, record]) => {
+    const pid = pidOf(key, record)
+    // A cursor from before they named their process may be that of any with its incarnation
+    if (pid === undefined) return procs.some(proc => liveProc(proc) && proc.incarnation === record.incarnation)
+    const proc = procOf(state, pid)
+    return liveProc(proc) && proc.incarnation === record.incarnation
+  }))
+}
+
 function watch(state: TreeState, tx: ProcTx, ctx: ProcContext): ProcOutcome {
   const { pid, digest, subject, prefix } = tx.payload
   const { incarnation, sequence } = (tx.payload as { incarnation: number, sequence: number }) // checked below
@@ -66,13 +80,13 @@ function watch(state: TreeState, tx: ProcTx, ctx: ProcContext): ProcOutcome {
   if (proc === null ? !ctx.can('administrator', tx.author) : !permits('owner', proc, tx, ctx)) return refuse('watch_denied')
   if (!key || typeof digest !== 'string' || !hex.test(digest) || !Number.isSafeInteger(sequence) || sequence < -1) return refuse('invalid_watch')
   if (!liveProc(proc) || incarnation !== proc.incarnation) return refuse('watch_incarnation_changed')
-  const cursors = state.watchCursors ?? {}
+  const held = state.watchCursors ?? {}, cursors = own(held, key) ? held : withRoom(held, state)
   const retained = own(cursors, key)
   const previous = retained?.incarnation === incarnation ? retained : null
   if (sequence !== (previous?.sequence ?? -1)) return refuse('watch_cursor_changed')
-  if (!retained && Object.keys(cursors).length >= 256) return refuse('watch_limit')
+  if (!retained && Object.keys(cursors).length >= KEPT_RECORDS) return refuse('watch_limit')
   if (previous?.digest === digest) return { ok: true, state }
-  const next = { incarnation, sequence: sequence + 1, digest }
+  const next = { pid: proc.pid, incarnation, sequence: sequence + 1, digest }
   const eventId = sha256(JSON.stringify([key, incarnation, next.sequence, digest]))
   const baseline: ProcOutcome = { ok: true, state }
   const result = previous ? reduceProc(state, { ...tx, payload: { action: 'deliver', pid, kind: 'message',
@@ -120,7 +134,7 @@ function virtualHttpAction(state: TreeState, tx: ProcTx, ctx: ProcContext): Proc
       return { ok: true, state }
     }
     return { ok: true, state: { ...state,
-      virtualHttp: { ...records, [pid]: { ...effect, status: 'claimed', author: tx.author, claimToken } } } }
+      virtualHttp: { ...withRoom(records, state, of => of), [pid]: { ...effect, status: 'claimed', author: tx.author, claimToken } } } }
   }
   if (!(record?.id === effectId && record.author === tx.author && record.claimToken === claimToken && record.status === 'claimed')) {
     return refuse('virtual_http_claimed')
@@ -304,22 +318,6 @@ function checkedDelivery(state: TreeState, tx: ProcTx, ctx: ProcContext, pid: un
   return result
 }
 
-function slimProcHistory<P extends Partial<ProcRecord> | null>(proc: P): P {
-  if (!proc || typeof proc !== 'object' || !Array.isArray(proc.stepHistory) || proc.stepHistory.length === 0) return proc
-  return {
-    ...proc,
-    stepHistory: proc.stepHistory.map(item => (item && typeof item === 'object'
-      ? {
-        step: item.step,
-        ...(item.stepId !== undefined ? { stepId: item.stepId } : {}),
-        ...(item.checkpointRoot !== undefined ? { checkpointRoot: item.checkpointRoot } : {}),
-        ...(item.ramRoot !== undefined ? { ramRoot: item.ramRoot } : {}),
-        ...(item.timeMs !== undefined ? { timeMs: item.timeMs } : {}),
-      }
-      : item)),
-  }
-}
-
 export type TreeQuery = Record<string, unknown> & { query?: string, kind?: string, history?: string, pid?: string, arguments?: { history?: string } }
 
 function sentBy(parts: readonly (readonly SentCommands[] | undefined)[]): { applies?: SentCommands[] } {
@@ -436,11 +434,11 @@ export default componentProgram({
     const historyMode = query?.history ?? query?.arguments?.history
     if (historyMode === 'refs' && result && typeof result === 'object') {
       const kind = query?.query ?? query?.kind ?? 'list'
-      if (kind === 'get') return slimProcHistory((result as ProcRecord))
+      if (kind === 'get') return slimProcessRecord(result as ProcRecord)
       const list = (result as Partial<TreeState>)
       if (kind === 'list' && list.procs && typeof list.procs === 'object') {
         const procs: TreeState['procs'] = {}
-        for (const [pid, proc] of Object.entries(list.procs)) procs[pid] = slimProcHistory(proc)
+        for (const [pid, proc] of Object.entries(list.procs)) procs[pid] = slimProcessRecord(proc)
         return { ...list, procs }
       }
     }

@@ -6,7 +6,7 @@
 import { processLiveStatus } from './proc-coprocessor.ts'
 import { followOutput } from './run-output.ts'
 import type { ProcRecord } from './shapes.ts'
-import { scanTerminalProtocols, type ProgramResumeHint, type ProgramStatusSummary } from './terminal-protocols.ts'
+import { scanTerminalProtocols, summarizeProgramStatus, type ProgramResumeHint, type ProgramStatusSummary } from './terminal-protocols.ts'
 
 export interface TerminalCaptureOptions {
   /** Maximum trailing lines to include (default 120, max 2000). */
@@ -35,7 +35,8 @@ export interface TerminalWaitCondition {
   readonly pattern?: string
 }
 
-const ANSI_CLEAN_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/gu
+// OSC; DCS, SOS, PM and APC with what they carry; CSI; then the short ones, such as `ESC ( B` and `ESC 7`
+const ANSI_CLEAN_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[ -/]*[0-Z\\-~]/gu
 
 /** Strip ANSI CSI/OSC/ESC sequences and normalize CRLF to LF for clean agent consumption. */
 export function stripTerminalEscapes(raw: string): string {
@@ -67,15 +68,8 @@ export function captureProcessOutput(
 
   // Reflect process termination in OSC 7501 lifetime if the process already exited
   const exited = live.state === 'exited' || live.state === 'killed'
-  const effectiveRecords = exited
-    ? programStatus.records.filter(r => r.state !== 'working' && r.state !== 'blocked')
-    : programStatus.records
   const effectiveStatus: ProgramStatusSummary = exited
-    ? {
-        state: effectiveRecords[0]?.state ?? null,
-        primary: effectiveRecords[0] ?? null,
-        records: effectiveRecords,
-      }
+    ? summarizeProgramStatus(programStatus.records.filter(r => r.state !== 'working' && r.state !== 'blocked'))
     : programStatus
 
   const procExit = proc && typeof (proc as { exitCode?: unknown }).exitCode === 'number'

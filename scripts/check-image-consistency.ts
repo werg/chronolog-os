@@ -67,16 +67,11 @@ export function checkPrebuiltNixTools() {
     const entry = commands.get(tool)
     assert.ok(entry, `PREBUILT_NIX_TOOLS entry '${tool}' is missing from preinstalled.json`)
     const binPath = join(PREINSTALLED_DIR, 'artifacts', entry.attr, 'bin', entry.file)
-    if (existsSync(binPath)) {
-      const bytes = readFileSync(binPath)
-      if (typeof entry.bytes === 'number') {
-        assert.equal(bytes.byteLength, entry.bytes, `preinstalled.json byte length mismatch for ${tool} (${binPath})`)
-      }
-      if (typeof entry.sha256 === 'string') {
-        assert.equal(sha256Hex(bytes), entry.sha256, `preinstalled.json sha256 mismatch for ${tool} (${binPath})`)
-      }
-      assert.ok(WebAssembly.validate(bytes), `invalid Wasm binary for preinstalled tool ${tool} (${binPath})`)
-    }
+    assert.ok(existsSync(binPath), `missing binary of preinstalled tool ${tool} (${binPath})`)
+    const bytes = readFileSync(binPath)
+    assert.equal(bytes.byteLength, entry.bytes, `preinstalled.json byte length mismatch for ${tool} (${binPath})`)
+    assert.equal(sha256Hex(bytes), entry.sha256, `preinstalled.json sha256 mismatch for ${tool} (${binPath})`)
+    assert.ok(WebAssembly.validate(bytes), `invalid Wasm binary for preinstalled tool ${tool} (${binPath})`)
   }
   return { prebuiltChecked: PREBUILT_NIX_TOOLS.length, totalPreinstalledCommands: commands.size }
 }

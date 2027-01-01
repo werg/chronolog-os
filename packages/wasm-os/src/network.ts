@@ -141,12 +141,12 @@ export function serveNetwork(app: GatewayApp, {
   let stopped = false
   const serve = (procTopic: string, files: string | null) => {
     if (stopped || served.has(procTopic)) return
-    const shared = { owner: me, approve, procTopic, onError, ...(journal ? { journal } : {}), ...(fetchFn ? { fetchFn } : {}), ...(programOf ? { programOf } : {}) }
-    const streams = createOutside(app, { ...shared, vault, ...(adopts ? { adopts } : {}), ...(allowHttp ? { allowHttp } : {}), ...(onDone ? { onDone } : {}), ...(services ? { services } : {}) })
+    const shared = { owner: me, approve, onError, ...(journal ? { journal } : {}), ...(fetchFn ? { fetchFn } : {}) }
+    const streams = createOutside(app, { ...shared, procTopic, vault, ...(programOf ? { programOf } : {}), ...(adopts ? { adopts } : {}), ...(allowHttp ? { allowHttp } : {}), ...(onDone ? { onDone } : {}), ...(services ? { services } : {}) })
     const servers: { stop: () => void }[] = [streams]
     streams.start()
     if (files !== null) {
-      const whole = createEgressGateway(app, { ...shared, watchFiles: true, driveTopic: files })
+      const whole = createEgressGateway(app, { ...shared, driveTopic: files })
       servers.push(whole)
       whole.start()
     }

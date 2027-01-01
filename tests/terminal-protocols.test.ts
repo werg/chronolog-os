@@ -98,6 +98,43 @@ describe('OSC 7501 Program Status & OSC 7577 Program Resume protocols', () => {
     })
     assert.equal(isResumeTrusted(parsed, ['nvim', 'pi']), true)
     assert.equal(isResumeTrusted(parsed, ['pi']), false)
+    // Another program of the same name is not the one that is trusted
+    assert.equal(isResumeTrusted({ argv: ['/tmp/nvim'] }, ['nvim']), false)
+    assert.equal(isResumeTrusted({ argv: ['/opt/nvim'] }, ['nvim', '/opt/nvim']), true)
+  })
+
+  it('carries a command as it is, and refuses one it cannot carry', () => {
+    const through = (hint: Parameters<typeof formatOsc7577>[0]) => parseOsc7577(formatOsc7577(hint).slice('\x1b]7577;'.length, -2))
+    const argv = ['grep', '-e', 'two  spaces', ' led', '', 'ünï']
+    assert.deepEqual(through({ argv, cwd: '/mnt/my  files ' }), { argv, cwd: '/mnt/my  files ' })
+    assert.throws(() => formatOsc7577({ argv: ['sh', '-c', 'a\nb'] }), /OSC7577_INVALID:argv/u)
+    assert.throws(() => formatOsc7577({ argv: [] }), /OSC7577_INVALID:argv/u)
+    assert.throws(() => formatOsc7577({ argv: ['vi'], cwd: '/a\x1bb' }), /OSC7577_INVALID:cwd/u)
+    assert.throws(() => formatOsc7577({ argv: ['vi'], token: 'x:argv=ZXZpbA' }), /OSC7577_INVALID:token/u)
+    assert.throws(() => formatOsc7577({ argv: ['cat', ...Array(5).fill('x'.repeat(1000))] }), /OSC7577_INVALID:size/u)
+  })
+
+  it('cuts a long title and message where the reader takes them, between characters', () => {
+    const seq = formatOsc7501({ state: 'working', title: '漢'.repeat(200), msg: `a\x1b\x07${'😀'.repeat(200)}` })
+    const parsed = parseOsc7501(seq.slice('\x1b]7501;'.length, -2))
+    assert.equal(parsed?.title, '漢'.repeat(85))
+    assert.equal(parsed?.msg, `a ${'😀'.repeat(127)}`)
+    assert.equal(parseOsc7501(formatOsc7501({ state: 'idle', msg: ' \n ' }).slice('\x1b]7501;'.length, -2))?.state, 'idle')
+  })
+
+  it('sums up an ended process by its most urgent record, and lists records in one order everywhere', () => {
+    const stdout = [
+      formatOsc7501({ state: 'done' }), formatOsc7501({ state: 'error', id: 'b' }),
+      formatOsc7501({ state: 'working', id: 'a' }), formatOsc7501({ state: 'done', id: 'B' }),
+    ].join('')
+    const { programStatus } = captureProcessOutput({ pid: 'p', argv: ['x'], status: 'exited', exitCode: 1, step: 1, stdout } as unknown as ProcRecord)
+    assert.equal(programStatus.state, 'error')
+    assert.equal(programStatus.primary?.id, 'b')
+    assert.deepEqual(programStatus.records.map(r => r.id), ['', 'B', 'b'])
+  })
+
+  it('strips charset, keypad, private and device control sequences', () => {
+    assert.equal(stripTerminalEscapes('\x1b(B\x1b7\x1b=a\x1b[>4;2mb\x1b[38:2:1:2:3mc\x1bP1$r0m\x1b\\d\x1b_Gi=1;AAAA\x1b\\e\x1b8'), 'abcde')
   })
 
   it('scans raw streams and captures clean terminal output + wait predicates', () => {

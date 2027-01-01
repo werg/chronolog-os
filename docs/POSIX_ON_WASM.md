@@ -97,4 +97,4 @@ Every extension is linked into the one program, so a module with C code that did
 
 A network:
 [sockets](../packages/wasi-posix/CONTRACT.md#sockets) reach the processes of the same job. Programs that need a Linux kernel run in a
-Linux machine (see [VM](../packages/vm)), not through this stack.
+Linux machine, not through this stack.

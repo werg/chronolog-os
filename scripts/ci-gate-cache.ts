@@ -6,59 +6,61 @@
 //   node scripts/ci-gate-cache.ts key <gate> [--extra K=V ...]
 //   node scripts/ci-gate-cache.ts check <gate> <verdict.json> [--extra K=V ...]
 //   node scripts/ci-gate-cache.ts write <gate> <verdict.json> [--commit SHA] [--extra K=V ...]
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const root = resolve(import.meta.dirname, '..')
-export const CACHE_VERSION = 'chronolog-os-gate-v1'
+export const CACHE_VERSION = 'chronolog-os-gate-v2'
 export const DEFAULT_MAX_AGE_DAYS = 7
 
-const IGNORED = new Set(['node_modules', '.git', '.cache', 'target', 'dist', 'artifacts-tmp'])
+/**
+ * What a gate's result depends on, as paths and folders of tracked files. `only`: nothing else. `except`: everything but these.
+ * Tests import from all over the repository, so the gates of the OS name what cannot matter. A file that nobody thought of
+ * then costs a run and never a stale pass.
+ */
+export type GateInputs = { readonly only: readonly string[] } | { readonly except: readonly string[] }
 
-const SHARED_OS_INPUTS = [
-  'package.json',
-  'package-lock.json',
-  'tsconfig.json',
-  'tsconfig.browser.json',
-  'tsconfig.strict.json',
-  'packages/image/image.json',
-  'packages/image/commands.ts',
-  'packages/image/program.ts',
-  'packages/wasm-os/src',
-  'packages/wasm-os/artifacts',
-  'packages/wasm-os/package.json',
-  'packages/wasm-os-tools/artifacts',
-  'packages/wasm-os-tools/package.json',
-  'packages/wasm-os-apps',
-  'scripts/test-strict.ts',
-  'scripts/ci-gate-cache.ts',
-  '.github/workflows/checks.yml',
-] as const
+const OS: GateInputs = {
+  except: [
+    'docs',
+    // The image has the programs made of these; packages/image/image.json, an input, names it
+    'packages/bun',
+    'packages/nodejs',
+    '.github/actions/nix',
+    '.github/actions/wasi-output',
+    '.github/workflows/image.yml',
+    '.github/workflows/nix-eval.yml',
+    '.github/workflows/publish-wasm-os.yml',
+    '.github/workflows/reproducible-wasi.yml',
+    '.github/workflows/upstream.yml',
+  ],
+}
 
-export const GATES: Readonly<Record<string, readonly string[]>> = {
-  rust: [
-    'rust-toolchain.toml',
-    'packages/wasm-os/Cargo.toml',
-    'packages/wasm-os/Cargo.lock',
-    'packages/wasm-os/crates',
-    'scripts/ci-gate-cache.ts',
-    '.github/workflows/checks.yml',
-  ],
-  packages: [
-    ...SHARED_OS_INPUTS,
-    'packages/nix-autoport/package.json',
-    'scripts/check-wasm-os-package.ts',
-    'scripts/build-types.ts',
-  ],
-  'portable-1': [...SHARED_OS_INPUTS, 'tests'],
-  'portable-2': [...SHARED_OS_INPUTS, 'tests'],
-  'portable-3': [...SHARED_OS_INPUTS, 'tests'],
-  'portable-4': [...SHARED_OS_INPUTS, 'tests'],
-  clang: [...SHARED_OS_INPUTS, 'packages/nix-autoport/clang', 'packages/wasi-posix', 'tests'],
-  python: [...SHARED_OS_INPUTS, 'packages/nix-autoport/python', 'tests'],
-  models: [...SHARED_OS_INPUTS, 'verification', 'scripts/verify-models.ts', 'scripts/desktop-apps/chess.ts', 'tests'],
+export const GATES: Readonly<Record<string, GateInputs>> = {
+  rust: {
+    only: [
+      'rust-toolchain.toml',
+      'package.json', // names the crates that are tested
+      'packages/wasm-os/Cargo.toml',
+      'packages/wasm-os/Cargo.lock',
+      'packages/wasm-os/crates',
+      'scripts/private-tmp.ts',
+      'scripts/owned-temp-dir.ts',
+      'scripts/ci-gate-cache.ts',
+      '.github/workflows/checks.yml',
+    ],
+  },
+  packages: OS,
+  'portable-1': OS,
+  'portable-2': OS,
+  'portable-3': OS,
+  'portable-4': OS,
+  clang: OS,
+  python: OS,
+  models: OS,
 }
 
 export interface GateVerdict {
@@ -78,38 +80,25 @@ export function hashGateInputs(
   const hash = createHash('sha256')
   hash.update(`${CACHE_VERSION}\0gate:${gate}\0`)
   for (const k of Object.keys(extra).sort()) hash.update(`extra:${k}=${extra[k]}\0`)
-  const seen = new Set<string>()
-  let fileCount = 0
+  // Only what Git tracks: the verdict is written after the run, which fetches and builds files that the checkout lacked
+  const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: base, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean)
+  const named = 'only' in inputs ? inputs.only : inputs.except
+  const within = (file: string, path: string) => file === path || file.startsWith(path + '/')
+  for (const path of named) if (!tracked.some(file => within(file, path))) throw new Error(`Gate "${gate}" names ${path}, which is not in Git`)
+  const files = tracked.filter(file => named.some(path => within(file, path)) === ('only' in inputs)).sort()
 
-  const walk = (abs: string): void => {
-    const rel = relative(base, abs).split('\\').join('/')
-    if (seen.has(rel)) return
-    seen.add(rel)
-    if (!existsSync(abs)) {
-      hash.update(`missing:${rel}\0`)
-      return
+  for (const rel of files) {
+    const abs = join(base, rel)
+    const stat = lstatSync(abs, { throwIfNoEntry: false })
+    if (!stat) hash.update(`missing:${rel}\0`)
+    else if (stat.isSymbolicLink()) hash.update(`link:${rel}->${readlinkSync(abs)}\0`)
+    else {
+      const fileDigest = createHash('sha256').update(readFileSync(abs)).digest('hex')
+      hash.update(`file:${rel}:${stat.mode & 0o111 ? '+x' : ''}:${fileDigest}\0`)
     }
-    const stat = lstatSync(abs)
-    if (stat.isSymbolicLink()) {
-      hash.update(`link:${rel}->${readlinkSync(abs)}\0`)
-      fileCount += 1
-      return
-    }
-    if (stat.isDirectory()) {
-      for (const name of readdirSync(abs).sort()) {
-        if (IGNORED.has(name)) continue
-        walk(join(abs, name))
-      }
-      return
-    }
-    const fileDigest = createHash('sha256').update(readFileSync(abs)).digest('hex')
-    hash.update(`file:${rel}:${stat.mode & 0o111 ? '+x' : ''}:${fileDigest}\0`)
-    fileCount += 1
   }
-
-  for (const rel of [...inputs].sort()) walk(join(base, rel))
   const digest = hash.digest('hex')
-  return { digest, key: `${CACHE_VERSION}-${gate}-${digest}`, fileCount }
+  return { digest, key: `${CACHE_VERSION}-${gate}-${digest}`, fileCount: files.length }
 }
 
 export function checkVerdict(

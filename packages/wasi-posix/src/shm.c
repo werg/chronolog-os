@@ -36,11 +36,11 @@ int shm_unlink(const char *name) {
 
 /* The name is for debugging alone. No file can be sealed. */
 int memfd_create(const char *name, unsigned flags) {
-  static unsigned made;
+  static unsigned made; /* no two threads get one number */
   char path[48];
   if (flags & ~(MFD_CLOEXEC | MFD_ALLOW_SEALING) || strlen(name) > 249) { errno = EINVAL; return -1; }
   for (;;) {
-    sprintf(path, "/tmp/.memfd-%d-%u", (int)getpid(), made++);
+    sprintf(path, "/tmp/.memfd-%d-%u", (int)getpid(), __atomic_fetch_add(&made, 1, __ATOMIC_RELAXED));
     int fd = open(path, O_RDWR | O_CREAT | O_EXCL | (flags & MFD_CLOEXEC ? O_CLOEXEC : 0), 0600);
     if (fd >= 0) unlink(path);
     if (fd >= 0 || errno != EEXIST) return fd;

@@ -10,7 +10,7 @@ on:
         type: boolean
         default: true
       canary:
-        description: 'Publish prerelease canary npm packages (<ver>-canary.<shortsha>) under --tag canary'
+        description: 'Publish prerelease canary npm packages (<ver>-canary.g<shortsha>) under --tag canary'
         type: boolean
         default: false
 
@@ -28,7 +28,7 @@ jobs:
       publish: ${{ steps.version.outputs.changed }}
       verify: ${{ steps.version.outputs.verify }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           fetch-depth: 0
@@ -78,10 +78,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -109,14 +109,14 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: wasi-verified-${{ github.sha }}
           path: verified
@@ -144,10 +144,10 @@ jobs:
       - name: Reject a conflicting npm version before publishing to any destination
         if: github.event_name != 'workflow_dispatch' || inputs.publish
         run: node scripts/check-npm-release.ts dist/chronolog-wasm-os-{[0-9]*,apps-*,tools-*}.tgz
-      - uses: actions/attest-build-provenance@v4
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/chronolog-wasm-os-*.tgz
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wasm-os-release-${{ github.sha }}
           path: dist/chronolog-wasm-os-*.tgz
@@ -164,20 +164,20 @@ jobs:
       tag: ${{ steps.catalog.outputs.tag }}
       digest: ${{ steps.catalog.outputs.digest }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: wasm-os-release-${{ github.sha }}
           path: dist
       - name: Build canonical OS catalog
         id: catalog
         run: node scripts/record-release.ts catalog dist "$GITHUB_SHA" > os.json
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: os-catalog-${{ github.sha }}
           path: os.json
@@ -214,10 +214,10 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: wasm-os-release-${{ github.sha }}
           path: dist
@@ -269,11 +269,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: wasm-os-release-${{ github.sha }}
           path: dist
@@ -317,13 +317,13 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: os-catalog-${{ github.sha }}
       - name: Record verified OS catalog on Chronolog release log
@@ -335,15 +335,15 @@ jobs:
     if: (startsWith(github.ref, 'refs/heads/canary/') || (github.event_name == 'workflow_dispatch' && inputs.canary)) && github.repository == 'werg/chronolog-os'
     environment: release
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     permissions:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -353,13 +353,15 @@ jobs:
         run: npm run build:wasm-os:live -- --data
       - run: npm run chronolog:check -- --allow-canary
       - run: npm run check:consistency
+      - name: Test the packages in a project of their own
+        run: node scripts/check-wasm-os-package.ts
       - name: Stamp canary versions, pack, and publish via GitHub OIDC (--tag canary)
         shell: bash
         run: |
           set -euo pipefail
           shopt -s nullglob
           npm install --global npm@11.15.0 --ignore-scripts --registry=https://registry.npmjs.org
-          short_sha="${GITHUB_SHA:0:8}"
+          short_sha="g${GITHUB_SHA:0:8}" # with a letter: a number that begins with 0 is no version
           node --input-type=module -e '
             import { readFileSync, writeFileSync } from "node:fs";
             const sha = process.argv[1];

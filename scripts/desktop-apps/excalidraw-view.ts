@@ -55,7 +55,7 @@ async function join(api: ExcalidrawApi, signal: AbortSignal) {
       .filter(face => face.status === 'unloaded' && eagerFamilies.has(face.family.replace(/^["']|["']$/g, '')))
       .map(face => face.load()),
   )
-  for (let i = 0; i < 3; i++) await frame()
+  await frame()
   if (signal.aborted) return
   // The starting drawing's text was measured before its font was there, so its lines are cut off
   api.updateScene({

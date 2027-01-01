@@ -649,7 +649,7 @@ The same module runs in a browser tab and in Node.
 import { createEgressGateway } from '@chronolog/wasm-os/http'
 
 const gateway = createEgressGateway(app, {
-  owner: accountId, // the account the process tree records as proc.owner
+  owner: accountId,
   approve: ({ origin, program, method, url }) => person.ask(origin, program), // 'once' | 'origin' | 'denied'
   journal, // durable dispatch journal; defaults to memory
 })
@@ -657,8 +657,7 @@ gateway.start()
 // Call gateway.stop() on shutdown.
 ```
 
-For each of the owner's waiting processes (and each request file the device
-wrote) the gateway shows the request's origin, `https://host[:port]`, and
+For each request file the device wrote the gateway shows the request's origin, `https://host[:port]`, and
 asks. A remembered `origin` approval is the caller's to keep. It then fetches
 with the platform's `fetch` (`credentials: 'omit'`, `redirect: 'manual'`).
 Redirects are not followed. Requests are `https:` only:

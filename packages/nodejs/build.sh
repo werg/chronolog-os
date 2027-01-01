@@ -11,39 +11,43 @@
 #   npm      npm, data/npm
 #   library  the library's compiled form, data/node-lib.qjsb, made by the program itself (RUN: a command that runs it on the kernel)
 #   compiled npm's modules compiled, data/npm/.compiled, likewise
-set -u
+set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); X=${NODE_BUILD:?a folder for sources and objects}; J=${J:-4}; SDK=$X/sdk
-WASI_SDK=34 NPM=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["archives"]["npm"]["version"])' "$HERE/sources.json")
+NPM=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["archives"]["npm"]["version"])' "$HERE/sources.json")
 mkdir -p "$X"; cd "$X"; export PATH=$SDK/bin:$PATH NODE_PORT=$HERE
 # Nothing in the program says where or when it was built
 # File names are sorted alike everywhere: their order is that of the program's parts
 export LC_ALL=C SOURCE_DATE_EPOCH=0; MAP="-ffile-prefix-map=$X=/node"
 F="$MAP --target=wasm32-wasip1-threads --sysroot=$SDK/share/wasi-sysroot -pthread -O2 -D_GNU_SOURCE -D_BSD_SOURCE -isystem $X/posix/include -Wno-everything"
 src() {
-  local arch; arch=$(uname -m); [ "$arch" = aarch64 ] && arch=arm64
-  [ -d sdk ] || { mkdir sdk; curl -fsSL "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$WASI_SDK/wasi-sdk-$WASI_SDK.0-$arch-linux.tar.gz" | tar xz -C sdk --strip-components 1; }
+  bash "$HERE/../nix-autoport/python/wasi-sdk.sh" "$X/sdk" || return 1
   python3 "$HERE/sources.py" "$X"
 }
 posix() {
   mkdir -p posix/build; rsync -a --delete "$HERE/../wasi-posix/src" "$HERE/../wasi-posix/include" posix/; rm -f posix/build/*
   for f in posix/src/*.c; do x=; [ "$(basename $f)" = sigjmp.c ] && x="-mexception-handling -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false"
-    clang $F $x -std=c11 -c $f -o posix/build/$(basename $f .c).o 2>posix/build/$(basename $f).err || { echo "C library: $f"; grep error: posix/build/$(basename $f).err | head -5; } & [ $(jobs -r | wc -l) -ge $J ] && wait -n; done; wait
-  llvm-ar rcs posix/build/libchronolog-posix.a posix/build/*.o
+    clang $F $x -std=c11 -c $f -o posix/build/$(basename $f .c).o 2>posix/build/$(basename $f).err & [ $(jobs -r | wc -l) -ge $J ] && wait -n; done; wait
+  # Without one of them the program would link, with wasi-libc's own stub in its place
+  for f in posix/src/*.c; do [ -f posix/build/$(basename $f .c).o ] || { echo "C library: $f"; grep error: posix/build/$(basename $f).err | head -5; return 1; }; done
+  llvm-ar rcs posix/build/libchronolog-posix.a posix/build/*.o || return 1
   llvm-ar rcs posix/build/libdl.a # for -ldl: the kernel has these calls, and wasi-libc's own can only say no
 }
 ssl() {
-  rm -rf ssl; cp -r edgejs/deps/openssl/openssl ssl; cd ssl
+  rm -rf ssl; cp -r edgejs/deps/openssl/openssl ssl && cd ssl || return 1
   CC="$SDK/bin/clang $F -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_PROCESS_CLOCKS" AR=llvm-ar RANLIB=llvm-ranlib \
-    perl ./Configure linux-generic32 -static no-shared no-pic no-asm no-dso no-tests no-apps no-afalgeng no-async no-secure-memory no-docs threads -DUSE_TIMEGM > conf.log 2>&1 || tail -5 conf.log
-  make -j$J build_generated > gen.log 2>&1; perl util/mkbuildinf.pl clang wasm32-wasi > crypto/buildinf.h; make -j$J libcrypto.a libssl.a > make.log 2>&1; grep -m12 "error:" make.log; ls -la libcrypto.a libssl.a; cd ..
+    perl ./Configure linux-generic32 -static no-shared no-pic no-asm no-dso no-tests no-apps no-afalgeng no-async no-secure-memory no-docs threads -DUSE_TIMEGM > conf.log 2>&1 || { tail -5 conf.log; return 1; }
+  make -j$J build_generated > gen.log 2>&1 || { tail -5 gen.log; return 1; }
+  perl util/mkbuildinf.pl clang wasm32-wasi > crypto/buildinf.h || return 1
+  make -j$J libcrypto.a libssl.a > make.log 2>&1 || { grep -m12 "error:" make.log || tail -12 make.log; return 1; }
+  cd ..
 }
 patch() { python3 "$HERE/patch.py" edgejs; }
 cfg() {
   rm -rf build; cmake -S edgejs -B build -DCMAKE_TOOLCHAIN_FILE="$HERE/toolchain.cmake" -DCMAKE_BUILD_TYPE=Release -DEDGE_NAPI_PROVIDER=quickjs -DEDGE_BUILD_CLI=ON \
-    -DEDGE_QUICKJS_WEBASSEMBLY=ON -DEDGE_EMBED_BUILTIN_SOURCES=OFF -DEDGE_EMBED_ICU_DATA=OFF -DEDGE_OPENSSL_WASIX_ROOT=$X/ssl -DBUILD_TESTING=OFF -DNAPI_QUICKJS_BUILD_TESTS=OFF -DEDGE_WEBCONTAINER_VERSION=chronolog > cfg.log 2>&1 || tail -${T:-25} cfg.log
+    -DEDGE_QUICKJS_WEBASSEMBLY=ON -DEDGE_EMBED_BUILTIN_SOURCES=OFF -DEDGE_EMBED_ICU_DATA=OFF -DEDGE_OPENSSL_WASIX_ROOT=$X/ssl -DBUILD_TESTING=OFF -DNAPI_QUICKJS_BUILD_TESTS=OFF -DEDGE_WEBCONTAINER_VERSION=chronolog > cfg.log 2>&1 || { tail -${T:-25} cfg.log; return 1; }
 }
 mk() {
-  [ -f build/build.ninja ] || [ -f build/Makefile ] || cfg
+  [ -f build/build.ninja ] || [ -f build/Makefile ] || cfg || return 1
   printf 'dlopen\ndlsym\ndlclose\ndlerror\n' > dl.txt; [ -f names.txt ] || : > names.txt
   # Names from before that this link cannot have must not stop it
   [ "$HERE/names.ts" -nt names.txt ] && : > names.txt
@@ -55,17 +59,21 @@ mk() {
   fi; echo "make $e"
   grep "error:" make.log | sed 's/^.*edgejs\///' | sort | uniq -c | sort -rn | head -${T:-60}; grep "undefined symbol" make.log | sed 's/.*undefined symbol/undefined/' | sort | uniq -c | sort -rn | head -60; return $e
 }
-data() { python3 edgejs/scripts/stage_wasix_static_data.py --project-root edgejs --build-dir build 2>&1 | tail -3; mkdir -p data; rm -rf data/node-lib data/icu; cp -r build/node-lib build/icu data/; mkdir -p data/programs; cp "$HERE/programs/esbuild" data/programs/; }
+data() {
+  python3 edgejs/scripts/stage_wasix_static_data.py --project-root edgejs --build-dir build 2>&1 | tail -3 || return 1
+  mkdir -p data/programs; rm -rf data/node-lib data/icu; cp -r build/node-lib build/icu data/ && cp "$HERE/programs/esbuild" data/programs/
+}
 headers() {
   local to=data/include/node; rm -rf data/include; mkdir -p $to
-  cp edgejs/napi/include/{node_api,node_api_types,js_native_api,js_native_api_types}.h edgejs/src/node_version.h $to/ 2>/dev/null || cp "$(find edgejs/src edgejs/deps -name node_version.h | head -1)" $to/
+  cp edgejs/napi/include/{node_api,node_api_types,js_native_api,js_native_api_types}.h edgejs/src/node_version.h $to/ || return 1
   # An addon takes these from the program as it takes libc: not from a module of their own
   sed -i 's/__attribute__((__import_module__("napi\(_extension_wasmer_v0\)\?")))//' $to/*.h
-  cp -r edgejs/deps/libuv-wasix/include/. $to/; cp edgejs/deps/zlib/zlib.h $to/; cp edgejs/deps/zlib/zconf.h.included $to/zconf.h; cp -rL ssl/include/openssl $to/; rm -f $to/openssl/*.in
-  cp "$HERE/addons/common.gypi" $to/; echo '{"variables":{"napi_build_version":"10","node_prefix":"/pkg/node/lib"},"target_defaults":{}}' > $to/config.gypi
+  cp -r edgejs/deps/libuv-wasix/include/. $to/ && cp edgejs/deps/zlib/zlib.h $to/ && cp edgejs/deps/zlib/zconf.h.included $to/zconf.h && cp -rL ssl/include/openssl $to/ || return 1; rm -f $to/openssl/*.in
+  cp "$HERE/addons/common.gypi" $to/ && echo '{"variables":{"napi_build_version":"10","node_prefix":"/pkg/node/lib"},"target_defaults":{}}' > $to/config.gypi
 }
 npm() {
-  rm -rf data/npm; mkdir -p data/npm; tar xzf npm-$NPM.tgz -C data/npm --strip-components 1; rm -rf data/npm/{docs,man}; cp "$HERE/programs/npmrc" data/npm/npmrc; cp "$HERE"/programs/{twins,prebuilds}.cjs data/npm/lib/
+  rm -rf data/npm; mkdir -p data/npm; tar xzf npm-$NPM.tgz -C data/npm --strip-components 1 || return 1; rm -rf data/npm/{docs,man}
+  cp "$HERE/programs/npmrc" data/npm/npmrc && cp "$HERE"/programs/{twins,prebuilds}.cjs data/npm/lib/ || return 1
   python3 - data/npm/node_modules/@npmcli/arborist/lib/arborist/reify.js <<'E'
 import sys
 p = sys.argv[1]; s = open(p).read(); a = "      await pacote.extract(res, node.path, {\n"; b = "{ allowRemote: 'all' } : {}),\n      })\n"
@@ -90,11 +98,12 @@ E
 library() {
   rm -f data/node-lib.qjsb*; cp "$HERE/library.js" data/library.js
   $RUN /pkg/node/lib/library.js > library.out 2> library.err || { tail -5 library.err; return 1; }
-  node -e 'const z=require("zlib"),fs=require("fs");fs.writeFileSync("data/node-lib.qjsb",z.brotliDecompressSync(fs.readFileSync("library.out")))' && node "$HERE/index.ts" data/node-lib.qjsb; rm -f data/library.js; ls -la data/node-lib.qjsb
+  node -e 'const z=require("zlib"),fs=require("fs");fs.writeFileSync("data/node-lib.qjsb",z.brotliDecompressSync(fs.readFileSync("library.out")))' && node "$HERE/index.ts" data/node-lib.qjsb || return 1
+  rm -f data/library.js; ls -la data/node-lib.qjsb
 }
 compiled() {
   rm -f data/npm/.compiled; cp "$HERE/programs/compiled.cjs" data/compiled.cjs
   $RUN /pkg/node/lib/compiled.cjs > compiled.out 2> compiled.err; local e=$?; rm -f data/compiled.cjs; tail -5 compiled.err; [ $e = 0 ] || return 1
-  node -e 'const z=require("zlib"),fs=require("fs");fs.writeFileSync("data/npm/.compiled",z.brotliDecompressSync(fs.readFileSync("compiled.out")))'; ls -la data/npm/.compiled
+  node -e 'const z=require("zlib"),fs=require("fs");fs.writeFileSync("data/npm/.compiled",z.brotliDecompressSync(fs.readFileSync("compiled.out")))' && ls -la data/npm/.compiled
 }
 for s in "$@"; do echo "== $s $(date +%T)"; $s || { echo "$s failed"; exit 1; }; done; echo "done $(date +%T)"

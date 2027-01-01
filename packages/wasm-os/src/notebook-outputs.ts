@@ -40,7 +40,10 @@ export { sha256Hex }
 
 const SHA256 = /^[a-f0-9]{64}$/u
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
-const fromBase64 = (text: string) => base64ToBytes(String(text).replace(/\s/gu, ''))
+/** The bytes, or null where the program's output is no base64. */
+function fromBase64(text: string) {
+  try { return base64ToBytes(text.replace(/\s/gu, '')) } catch { return null }
+}
 const toBase64 = (bytes: Uint8Array) => bytesToBase64(bytes)
 
 /**
@@ -64,6 +67,7 @@ export async function externalizeOutputs(outputs: readonly NotebookOutput[], { l
       const value = data[mime]
       if (typeof value !== 'string' || value.length <= limit) continue
       const bytes = kind.binary ? fromBase64(value) : new TextEncoder().encode(value)
+      if (bytes === null) continue // it stays in the document as it is
       const sha256 = await sha256Hex(bytes)
       const path = `${dir}/${sha256}.${kind.extension}`
       files.set(path, { path, bytes, mediaType: mime })

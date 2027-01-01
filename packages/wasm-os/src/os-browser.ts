@@ -616,6 +616,40 @@ export async function installOsHostFromImage(cas: Cas, { image, fetchNode = null
 
 const STANDARD_WRITES = /^(?:db|sql|source|wm|mail|sudo|requests)(?:\/[A-Za-z0-9_.-]+)?$/u
 
+interface CachedWriteCap {
+  readonly topics: readonly string[]
+  readonly policy: ReadonlySet<string> | null
+}
+/** `changes`: how many the app told of. What was read before the last of them is not kept. */
+interface WriteCapCache { readonly entries: Map<string, CachedWriteCap>; changes: number; subscribed: boolean }
+const writeCapCaches = new WeakMap<OsApp, WriteCapCache>()
+
+function writeCapCacheFor(app: OsApp): WriteCapCache | null {
+  if (typeof app.onChange !== 'function') return null
+  let slot = writeCapCaches.get(app)
+  if (!slot) {
+    slot = { entries: new Map(), changes: 0, subscribed: false }
+    writeCapCaches.set(app, slot)
+    try {
+      app.onChange(change => {
+        const topics = change?.changedTopics
+        slot!.changes++
+        if (!Array.isArray(topics) || topics.length === 0) { slot!.entries.clear(); return }
+        // Invalidate any cached OS topic whose own state changed, or if authority/bindings may have changed.
+        for (const cachedTopic of [...slot!.entries.keys()]) {
+          if (topics.includes(cachedTopic) || topics.some(t => !slot!.entries.get(cachedTopic)!.topics.includes(t))) {
+            slot!.entries.delete(cachedTopic)
+          }
+        }
+      })
+      slot.subscribed = true
+    } catch {
+      return null
+    }
+  }
+  return slot.subscribed ? slot : null
+}
+
 /**
  * What a run on `topic` may write (`run.writes`): the caller's list, else the topics of the OS's
  * domain it may stage writes to (its policy's `writes` when it has one, else the standard `db`,
@@ -634,10 +668,19 @@ export async function osWriteCapability(app: OsApp, topic: string, writes: reado
   const mayWrite = (t: string) => !joined || typeof authority?.can !== 'function' || typeof me !== 'string' ||
     authority.can(me, 'write', t, Number.MAX_SAFE_INTEGER)
   if (writes !== null) return [...new Set(writes.map(String))].filter(mayWrite).sort()
-  const view = await app.readView(), topics = view.topics
-  const environment = (await view.query(topic, { query: 'environment' }).catch(() => null) as Pick<OsState, 'policy'> | null)
-  view.release()
-  const policy = Array.isArray(environment?.policy?.writes) ? new Set(environment.policy.writes) : null
+  const cache = writeCapCacheFor(app)
+  let entry = cache?.entries.get(topic)
+  if (entry === undefined) {
+    const changes = cache?.changes
+    const view = await app.readView(), topics = view.topics
+    // undefined: the query failed, which says nothing about the policy and is not kept
+    const environment = (await view.query(topic, { query: 'environment' }).catch(() => undefined) as Pick<OsState, 'policy'> | null | undefined)
+    view.release()
+    const policy = Array.isArray(environment?.policy?.writes) ? new Set(environment.policy.writes) : null
+    entry = { topics, policy }
+    if (environment !== undefined && cache !== null && cache.changes === changes) cache.entries.set(topic, entry)
+  }
+  const { topics, policy } = entry
   return topics.filter(t => (policy !== null ? policy.has(t) : STANDARD_WRITES.test(t)) && mayWrite(t)).sort()
 }
 
@@ -952,83 +995,40 @@ export async function prefetchOsNode(app: OsApp & Partial<Pick<Session, 'cas'>>,
   return { queued: refs.size }
 }
 
-export interface InstallWasiToolPackageOptions {
-  name: string
-  bytes: Uint8Array | ArrayBuffer | readonly number[]
-  description?: string
-  osTopic?: string
-  operationId?: string
-}
-/** Package and install a standalone `wasi-proc-v3` binary tool onto an OS topic (`installPackage`). */
-export async function installWasiToolPackage(app: OsApp & Pick<Session, 'cas'>, {
-  name,
-  bytes,
-  description = '',
-  osTopic = 'os/desktop',
-  operationId = `os.installPkg.${globalThis.crypto.randomUUID()}`,
-}: InstallWasiToolPackageOptions = ({} as InstallWasiToolPackageOptions)) {
-  const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
-  admitWasmProgram(raw, { profile: 'posix' })
-  const part = isSealed(app, osTopic) ? 'private' : 'public'
-  const entryPath = `bin/${name}.wasm`
-  const { hash } = await putBlobDag(app.cas, raw, part)
-  const wasmRef = casRef(hash)
-  const pkg = await putPackageDag(app.cas, {
-    name,
-    version: '1.0.0',
-    runtime: 'wasi-proc-v3',
-    fileRefs: { [entryPath]: wasmRef },
-    wasm: { entry: entryPath, abi: 'wasi-proc-v3' },
-    tool: {
-      bin: { [name]: entryPath },
-      ...(description ? { description } : {}),
-    },
-  }, part)
-  const { accepted, reason, outcome } = await write(app, {
-    operationId,
-    updates: [{
-      topic: osTopic,
-      command: 'installPackage',
-      input: { name, ref: pkg.ref, ...(description ? { description } : {}) },
-    }],
-    content: [pkg.hash],
-  })
-  if (!accepted) throw Object.assign(new Error(reason ?? 'os:install_rejected'), { code: 'OS_INSTALL_REJECTED', reason, operationId, phase: 'settlement', outcome })
-  return { name, ref: pkg.ref, wasmRef, bytes: raw.byteLength }
-}
-
 export interface InstallOsPackageOptions {
   name: string // the OS's
   pkgName: string
   operationId?: string
-  wasmBytes?: Uint8Array | null // the program, or `ref`
+  wasmBytes?: Uint8Array | null // a program, to be the command `pkgName`; or `ref`, a package made before
   ref?: CasRef | null
   description?: string | null
   schema?: JsonObject | null
 }
 /**
- * Hot-install a raw `.wasm` binary (or `chronolog-pkg/v1` ref) as `/pkg/<pkgName>` on `os/<name>`.
+ * Hot-install a program or a `chronolog-pkg/v1` package as `/pkg/<pkgName>` on `os/<name>`.
  * Zero reboots, zero topic rebinds, immediately available across all replicas.
+ * A program is checked first (`admitWasmProgram`) and made a package, encrypted where the OS is private. `wasmRef` is the program in it.
  */
 export async function installOsPackage(app: OsApp & Pick<Session, 'cas'> & Partial<Pick<Session, 'sync'>>, {
   name,
   pkgName,
-  operationId,
+  operationId = `os.installPkg.${globalThis.crypto.randomUUID()}`,
   wasmBytes = null,
   ref = null,
   description = null,
   schema = null,
 }: InstallOsPackageOptions = ({} as InstallOsPackageOptions)) {
   const topic = osTopic(name)
-  let pkgRef = ref
+  let pkgRef = ref, wasmRef: CasRef | null = null
   if (pkgRef === null) {
     if (!(wasmBytes instanceof Uint8Array)) throw new Error('OS_PACKAGE_BYTES_OR_REF_REQUIRED')
+    admitWasmProgram(wasmBytes, { profile: 'posix' })
     const part = isSealed(app, topic) ? 'private' : 'public'
-    const { hash } = await putBlobDag(app.cas, wasmBytes, part)
-    pkgRef = casRef(hash)
+    wasmRef = casRef((await putBlobDag(app.cas, wasmBytes, part)).hash)
+    pkgRef = (await putWasiToolPackage(app.cas, { name: pkgName, wasmRef, description, schema, part })).ref
   }
   const hash = pkgRef.slice('cas:sha256-'.length)
-  const { accepted, reason } = await write(app, {
+  const { accepted, reason, outcome } = await write(app, {
     operationId,
     updates: [{
       topic,
@@ -1042,6 +1042,6 @@ export async function installOsPackage(app: OsApp & Pick<Session, 'cas'> & Parti
     }],
     content: [hash],
   })
-  if (!accepted) throw new Error(`OS_INSTALL_PACKAGE_REFUSED:${reason}`)
-  return { name: pkgName, ref: pkgRef }
+  if (!accepted) throw Object.assign(new Error(`OS_INSTALL_PACKAGE_REFUSED:${reason}`), { code: 'OS_INSTALL_PACKAGE_REFUSED', reason, operationId, phase: 'settlement', outcome })
+  return { name: pkgName, ref: pkgRef, wasmRef }
 }

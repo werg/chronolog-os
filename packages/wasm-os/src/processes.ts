@@ -4,7 +4,7 @@
  *
  * Everybody sees them all. A signal goes to a process's tree with the write that sends it, and the tree says whether its author may.
  */
-import type { OsAccounts, ProcRecord, ProcTreeState, SentCommands, StagedCommand } from './shapes.ts'
+import type { OsAccounts, ProcRecord, ProcStep, ProcTreeState, ProcView, SentCommands, StagedCommand } from './shapes.ts'
 
 /** Where a run puts the signals for processes of other trees. No topic: whoever runs it sends each to its tree (`sendSignals`). */
 export const SIGNALS_TOPIC = 'chronolog/signals'
@@ -12,6 +12,38 @@ export const SIGNALS_TOPIC = 'chronolog/signals'
 export const TREE_SIGNALS: readonly string[] = ['SIGHUP', 'SIGINT', 'SIGQUIT', 'SIGKILL', 'SIGUSR1', 'SIGUSR2', 'SIGTERM', 'SIGWINCH']
 /** Whether a topic holds processes, by its name. */
 export const isTree = (topic: unknown): topic is string => typeof topic === 'string' && (topic === 'procs' || /^(?:procs|proc-tree)\/[A-Za-z0-9._-]{1,64}$/u.test(topic))
+
+/**
+ * Strip bulky historical `stdout`/`frame` payloads from `stepHistory` while keeping all
+ * rebase, timeline, and scrubber refs (`step`, `stepId`, `checkpointRoot`, `ramRoot`, `timeMs`).
+ */
+export function slimStepHistory<H extends readonly ProcStep[] | null | undefined>(history: H): H | ProcStep[] {
+  if (!Array.isArray(history) || history.length === 0) return history
+  let out: ProcStep[] | null = null
+  for (let i = 0; i < history.length; i += 1) {
+    const item = history[i]
+    if (!item || typeof item !== 'object') continue
+    if (Object.hasOwn(item, 'stdout') || Object.hasOwn(item, 'frame')) {
+      out ??= history.slice()
+      const next: ProcStep = { step: item.step }
+      if (item.stepId !== undefined) next.stepId = item.stepId
+      if (item.checkpointRoot !== undefined) next.checkpointRoot = item.checkpointRoot
+      if (item.ramRoot !== undefined) next.ramRoot = item.ramRoot
+      if (item.timeMs !== undefined) next.timeMs = item.timeMs
+      out[i] = next
+    }
+  }
+  return out ?? history
+}
+
+/** Project one process record to slim `stepHistory` refs while keeping its live `stdout`/`frame` intact. */
+export function slimProcessRecord<P extends ProcView | null | undefined>(proc: P): P {
+  if (!proc || typeof proc !== 'object' || !Array.isArray(proc.stepHistory) || proc.stepHistory.length === 0) {
+    return proc
+  }
+  const slimmed = slimStepHistory(proc.stepHistory)
+  return slimmed === proc.stepHistory ? proc : { ...proc, stepHistory: slimmed }
+}
 
 export interface OsProcess {
   /** One for the whole OS, and always the same. The processes within a job count from 1, so theirs is never one of these. */
