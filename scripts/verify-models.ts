@@ -4,10 +4,13 @@ import assert from 'node:assert/strict'
 import { readdir, readFile } from 'node:fs/promises'
 import { check, parseConfig } from 'tla-ts'
 import { processWakeup } from '../verification/tla/observations.ts'
+import { runExecutor, runExecutorControls, type Control } from '../verification/tla/RunExecutor.observations.ts'
 
-// One model is checked against the real code: its expected result for every input is computed in
-// the model, and what the code really answers is appended to the configuration.
-const observations: Record<string, () => Promise<string>> = { ProcessWakeup: processWakeup }
+// Two models are checked against the real code: what it really answers is appended to the configuration.
+// ProcessWakeup computes the expected result of every input itself. RunExecutor takes each of its steps from the code.
+const observations: Record<string, () => Promise<string>> = { ProcessWakeup: processWakeup, RunExecutor: runExecutor }
+// Variants of a model, each with one rule left out, that have to break the property they name.
+const controls: Record<string, () => Promise<Control[]>> = { RunExecutor: runExecutorControls }
 
 const dir = new URL('../verification/tla/', import.meta.url)
 const models = (await readdir(dir)).filter(f => f.endsWith('.tla')).map(f => f.slice(0, -4)).sort()
@@ -49,4 +52,13 @@ for (const name of models) {
   assert.ok(actions.length > 0)
   for (const action of actions) assert.ok(action.generated > 0, 'Unreachable action ' + action.label)
   console.log(name + ' passed with ' + result.distinctStates + ' states and ' + config.invariants.length + ' invariants')
+  for (const control of await controls[name]?.() ?? []) {
+    const changed = control.config === undefined ? settings : settings.replace(...control.config)
+    assert.equal(changed === settings, control.config === undefined, name + ': a control that changes nothing: ' + control.name)
+    const { status, violation, failure } = await explore(source, parseConfig(changed + control.observed))
+    const broken = violation === undefined ? [] : [violation.name, ...violation.properties ?? []]
+    assert.ok(failure === undefined && status.endsWith('-violation') && broken.includes(control.breaks),
+      `${name} has to break ${control.breaks} where ${control.name}, and gave ${status} ${broken.join(' ')} ${failure?.message ?? ''}`)
+    console.log(`${name} breaks ${control.breaks} where ${control.name}`)
+  }
 }
