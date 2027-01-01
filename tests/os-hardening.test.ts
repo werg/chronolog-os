@@ -500,6 +500,7 @@ test('anonymous participants get friendly anon word-list names by default and ca
   const unread = await runOnOs(app, { name: 'guarded', cmd: 'chronolog mail mark-read', writes: ['mail'] })
   assert.equal(unread.result?.stdout, 'No unread mail for alice.\n', unread.code ?? unread.result?.stderr)
   assert.equal((await submitUpdates(anonApp, [update('mail', 'send', { to: 'alice', body: 'for you' })])).outcome, 'accepted')
+  await anonApp.sync() // `materialized` is this replica's own outcome: the message is on its way until then
   await app.sync()
   assert.equal((await submitUpdates(anonApp, [update('mail', 'read', { ids: [(await anonApp.query('mail', { query: 'mailbox', arguments: { to: 'alice' } }) as { id: string, readMs?: number }[])[0]!.id] })])).rejectionCode, 'mail:not_yours')
   const read = await runOnOs(app, { name: 'guarded', cmd: 'chronolog mail mark-read', writes: ['mail'] })

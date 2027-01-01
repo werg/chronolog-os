@@ -69,6 +69,7 @@ in rec {
     js = tool "js" "python" "${c-tools}/js.wasm";
     tree-sitter = tool "tree-sitter" "command" "${c-tools}/tree-sitter.wasm";
     oxc = tool "oxc" "command" "${commands}/tendril-build.wasm";
+    rustc = tool "rustc" "node" "${commands}/rustc.wasm";
     node = tool "node" "node" "${nodejs}/build/edge";
     # Chronolog's own build, which comes with its proofs
     zk = tool "zk" "command" "${../wasm-os-tools/artifacts/zk.wasm}";

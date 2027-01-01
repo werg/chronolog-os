@@ -90,9 +90,12 @@ test('on an image with Node.js itself, node, npm and npx run live', () => {
     assert.deepEqual([command, mode, effects], [command, 'job', ['tty', 'http', 'compute']])
   }
   assert.equal(classifyEffectCommand('node --version', jobs).mode, 'oneshot')
-  // Without npx it is the small imitation: a script runs in one go
-  assert.equal(classifyEffectCommand('node server.js', ['node', 'npm']).mode, 'oneshot')
-  assert.equal(classifyEffectCommand('npm run dev', ['node', 'npm']).mode, 'oneshot')
+  // Without npx `node` is the small one of the coding tools: a script runs in one go, until it wants the terminal
+  const small = classifyEffectCommand('node server.js', ['node'])
+  assert.deepEqual([small.mode, small.terminal], ['oneshot', true])
+  // There is no small npm: a job of that name is npm itself
+  const npm = classifyEffectCommand('npm run dev', ['node', 'npm'])
+  assert.deepEqual([npm.mode, npm.effects], ['job', ['tty', 'http', 'compute']])
 })
 
 test('chronolog-tools continuation job pauses for owner-approved HTTP receipt and handles denial cleanly', {
