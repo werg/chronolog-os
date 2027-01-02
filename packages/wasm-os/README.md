@@ -658,6 +658,8 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/verify` | Browser-safe cohesive verification entrypoint re-exporting `build-claims`, `release-trust`, `provenance`, `timeline`, `fork`, `friendly-errors`, `preview`, and `operation` |
 | `@chronolog/wasm-os/provenance` | Browser-safe file and run provenance queries (`runProvenance`, `pathProvenance`, `fileHistory`) |
 | `@chronolog/wasm-os/fork` | O(1) `forkComputer` (VFS + SQL + Git + suspended `proc-tree`) |
+| `@chronolog/wasm-os/fork-verify` | Browser-safe O(1) `proposeAndVerify` and `branchAndSelect` combinators over `forkComputer` |
+| `@chronolog/wasm-os/natlang` | Browser-safe replayable `/dev/http` NatLang service (`createNatlangHttpService`, `createNatlangOutside`, `serveNatlang`), installable `/pkg/natlang` CLI package (`putNatlangPackage`, `installNatlangPackage`), and `fork-verify` combinators |
 | `@chronolog/wasm-os/timeline` | The machine's moments (`machineMoments`), the machine at one of them (`openPast`), restoring a file or folder from it (`restoreFromPast`) and the difference between two machines (`diffMachines`) |
 | `@chronolog/wasm-os/procs` | Browser-safe cohesive process-tree entrypoint re-exporting `proc-tree`, `start-ahead`, `proc-coprocessor`, `slice-fuel`, `proc-interactions`, `jobs`, `effect-jobs`, `typed-input`, `continuation-file`, `run-output`, `stopped`, `step-refusals`, `http`, `interaction`, `control-surface`, and `persistent-surface` |
 | `@chronolog/wasm-os/interactive-apps` | Node loader for optional precompiled interactive apps from `@chronolog/wasm-os-apps` (`INTERACTIVE_APPS`, `readInteractiveAppProgram`) |

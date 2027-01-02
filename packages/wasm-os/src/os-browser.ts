@@ -67,6 +67,7 @@ export {
 } from './proc-coprocessor.ts'
 export { deviceAccount, waitsForAccount } from './principal.ts'
 export { describeOsProgram, PROGRAM_INTERACTION_PROFILES } from './jobs.ts'
+export * from './natlang.ts'
 
 // The OS's caps: what its largest programs may use (2 GiB: CPython, the compilers, node) and what a member's run may
 // (os-topic.mjs gives a visitor less). Each program runs within its package's own limits

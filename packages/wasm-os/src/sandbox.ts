@@ -22,6 +22,15 @@ import { deviceAccount, principalOf } from './principal.ts'
 import { bytesToBase64 } from './base64.ts'
 import { readDriveFile } from './drive-read.ts'
 import { forkComputer, snapshotVfsEntries } from './fork.ts'
+import {
+  runBranchAndSelect,
+  runProposeAndVerify,
+  type BranchAndSelectCoreOptions,
+  type BranchAndSelectResult,
+  type ProposeAndVerifyCoreOptions,
+  type ProposeAndVerifyResult,
+  type VerifyResult,
+} from './fork-verify.ts'
 import { CPU_LIMIT_STATUS, explainFailure, explainMissingCommand, HTTP_EGRESS_PRESETS, suggestRecovery } from './friendly-errors.ts'
 import { createKernelCoprocessor, createKernelSession, kernelBasis, kernelLiveStatus, kernelOutputs, procTreeKernelTransport } from './notebook-kernel.ts'
 import { binaryOutputNote, osTopic, runOnOs } from './os-browser.ts'
@@ -241,6 +250,8 @@ export interface SandboxOptions {
   latency?: boolean // keep per-operation timings
   timings?: Map<string, LatencyStats> | null
 }
+export type SandboxProposeAndVerifyOptions<TProposal, TFeedback = unknown> = SandboxForkOptions & ProposeAndVerifyCoreOptions<ForkedSandbox, TProposal, TFeedback>
+export type SandboxBranchAndSelectOptions<TResult, TVerification = VerifyResult> = SandboxForkOptions & BranchAndSelectCoreOptions<ForkedSandbox, TResult, TVerification>
 /** The computer as an agent uses it. A fork also has `branch`, `diff`, `publish` and `discard`. */
 export interface Sandbox {
   name: string
@@ -270,6 +281,10 @@ export interface Sandbox {
   try: <T>(fn: (fork: ForkedSandbox) => T | Promise<T>, options?: SandboxForkOptions) => Promise<Speculation<T>>
   tryAll: (candidates: Candidate[], options?: { publishWinner?: boolean }) =>
    Promise<{ ok: boolean, winner: string | null, published: boolean, results: CandidateResult[] }>
+  proposeAndVerify: <TProposal, TFeedback = unknown>(options: SandboxProposeAndVerifyOptions<TProposal, TFeedback>) =>
+   Promise<ProposeAndVerifyResult<ForkedSandbox, TProposal, TFeedback>>
+  branchAndSelect: <TResult, TVerification = VerifyResult>(options: SandboxBranchAndSelectOptions<TResult, TVerification>) =>
+   Promise<BranchAndSelectResult<ForkedSandbox, TResult, TVerification>>
   propose: <T>(fn: (fork: ForkedSandbox) => T | Promise<T>, options?: ProposeOptions) => Promise<Proposal<T>>
   proposeBundle: <T>(fn: (fork: ForkedSandbox) => T | Promise<T>, options?: ProposeOptions & { verifyCmd?: string | null, previewUrl?: string | null }) =>
    Promise<ProposalBundle<T>>
@@ -1477,6 +1492,43 @@ function buildSandbox(target: SandboxApp, {
   }
 
   /**
+   * Iteratively propose changes on fresh O(1) sandbox forks, verify with crisp checks, feed
+   * failure feedback to the next attempt, and atomically publish only when verification passes.
+   */
+  function proposeAndVerify<TProposal, TFeedback = unknown>(
+    options: SandboxProposeAndVerifyOptions<TProposal, TFeedback>,
+  ): Promise<ProposeAndVerifyResult<ForkedSandbox, TProposal, TFeedback>> {
+    const { shared, follow, at, cwd: forkCwd, accountName: forkAccount, ...core } = options
+    const forkOpts: SandboxForkOptions = {
+      ...(shared !== undefined ? { shared } : {}),
+      ...(follow !== undefined ? { follow } : {}),
+      ...(at !== undefined ? { at } : {}),
+      ...(forkCwd !== undefined ? { cwd: forkCwd } : {}),
+      ...(forkAccount !== undefined ? { accountName: forkAccount } : {}),
+    }
+    return runProposeAndVerify(() => fork(forkOpts), core)
+  }
+
+  /**
+   * Evaluate N named branches concurrently on independent O(1) sandbox forks, optionally filter
+   * through a crisp verifier, select the winner via `select`, optionally publish atomically, and
+   * discard every non-winning fork.
+   */
+  function branchAndSelect<TResult, TVerification = VerifyResult>(
+    options: SandboxBranchAndSelectOptions<TResult, TVerification>,
+  ): Promise<BranchAndSelectResult<ForkedSandbox, TResult, TVerification>> {
+    const { shared, follow, at, cwd: forkCwd, accountName: forkAccount, ...core } = options
+    const forkOpts: SandboxForkOptions = {
+      ...(shared !== undefined ? { shared } : {}),
+      ...(follow !== undefined ? { follow } : {}),
+      ...(at !== undefined ? { at } : {}),
+      ...(forkCwd !== undefined ? { cwd: forkCwd } : {}),
+      ...(forkAccount !== undefined ? { accountName: forkAccount } : {}),
+    }
+    return runBranchAndSelect(() => fork(forkOpts), core)
+  }
+
+  /**
    * Stateful shell session that persists `cwd` and exported `env` deterministically across turns.
    */
   function shell({ cwd: initialCwd = cwd, env: initialEnv = {} }: { cwd?: string, env?: Record<string, string> } = {}) {
@@ -2092,6 +2144,8 @@ function buildSandbox(target: SandboxApp, {
     fork,
     try: trySpeculative,
     tryAll,
+    proposeAndVerify,
+    branchAndSelect,
     propose,
     proposeBundle,
     leases,

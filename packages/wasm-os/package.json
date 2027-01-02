@@ -78,6 +78,14 @@
       "types": "./dist/fork.d.ts",
       "default": "./dist/fork.js"
     },
+    "./fork-verify": {
+      "types": "./dist/fork-verify.d.ts",
+      "default": "./dist/fork-verify.js"
+    },
+    "./natlang": {
+      "types": "./dist/natlang.d.ts",
+      "default": "./dist/natlang.js"
+    },
     "./timeline": {
       "types": "./dist/timeline.d.ts",
       "default": "./dist/timeline.js"
