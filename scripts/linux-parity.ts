@@ -15,7 +15,6 @@ import {
   putPackageDag,
   putWasiProcV3Descriptor,
   WASI_PROC_V3_DESCRIPTOR_FORMAT,
-  WASI_PROC_V3_PROCESSES_V1,
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
 import { ownedTempDir } from './owned-temp-dir.ts'
@@ -37,7 +36,6 @@ async function runWasmInChronologOs(wasmBytes: Uint8Array, name: string): Promis
     format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
     profile: WASI_PROC_V3_PROFILE,
     program: casRef(blob.hash),
-    processes: WASI_PROC_V3_PROCESSES_V1,
     maxMemoryBytes: 64 * 1024 * 1024,
     maxFuel: 200_000_000,
   } as const

@@ -1650,7 +1650,6 @@ writes: [...writes, ...(self !== null && !pureMode && !needsVote.includes(EVERY_
 ...(ctx.config && typeof ctx.config.chronologFs === 'object' && ctx.config.chronologFs !== null ? { chronologFs: ctx.config.chronologFs } : {}),
 
 
-packageInodes: 'path-v1',
 timeMs: pureMode ? 0 : tx.clockMs,
 intentId: pureMode ? '0'.repeat(64) : tx.opId,
 maxFuel,

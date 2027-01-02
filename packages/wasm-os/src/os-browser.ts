@@ -16,7 +16,6 @@ import {
   putWasiProcV3Descriptor,
   seedStandardModules,
   WASI_PROC_V3_DESCRIPTOR_FORMAT,
-  WASI_PROC_V3_PROCESSES_V1,
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
 import { FIRST_UID, MEMBER_MAX_FUEL, normalizeAnonymousNamesConfig, normalizeOwnersConfig, RESULTS_KEPT } from './accounts.ts'
@@ -229,8 +228,6 @@ export async function installOsHostFromBytes(cas: Cas, { shellWasmBytes = null, 
     // The shell is also /pkg/sh, the shell that system(), popen() and exec run.
     packages: { ...packages, sh: shell },
     ...(image !== null ? { image } : {}),
-    // fork, waiting children, file modes and times: what `configure` and `make` need
-    processes: WASI_PROC_V3_PROCESSES_V1,
     queriesLog: true,
     maxMemoryBytes,
     maxFuel,

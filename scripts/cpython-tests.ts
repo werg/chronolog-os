@@ -229,7 +229,7 @@ async function run(module: string, mode: 'run' | 'list', names: string[]) {
     cas: cas as unknown as Parameters<(typeof import('@chronolog/materializer'))['executeWasiProcV3']>[0]['cas'], partition: 'public', context: {},
     inputs: { args: [PYTHON_EXECUTABLE, '-c', RUNNER, module, mode, ...names], env, timeMs: 1_765_720_000_000 },
     descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: packages.python3,
-      packages, processes: 'posix-processes-v1', maxMemoryBytes: 2 * 1024 ** 3, maxFuel: fuel },
+      packages, maxMemoryBytes: 2 * 1024 ** 3, maxFuel: fuel },
   }) as unknown as { output?: Record<string, unknown> } & Record<string, unknown>
   const output = (result.output ?? result) as Record<string, unknown> & { usage?: { wasmOps?: number }; rejected?: unknown; exitCode?: number }
   const seconds = (performance.now() - started) / 1000

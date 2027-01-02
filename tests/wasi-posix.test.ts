@@ -10,7 +10,6 @@ import {
   ContentAddressedStore, MemoryBytesStore, casRef, executeWasiProcV3, putWasiProcV3Descriptor, putWasmContinuationProgram,
   seedStandardModules, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
-import * as kernel from '@chronolog/peer-session/kernel'
 import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
 import { deliverToProc, resizeProc, signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.ts'
 import { SHELL_WASM_PATH } from '../packages/wasm-os/src/os.ts'
@@ -29,9 +28,9 @@ async function batch() {
   const program = casRef(await cas.put(posixTest, [], 'public'))
   const sh = casRef(await cas.put(new Uint8Array(readFileSync(SHELL_WASM_PATH)), [], 'public'))
   const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program,
-    packages: { child: program, sh }, maxMemoryBytes: 64 << 20, maxFuel: 2_000_000_000 }
-  return async (name: string, { shell = true, processes = false } = {}) => {
-    const result = await executeWasiProcV3({ cas, descriptor: { ...descriptor, ...(shell ? {} : { packages: { child: program } }), ...(processes ? { processes: 'posix-processes-v1' } : {}) },
+    packages: { child: program, sh }, maxMemoryBytes: 64 << 20, maxFuel: 20_000_000_000 }
+  return async (name: string, { shell = true } = {}) => {
+    const result = await executeWasiProcV3({ cas, descriptor: { ...descriptor, ...(shell ? {} : { packages: { child: program } }) },
       partition: 'public', context: {}, inputs: { args: ['posix-test', name], env: { PATH: '/pkg', PWD: '/tmp' } } })
     const output = (result.output as import('./helpers.ts').WasiRunOutput)
     assert.equal(output.rejected, undefined, `${name} ran`)
@@ -61,7 +60,7 @@ const expected = {
     'FROM FILE', 'fd \\d+ open', 'fd 0 closed', 'popen with stdout closed: through slot one status=0',
     'VIA THE STDIN SLOT', 'pclose with stdin closed: 0', 'tmpnam: /tmp/t1\\.0 /tmp/t1\\.1 \\(L_tmpnam=20\\)', '',
   ].join('\n') + '$', 'u'),
-  children: 'children: 128 spawned, then EAGAIN; reaped 128\n',
+  children: 'children: 4096 spawned, then EAGAIN; reaped 4096\n',
   script: './script: an argument\nexit 6\n',
   // What Linux prints: a name without a slash is looked for in PATH's directories, in their order
   found: '/tmp/two/say: after the commands\ninstead of sh: -c exit 1\nsh itself\nby a link\nclosed: Permission denied\nnowhere: No such file or directory\n' +
@@ -89,14 +88,12 @@ const expected = {
   semaphore: 'init 0, wait 0, trywait -1 EAGAIN, timedwait -1 ETIMEDOUT\nposted by a handler: 0, left 0\npost 0, then 1, destroy 0\n',
   suspend: 'blocked: got=0\nsigsuspend: -1 EINTR got=10\nsigwait: 0 signal 10, handler ran 0\nnothing to wait for: -1 EDEADLK\nposix-test: cannot open it: No such file or directory\n',
 }
-/** What needs neither links nor signals nor a umask, which a run without processes does not have. */
-const PLAIN = new Set(['pipe', 'dup2', 'spawn', 'big', 'popen', 'waits', 'system', 'cloexec', 'children', 'files', 'input', 'root', 'account', 'zone', 'control'])
 const exits: Record<string, number> = { signals: 128 + 15, suspend: 4 }
 
 test('pipes, dup2, posix_spawn with file actions, popen, system and signals give exact results', async () => {
   const run = await batch()
   for (const [name, stdout] of Object.entries(expected)) {
-    const output = await run(name, { processes: !PLAIN.has(name) })
+    const output = await run(name)
     if (stdout instanceof RegExp) assert.match(present(output.stdout, `${name} has no stdout`), stdout, name)
     else assert.equal(output.stdout, stdout, name)
     assert.equal(output.exitCode, exits[name] ?? 0, `${name} exit status`)
@@ -104,13 +101,13 @@ test('pipes, dup2, posix_spawn with file actions, popen, system and signals give
   // exec replaces the program: the caller's later output never appears, the exit status is the child's.
   assert.deepEqual((await run('exec')).stdout, 'before exec\n')
   assert.equal((await run('exec')).exitCode, 9)
-  const [before, after] = present((await run('exec-pid', { processes: true })).stdout).trim().split('\n')
+  const [before, after] = present((await run('exec-pid')).stdout).trim().split('\n')
   assert.equal(after, before, 'the new program has the PID of the old one')
   const [held, free] = ['asked=held flock-sh=-1 read=-1 write=-1', 'asked=free flock-sh=0 read=0 write=0']
-  assert.equal((await run('locks', { processes: true })).stdout,
+  assert.equal((await run('locks')).stdout,
     [held, held, 'asked=held flock-sh=0 read=0 write=-1', free, free, held, 'waited: 0', ''].join('\n'))
   // A shared map and its file are the same to every program and every call. The three letters are bytes 0, 5000 and 9000 of it.
-  assert.equal((await run('map', { processes: true })).stdout, [
+  assert.equal((await run('map')).stdout, [
     'aligned 0, private at 4096: a, past the end: 0', 'written: abc', 'msync: abc', 'child sees d b', 'child sees e b', 'children: fbc', 'in the map: f', 'munmap: fec',
     'grown: fe 0', 'last byte: f, 70000 bytes', held, 'writing through a descriptor that reads: Permission denied', 'a pipe: No such device',
     'no length: Invalid argument', 'half a page in: Invalid argument', 'at an address: Not supported', 'mprotect: -1 Permission denied',
@@ -118,26 +115,19 @@ test('pipes, dup2, posix_spawn with file actions, popen, system and signals give
     'memfd: 3 3 1 -1 Invalid argument', '',
   ].join('\n'))
   // SIGTERM and SIGKILL end a child that waits; one with a handler runs it, and ignores what it ignores.
-  assert.equal((await run('kill', { processes: true })).stdout, [
+  assert.equal((await run('kill')).stdout, [
     'upper: alive=0 signal=15 exit=-1, then ESRCH', 'upper: alive=0 signal=9 exit=-1, then ESRCH',
     'wait-for-signal: alive=0 signal=0 exit=15, then ESRCH', 'wait-for-signal: alive=0 signal=9 exit=-1, then ESRCH',
     'sleep: alive=0 signal=0 exit=4, then ESRCH', '',
   ].join('\n'))
 })
 
-test('modes and times are kept by a runtime that has them, and refused before the start by one that has not', async () => {
+test('modes and times are kept', async () => {
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const program = casRef(await cas.put(artifact('modes-test.wasm'), [], 'public'))
-  const run = async (profile: object) => {
-    const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxMemoryBytes: 64 << 20, maxFuel: 2_000_000_000, ...profile }
-    const { output } = await executeWasiProcV3({ cas, descriptor, partition: 'public', context: {}, inputs: { args: ['modes-test'] } })
-    return (output as import('./helpers.ts').WasiRunOutput)
-  }
-  if (!('WASI_PROC_V3_PROCESSES_V1' in kernel)) {
-    assert.equal((await run({})).rejected, 'wasi:module_rejected')
-    return
-  }
-  const output = await run({ processes: kernel.WASI_PROC_V3_PROCESSES_V1 })
+  const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxMemoryBytes: 64 << 20, maxFuel: 2_000_000_000 }
+  const result = await executeWasiProcV3({ cas, descriptor, partition: 'public', context: {}, inputs: { args: ['modes-test'] } })
+  const output = (result.output as import('./helpers.ts').WasiRunOutput)
   assert.equal(output.stdout, [
     'created 600, chmod 0 -> 755, setuid bit -1 ENOSYS', 'open 0777 under umask 027: 750, close-on-exec 1',
     'read-only file: 440, wrote 3', 'mtime: 0 -> 1000', '',
@@ -146,7 +136,7 @@ test('modes and times are kept by a runtime that has them, and refused before th
 
 test('bad descriptors, non-children, missing programs and non-terminals are rejected', async () => {
   const run = await batch()
-  const output = await run('rejected', { processes: true })
+  const output = await run('rejected')
   assert.equal(output.stdout, [
     'read(99): -1 EBADF', 'dup2(99, 5): -1 EBADF', 'dup(99): -1 EBADF', 'pipe2(bad flags): -1 EINVAL',
     'waitpid(4242): -1 ECHILD', 'wait() no children: -1 ECHILD', 'spawn missing: ENOENT', 'spawn outside /pkg: ENOENT',

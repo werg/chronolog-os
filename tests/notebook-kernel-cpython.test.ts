@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
-import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROCESSES_V1 } from '@chronolog/materializer'
+import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
 import { KERNEL_ARGS, createKernelSession, encodeKernelRequest, kernelReply, parseKernelFrames, procTreeKernelTransport, type KernelName, type KernelReply } from '../packages/wasm-os/src/notebook-kernel.ts'
 import type { OsApp, OsConfig } from '../packages/wasm-os/src/shapes.ts'
 import { imagePythonPackages, openJobOs, pythonJobProgram } from './job-helpers.ts'
@@ -122,7 +122,7 @@ test('with the image\'s libraries mounted the kernel runs cells in an Interactiv
     inputs: { args: [...KERNEL_ARGS], intentId: 'a'.repeat(64), timeMs: 1_765_720_000_000, env: { HOME: '/tmp', NO_COLOR: '1' },
       stdin: requests.map(([cell, source], i) => encodeKernelRequest({ id: 'r' + i, cell: present(cell), source: present(source) })).join('') },
     descriptor: {
-      format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: present(packages.python3), processes: WASI_PROC_V3_PROCESSES_V1,
+      format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: present(packages.python3),
       packages, maxMemoryBytes: 128 * 1024 * 1024, maxFuel: 12_000_000_000,
     },
   }) as unknown as { output: { exitCode: number, stdout: string, [key: string]: unknown } })

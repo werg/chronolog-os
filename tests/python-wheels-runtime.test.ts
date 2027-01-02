@@ -114,13 +114,13 @@ function packages() {
 }
 
 /** One run of the dynamic interpreter: `python -c source`, with a job's fuel unless `maxFuel` says otherwise. */
-async function python(source: string, env: Record<string, string> = {}, { maxFuel = PYTHON_FUEL, processes = ('posix-processes-v1' as 'posix-processes-v1' | null), workers }: { maxFuel?: number, processes?: 'posix-processes-v1' | null, workers?: Parameters<typeof executeWasiProcV3>[0]['workers'] } = {}) {
+async function python(source: string, env: Record<string, string> = {}, { maxFuel = PYTHON_FUEL, workers }: { maxFuel?: number, workers?: Parameters<typeof executeWasiProcV3>[0]['workers'] } = {}) {
   const { cas, map } = await packages()
   const result = await executeWasiProcV3({
     cas, partition: 'public', context: {}, ...(workers === undefined ? {} : { workers }),
     inputs: { args: [PYTHON_EXECUTABLE, '-c', source], env: { ...pythonEnv(), UID: '1000', HOME: '/mnt/home/alice', ...env } },
     descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: present(map.python3), packages: map,
-      maxMemoryBytes: 2 * 1024 ** 3, maxFuel, ...(processes === null ? {} : { processes }) },
+      maxMemoryBytes: 2 * 1024 ** 3, maxFuel },
   })
   const out = ((result.output ?? result) as import('./helpers.ts').WasiRunOutput)
   assert.ok(!out.stdoutRef && !out.stderrRef, 'the output fits inline')
@@ -266,10 +266,9 @@ if before:
     # PIDs come from one counter: how many processes there were
     print('helpers', one_more() - before - 1)
 `
-  const alone = await python(source(1)), without = await python(source(0), {}, { processes: null }), parts = await python(source(4))
+  const alone = await python(source(1)), parts = await python(source(4))
   assert.equal(alone.exitCode, 0, ran(alone, 'one process'))
   assert.match(alone.stdout, /^3( [0-9a-f]{16}){12}\n$/u)
-  assert.equal(without.stdout, alone.stdout, ran(without, 'without the profile'))
   assert.equal(parts.stdout, alone.stdout + 'helpers 36\n', ran(parts, 'in parts'))
 })
 

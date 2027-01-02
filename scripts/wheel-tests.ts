@@ -105,7 +105,7 @@ async function run(path: string, first = 0, last = -1) {
     cas, partition: 'public', context: {},
     inputs: { args: [PYTHON_EXECUTABLE, '-c', RUNNER, path, String(first), String(last), options.marks], env, timeMs: 1_765_720_000_000 },
     descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: python3Ref,
-      packages, processes: 'posix-processes-v1', maxMemoryBytes: 2 * 1024 ** 3, maxFuel: Number(options.fuel ?? PYTHON_FUEL) },
+      packages, maxMemoryBytes: 2 * 1024 ** 3, maxFuel: Number(options.fuel ?? PYTHON_FUEL) },
   }) as { output?: Record<string, unknown> } & Record<string, unknown>
   const output = (result.output ?? result) as Record<string, unknown> & { usage?: { wasmOps?: number }; rejected?: unknown; exitCode?: number }
   const fuel = Number(output.usage?.wasmOps ?? 0)

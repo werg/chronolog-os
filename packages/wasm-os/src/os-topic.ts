@@ -687,7 +687,6 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
       ...(ctx.config && typeof ctx.config.chronologFs === 'object' && ctx.config.chronologFs !== null ? { chronologFs: ctx.config.chronologFs } : {}),
       // Every mounted file has its own inode: Clang tells headers apart by inode, and the image's
       // clang mounts libchronolog-posix's stdio.h ahead of wasi-libc's (#include_next).
-      packageInodes: 'path-v1',
       timeMs: pureMode ? 0 : tx.clockMs,
       intentId: pureMode ? '0'.repeat(64) : tx.opId,
       maxFuel,

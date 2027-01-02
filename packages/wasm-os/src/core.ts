@@ -76,7 +76,8 @@ async function resolve(app: CoreApp, manifest: EnvManifest, topic: string, cas: 
     },
     async query(name, query) {
       view ??= await snapshot()
-      return view ? view.query(name, query) : app.session.query(name, query)
+      const input = query as Parameters<typeof app.session.query>[1]
+      return view ? view.query(name, input) : app.session.query(name, input)
     },
   }
   try {

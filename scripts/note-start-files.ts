@@ -71,8 +71,8 @@ for (const { start, stdin = '', env = {}, says, needs = start[0]!.replace(/^.*\/
   if (program === undefined || packages[needs] === undefined) { console.log(`not in this image: ${needs}`); continue }
   const run = (timeMs: number) => executeWasiProcV3({
     cas, partition: 'public', context: {},
-    inputs: { packageInodes: 'path-v1', args: [...start], stdin, env: { ...pythonEnv(), HOME: '/tmp', ...env }, timeMs },
-    descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program, packages, processes: 'posix-processes-v1', maxMemoryBytes: 2 * 1024 ** 3, maxFuel: PYTHON_FUEL * 4 },
+    inputs: { args: [...start], stdin, env: { ...pythonEnv(), HOME: '/tmp', ...env }, timeMs },
+    descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program, packages, maxMemoryBytes: 2 * 1024 ** 3, maxFuel: PYTHON_FUEL * 4 },
   } as unknown as Parameters<typeof executeWasiProcV3>[0])
   await run(1_765_720_000_000)
   seen = new Set()
