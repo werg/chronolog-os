@@ -319,9 +319,9 @@
     "artifacts/chronolog-shell.wasm"
   ],
   "peerDependencies": {
-    "@chronolog/crypto": ">=0.24.0 <1.0.0",
-    "@chronolog/derivations": ">=0.24.0 <1.0.0",
-    "@chronolog/peer-session": ">=0.24.0 <1.0.0",
+    "@chronolog/crypto": ">=0.26.0 <1.0.0",
+    "@chronolog/derivations": ">=0.26.0 <1.0.0",
+    "@chronolog/peer-session": ">=0.26.0 <1.0.0",
     "binaryen": "123.0.0"
   },
   "peerDependenciesMeta": {
