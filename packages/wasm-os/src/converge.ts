@@ -33,8 +33,8 @@ export interface EnvDiff {
   updates: readonly EnvUpdate[]
   task: import('./operation.ts').Operation | null // null when nothing changes
 }
-/** the OS topic's `environment` answer. `keepsRequiredBy`: it records why packages are there (one bound before that does not) */
-export type OsEnvironment = { packages?: Record<string, OsPackage>, policy?: EnvLock['policy'], drive: string, migration?: string | null, envRevision?: number, keepsRequiredBy?: boolean, processes?: string }
+/** the OS topic's `environment` answer */
+export type OsEnvironment = { packages?: Record<string, OsPackage>, policy?: EnvLock['policy'], drive: string, migration?: string | null, envRevision?: number, processes?: string }
 export interface DiffEnvOptions {
   lock: EnvLock
   osName?: string
@@ -140,8 +140,7 @@ export async function diffEnv(app: Pick<OsApp, 'query' | 'applicationId'>, { loc
     const { ref, description, schema } = item
     const prev = existing[name]
     // Without `prune` the lock adds to what the OS has, also why
-    const requiredBy = current.keepsRequiredBy !== true ? undefined
-      : prev && !prune ? joinRequiredBy(prev.requiredBy, item.requiredBy) : item.requiredBy
+    const requiredBy = prev && !prune ? joinRequiredBy(prev.requiredBy, item.requiredBy) : item.requiredBy
     if (prev?.ref === ref && normalize(prev.requiredBy ?? null) === normalize(requiredBy ?? null) && (prev.description ?? null) === (description ?? null) &&
       normalize(prev.schema ?? null) === normalize(schema ?? null)) continue
     expected[name] = prev?.ref ?? null

@@ -649,7 +649,6 @@ import { applySent, fieldsMatch } from './staged-topic.mjs'
 
 
 
-
 const objectInput = { type: 'object', properties: {}, additionalProperties: true }
 const nameOf = (name , description ) => ({ name, description, input: objectInput })
 const validName = (name ) => typeof name === 'string' && USER_RE.test(name)
@@ -688,12 +687,6 @@ if (code > 0x7f) bytes += code > 0x7ff && (code < 0xd800 || code > 0xdfff) ? 2 :
 return bytes
 }
 
-function known(message ) {
-if (message.id !== undefined && message.bytes !== undefined) return message
-const text = JSON.stringify(message)
-return { ...message, id: sha256(text), bytes: utf8Bytes(text) }
-}
-
 
 function fitted(messages , max , counts ) {
 let count = 0, bytes = 0
@@ -715,7 +708,7 @@ if (!fieldsMatch(input, ['ids']) || !Array.isArray(input.ids) || input.ids.lengt
 !input.ids.every(id => typeof id === 'string' && id.length <= 256)) return fail('mail', 'invalid_read')
 const reader = accountOf(tx, ctx)
 if (reader === null) return fail('mail', 'no_account')
-const ids = new Set(input.ids), messages = state.messages.map(known)
+const ids = new Set(input.ids), { messages } = state
 if (messages.some(message => ids.has(message.id) && message.to !== reader.user)) return fail('mail', 'not_yours')
 return { ok: true, state: { ...state, messages: messages.map(message =>
 ids.has(message.id) && message.readMs === undefined ? { ...message, readMs: tx.authorTimestampMs } : message) } }
@@ -727,7 +720,7 @@ typeof input.body !== 'string' || input.body.length > 16_384) return fail('mail'
 const from = accountOf(tx, ctx)
 if (from === null) return fail('mail', 'no_account')
 const { to } = input, message = { to, body: input.body, from, timeMs: tx.authorTimestampMs, id: \`\${tx.opId}:\${tx.updateIndex ?? 0}:\${index}\` }
-const all = [...state.messages.map(known), { ...message, bytes: utf8Bytes(JSON.stringify(message)) }]
+const all = [...state.messages, { ...message, bytes: utf8Bytes(JSON.stringify(message)) }]
 const mailbox = fitted(all, MAILBOX_MAX, other => other.to === to)
 if (mailbox === null) return fail('mail', 'mailbox_full')
 const messages = fitted(mailbox, MAIL_MAX, () => true)
@@ -861,7 +854,7 @@ nameOf('read', 'Say that you have read mail of yours, which may then make room f
 ],
 staged: ['send', 'read'],
 queries: [nameOf('mailbox', 'Read committed mail for a recipient; what has no readMs is unread')],
-query: (state, req) => state.messages.filter(message => message.to === req.to).map(known),
+query: (state, req) => state.messages.filter(message => message.to === req.to),
 apply: (state, action, input, tx, ctx, index) => action === 'send' ? sendMail(state, input, tx, ctx, index)
 : action === 'read' ? readMail(state, input, tx, ctx) : fail('mail', 'unknown_command'),
 })
@@ -1796,7 +1789,7 @@ return processesOf(Array.isArray(q.trees) ? q.trees : [], isObject(q.as) ? q.as 
 }
 if (q?.query === 'environment') {
 return { packages: state.packages, policy: state.policy ?? {}, drive: state.drive,
-migration: state.migration ?? null, envRevision: state.envRevision ?? 0, keepsRequiredBy: true, processes: ctx.config?.procs ?? 'procs' }
+migration: state.migration ?? null, envRevision: state.envRevision ?? 0, processes: ctx.config?.procs ?? 'procs' }
 }
 if (q && typeof q === 'object' && q.query === 'result') {
 const kept = (runsKept(ctx) )
@@ -1938,14 +1931,10 @@ return sha256(JSON.stringify([pid, subject, prefix]))
 
 
 const KEPT_RECORDS = 256
-function withRoom (records , state , pidOf = (_ , record ) => record.pid) {
+function withRoom (records , state , pidOf ) {
 if (Object.keys(records).length < KEPT_RECORDS) return records
-const procs = Object.values(state.procs)
 return Object.fromEntries(Object.entries(records).filter(([key, record]) => {
-const pid = pidOf(key, record)
-
-if (pid === undefined) return procs.some(proc => liveProc(proc) && proc.incarnation === record.incarnation)
-const proc = procOf(state, pid)
+const proc = procOf(state, pidOf(key, record))
 return liveProc(proc) && proc.incarnation === record.incarnation
 }))
 }
@@ -1972,7 +1961,7 @@ const proc = procOf(state, pid)
 if (proc === null ? !binds(tx, ctx) : !permits('owner', proc, tx, ctx)) return refuse('watch_denied')
 if (!key || typeof digest !== 'string' || !hex.test(digest) || !Number.isSafeInteger(sequence) || sequence < -1) return refuse('invalid_watch')
 if (!liveProc(proc) || incarnation !== proc.incarnation) return refuse('watch_incarnation_changed')
-const held = state.watchCursors ?? {}, cursors = own(held, key) ? held : withRoom(held, state)
+const held = state.watchCursors ?? {}, cursors = own(held, key) ? held : withRoom(held, state, (_, cursor) => cursor.pid)
 const retained = own(cursors, key)
 const previous = retained?.incarnation === incarnation ? retained : null
 if (sequence !== (previous?.sequence ?? -1)) return refuse('watch_cursor_changed')

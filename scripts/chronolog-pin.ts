@@ -62,22 +62,6 @@ export function pinFromNpm(version: string) {
   }
   writeFileSync(OS_PACKAGE, `${JSON.stringify(os, null, 2)}\n`)
 
-  // Force npm to re-resolve @chronolog/* from the registry even when migrating
-  // off legacy `file:` tarballs with the same semver.
-  const lockPath = join(ROOT, 'package-lock.json')
-  if (existsSync(lockPath)) {
-    const lock = JSON.parse(readFileSync(lockPath, 'utf8'))
-    if (lock.packages) {
-      for (const key of Object.keys(lock.packages)) {
-        if (key.startsWith('node_modules/@chronolog/')) delete lock.packages[key]
-      }
-      if (lock.packages['']?.dependencies) {
-        for (const name of PACKAGES) lock.packages[''].dependencies[name] = version
-      }
-      writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`)
-    }
-  }
-
   run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact',
     ...PACKAGES.map(name => `${name}@${version}`)], { cwd: ROOT, stdio: 'inherit' })
 }

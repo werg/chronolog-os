@@ -826,7 +826,7 @@ export default {
     }
     if (q?.query === 'environment') {
       return { packages: state.packages, policy: state.policy ?? {}, drive: state.drive,
-        migration: state.migration ?? null, envRevision: state.envRevision ?? 0, keepsRequiredBy: true, processes: ctx.config?.procs ?? 'procs' }
+        migration: state.migration ?? null, envRevision: state.envRevision ?? 0, processes: ctx.config?.procs ?? 'procs' }
     }
     if (q && typeof q === 'object' && q.query === 'result') {
       const kept = (runsKept(ctx) as KeptRun[])

@@ -13,9 +13,8 @@ export type ServiceConfig = { accountsTopic: string, voters?: string, minQuorum?
 export type ServiceContext = import('./shapes.ts').OsContext<ServiceConfig>
 /** an OS account, and the write it signed */
 export type Signer = import('./shapes.ts').OsAccount & { principal: string, identity: ReturnType<typeof identityKind>, author: string }
-/** `bytes` is what it takes as JSON, `readMs` when its recipient said that they read it. A message from before has neither `id` nor `bytes` (`known`). */
-export type MailMessage = { to: string, body: string, from: Signer, timeMs: number, id?: string, bytes?: number, readMs?: number }
-type KnownMail = MailMessage & { id: string, bytes: number }
+/** `bytes` is what it takes as JSON, `readMs` when its recipient said that they read it. */
+export type MailMessage = { to: string, body: string, from: Signer, timeMs: number, id: string, bytes: number, readMs?: number }
 export type MailState = { format: string, messages: readonly MailMessage[] }
 export type SudoBallot = { approve: boolean, user: string, timeMs: number }
 /** A request to run one command as root, with its votes. */
@@ -75,14 +74,8 @@ function utf8Bytes(text: string): number {
   return bytes
 }
 
-function known(message: MailMessage): KnownMail {
-  if (message.id !== undefined && message.bytes !== undefined) return message as KnownMail
-  const text = JSON.stringify(message)
-  return { ...message, id: sha256(text), bytes: utf8Bytes(text) }
-}
-
 /** `messages` without the oldest read ones of those that `counts`, as many as must go, or null where unread ones alone are too many. */
-function fitted(messages: readonly KnownMail[], max: typeof MAIL_MAX, counts: (message: KnownMail) => boolean): readonly KnownMail[] | null {
+function fitted(messages: readonly MailMessage[], max: typeof MAIL_MAX, counts: (message: MailMessage) => boolean): readonly MailMessage[] | null {
   let count = 0, bytes = 0
   for (const message of messages) if (counts(message)) { count++; bytes += message.bytes }
   const over = () => count > max.messages || bytes > max.bytes
@@ -102,7 +95,7 @@ function readMail(state: MailState, input: unknown, tx: ServiceTx, ctx: ServiceC
       !input.ids.every(id => typeof id === 'string' && id.length <= 256)) return fail('mail', 'invalid_read')
   const reader = accountOf(tx, ctx)
   if (reader === null) return fail('mail', 'no_account')
-  const ids = new Set(input.ids), messages = state.messages.map(known)
+  const ids = new Set(input.ids), { messages } = state
   if (messages.some(message => ids.has(message.id) && message.to !== reader.user)) return fail('mail', 'not_yours')
   return { ok: true, state: { ...state, messages: messages.map(message =>
     ids.has(message.id) && message.readMs === undefined ? { ...message, readMs: tx.authorTimestampMs } : message) } }
@@ -114,7 +107,7 @@ function sendMail(state: MailState, input: unknown, tx: ServiceTx, ctx: ServiceC
   const from = accountOf(tx, ctx)
   if (from === null) return fail('mail', 'no_account')
   const { to } = input, message = { to, body: input.body, from, timeMs: tx.authorTimestampMs, id: `${tx.opId}:${tx.updateIndex ?? 0}:${index}` }
-  const all = [...state.messages.map(known), { ...message, bytes: utf8Bytes(JSON.stringify(message)) }]
+  const all = [...state.messages, { ...message, bytes: utf8Bytes(JSON.stringify(message)) }]
   const mailbox = fitted(all, MAILBOX_MAX, other => other.to === to)
   if (mailbox === null) return fail('mail', 'mailbox_full')
   const messages = fitted(mailbox, MAIL_MAX, () => true)
@@ -248,7 +241,7 @@ export const mail = (signedTopic as typeof signedTopic<MailState>)('mail', 'v1',
   ],
   staged: ['send', 'read'],
   queries: [nameOf('mailbox', 'Read committed mail for a recipient; what has no readMs is unread')],
-  query: (state, req) => state.messages.filter(message => message.to === req.to).map(known),
+  query: (state, req) => state.messages.filter(message => message.to === req.to),
   apply: (state, action, input, tx, ctx, index) => action === 'send' ? sendMail(state, input, tx, ctx, index)
     : action === 'read' ? readMail(state, input, tx, ctx) : fail('mail', 'unknown_command'),
 })

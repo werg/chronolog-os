@@ -129,14 +129,16 @@ test('mail is bounded in bytes too, for one mailbox and for all', () => {
   assert.deepEqual([read.count, read.mailbox('user3').length, read.mailbox('user2').length], [many.length, 0, 1])
 })
 
-test('mail from before it could be marked is unread, and can be read and make room', () => {
-  const from = { user: 'ann', uid: 1001 }
-  const h = mailHarness([{ to: 'bob', body: 'grüße 🎈', from, timeMs: 1 }, { to: 'bob', body: 'two', from, timeMs: 2 }])
+test('sent mail is unread until its recipient says by ID that they read it', () => {
+  const h = mailHarness()
+  assert.equal(h.act('ann', 'send', { to: 'bob', body: 'grüße 🎈' }), 'ok')
+  assert.equal(h.act('ann', 'send', { to: 'bob', body: 'two' }), 'ok')
   const [first, second] = h.mailbox('bob')
-  assert.equal(present(first).bytes, Buffer.byteLength(JSON.stringify({ to: 'bob', body: 'grüße 🎈', from, timeMs: 1 })))
+  const { bytes, ...message } = present(first)
+  assert.equal(bytes, Buffer.byteLength(JSON.stringify(message)))
   assert.notEqual(present(first).id, present(second).id)
   assert.equal(h.act('bob', 'read', { ids: [present(first).id] }), 'ok')
-  assert.deepEqual(h.mailbox('bob').map(message => [message.id, message.readMs]), [[present(first).id, T0 + 1], [present(second).id, undefined]])
+  assert.deepEqual(h.mailbox('bob').map(message => [message.id, message.readMs]), [[present(first).id, T0 + 3], [present(second).id, undefined]])
   for (const args of [{ ids: [] }, { ids: [7] }, { ids: ['x'], all: true }, {}]) assert.equal(h.act('bob', 'read', args), 'mail:invalid_read')
   assert.equal(h.act('nobody', 'read', { ids: ['x'] }), 'mail:no_account')
 })

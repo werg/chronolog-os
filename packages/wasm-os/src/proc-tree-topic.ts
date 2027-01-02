@@ -13,7 +13,7 @@ export type SentCommands = import('./shapes.ts').SentCommands
 export type TopicEvent = import('./shapes.ts').TopicEvent
 export type VfsState = import('./shapes.ts').VfsState
 /** what a service process last saw of a topic it watches */
-export type WatchCursor = { pid?: string, incarnation: number, sequence: number, digest: string }
+export type WatchCursor = { pid: string, incarnation: number, sequence: number, digest: string }
 /** a virtual HTTP request a process waits on */
 export type VirtualEffect = { id: string, digest: string, requestId: string, incarnation: number }
 export type VirtualHttpClaim = VirtualEffect & { status: 'claimed' | 'completed' | 'inherited', author?: string, claimToken?: string, receiptDigest?: string }
@@ -60,14 +60,10 @@ function watchKey({ pid, subject, prefix }: Record<string, unknown>) {
 
 /** Cursors and virtual HTTP claims a tree keeps: past that, those of processes that are gone make room. */
 const KEPT_RECORDS = 256
-function withRoom<T extends { pid?: string, incarnation: number }>(records: Record<string, T>, state: TreeState, pidOf = (_: string, record: T) => record.pid): Record<string, T> {
+function withRoom<T extends { incarnation: number }>(records: Record<string, T>, state: TreeState, pidOf: (key: string, record: T) => string): Record<string, T> {
   if (Object.keys(records).length < KEPT_RECORDS) return records
-  const procs = Object.values(state.procs)
   return Object.fromEntries(Object.entries(records).filter(([key, record]) => {
-    const pid = pidOf(key, record)
-    // A cursor from before they named their process may be that of any with its incarnation
-    if (pid === undefined) return procs.some(proc => liveProc(proc) && proc.incarnation === record.incarnation)
-    const proc = procOf(state, pid)
+    const proc = procOf(state, pidOf(key, record))
     return liveProc(proc) && proc.incarnation === record.incarnation
   }))
 }
@@ -94,7 +90,7 @@ function watch(state: TreeState, tx: ProcTx, ctx: ProcContext): ProcOutcome {
   if (proc === null ? !binds(tx, ctx) : !permits('owner', proc, tx, ctx)) return refuse('watch_denied')
   if (!key || typeof digest !== 'string' || !hex.test(digest) || !Number.isSafeInteger(sequence) || sequence < -1) return refuse('invalid_watch')
   if (!liveProc(proc) || incarnation !== proc.incarnation) return refuse('watch_incarnation_changed')
-  const held = state.watchCursors ?? {}, cursors = own(held, key) ? held : withRoom(held, state)
+  const held = state.watchCursors ?? {}, cursors = own(held, key) ? held : withRoom(held, state, (_, cursor) => cursor.pid)
   const retained = own(cursors, key)
   const previous = retained?.incarnation === incarnation ? retained : null
   if (sequence !== (previous?.sequence ?? -1)) return refuse('watch_cursor_changed')
