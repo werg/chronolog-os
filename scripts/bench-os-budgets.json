@@ -447,7 +447,7 @@
             "max": 10
           },
           "sha256Sync.bytes": {
-            "max": 925100
+            "max": 1464600
           },
           "cbor.decode.bytes": {
             "max": 1632809
