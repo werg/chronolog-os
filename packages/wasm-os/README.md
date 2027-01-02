@@ -699,6 +699,10 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/every` | Node: have members run a program again and again while this device is away (`askEvery`, `collectEvery`, `endEvery`; [how](../../docs/STANDING_TASKS.md)) |
 | `@chronolog/wasm-os/task-runner` | Node: runs the standing tasks in which this device has a seat (`tasksDesk`, `runTasks`, `slotsDone`) |
 | `@chronolog/wasm-os/task-step` | Browser-safe: when a seat of a standing task runs a slot, says its beat and looks again, as plain functions |
+| `@chronolog/wasm-os/run-private` | Node: have three named members run a program on input that none of them can read alone (`askPrivate`, `collectPrivate`, `forgetPrivate`; [how](../../docs/PRIVATE_RUNS.md)) |
+| `@chronolog/wasm-os/split-seat` | Node: takes a seat in such runs (`serveSeats`, `leaveSeats`) |
+| `@chronolog/wasm-os/groups-desk` | Node: a log's `groups` topic as both of them see it (`groupsDesk`, `phaseOf`, `worthAgain`) |
+| `@chronolog/wasm-os/split-circuit` | Node: what a group computes, compiled from a program (`secretCompiler`) |
 | `@chronolog/wasm-os/network` | Which sites programs may use, and the serving of it: `setNetwork(app, 'any')` for everybody, `networkOf`, `serveNetwork(app, { ask })` for what this device started |
 | `@chronolog/wasm-os/run-online` | `runOnline(app, { cmd, access })`: one command with network access from start to end, as a job that this device steps and fetches for |
 | `@chronolog/wasm-os/outside` | HTTP for programs that ask for it through `/dev/http`, as real Node does: `createOutside(app, { owner, approve, vault, ... })` makes the requests on this device and writes the answers onto the log as they come. In a shared terminal each request goes to a device of whoever typed the line. `services` names origins that the page answers itself, such as `https://tendril.internal`. With a `vault` the program holds placeholders for keys and tokens, without one the values |

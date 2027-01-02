@@ -41,13 +41,13 @@
     "bench:os:check": "node scripts/private-tmp.ts node scripts/bench-os.ts --check default"
   },
   "dependencies": {
-    "@chronolog/crypto": "0.26.0",
-    "@chronolog/derivations": "0.26.0",
-    "@chronolog/kernel": "0.26.0",
-    "@chronolog/materializer": "0.26.0",
-    "@chronolog/peer-session": "0.26.0",
-    "@chronolog/protocol": "0.26.0",
-    "@chronolog/records": "0.26.0",
+    "@chronolog/crypto": "0.27.0",
+    "@chronolog/derivations": "0.27.0",
+    "@chronolog/kernel": "0.27.0",
+    "@chronolog/materializer": "0.27.0",
+    "@chronolog/peer-session": "0.27.0",
+    "@chronolog/protocol": "0.27.0",
+    "@chronolog/records": "0.27.0",
     "semver": "7.8.6",
     "tar-stream": "3.3.0"
   },

@@ -37,6 +37,10 @@ chronolog run <module.wasm|starter-package> [args...] --on <member> --session ho
   --public; says who can read it before it is sent. --check: how likely this device runs it again to compare.
   --relay: only if the session goes through a relay)
 chronolog run fetch <request id> --session host.mjs [--out file]   (waits for the output of a request made before)
+chronolog run <module.wasm> <function> --private --with <a>,<b>,<c> --secret u64*16,u32 --output u64 --in hidden.bin --session host.mjs
+  [--public-in file] [--redos 2] [--fuel N] [--relay] [--yes] [--out file]   (those three run it on shares of the input. None of them
+  can read it alone, any two together can. --secret, --output: the numbers in the input and what comes out, lowest byte first)
+chronolog run fetch <request id> --private --session host.mjs [--out file]
 chronolog every <1h> <module.wasm|starter-package> [args...] --on <member> [--standby <member>]... --session host.mjs
   [--in file] [--for 30d] [--grace 1h] [--carry] [--fuel N] [--memory MB] [--relay] [--yes]   (they run it again and again while
   you are away, sealed to them; who stands by steps in. --carry: what it writes to /mnt/carry the next one finds in /pkg/slot/carry)
@@ -44,6 +48,9 @@ chronolog every fetch <task id> --session host.mjs [--out file]   (what it has b
 chronolog every end <task id> --session host.mjs
 chronolog serve --executor --session host.mjs [--max-fuel N] [--parallel N] [--memory MB] [--no-checks] [--part 0.02] [--new-key]
 chronolog serve --checker --session host.mjs [--part 0.02]   (runs again what is disputed, and some of the others' public runs)
+chronolog serve --split --session host.mjs [--provider name] [--max-fuel N] [--max-traffic MB] [--new-key]   (takes a seat in runs
+  with --private; --executor can stand beside it. --provider: whose machine this is)
+chronolog serve --split --leave --session host.mjs       (this device isn't asked for a seat any more)
 chronolog zk check [--stdin file] [--env K=V]... [--fuel N] [--memory N] -- <module.wasm|starter-package> [args...]
   (whether this run can be proved: runs it, without the proving, and prints what a proof would say)
 chronolog zk prove [--stdin file] [--env K=V]... [--fuel N] [--memory N] [--place hex] [--salt hex --open field...]
@@ -169,6 +176,8 @@ export interface CliOwner {
   path?: import('./run-on.ts').RunPath
   /** The log's program for standing tasks (`tasksProgram` of task-runner.ts), where it has one. */
   tasks?: import('./task-runner.ts').TasksProgram
+  /** Where the log has the program `groups`, for runs on hidden data (docs/PRIVATE_RUNS.md): `{}`, or its topic if that isn't called `groups`. */
+  split?: import('./groups-desk.ts').SplitSetup
   close?: () => unknown
 }
 /** What an administrator says of a whole OS: its network access, and what to do where the page stands still. */
@@ -317,19 +326,74 @@ async function runProgram(args: string[], openSession?: OpenSession, signal?: Ab
   }
 }
 
+/** What comes before `--`. The rest is for the program that is run. */
+const ownArgs = (args: string[]): string[] => args.includes('--') ? args.slice(0, args.indexOf('--')) : args
+
+const SPLIT_REQUIRED = 'RUN_PRIVATE_UNAVAILABLE: this session has nothing for runs on hidden data (its openSession returns no "split"; docs/PRIVATE_RUNS.md). Nothing was sent'
+
+/** Has three named members run a program on input that none of them can read alone (docs/PRIVATE_RUNS.md). */
+async function runPrivate(args: string[], openSession?: OpenSession, signal?: AbortSignal) {
+  const { values, positionals: [command, entry, ...more] } = parseArgs({
+    args, allowPositionals: true,
+    options: {
+      private: { type: 'boolean' }, with: { type: 'string' }, secret: { type: 'string' }, output: { type: 'string' }, in: { type: 'string' }, 'public-in': { type: 'string' },
+      redos: { type: 'string' }, fuel: { type: 'string' }, out: { type: 'string' }, relay: { type: 'boolean' }, yes: { type: 'boolean' },
+      session: { type: 'string' }, store: { type: 'string', default: '.chronolog/runs' }, help: { type: 'boolean', short: 'h' },
+    },
+  })
+  if (values.help) return help
+  if (command === undefined || entry === undefined || more.length > 0) throw new Error(help)
+  const fetching = command === 'fetch'
+  if (fetching && (['with', 'secret', 'output', 'in', 'public-in', 'redos', 'fuel', 'yes'] as const).some(name => values[name] !== undefined)) throw new Error(help)
+  const lacking = fetching ? undefined : (['with', 'secret', 'output', 'in'] as const).find(name => values[name] === undefined)
+  if (lacking !== undefined) throw new Error(`RUN_PRIVATE_INVALID: a run with --private needs --${lacking}. Nothing was sent`)
+  const owner = await (await sessionOpener(values.session, openSession))?.()
+  try {
+    if (!owner?.app) throw new Error(SESSION_REQUIRED)
+    if (values.relay && owner.path === undefined) throw new Error('RUN_RELAY_MISSING: this session goes through no relay (its openSession returns no "path"). Nothing was sent')
+    if (owner.split === undefined) throw new Error(SPLIT_REQUIRED)
+    await owner.app.caughtUp()
+    const [{ groupsDesk }, { askFiles }, { askPrivate, collectPrivate, forgetPrivate }] = await Promise.all([import('./groups-desk.ts'), import('./run-on.ts'), import('./run-private.ts')])
+    const desk = groupsDesk(owner.app, owner.split, { report: reportProblem }), asks = askFiles(resolve(values.store)), ending = signal === undefined ? {} : { signal }
+    let id = entry
+    if (!fetching) {
+      const [{ runSandbox }, { secretCompiler }] = await Promise.all([import('./run-sandbox.ts'), import('./split-circuit.ts')])
+      const hidden = new Uint8Array(values.in === '-' ? (await import('node:fs')).readFileSync(0) : await readFile(values.in!))
+      id = await askPrivate(desk, {
+        module: await readCommandBytes(command, 'RUN_PROGRAM_UNKNOWN'), entry, secret: values.secret!, output: values.output!, publicInput: values['public-in'] === undefined ? null : new Uint8Array(await readFile(values['public-in'])),
+      }, hidden, {
+        seats: values.with!.split(',').map(name => name.trim()).filter(name => name !== ''), compiler: await secretCompiler(await runSandbox()), asks, ...ending,
+        ...(values.redos === undefined ? {} : { redos: number(values.redos, 'redos', value => Number.isSafeInteger(value) && value >= 0 && value <= 7, 'a whole number up to 7') }),
+        ...(values.fuel === undefined ? {} : { maxFuel: count(values.fuel, 'fuel') }), ...(owner.path === undefined ? {} : { path: owner.path }),
+        // Shown with --yes as well
+        confirm: readers => { process.stderr.write(readers.join('\n') + '\n'); return values.yes === true || agreed('Send it?') },
+      })
+      process.stderr.write(`asked: ${id}\n`)
+    }
+    const { seats, attempt, values: numbers, output } = await collectPrivate(desk, id, { asks, ...ending, note: text => process.stderr.write(text + '\n') })
+    if (values.out !== undefined) await writeFile(values.out, output, { mode: 0o600 })
+    // What opens it goes once the output is where it was asked for
+    await forgetPrivate(desk, asks, id)
+    return { request: id, seats, attempt: attempt + 1, output: numbers.map(String), ...(values.out === undefined ? {} : { out: values.out, bytes: output.byteLength }) }
+  } finally {
+    await owner?.close?.()
+  }
+}
+
 /** Has named members run a program again and again, fetches what it brought, or ends it (docs/STANDING_TASKS.md). */
 async function runEvery(args: string[], openSession?: OpenSession, signal?: AbortSignal) {
   const { values, positionals: [when, what, ...more] } = parseArgs({
     args, allowPositionals: true,
     options: {
       on: { type: 'string' }, standby: { type: 'string', multiple: true }, in: { type: 'string' }, out: { type: 'string' }, for: { type: 'string' }, grace: { type: 'string' },
-      carry: { type: 'boolean' }, fuel: { type: 'string' }, memory: { type: 'string' }, 'may-pay': { type: 'string' }, 'at-most': { type: 'string' },
+      carry: { type: 'boolean' }, private: { type: 'boolean' }, fuel: { type: 'string' }, memory: { type: 'string' }, 'may-pay': { type: 'string' }, 'at-most': { type: 'string' },
       relay: { type: 'boolean' }, yes: { type: 'boolean' }, session: { type: 'string' }, topic: { type: 'string' }, store: { type: 'string', default: '.chronolog/tasks' }, help: { type: 'boolean', short: 'h' },
     },
   })
   if (values.help) return help
   // To leave these out without a word would be another task than was asked for
   if (values['may-pay'] !== undefined || values['at-most'] !== undefined) throw new Error('TASK_ACTS_UNAVAILABLE: a task can\'t pay or act yet (--may-pay, --at-most). Nothing was sent')
+  if (values.private) throw new Error('TASK_PRIVATE_UNAVAILABLE: a task can\'t be run on hidden data yet, since its input has to be dealt anew each time. Nothing was sent')
   const asking = when !== 'fetch' && when !== 'end'
   if (when === undefined || what === undefined || !asking && (more.length > 0 || (['on', 'standby', 'in', 'for', 'grace', 'carry', 'fuel', 'memory', 'yes'] as const).some(name => values[name] !== undefined))) throw new Error(help)
   if (asking && values.on === undefined) throw new Error('RUN_ON_REQUIRED: say who runs it with --on <member>. Nothing was sent')
@@ -393,13 +457,16 @@ async function runServe(args: string[], openSession?: OpenSession, signal?: Abor
     args, allowPositionals: true,
     options: {
       executor: { type: 'boolean' }, checker: { type: 'boolean' }, 'no-checks': { type: 'boolean' }, 'new-key': { type: 'boolean' },
+      split: { type: 'boolean' }, provider: { type: 'string' }, 'max-traffic': { type: 'string' }, leave: { type: 'boolean' },
       'max-fuel': { type: 'string' }, parallel: { type: 'string' }, memory: { type: 'string' }, part: { type: 'string' },
       session: { type: 'string' }, topic: { type: 'string' }, store: { type: 'string', default: '.chronolog/serve.sqlite' }, help: { type: 'boolean', short: 'h' },
     },
   })
   if (values.help) return help
-  const execute = values.executor === true, check = values.checker === true || execute && !values['no-checks']
-  if (positionals.length > 0 || !execute && !check || values.checker && values['no-checks']) throw new Error(help)
+  const execute = values.executor === true, check = values.checker === true || execute && !values['no-checks'], split = values.split === true
+  if (positionals.length > 0 || !execute && !check && !split || values.checker && values['no-checks']) throw new Error(help)
+  if (!split && (values.provider !== undefined || values['max-traffic'] !== undefined || values.leave) || values.leave && (execute || check || values['new-key'])) throw new Error(help)
+  if (!execute && !check && (['topic', 'part'] as const).some(name => values[name] !== undefined)) throw new Error(help)
   const options = {
     execute, check, newKey: values['new-key'] === true,
     ...(values['max-fuel'] === undefined ? {} : { maxFuel: count(values['max-fuel'], 'max-fuel') }), ...(values.parallel === undefined ? {} : { parallel: count(values.parallel, 'parallel') }),
@@ -410,8 +477,15 @@ async function runServe(args: string[], openSession?: OpenSession, signal?: Abor
   let journal
   try {
     if (!owner?.app) throw new Error(SESSION_REQUIRED)
+    if (split && owner.split === undefined) throw new Error(SPLIT_REQUIRED)
     await owner.app.caughtUp()
-    const [{ buildersDesk, serveKeys, serveRuns }, { runSandbox }, { NativeBytesStore }] = await Promise.all([import('./builders-desk.ts'), import('./run-sandbox.ts'), import('@chronolog/peer-session/native')])
+    const groups = split ? (await import('./groups-desk.ts')).groupsDesk(owner.app, owner.split!, { report: reportProblem }) : null
+    if (groups !== null && values.leave) {
+      await (await import('./split-seat.ts')).leaveSeats(groups)
+      return { left: owner.app.id }
+    }
+    const seats = groups === null ? null : await import('./split-seat.ts')
+    const [{ buildersDesk, serveKeys, serveRuns }, { runSandbox }, { RunSlots }, { NativeBytesStore }] = await Promise.all([import('./builders-desk.ts'), import('./run-sandbox.ts'), import('./executor.ts'), import('@chronolog/peer-session/native')])
     const path = resolve(values.store)
     await mkdir(dirname(path), { recursive: true, mode: 0o700 })
     // It holds secret keys, so it is made readable to its owner alone before anything is in it
@@ -421,13 +495,24 @@ async function runServe(args: string[], openSession?: OpenSession, signal?: Abor
     const sandbox = await runSandbox(options.memoryBytes === undefined ? {} : { memoryBytes: options.memoryBytes })
     process.once('SIGINT', interrupt)
     process.once('SIGTERM', interrupt)
-    process.stderr.write(`${execute ? 'running things for others' : 'checking what others ran'} as ${owner.app.id} (isolation: ${sandbox.isolation}). Ctrl-C ends it\n`)
-    const desk = buildersDesk(owner.app, { report: reportProblem, ...(values.topic === undefined ? {} : { topic: values.topic }) })
-    // The keys are made or renewed here once, for both
-    const { secretKeys } = await serveKeys(journal, { renew: options.newKey }), given = { ...options, sandbox, journal, signal: ends }, parts = [serveRuns(desk, { ...given, newKey: false })]
-    if (execute && owner.tasks !== undefined) {
-      const [{ runTasks, tasksDesk }, { RunSlots }] = await Promise.all([import('./task-runner.ts'), import('./executor.ts')])
-      parts.push(runTasks(tasksDesk(desk, owner.tasks), { ...given, secretKeys, slots: new RunSlots(options.parallel ?? 1) }))
+    const doing = [...(execute ? ['running things for others'] : check ? ['checking what others ran'] : []), ...(split ? ['taking seats in runs on hidden data'] : [])]
+    process.stderr.write(`${doing.join(' and ')} as ${owner.app.id} (isolation: ${sandbox.isolation}). Ctrl-C ends it\n`)
+    const given = { ...options, sandbox, journal, signal: ends }, parts: Promise<void>[] = []
+    if (execute || check) {
+      const desk = buildersDesk(owner.app, { report: reportProblem, ...(values.topic === undefined ? {} : { topic: values.topic }) })
+      // The keys are made or renewed here once, for both
+      const { secretKeys } = await serveKeys(journal, { renew: options.newKey })
+      parts.push(serveRuns(desk, { ...given, newKey: false }))
+      if (execute && owner.tasks !== undefined) {
+        const { runTasks, tasksDesk } = await import('./task-runner.ts')
+        parts.push(runTasks(tasksDesk(desk, owner.tasks), { ...given, secretKeys, slots: new RunSlots(options.parallel ?? 1) }))
+      }
+    }
+    if (groups !== null && seats !== null) {
+      parts.push(seats.serveSeats(groups, {
+        ...given, slots: new RunSlots(options.parallel ?? 1), ...(values.provider === undefined ? {} : { provider: values.provider }),
+        ...(values['max-traffic'] === undefined ? {} : { maxTraffic: count(values['max-traffic'], 'max-traffic') * 2 ** 20 }),
+      }))
     }
     // If one of them fails, the other one doesn't go on alone
     try { await Promise.all(parts) } finally { interrupt(); await Promise.allSettled(parts) }
@@ -456,7 +541,7 @@ export async function runCli(args: string[], { openSession, signal }: { openSess
   if (args[0] === 'serve') return runServe(args.slice(1), openSession, signal)
   if (args[0] === 'every') return runEvery(args.slice(1), openSession, signal)
   // The two about records keep these names; a program in a file is named by its path
-  if (args[0] === 'run') return args[1] === 'export' || args[1] === 'check' ? runRecords(args.slice(1), openSession) : runProgram(args.slice(1), openSession, signal)
+  if (args[0] === 'run') return args[1] === 'export' || args[1] === 'check' ? runRecords(args.slice(1), openSession) : ownArgs(args).includes('--private') ? runPrivate(args.slice(1), openSession, signal) : runProgram(args.slice(1), openSession, signal)
   const { values, positionals } = parseArgs({
     args, allowPositionals: true,
     options: {

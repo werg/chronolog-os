@@ -12,7 +12,7 @@ import { base64ToBytes, bytesToBase64 } from './base64.ts'
 import { RunEntryRefused, type BuildersDesk, type BuildersState, type ExecutorOffer } from './builders-desk.ts'
 import type { RunJournal } from './executor.ts'
 import { LEAF_COMMAND_FUEL } from './program-limits.ts'
-import { RunOnError, type RunPath, type RunProgram } from './run-on.ts'
+import { devicesOf, FINAL_MS, pathLine, RunOnError, shownIn, type RunPath, type RunProgram } from './run-on.ts'
 import { workOf } from './run-work.ts'
 import { slotsDone, type DoneSlot, type OpenTask, type TasksDesk, type TaskSlots } from './task-runner.ts'
 
@@ -45,7 +45,7 @@ export interface EveryOptions {
 interface KeptTask { readonly v: 1, readonly logId: string, readonly task: StandingTask, readonly key: string }
 const KEPT = 'chronolog-task-'
 
-const FINAL_MS = 120_000, FIRST_MS = 60_000, FOR_MS = 30 * 24 * 3_600_000
+const FIRST_MS = 60_000, FOR_MS = 30 * 24 * 3_600_000
 
 /** Asks the named members to run a program again and again, and gives the task's id once the log took it. Throws `RunOnError` where it isn't sent. */
 export async function askEvery(builders: BuildersDesk, desk: TasksDesk, { module, args, input }: RunProgram, options: EveryOptions): Promise<string> {
@@ -130,8 +130,7 @@ async function finalOf<T>(desk: { passes(signal: AbortSignal): AsyncGenerator<vo
 
 /** Who is meant, by the rules of `askRun`. */
 function seatNamed({ app }: BuildersDesk, state: BuildersState, on: string): readonly [string, ExecutorOffer] {
-  const ids = /^[0-9a-f]{64}$/u.test(on) ? [on] : app.members().filter(({ accountId }) => accountId === on).map(({ principalHex }) => String(principalHex))
-  const [id, ...more] = ids.filter(each => Object.hasOwn(state.executors, each)), offer = id === undefined ? undefined : state.executors[id]
+  const [id, ...more] = devicesOf(app, on).filter(each => Object.hasOwn(state.executors, each)), offer = id === undefined ? undefined : state.executors[id]
   if (id === undefined || offer === undefined) throw new RunOnError('RUN_EXECUTOR_UNKNOWN', `${on} doesn't offer to run anything in this log`)
   if (more.length > 0) throw new RunOnError('RUN_EXECUTOR_AMBIGUOUS', `several devices of ${on} run things. Name one by its key id: ${[id, ...more].join(', ')}`)
   if (Object.hasOwn(state.distrusted, id)) throw new RunOnError('RUN_EXECUTOR_DISTRUSTED', `${on} was found to have claimed a wrong result`)
@@ -141,8 +140,7 @@ function seatNamed({ app }: BuildersDesk, state: BuildersState, on: string): rea
 
 /** Who will be able to read what, in lines for a person. */
 function readersOf({ app, visibility }: BuildersDesk, ids: readonly string[], everyMs: number, beatMs: number, path: RunPath | undefined): string[] {
-  const accounts = new Map(app.members().map(({ principalHex, accountId }) => [String(principalHex), accountId]))
-  const named = (key: string) => accounts.get(key) === undefined ? key : `${accounts.get(key)} (${key})`, [executor, ...standby] = ids
+  const named = shownIn(app), [executor, ...standby] = ids
   return [
     `${ids.map(named).join(', ')} will read the program, its arguments and its input now, and every output. They could show them to others.`,
     'Each of them could also run it at other times, and for as long as they like.',
@@ -150,7 +148,6 @@ function readersOf({ app, visibility }: BuildersDesk, ids: readonly string[], ev
       : `${named(executor!)} runs it. If they don't say that they did, the next one steps in: ${standby.map(named).join(', then ')}.`,
     'Nobody else checks what they say came out.',
     `${visibility === 'public' ? 'Everybody' : 'Every reader of this log'} sees that you asked them, that it is run every ${everyMs / 1000} seconds, and when each of them did something, in periods of ${beatMs / 60_000} minutes. They don't see of which task an output is.`,
-    path === undefined ? 'Whoever runs the log\'s service sees your network address: this session goes through no relay.'
-      : path.parties.map(({ operator, part, sees }) => `${operator} (${part}) sees: ${sees.join(', ')}.`).concat(path.warnings.map(warning => `Warning: ${warning}.`)).join(' '),
+    pathLine(path),
   ]
 }

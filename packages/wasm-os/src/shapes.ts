@@ -1,3 +1,4 @@
+/// <reference types="@chronolog/materializer/reducer-env" />
 // SPDX-License-Identifier: MIT
 // The data shapes several modules share, as JSDoc types only: this module exports nothing at run time.
 // A shape one module owns is a typedef in that module; Chronolog's own types come from
@@ -394,9 +395,9 @@ export interface OsDescription {
 export type ReducerTx = import('@chronolog/peer-session/reducer-types').ReducerTx
 export type ReducerContext = import('@chronolog/peer-session/reducer-types').ReducerContext
 /** a part of a write */
-export type FactUpdate = { topic: string, input?: { command?: string, arguments?: Record<string, unknown>, [key: string]: unknown } | null }
+export type FactUpdate = { topic: string, input: { command?: string, arguments?: Record<string, unknown>, [key: string]: unknown } | null | undefined }
 /** The write a reducer folds, its payload as `P`. */
-export type OsTx<P = Record<string, unknown>> = Omit<ReducerTx, 'payload' | 'updates' | 'updateIndex'> & { payload: P, updates: readonly FactUpdate[], updateIndex: number }
+export type OsTx<P = Record<string, unknown>> = Omit<import('chronolog/reducer').ReducerTx, 'payload' | 'updates' | 'updateIndex'> & { payload: P, updates: readonly FactUpdate[], updateIndex: number }
 /** what a kept command answered, and its write */
 export type WriteResult<T> = Readonly<{ factId: string, operationId: string, authorHex: string, timeMs: number, result: T }>
 /**

@@ -14,17 +14,17 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import {
   MAX_RUN_CONTENT_BYTES, openOutput, RunFormatError, runSalt, saidOf, sealOutput, unitsOf, type RunOutput, type RunRefusal, type RunWork,
 } from '@chronolog/derivations/runs'
-import { bytesToHex, decodeCanonicalCbor, DEFAULT_DECODE_LIMITS, encodeCanonicalCbor, equalBytes, hexToBytes, sha256Sync, type CborValue } from '@chronolog/peer-session/canonical'
+import { bytesToHex, equalBytes, hexToBytes, sha256Sync, type CborValue } from '@chronolog/peer-session/canonical'
 import { casRef, ContentAddressedStore, MemoryBytesStore, parseCasRef, putBlobDag, putPackageDag, readBlobDag, type JsonValue } from '@chronolog/peer-session/kernel'
 import {
   due, freshOf, leafOf, MAX_TASK_MS, noAct, openTaskWork, openTaskWorkWith, readTask, recordOf, seatsOf, TASK_FORMAT, TaskFormatError, taskSlotKey, taskWorkKey,
   type SlotInput, type SlotRow, type StandingTask, type TaskRow,
 } from '@chronolog/derivations/standing'
 import { base64ToBytes, bytesToBase64 } from './base64.ts'
+import { batchTopic, hashOfRef, type BatchApp } from './batch-topic.ts'
 import { RunEntryRefused, type BuildersDesk } from './builders-desk.ts'
 import { RunSlots, type RunJournal } from './executor.ts'
 import { canonicalJson, concatBytes } from './internal/util.ts'
-import { write } from './operation.ts'
 import { LEAF_COMMAND_FUEL } from './program-limits.ts'
 import { outputRootOf, putBundleContent, readRunRecord, resultOfRun, runIdOf, type RunBundle } from './run-record.ts'
 import { runSandbox, type RunSandbox } from './run-sandbox.ts'
@@ -84,22 +84,13 @@ export const tasksDesk = ({ app, content, store, passes, report }: BuildersDesk,
   ...(program.rows === undefined ? {} : { rows: (reads: readonly TaskRow[], dueMs: number) => program.rows!(reads, dueMs) }),
 })
 
-type Queries = Pick<BuildersDesk['app'], 'queryFinal'> & Parameters<typeof write>[0]
 /**
  * The program `tasks` of Chronolog (rust/private/tasks-program), as a batch program at `topic`. `beatMs` is what its config says. `rootOf`: the root of a list of hashes by
  * Chronolog's state tree, which is BLAKE3; no package gives that yet.
  */
-export function tasksProgram(app: Queries, { topic = 'tasks', beatMs, rootOf }: { readonly topic?: string, readonly beatMs: number, readonly rootOf: (leaves: readonly Uint8Array[]) => Uint8Array }): TasksProgram {
-  const ask = async (name: string, asked: CborValue): Promise<{ readonly value: Uint8Array, readonly atMs: number } | null> => {
-    const answer = await app.queryFinal(topic, { name, ask: encodeCanonicalCbor(asked) }) as { readonly kind: 'final', readonly value: unknown, readonly cut: { readonly throughMs: number } } | { readonly kind: 'pending' }
-    if (answer.kind !== 'final') return null
-    if (!(answer.value instanceof Uint8Array)) throw new Error(`TASK_PROGRAM_OTHER: "${topic}" doesn't answer as the program of standing tasks`)
-    return { value: answer.value, atMs: answer.cut.throughMs }
-  }
-  const row = async (table: string, ...keys: Uint8Array[]): Promise<readonly CborValue[] | Uint8Array | null> => {
-    const answer = await ask('tasks/read/1', [table, ...keys])
-    return answer === null || answer.value.length === 0 ? null : decodeCanonicalCbor(answer.value, DEFAULT_DECODE_LIMITS) as readonly CborValue[] | Uint8Array
-  }
+export function tasksProgram(app: BatchApp, { topic = 'tasks', beatMs, rootOf }: { readonly topic?: string, readonly beatMs: number, readonly rootOf: (leaves: readonly Uint8Array[]) => Uint8Array }): TasksProgram {
+  const program = batchTopic(app, topic, 'tasks')
+  const row = async (table: string, ...keys: Uint8Array[]) => (await program.row(table, ...keys))?.value as readonly CborValue[] | Uint8Array | undefined ?? null
   /** Of a task these stay as they are. */
   const records = new Map<string, StandingTask>()
   async function recordOfTask(id: string): Promise<StandingTask | null> {
@@ -116,21 +107,21 @@ export function tasksProgram(app: Queries, { topic = 'tasks', beatMs, rootOf }: 
     records.set(id, task)
     return task
   }
-  const entryOf = (message: TaskMessage): CborValue => {
+  const entryOf = (message: TaskMessage): readonly [string, ...CborValue[]] => {
     if ('begin' in message) {
       const { format: _, ...task } = message.begin.task
       return ['begin', utf8(canonicalJson(task))]
     }
     if ('end' in message) return ['end', hexToBytes(message.end.task)]
     const { period, leaves, file } = message.beat
-    return ['beat', BigInt(period), BigInt(leaves.length), rootOf(leaves), hexToBytes(parseCasRef(file))]
+    return ['beat', BigInt(period), BigInt(leaves.length), rootOf(leaves), hashOfRef(file)]
   }
   return {
     async state() {
-      const all = await ask('tasks/all/1', null)
+      const all = await program.ids()
       if (all === null) return null
       const tasks: Record<string, OpenTask> = {}
-      for (const key of decodeCanonicalCbor(all.value, DEFAULT_DECODE_LIMITS) as readonly Uint8Array[]) {
+      for (const key of all.ids) {
         const id = bytesToHex(key), [kept, task] = [await row('task', key), await recordOfTask(id)]
         // It was cleared in the meantime
         if (kept === null || kept instanceof Uint8Array || task === null) continue
@@ -144,12 +135,7 @@ export function tasksProgram(app: Queries, { topic = 'tasks', beatMs, rootOf }: 
       const kept = await row('beats', hexToBytes(seat), Uint8Array.of(period % KEPT_BEATS))
       return kept === null || kept instanceof Uint8Array || Number(kept[0]) !== period ? null : kept[3] as string
     },
-    async enter(operationId, message, contents) {
-      const { accepted, reason } = await write(app, {
-        operationId, updates: [{ topic, command: 'entry', input: encodeCanonicalCbor(entryOf(message)) }], ...(contents.length === 0 ? {} : { content: contents.map(parseCasRef) }),
-      })
-      if (!accepted) throw new RunEntryRefused(Object.keys(message)[0]!, String(reason))
-    },
+    enter: (operationId, message, contents) => program.enter(operationId, entryOf(message), contents),
   }
 }
 /** So many periods of a seat are kept in the log. */

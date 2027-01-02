@@ -137,7 +137,7 @@ export interface AskRunOptions {
 }
 
 /** How long to wait for a log that isn't final yet, and after a deadline for what was written before it. */
-const FINAL_MS = 120_000
+export const FINAL_MS = 120_000
 /** An opening holds the key for so many at most. */
 const MAX_CHECKERS = 16
 
@@ -182,10 +182,23 @@ async function finalState(desk: BuildersDesk, signal: AbortSignal = new AbortCon
   throw new RunOnError('RUN_LOG_NOT_FINAL', `nothing of "${desk.topic}" is final here, so nobody can be asked. Does this log have that topic?`)
 }
 
-/** Who is meant. Somebody's display name isn't taken: everybody chooses their own. */
+/** The devices that a key id or an account id means. Somebody's display name isn't taken: everybody chooses their own. */
+export const devicesOf = (app: BuildersDesk['app'], name: string): string[] =>
+  /^[0-9a-f]{64}$/u.test(name) ? [name] : app.members().filter(({ accountId }) => accountId === name).map(({ principalHex }) => String(principalHex))
+
+/** How a device is shown to a person: its account and its key. */
+export function shownIn(app: BuildersDesk['app']): (key: string) => string {
+  const accounts = new Map(app.members().map(({ principalHex, accountId }) => [String(principalHex), accountId]))
+  return key => accounts.get(key) === undefined ? key : `${accounts.get(key)} (${key})`
+}
+
+/** What the way to the service shows, in a line for a person. */
+export const pathLine = (path: RunPath | undefined): string => path === undefined ? 'Whoever runs the log\'s service sees your network address: this session goes through no relay.'
+  : path.parties.map(({ operator, part, sees }) => `${operator} (${part}) sees: ${sees.join(', ')}.`).concat(path.warnings.map(warning => `Warning: ${warning}.`)).join(' ')
+
+/** Who is meant. */
 function executorNamed({ app }: BuildersDesk, state: BuildersState, on: string): readonly [string, ExecutorOffer] {
-  const ids = /^[0-9a-f]{64}$/u.test(on) ? [on] : app.members().filter(({ accountId }) => accountId === on).map(({ principalHex }) => String(principalHex))
-  const [id, ...more] = ids.filter(each => Object.hasOwn(state.executors, each)), offer = id === undefined ? undefined : state.executors[id]
+  const [id, ...more] = devicesOf(app, on).filter(each => Object.hasOwn(state.executors, each)), offer = id === undefined ? undefined : state.executors[id]
   if (id === undefined || offer === undefined) throw new RunOnError('RUN_EXECUTOR_UNKNOWN', `${on} doesn't offer to run anything in this log`)
   if (more.length > 0) throw new RunOnError('RUN_EXECUTOR_AMBIGUOUS', `several devices of ${on} run things. Name one by its key id: ${[id, ...more].join(', ')}`)
   if (Object.hasOwn(state.distrusted, id)) throw new RunOnError('RUN_EXECUTOR_DISTRUSTED', `${on} was found to have claimed a wrong result`)
@@ -199,8 +212,7 @@ const openableTo = ({ app }: BuildersDesk, state: BuildersState, executor: strin
 
 /** Who will be able to read what, in lines for a person. */
 function readersOf({ app, visibility }: BuildersDesk, { id, isPublic, checkers, path }: { readonly id: string, readonly isPublic: boolean, readonly checkers: readonly string[], readonly path?: RunPath }): string[] {
-  const accounts = new Map(app.members().map(({ principalHex, accountId }) => [String(principalHex), accountId]))
-  const named = (key: string) => accounts.get(key) === undefined ? key : `${accounts.get(key)} (${key})`, log = visibility === 'public' ? 'Everybody' : 'Every reader of this log'
+  const named = shownIn(app), log = visibility === 'public' ? 'Everybody' : 'Every reader of this log'
   return [
     ...(isPublic ? ['NOT SEALED: everybody can read the program, its arguments, its input and its output.', `${named(id)} runs it.`] : [
       `${named(id)} will read the program, its arguments and its input, and makes the output. They could show them to others.`,
@@ -208,8 +220,7 @@ function readersOf({ app, visibility }: BuildersDesk, { id, isPublic, checkers, 
         : `If you dispute the result, these will read them too: ${checkers.map(named).join(', ')}.`,
       `${log} sees that you asked them and when, how much fuel you allow and they use, and how long input and output are.`,
     ]),
-    path === undefined ? 'Whoever runs the log\'s service sees your network address: this session goes through no relay.'
-      : path.parties.map(({ operator, part, sees }) => `${operator} (${part}) sees: ${sees.join(', ')}.`).concat(path.warnings.map(warning => `Warning: ${warning}.`)).join(' '),
+    pathLine(path),
   ]
 }
 
