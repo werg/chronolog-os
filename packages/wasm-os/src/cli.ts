@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-import { readFile, writeFile, mkdir, rename, rm } from 'node:fs/promises'
+import { open as openFile, readFile, writeFile, mkdir, rename, rm } from 'node:fs/promises'
 import { parseArgs, isDeepStrictEqual } from 'node:util'
 import { resolve, dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -30,6 +30,20 @@ chronolog os stopped --session host.mjs                  the commands the page s
 chronolog os take-back <fact id> --session host.mjs [--yes]   (drops that command for everyone; cannot be undone)
 chronolog run export <operation id> --session host.mjs [--os dev] [--out run.json]   (all that one command's run needs)
 chronolog run check <run.json> [--fuel N] [--session host.mjs]   (runs it again; --session: a store that has the OS image)
+chronolog run <module.wasm|starter-package> [args...] [--in file] [--fuel N] [--memory MB] [--out file] [-- args...]   (here;
+  what starts with a dash and is for the program goes after --; --in - reads standard input; --out takes what it prints)
+chronolog run <module.wasm|starter-package> [args...] --on <member> --session host.mjs [--within 1h] [--check 0.02]
+  [--public] [--relay] [--yes] [--topic builders]        (there: that member runs it, and nobody else. Sealed to them unless
+  --public; says who can read it before it is sent. --check: how likely this device runs it again to compare.
+  --relay: only if the session goes through a relay)
+chronolog run fetch <request id> --session host.mjs [--out file]   (waits for the output of a request made before)
+chronolog every <1h> <module.wasm|starter-package> [args...] --on <member> [--standby <member>]... --session host.mjs
+  [--in file] [--for 30d] [--grace 1h] [--carry] [--fuel N] [--memory MB] [--relay] [--yes]   (they run it again and again while
+  you are away, sealed to them; who stands by steps in. --carry: what it writes to /mnt/carry the next one finds in /pkg/slot/carry)
+chronolog every fetch <task id> --session host.mjs [--out file]   (what it has brought so far; --out: what the last one printed)
+chronolog every end <task id> --session host.mjs
+chronolog serve --executor --session host.mjs [--max-fuel N] [--parallel N] [--memory MB] [--no-checks] [--part 0.02] [--new-key]
+chronolog serve --checker --session host.mjs [--part 0.02]   (runs again what is disputed, and some of the others' public runs)
 chronolog zk check [--stdin file] [--env K=V]... [--fuel N] [--memory N] -- <module.wasm|starter-package> [args...]
   (whether this run can be proved: runs it, without the proving, and prints what a proof would say)
 chronolog zk prove [--stdin file] [--env K=V]... [--fuel N] [--memory N] [--place hex] [--salt hex --open field...]
@@ -67,12 +81,15 @@ function hexBytes(raw: string, flag: string): Uint8Array {
   return new Uint8Array(Buffer.from(raw, 'hex'))
 }
 
-async function readZkCommandBytes(command: string): Promise<Uint8Array> {
+async function readCommandBytes(command: string, unknown = 'ZK_COMMAND_UNKNOWN'): Promise<Uint8Array> {
   const { readStarterPackageBytes } = await import('./packages.ts')
   const wasmBytes = command.endsWith('.wasm') ? new Uint8Array(await readFile(command)) : readStarterPackageBytes(command)
-  if (!wasmBytes) throw new Error(`ZK_COMMAND_UNKNOWN:${command}`)
+  if (!wasmBytes) throw new Error(`${unknown}:${command}`)
   return wasmBytes
 }
+
+/** What a program finds as its own name. */
+const commandName = (command: string) => command.replace(/^.*\//u, '').replace(/\.wasm$/u, '')
 
 async function storeZkBundle(outPath: string, storeFile: string, text: string): Promise<string> {
   await writeFile(outPath, text)
@@ -123,7 +140,7 @@ async function runZk(args: string[]) {
   const salt = values.salt === undefined ? {} : { salt: (await import('@chronolog/materializer')).wasiProcessSaltFromHex(values.salt) }
   const spec = {
     ...(command === undefined ? { run: JSON.parse(await readFile(values.run!, 'utf8')) } : {
-      wasmBytes: await readZkCommandBytes(command), args: [command.replace(/^.*\//u, '').replace(/\.wasm$/u, ''), ...commandArgs], env: parseZkEnv(values.env),
+      wasmBytes: await readCommandBytes(command), args: [commandName(command), ...commandArgs], env: parseZkEnv(values.env),
       stdin: values.stdin ? new Uint8Array(await readFile(values.stdin)) : new Uint8Array(0),
       maxFuel: parsePositiveSafeInt(values.fuel, 'fuel'), maxMemoryBytes: parsePositiveSafeInt(values.memory, 'memory'),
     }),
@@ -148,6 +165,10 @@ export interface CliOwner {
   hostRoots?: readonly string[] // content roots the log's host holds whole (its nixpkgs catalogue)
   verifyPublishers?: import('./env.ts').LockEnvOptions['verifyPublishers']
   ociMirrors?: import('./env.ts').LockEnvOptions['ociMirrors']
+  /** How this session reaches its service, where it does so through a relay: the `review` of the client of `@chronolog/relay` whose `fetch` it was given. */
+  path?: import('./run-on.ts').RunPath
+  /** The log's program for standing tasks (`tasksProgram` of task-runner.ts), where it has one. */
+  tasks?: import('./task-runner.ts').TasksProgram
   close?: () => unknown
 }
 /** What an administrator says of a whole OS: its network access, and what to do where the page stands still. */
@@ -217,6 +238,208 @@ async function runRecords(args: string[], openSession?: OpenSession) {
   }
 }
 
+const number = (raw: string, flag: string, good: (value: number) => boolean, what: string): number => {
+  const value = raw.trim() === '' ? NaN : Number(raw)
+  if (!good(value)) throw new Error(`RUN_CLI_INVALID: --${flag} must be ${what} (got "${raw}")`)
+  return value
+}
+const share = (raw: string, flag: string) => number(raw, flag, value => value >= 0 && value <= 1, 'between 0 and 1')
+const count = (raw: string, flag: string) => number(raw, flag, value => Number.isSafeInteger(value) && value > 0, 'a whole number above 0')
+const megabytes = (raw: string, flag: string) => number(raw, flag, value => Number.isSafeInteger(value) && value > 0 && value <= 4096, 'a whole number of MB, at most 4096') * 2 ** 20
+
+const SPANS: Readonly<Record<string, number>> = { s: 1000, m: 60_000, h: 3_600_000, d: 24 * 3_600_000 }
+function span(raw: string, flag: string): number {
+  const [, many, unit] = /^([0-9]{1,6})([smhd])$/u.exec(raw) ?? [], ms = Number(many) * (SPANS[unit ?? ''] ?? NaN)
+  if (!(ms > 0)) throw new Error(`RUN_CLI_INVALID: --${flag} must be a time like 90s, 30m, 1h or 2d (got "${raw}")`)
+  return ms
+}
+
+/** What only means something for a run elsewhere. Without --on each of them is an error, so nobody takes a run here for one of them. */
+const ELSEWHERE = ['within', 'check', 'peers', 'chance', 'public', 'relay', 'yes', 'session', 'topic', 'store'] as const
+
+/** Runs a program here, or has a named member run it (docs/VERIFIABLE_COMPUTING.md §8). */
+async function runProgram(args: string[], openSession?: OpenSession, signal?: AbortSignal) {
+  const { values, positionals: [command, ...commandArgs] } = parseArgs({
+    args, allowPositionals: true,
+    options: {
+      on: { type: 'string' }, in: { type: 'string' }, out: { type: 'string' }, fuel: { type: 'string' }, memory: { type: 'string' },
+      within: { type: 'string' }, check: { type: 'string' }, peers: { type: 'string' }, chance: { type: 'string' },
+      public: { type: 'boolean' }, relay: { type: 'boolean' }, yes: { type: 'boolean' },
+      session: { type: 'string' }, topic: { type: 'string' }, store: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+    },
+  })
+  if (values.help) return help
+  if (command === undefined) throw new Error(help)
+  const { askFiles, askRun, collectRun, forgetAsk, runHere } = await import('./run-on.ts')
+  const memory = values.memory === undefined ? {} : { maxMemoryBytes: megabytes(values.memory, 'memory') }, fuel = values.fuel === undefined ? {} : { maxFuel: count(values.fuel, 'fuel') }
+  const program = async () => ({
+    module: await readCommandBytes(command, 'RUN_PROGRAM_UNKNOWN'), args: [commandName(command), ...commandArgs],
+    input: values.in === undefined ? new Uint8Array(0) : new Uint8Array(values.in === '-' ? (await import('node:fs')).readFileSync(0) : await readFile(values.in)),
+  })
+  const ending = signal === undefined ? {} : { signal }
+
+  if (values.on === undefined && command !== 'fetch') {
+    const meant = ELSEWHERE.find(name => values[name] !== undefined)
+    if (meant !== undefined) throw new Error(`RUN_ON_REQUIRED: --${meant} is for a run by somebody else; say by whom with --on <member>. Nothing was run`)
+    return { ran: 'here', ...await shown(await runHere(await program(), { ...fuel, ...memory, ...ending }), values.out, 'run.out') }
+  }
+  // Paid peers are drawn by the ledger's contract. To leave them out without a word would be a weaker check than was asked for
+  if (values.peers !== undefined || values.chance !== undefined) throw new Error('RUN_PEERS_UNAVAILABLE: no peers can be drawn in a log yet (--peers, --chance). Nothing was sent')
+  const unfit = command === 'fetch' ? (['on', 'in', 'fuel', 'memory', 'within', 'check', 'public', 'yes'] as const).find(name => values[name] !== undefined) : undefined
+  const [asked, ...more] = commandArgs
+  if (command === 'fetch' && (unfit !== undefined || asked === undefined || more.length > 0)) throw new Error(help)
+
+  const owner = await (await sessionOpener(values.session, openSession))?.()
+  try {
+    if (!owner?.app) throw new Error(SESSION_REQUIRED)
+    if (values.relay && owner.path === undefined) throw new Error('RUN_RELAY_MISSING: this session goes through no relay (its openSession returns no "path"). Nothing was sent')
+    await owner.app.caughtUp()
+    const { buildersDesk } = await import('./builders-desk.ts')
+    const desk = buildersDesk(owner.app, { report: reportProblem, ...(values.topic === undefined ? {} : { topic: values.topic }) })
+    const asks = askFiles(resolve(values.store ?? '.chronolog/runs'))
+    let id = asked ?? ''
+    if (values.on !== undefined) {
+      id = await askRun(desk, await program(), {
+        on: values.on, withinMs: span(values.within ?? '1h', 'within'), isPublic: values.public === true, asks, ...fuel, ...memory, ...ending,
+        ...(values.check === undefined ? {} : { check: share(values.check, 'check') }), ...(owner.path === undefined ? {} : { path: owner.path }),
+        // Shown with --yes as well
+        confirm: readers => { process.stderr.write(readers.join('\n') + '\n'); return values.yes === true || agreed('Send it?') },
+      })
+      process.stderr.write(`asked: ${id}\n`)
+    }
+    const { outcome, state, checked, executor } = await collectRun(desk, id, { asks, ...ending, note: text => process.stderr.write(text + '\n') })
+    const result = { ran: executor, request: id, state, checked, ...await shown(outcome, values.out, `run-${id.slice(0, 12)}.out`) }
+    // Its key goes once the output is where it was asked for
+    await forgetAsk(asks, id)
+    return result
+  } finally {
+    await owner?.close?.()
+  }
+}
+
+/** Has named members run a program again and again, fetches what it brought, or ends it (docs/STANDING_TASKS.md). */
+async function runEvery(args: string[], openSession?: OpenSession, signal?: AbortSignal) {
+  const { values, positionals: [when, what, ...more] } = parseArgs({
+    args, allowPositionals: true,
+    options: {
+      on: { type: 'string' }, standby: { type: 'string', multiple: true }, in: { type: 'string' }, out: { type: 'string' }, for: { type: 'string' }, grace: { type: 'string' },
+      carry: { type: 'boolean' }, fuel: { type: 'string' }, memory: { type: 'string' }, 'may-pay': { type: 'string' }, 'at-most': { type: 'string' },
+      relay: { type: 'boolean' }, yes: { type: 'boolean' }, session: { type: 'string' }, topic: { type: 'string' }, store: { type: 'string', default: '.chronolog/tasks' }, help: { type: 'boolean', short: 'h' },
+    },
+  })
+  if (values.help) return help
+  // To leave these out without a word would be another task than was asked for
+  if (values['may-pay'] !== undefined || values['at-most'] !== undefined) throw new Error('TASK_ACTS_UNAVAILABLE: a task can\'t pay or act yet (--may-pay, --at-most). Nothing was sent')
+  const asking = when !== 'fetch' && when !== 'end'
+  if (when === undefined || what === undefined || !asking && (more.length > 0 || (['on', 'standby', 'in', 'for', 'grace', 'carry', 'fuel', 'memory', 'yes'] as const).some(name => values[name] !== undefined))) throw new Error(help)
+  if (asking && values.on === undefined) throw new Error('RUN_ON_REQUIRED: say who runs it with --on <member>. Nothing was sent')
+  if (values.out !== undefined && when !== 'fetch') throw new Error(help)
+  const everyMs = asking ? span(when, 'every') : 0
+  const owner = await (await sessionOpener(values.session, openSession))?.()
+  try {
+    if (!owner?.app) throw new Error(SESSION_REQUIRED)
+    if (values.relay && owner.path === undefined) throw new Error('RUN_RELAY_MISSING: this session goes through no relay (its openSession returns no "path"). Nothing was sent')
+    if (owner.tasks === undefined) throw new Error('TASK_PROGRAM_MISSING: this session has no program for standing tasks (its openSession returns no "tasks"). Nothing was sent')
+    await owner.app.caughtUp()
+    const [{ buildersDesk }, { tasksDesk }, { askFiles }, { askEvery, collectEvery, endEvery }] = await Promise.all([import('./builders-desk.ts'), import('./task-runner.ts'), import('./run-on.ts'), import('./every.ts')])
+    const builders = buildersDesk(owner.app, { report: reportProblem, ...(values.topic === undefined ? {} : { topic: values.topic }) }), desk = tasksDesk(builders, owner.tasks)
+    const tasks = askFiles(resolve(values.store))
+    if (when === 'end') { await endEvery(desk, what); return { task: what, ended: true } }
+    if (when === 'fetch') {
+      const { done, astray, endedMs } = await collectEvery(desk, what, { tasks }), last = done.at(-1)
+      return {
+        task: what, ended: endedMs !== null, done: done.map(({ n, due, by }) => ({ n, due: new Date(due).toISOString(), by })), ...(astray.length === 0 ? {} : { astray }),
+        ...(last === undefined ? {} : { last: { n: last.n, ...await shown(last.output, values.out, `task-${what.slice(0, 12)}-${last.n}.out`) } }),
+      }
+    }
+    const id = await askEvery(builders, desk, {
+      module: await readCommandBytes(what, 'RUN_PROGRAM_UNKNOWN'), args: [commandName(what), ...more],
+      input: values.in === undefined ? new Uint8Array(0) : new Uint8Array(values.in === '-' ? (await import('node:fs')).readFileSync(0) : await readFile(values.in)),
+    }, {
+      on: values.on!, standby: values.standby ?? [], everyMs, carry: values.carry === true, tasks, ...(signal === undefined ? {} : { signal }),
+      ...(values.for === undefined ? {} : { forMs: span(values.for, 'for') }), ...(values.grace === undefined ? {} : { graceMs: span(values.grace, 'grace') }),
+      ...(values.fuel === undefined ? {} : { maxFuel: count(values.fuel, 'fuel') }), ...(values.memory === undefined ? {} : { maxMemoryBytes: megabytes(values.memory, 'memory') }),
+      ...(owner.path === undefined ? {} : { path: owner.path }),
+      // Shown with --yes as well
+      confirm: readers => { process.stderr.write(readers.join('\n') + '\n'); return values.yes === true || agreed('Send it?') },
+    })
+    return { task: id, every: when }
+  } finally {
+    await owner?.close?.()
+  }
+}
+
+/** A run's output for the command's answer. What it printed goes to `out`; without one, text stands in the answer and the rest in a file `instead`. */
+async function shown(outcome: Pick<import('./run-work.ts').RunOutcome, 'output' | 'nodes'>, out: string | undefined, instead: string) {
+  const printed = await (await import('./run-on.ts')).printedBy(outcome)
+  if (printed === null) throw new Error('RUN_OUTPUT_INCOMPLETE')
+  const { stdout, stderr, ...ended } = printed, text = (bytes: Uint8Array) => { try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) } catch { return null } }
+  const readable = out === undefined ? text(stdout) : null, file = out ?? instead
+  if (readable === null) await writeFile(file, stdout)
+  return { ...ended, ...(readable === null ? { out: file, bytes: stdout.byteLength } : { stdout: readable }), stderr: new TextDecoder().decode(stderr) }
+}
+
+async function agreed(question: string): Promise<boolean> {
+  if (!process.stdin.isTTY) throw new Error('RUN_NOT_CONFIRMED: nobody is here to say yes; add --yes if that is right. Nothing was sent')
+  const ask = (await import('node:readline/promises')).createInterface({ input: process.stdin, output: process.stderr })
+  try { return /^y(?:es)?$/iu.test((await ask.question(`${question} [y/N] `)).trim()) } finally { ask.close() }
+}
+
+const reportProblem = (problem: string, error: unknown) => { process.stderr.write(`${problem}: ${error instanceof Error ? error.message : String(error)}\n`) }
+
+/** Runs things for the members of a log, or checks what others ran, until it is interrupted. */
+async function runServe(args: string[], openSession?: OpenSession, signal?: AbortSignal) {
+  const { values, positionals } = parseArgs({
+    args, allowPositionals: true,
+    options: {
+      executor: { type: 'boolean' }, checker: { type: 'boolean' }, 'no-checks': { type: 'boolean' }, 'new-key': { type: 'boolean' },
+      'max-fuel': { type: 'string' }, parallel: { type: 'string' }, memory: { type: 'string' }, part: { type: 'string' },
+      session: { type: 'string' }, topic: { type: 'string' }, store: { type: 'string', default: '.chronolog/serve.sqlite' }, help: { type: 'boolean', short: 'h' },
+    },
+  })
+  if (values.help) return help
+  const execute = values.executor === true, check = values.checker === true || execute && !values['no-checks']
+  if (positionals.length > 0 || !execute && !check || values.checker && values['no-checks']) throw new Error(help)
+  const options = {
+    execute, check, newKey: values['new-key'] === true,
+    ...(values['max-fuel'] === undefined ? {} : { maxFuel: count(values['max-fuel'], 'max-fuel') }), ...(values.parallel === undefined ? {} : { parallel: count(values.parallel, 'parallel') }),
+    ...(values.memory === undefined ? {} : { memoryBytes: megabytes(values.memory, 'memory') }), ...(values.part === undefined ? {} : { part: share(values.part, 'part') }),
+  }
+  const owner = await (await sessionOpener(values.session, openSession))?.()
+  const stop = new AbortController(), ends = signal === undefined ? stop.signal : AbortSignal.any([signal, stop.signal]), interrupt = () => { stop.abort() }
+  let journal
+  try {
+    if (!owner?.app) throw new Error(SESSION_REQUIRED)
+    await owner.app.caughtUp()
+    const [{ buildersDesk, serveKeys, serveRuns }, { runSandbox }, { NativeBytesStore }] = await Promise.all([import('./builders-desk.ts'), import('./run-sandbox.ts'), import('@chronolog/peer-session/native')])
+    const path = resolve(values.store)
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+    // It holds secret keys, so it is made readable to its owner alone before anything is in it
+    const file = await openFile(path, 'a', 0o600)
+    try { await file.chmod(0o600) } finally { await file.close() }
+    journal = await NativeBytesStore.open(path)
+    const sandbox = await runSandbox(options.memoryBytes === undefined ? {} : { memoryBytes: options.memoryBytes })
+    process.once('SIGINT', interrupt)
+    process.once('SIGTERM', interrupt)
+    process.stderr.write(`${execute ? 'running things for others' : 'checking what others ran'} as ${owner.app.id} (isolation: ${sandbox.isolation}). Ctrl-C ends it\n`)
+    const desk = buildersDesk(owner.app, { report: reportProblem, ...(values.topic === undefined ? {} : { topic: values.topic }) })
+    // The keys are made or renewed here once, for both
+    const { secretKeys } = await serveKeys(journal, { renew: options.newKey }), given = { ...options, sandbox, journal, signal: ends }, parts = [serveRuns(desk, { ...given, newKey: false })]
+    if (execute && owner.tasks !== undefined) {
+      const [{ runTasks, tasksDesk }, { RunSlots }] = await Promise.all([import('./task-runner.ts'), import('./executor.ts')])
+      parts.push(runTasks(tasksDesk(desk, owner.tasks), { ...given, secretKeys, slots: new RunSlots(options.parallel ?? 1) }))
+    }
+    // If one of them fails, the other one doesn't go on alone
+    try { await Promise.all(parts) } finally { interrupt(); await Promise.allSettled(parts) }
+    return { served: owner.app.id }
+  } finally {
+    process.off('SIGINT', interrupt)
+    process.off('SIGTERM', interrupt)
+    await journal?.close()
+    await owner?.close?.()
+  }
+}
+
 /** Only an explicit host argument may load code. */
 async function sessionOpener(path: string | undefined, openSession?: OpenSession) {
   if (!path) return openSession
@@ -227,10 +450,13 @@ async function sessionOpener(path: string | undefined, openSession?: OpenSession
 
 export type OpenSession = () => CliOwner | undefined | Promise<CliOwner | undefined>
 
-export async function runCli(args: string[], { openSession }: { openSession?: OpenSession } = {}): Promise<unknown> {
+export async function runCli(args: string[], { openSession, signal }: { openSession?: OpenSession, signal?: AbortSignal } = {}): Promise<unknown> {
   if (args[0] === 'zk') return runZk(args.slice(1))
   if (args[0] === 'os') return runOs(args.slice(1), openSession)
-  if (args[0] === 'run') return runRecords(args.slice(1), openSession)
+  if (args[0] === 'serve') return runServe(args.slice(1), openSession, signal)
+  if (args[0] === 'every') return runEvery(args.slice(1), openSession, signal)
+  // The two about records keep these names; a program in a file is named by its path
+  if (args[0] === 'run') return args[1] === 'export' || args[1] === 'check' ? runRecords(args.slice(1), openSession) : runProgram(args.slice(1), openSession, signal)
   const { values, positionals } = parseArgs({
     args, allowPositionals: true,
     options: {
@@ -483,8 +709,8 @@ if (import.meta.main) {
     const result = await runCli(process.argv.slice(2))
     process.stdout.write(typeof result === 'string' ? result + '\n' : encode(result))
     // Scripts go on only with a run that came to what its bundle claims
-    const { verdict } = (result ?? {}) as { verdict?: unknown }
-    if (verdict !== undefined && verdict !== 'confirmed') process.exitCode = 1
+    const { verdict, ran, exitCode } = (result ?? {}) as { verdict?: unknown, ran?: unknown, exitCode?: unknown }
+    if (verdict !== undefined && verdict !== 'confirmed' || ran !== undefined && exitCode !== 0) process.exitCode = 1
   } catch (error) {
     console.error((error as Error).message)
     process.exitCode = 1

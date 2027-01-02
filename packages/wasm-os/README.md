@@ -691,6 +691,14 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/preview` | Verify staged branch outputs and construct a preview tree (`readPreviewTree`) |
 | `@chronolog/wasm-os/friendly-errors` | Browser-safe plain words for every code the OS can surface (`explainFailure`), the time and memory limits, and real suggestions for a missing command or Python module |
 | `@chronolog/wasm-os/requests` | What programs ask a person to do with their own key: `openRequests` and `answerRequest` |
+| `@chronolog/wasm-os/run-work` | Browser-safe: a program with its input as a work that runs without a log (`workOf`), and running one (`runWork`) |
+| `@chronolog/wasm-os/run-sandbox` | Node: runs somebody else's work in a process of its own, in bubblewrap where that works (`runSandbox`) |
+| `@chronolog/wasm-os/executor` | Node: does the runs that a desk shows (`executor`) and checks those of others (`checker`, `evaluateRequests`) |
+| `@chronolog/wasm-os/builders-desk` | Node: a log's `builders` topic as such a desk (`buildersDesk`), and serving over it (`serveRuns`) |
+| `@chronolog/wasm-os/run-on` | Node: run a program here (`runHere`), or ask a named member to (`askRun`, `collectRun`, `forgetAsk`) ([how](../../docs/VERIFIABLE_COMPUTING.md#8-having-a-program-run-by-somebody-else)) |
+| `@chronolog/wasm-os/every` | Node: have members run a program again and again while this device is away (`askEvery`, `collectEvery`, `endEvery`; [how](../../docs/STANDING_TASKS.md)) |
+| `@chronolog/wasm-os/task-runner` | Node: runs the standing tasks in which this device has a seat (`tasksDesk`, `runTasks`, `slotsDone`) |
+| `@chronolog/wasm-os/task-step` | Browser-safe: when a seat of a standing task runs a slot, says its beat and looks again, as plain functions |
 | `@chronolog/wasm-os/network` | Which sites programs may use, and the serving of it: `setNetwork(app, 'any')` for everybody, `networkOf`, `serveNetwork(app, { ask })` for what this device started |
 | `@chronolog/wasm-os/run-online` | `runOnline(app, { cmd, access })`: one command with network access from start to end, as a job that this device steps and fetches for |
 | `@chronolog/wasm-os/outside` | HTTP for programs that ask for it through `/dev/http`, as real Node does: `createOutside(app, { owner, approve, vault, ... })` makes the requests on this device and writes the answers onto the log as they come. In a shared terminal each request goes to a device of whoever typed the line. `services` names origins that the page answers itself, such as `https://tendril.internal`. With a `vault` the program holds placeholders for keys and tokens, without one the values |

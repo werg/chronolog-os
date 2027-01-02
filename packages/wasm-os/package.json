@@ -262,6 +262,38 @@
       "types": "./dist/run-record.d.ts",
       "default": "./dist/run-record.js"
     },
+    "./run-work": {
+      "types": "./dist/run-work.d.ts",
+      "default": "./dist/run-work.js"
+    },
+    "./run-sandbox": {
+      "types": "./dist/run-sandbox.d.ts",
+      "default": "./dist/run-sandbox.js"
+    },
+    "./executor": {
+      "types": "./dist/executor.d.ts",
+      "default": "./dist/executor.js"
+    },
+    "./builders-desk": {
+      "types": "./dist/builders-desk.d.ts",
+      "default": "./dist/builders-desk.js"
+    },
+    "./run-on": {
+      "types": "./dist/run-on.d.ts",
+      "default": "./dist/run-on.js"
+    },
+    "./every": {
+      "types": "./dist/every.d.ts",
+      "default": "./dist/every.js"
+    },
+    "./task-runner": {
+      "types": "./dist/task-runner.d.ts",
+      "default": "./dist/task-runner.js"
+    },
+    "./task-step": {
+      "types": "./dist/task-step.d.ts",
+      "default": "./dist/task-step.js"
+    },
     "./shapes": {
       "types": "./dist/shapes.d.ts",
       "default": "./dist/shapes.js"
@@ -287,6 +319,7 @@
     "artifacts/chronolog-shell.wasm"
   ],
   "peerDependencies": {
+    "@chronolog/crypto": ">=0.24.0 <1.0.0",
     "@chronolog/derivations": ">=0.24.0 <1.0.0",
     "@chronolog/peer-session": ">=0.24.0 <1.0.0",
     "binaryen": "123.0.0"

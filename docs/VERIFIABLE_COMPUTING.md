@@ -121,6 +121,48 @@ Two things can't be run again: what a web server answered, and what an enclave c
 | Rows of a ledger, or of any other domain or log, for a command | built (§2); the helpers `chronolog.shown` and `chronolog shown` come with the next OS image |
 | Requests of programs, with one id for "once"; a checker's evaluation of a run | built (§2) |
 | The page's side with the ledger's client, its review and limits, and a package with the ledger's helpers for programs | §2: not built |
+| Runs by somebody else, sealed to them, over a log | built (§8); paid ones, with checkers drawn by lot, are not |
 | Origins | §3: the last command of a file is known ([provenance.ts](../packages/wasm-os/src/provenance.ts)); the chain is not built |
 | Trees of steps | §4: not built |
 | Quotes and TLS proofs | §6: not built |
+
+## 8. Having a program run by somebody else
+
+A member of a log can offer to run things, and another one can have a program run by them. The entries are those of Chronolog's `chronolog/builders` in the topic `builders`, bound like any other program.
+
+```
+chronolog serve --executor --session host.mjs                                   # offers to run things, and checks others'
+chronolog run ./score.wasm --in data.csv                                        # runs it here
+chronolog run ./score.wasm --in data.csv --on bob --session host.mjs            # has bob run it, sealed to them
+chronolog run fetch <request id> --session host.mjs                             # its output, after this command was stopped
+```
+
+**A run is private or it isn't sent.** Program, arguments and input are sealed to the member named with `--on`, and the output comes back under the same key. `--public` is the only way around that, and a private log refuses it. If the named member isn't there, refuses or is late, the command ends with that: it asks nobody else, and it doesn't run the program here instead. `--on` takes a key id or an account id. A display name is not taken, since everybody chooses their own.
+
+Before anything is sealed the command shows who will be able to read what, with `--yes` too:
+
+| Who | Sees |
+|---|---|
+| The named member | everything. They could show it to others, and no key prevents that |
+| Checkers, named in the log and with a key there | the same, once the asker disputes the result. Only those who were shown before sending get the key |
+| Every reader of the log | who asked whom and when, the fuel, and how long input and output are |
+| Whoever runs the log's service | that, and the network address, unless the session goes through a relay |
+
+**A relay** is a setting of the session. Its `openSession` gives the connection the `fetch` of a client of `@chronolog/relay` and returns that client's `review` as `path`, which the command shows:
+
+```ts
+const relay = createRelayClient({ service, relays, path, verify })
+const host = connectLogService(url, { fetch: relay.fetch, signals: false })
+// … open the session over `host`
+return { app, path: relay.review, close: () => app.close() }
+```
+
+With `--relay` the command refuses a session that returns no `path`. It believes what the session says of itself.
+
+**How a wrong result shows.** With the chance `--check` (0.02 unless said otherwise) the asker's device runs the same work again, and draws that only once the claim is final. A different result is disputed in the log, and the checkers get the key. Two votes settle it, and whoever claimed it is distrusted. An output that can't be had or opened is asked for once more, and disputed if nothing better comes. The command then ends with an error, and never gives this device's own result in its place.
+
+**Checking others.** A member whom the log names as builder, auditor or verifier votes in disputes while `chronolog serve` runs. To be shown a sealed run they need a key in the log, which `serve --executor` publishes; `serve --checker` alone votes only on public ones. Both also check some (`--part`) of the public runs of others.
+
+**What is kept.** The asker keeps the key of each open request in `.chronolog/runs`, without its input, and erases it once the output is delivered. `serve` keeps its keys and what it said in `.chronolog/serve.sqlite`. `--new-key` offers another one; the old one stays until the last deadline of what was sealed to it has passed. Both are readable to their owner alone, and belong in no repository. Only one `serve` can use a store.
+
+**What it doesn't do.** An executor can read what it runs. Programs that need the OS image, a drive or the network can't be sent, only one WebAssembly module with arguments and input.
