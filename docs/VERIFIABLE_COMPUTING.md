@@ -165,4 +165,4 @@ With `--relay` the command refuses a session that returns no `path`. It believes
 
 **What is kept.** The asker keeps the key of each open request in `.chronolog/runs`, without its input, and erases it once the output is delivered. `serve` keeps its keys and what it said in `.chronolog/serve.sqlite`. `--new-key` offers another one; the old one stays until the last deadline of what was sealed to it has passed. Both are readable to their owner alone, and belong in no repository. Only one `serve` can use a store.
 
-**What it doesn't do.** An executor can read what it runs; [runs on hidden data](PRIVATE_RUNS.md) among three members are the way around that, for small programs on numbers. Programs that need the OS image, a drive or the network can't be sent, only one WebAssembly module with arguments and input.
+**What it doesn't do.** An executor can read what it runs: for work that nobody else may see, use a device of your own. Programs that need the OS image, a drive or the network can't be sent, only one WebAssembly module with arguments and input.

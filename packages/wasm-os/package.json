@@ -286,22 +286,6 @@
       "types": "./dist/every.d.ts",
       "default": "./dist/every.js"
     },
-    "./groups-desk": {
-      "types": "./dist/groups-desk.d.ts",
-      "default": "./dist/groups-desk.js"
-    },
-    "./split-circuit": {
-      "types": "./dist/split-circuit.d.ts",
-      "default": "./dist/split-circuit.js"
-    },
-    "./split-seat": {
-      "types": "./dist/split-seat.d.ts",
-      "default": "./dist/split-seat.js"
-    },
-    "./run-private": {
-      "types": "./dist/run-private.d.ts",
-      "default": "./dist/run-private.js"
-    },
     "./task-runner": {
       "types": "./dist/task-runner.d.ts",
       "default": "./dist/task-runner.js"

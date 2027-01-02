@@ -117,7 +117,7 @@ export async function checkBarrelsAndDocs() {
     { file: 'notebook.ts', subpath: './notebook', browserSafe: true },
     { file: 'verify.ts', subpath: './verify', browserSafe: true },
   ]
-  const nodeOnlyExports = new Set(['.', './packages', './env', './oci', './nix-catalogue-node', './interactive-apps', './package.json', './registry', './run-sandbox', './executor', './builders-desk', './run-on', './every', './task-runner', './groups-desk', './split-circuit', './split-seat', './run-private'])
+  const nodeOnlyExports = new Set(['.', './packages', './env', './oci', './nix-catalogue-node', './interactive-apps', './package.json', './registry', './run-sandbox', './executor', './builders-desk', './run-on', './every', './task-runner'])
   for (const [subpath, target] of Object.entries(pkg.exports) as [string, string | { default: string }][]) {
     if (nodeOnlyExports.has(subpath) || typeof target === 'string') continue
     const srcFile = join(SRC, target.default.replace(/^\.\/dist\//u, '').replace(/\.js$/u, '.ts'))
