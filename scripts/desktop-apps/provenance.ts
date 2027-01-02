@@ -11,18 +11,21 @@
 //               "packages": { "chess.js": "1.4.0", "tendriller:esbuild": "0.28.2" } }
 //
 // beside its `digest` (the page loader ignores what it does not know). `files` lists the closure of
-// the app's modules (every relative import, followed from the entry points the registry names) plus
-// the Tendriller files its bundler aliases and any other file the builder reads. A JavaScript file
-// is hashed as its code: comments and the layout of whitespace do not count, so documenting a file
-// does not make the bundles that embed it look stale. Everything else is hashed as bytes.
+// the app's modules (every relative runtime import, followed from the entry points the registry
+// names) plus the Tendriller files its bundler aliases and any other file the builder reads.
+// TypeScript files have their types stripped first (as Node and esbuild do), so type-only imports
+// and type-only edits are neither followed nor counted as runtime changes. A JavaScript/TypeScript
+// file is hashed as its code: comments and the layout of whitespace do not count, so documenting a
+// file does not make the bundles that embed it look stale. Everything else is hashed as bytes.
 //
-// Every import in the closure must be classified: a relative path (followed), a Node built-in, an
-// alias to Tendriller, or a package the registry lists. An import that is none of these stops the
-// computation, so a new dependency cannot slip past the hash.
+// Every runtime import in the closure must be classified: a relative path (followed), a Node
+// built-in, an alias to Tendriller, or a package the registry lists. An import that is none of
+// these stops the computation, so a new dependency cannot slip past the hash.
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { builtinModules } from 'node:module'
+import { builtinModules, stripTypeScriptTypes } from 'node:module'
 import { dirname, join, relative, resolve, sep } from 'node:path'
+import { excerptOf } from './excerpt.ts'
 
 export const SCHEME = 1
 export interface SourceInputsSpec {
@@ -33,6 +36,8 @@ export interface SourceInputsSpec {
   tendrillerPackages?: string[]
   lock?: string
   locks?: string[]
+  /** Marked blocks of Tendriller files the builder copies; see excerpt.ts. */
+  excerpts?: { file: string, mark: string }[]
 }
 export interface MergedSourceInputs {
   modules: string[]
@@ -41,6 +46,7 @@ export interface MergedSourceInputs {
   packages: string[]
   tendrillerPackages: string[]
   locks: string[]
+  excerpts: { file: string, mark: string }[]
 }
 export interface SourceRecordFiles {
   files: Record<string, string>
@@ -188,6 +194,7 @@ export function scanSource(input: string) {
 }
 
 const isJs = (path: string) => /\.(?:m?js|cjs|m?ts)$/.test(path)
+const isTs = (path: string) => /\.m?ts$/.test(path)
 const packageName = (specifier: string) => specifier.startsWith('@') ? specifier.split('/').slice(0, 2).join('/') : (specifier.split('/')[0] ?? specifier)
 const isBuiltin = (specifier: string) => specifier.startsWith('node:') || builtinModules.includes(specifier)
 
@@ -201,13 +208,14 @@ export async function lockedVersion(lockFile: string, name: string): Promise<str
 
 /** Concatenates input specs (see registry.mjs): modules, files, aliases, packages, tendrillerPackages, lock. */
 export function mergeInputs(...specs: (SourceInputsSpec | undefined)[]): MergedSourceInputs {
-  const merged: MergedSourceInputs = { modules: [], files: [], aliases: {}, packages: [], tendrillerPackages: [], locks: [] }
+  const merged: MergedSourceInputs = { modules: [], files: [], aliases: {}, packages: [], tendrillerPackages: [], locks: [], excerpts: [] }
   for (const spec of specs.filter((s): s is SourceInputsSpec => Boolean(s))) {
     merged.modules.push(...(spec.modules ?? []))
     merged.files.push(...(spec.files ?? []))
     Object.assign(merged.aliases, spec.aliases)
     merged.packages.push(...(spec.packages ?? []))
     merged.tendrillerPackages.push(...(spec.tendrillerPackages ?? []))
+    merged.excerpts.push(...(spec.excerpts ?? []))
     if (spec.lock) merged.locks.push(spec.lock)
     merged.locks.push(...(spec.locks ?? []))
   }
@@ -217,9 +225,10 @@ export function mergeInputs(...specs: (SourceInputsSpec | undefined)[]): MergedS
 /**
  * Hashes every input of one app: `{ files, packages }`, both sorted by name.
  * `repo` is this checkout; `tendriller` the checkout whose helpers and design the bundler inlines.
+ * Pass `repoOnly: true` to validate and hash only this checkout's inputs (without reading Tendriller).
  */
-export async function sourceInputs(spec: SourceInputsSpec | undefined, { repo, tendriller }: { repo: string, tendriller?: string }): Promise<SourceRecordFiles> {
-  const { modules, files, aliases, packages, tendrillerPackages, locks } = mergeInputs(spec)
+export async function sourceInputs(spec: SourceInputsSpec | undefined, { repo, tendriller, repoOnly = false }: { repo: string, tendriller?: string, repoOnly?: boolean }): Promise<SourceRecordFiles> {
+  const { modules, files, aliases, packages, tendrillerPackages, locks, excerpts } = mergeInputs(spec)
   const roots: [string, string | null][] = [['chronolog-os', resolve(repo)], ['tendriller', tendriller ? resolve(tendriller) : null]]
   const keyOf = (path: string) => {
     for (const [name, root] of roots) {
@@ -243,7 +252,9 @@ export async function sourceInputs(spec: SourceInputsSpec | undefined, { repo, t
     }
   }
   for (const name of packages) versions[name] = await lockedVersion(join(repo, 'package-lock.json'), name)
-  for (const name of tendrillerPackages) versions[`tendriller:${name}`] = await lockedVersion(join(tendrillerRoot(), 'package-lock.json'), name)
+  if (!repoOnly) {
+    for (const name of tendrillerPackages) versions[`tendriller:${name}`] = await lockedVersion(join(tendrillerRoot(), 'package-lock.json'), name)
+  }
 
   const visit = async (path: string, importer: string | null) => {
     if (digests.has(path) || NOT_INPUTS.has(relative(repo, path).split(sep).join('/'))) return
@@ -253,7 +264,8 @@ export async function sourceInputs(spec: SourceInputsSpec | undefined, { repo, t
       throw Error(`${importer ? `${keyOf(importer)} imports` : 'The registry lists'} ${path}, which does not exist`)
     }
     if (!isJs(path)) { digests.set(path, sha256(bytes)); return }
-    const { code, specifiers } = scanSource(bytes.toString('utf8'))
+    const raw = bytes.toString('utf8')
+    const { code, specifiers } = scanSource(isTs(path) ? stripTypeScriptTypes(raw, { mode: 'strip' }) : raw)
     digests.set(path, sha256(code))
     for (const specifier of specifiers) {
       if (specifier.startsWith('./') || specifier.startsWith('../')) await visit(resolve(dirname(path), specifier), path)
@@ -264,11 +276,19 @@ export async function sourceInputs(spec: SourceInputsSpec | undefined, { repo, t
   }
   for (const module of [...modules, ...files]) await visit(resolve(repo, module), null)
   for (const dir of locks) for (const file of ['package.json', 'package-lock.json']) await visit(resolve(repo, dir, file), null)
-  for (const target of Object.values(aliases)) await visit(resolve(tendrillerRoot(), target), null)
+  if (!repoOnly) {
+    for (const target of Object.values(aliases)) await visit(resolve(tendrillerRoot(), target), null)
+  }
+
+  const copied: [string, string][] = []
+  if (!repoOnly) for (const { file, mark } of excerpts) {
+    const path = resolve(tendrillerRoot(), file)
+    copied.push([`${keyOf(path)}#${mark}`, sha256(excerptOf(await readFile(path, 'utf8'), mark))])
+  }
 
   const sorted = (entries: [string, string][]) => Object.fromEntries(entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
   return {
-    files: sorted([...digests].map(([path, digest]) => [keyOf(path), digest])),
+    files: sorted([...digests].map(([path, digest]): [string, string] => [keyOf(path), digest]).concat(copied)),
     packages: sorted(Object.entries(versions)),
   }
 }

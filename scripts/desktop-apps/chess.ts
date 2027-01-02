@@ -16,6 +16,7 @@ import { gzipSync } from 'node:zlib'
 import { installDesktopBridge } from './bridge.ts'
 import { ENGINE, embeddedNetwork } from './chess-game.ts'
 import { templateDirs } from './layout.ts'
+import { excerptOf } from './excerpt.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = resolve(here, '../..')
@@ -135,6 +136,7 @@ export async function buildChess(tendriller: string, files: ChessUpstreamFiles) 
     readFile(join(board, 'pieces/standard.svg'), 'utf8'),
     readFile(join(board, 'extensions/markers/markers.svg'), 'utf8'),
   ])
+  const design = excerptOf(await readFile(join(tendriller, 'docs/tutorial/templates/desktop/index.html'), 'utf8'), 'os-design')
   const assets = {
     glue: files.glue.bytes.toString('utf8'),
     wasm: files.wasm.bytes.toString('base64'),
@@ -147,7 +149,7 @@ export async function buildChess(tendriller: string, files: ChessUpstreamFiles) 
   const page = `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Chess</title>
-<style>${css}\n${markersCss}\n${promotionCss}\n${style}</style>
+<style>${design}\n${css}\n${markersCss}\n${promotionCss}\n${style}</style>
 <script>(${installDesktopBridge})()</script>
 <body>${sprite('cm-chessboard-sprite', pieces)}${sprite('cm-chessboard-markers', markers)}
 <main>

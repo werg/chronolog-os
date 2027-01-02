@@ -8,9 +8,17 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 const execFile = promisify(execFileCallback)
-const version = '20261129.8291b01'
-const archiveUrl = `https://www.chiark.greenend.org.uk/~sgtatham/puzzles/puzzles-${version}.tar.gz`
-const archiveDigest = '6692bd2f089c92a7fa912c5c6de32a595d20eafe422cc130f027c0349192b7e1'
+// chiark only keeps the newest daily snapshot and deletes older puzzles-*.tar.gz URLs (404).
+// Pin the exact upstream release tarball mirrored permanently by SHA-256 on tarballs.nixos.org
+// (from nixos-26.11 sgt-puzzles), with Gentoo's distfiles mirror of the same bytes as fallback.
+const version = '20260923.616da16'
+const archiveDigest = 'cc419c8060b4e22be398aa03e30651fbce146eee510645c303fb6f5f1b77b78e'
+const upstreamPage = 'https://www.chiark.greenend.org.uk/~sgtatham/puzzles/'
+const archiveUrls = [
+  `https://tarballs.nixos.org/sha256/${archiveDigest}`,
+  'https://distfiles.gentoo.org/distfiles/87/sgt-puzzles-20260923.tar.gz',
+] as const
+const archiveUrl = archiveUrls[0]
 export const emscripten = '4.0.20 (6913738ec5371a88c4af5a80db0ab42bad3de681)'
 const collection = 'Simon Tatham’s Portable Puzzle Collection'
 
@@ -94,7 +102,20 @@ async function sourceArchive(work: string) {
   if (cached) {
     await copyFile(cached, archive)
   } else {
-    await execFile('curl', ['--fail', '--location', '--retry', '3', '--max-time', '90', '--silent', '--show-error', '--output', archive, archiveUrl])
+    const errors: string[] = []
+    let downloaded = false
+    for (const url of archiveUrls) {
+      try {
+        await execFile('curl', ['--fail', '--location', '--retry', '3', '--max-time', '90', '--silent', '--show-error', '--output', archive, url])
+        downloaded = true
+        break
+      } catch (error) {
+        errors.push(`${url}: ${(error as Error).message}`)
+      }
+    }
+    if (!downloaded) {
+      throw new Error(`Failed to download puzzles ${version} archive:\n  ${errors.join('\n  ')}`)
+    }
   }
   const actual = createHash('sha256').update(await readFile(archive)).digest('hex')
   if (actual !== archiveDigest) {
@@ -114,7 +135,7 @@ async function writeLicenses(output: string, source: string) {
     ['LLVM compiler-rt', join(sdk, 'system/lib/compiler-rt/LICENSE.TXT')],
   ]
   const licenseTexts = await Promise.all(notices.map(async ([name, path]) => `${name}\n\n${await readFile(path, 'utf8')}`))
-  await writeFile(join(output, 'licenses.txt'), `Puzzles ${version}\nSource: ${archiveUrl}\nSource SHA-256: ${archiveDigest}\nEmscripten ${emscripten}\n\n${licenseTexts.join('\n----------------------------------------\n\n')}`)
+  await writeFile(join(output, 'licenses.txt'), `Puzzles ${version}\nUpstream: ${upstreamPage} (puzzles-${version}.tar.gz)\nSource: ${archiveUrl}\nSource SHA-256: ${archiveDigest}\nEmscripten ${emscripten}\n\n${licenseTexts.join('\n----------------------------------------\n\n')}`)
 }
 
 export async function build(out: string) {

@@ -10,6 +10,7 @@
 // the puzzles must be compiled.
 //
 //   --check            build nothing: say which bundles are stale (exit 1), with the command to run
+//   --check-inputs     build nothing: verify every app in registry.ts can hash its Chronolog OS inputs (no Tendriller checkout needed)
 //   --manifest         only rewrite desktop-assets.ts from the files
 //   --force            recompile the shared stages even when their sources are unchanged
 //   --adopt-artifacts  declare the existing artifacts/desktop builds current (refused for any whose
@@ -17,7 +18,7 @@
 //   --list             the apps and where their bundles go
 import { parseArgs } from 'node:util'
 import { relative, resolve } from 'node:path'
-import { buildDesktopApps, checkBundles, describeFindings } from './desktop-apps/bundles.ts'
+import { buildDesktopApps, checkBundles, checkRegistryInputs, describeFindings } from './desktop-apps/bundles.ts'
 import { defaultTendriller, templateDirs } from './desktop-apps/layout.ts'
 import { manifestMismatches, writeManifest } from './desktop-apps/manifest.ts'
 import { apps } from './desktop-apps/registry.ts'
@@ -27,6 +28,7 @@ const { values, positionals } = parseArgs({
   options: {
     tendriller: { type: 'string', default: defaultTendriller },
     check: { type: 'boolean', default: false },
+    'check-inputs': { type: 'boolean', default: false },
     manifest: { type: 'boolean', default: false },
     force: { type: 'boolean', default: false },
     'adopt-artifacts': { type: 'boolean', default: false },
@@ -39,9 +41,16 @@ const dirs = templateDirs(tendriller)
 const here = (path: string) => relative(process.cwd(), path) || '.'
 
 if (values.help) {
-  console.log('Usage: npm run desktop-apps:build -- [ids…] [--tendriller DIR] [--check | --manifest | --force | --adopt-artifacts | --list]')
+  console.log('Usage: npm run desktop-apps:build -- [ids…] [--tendriller DIR] [--check | --check-inputs | --manifest | --force | --adopt-artifacts | --list]')
 } else if (values.list) {
   for (const app of apps) console.log(`${app.id.padEnd(11)} ${app.title.padEnd(20)} ${app.dir === 'inline' ? here(dirs.inline) : here(dirs.external)}  ${app.bundle.match}`)
+} else if (values['check-inputs']) {
+  const findings = await checkRegistryInputs({ ids: positionals.length ? positionals : undefined })
+  if (!findings.length) console.log(`Every Desktop app in scripts/desktop-apps/registry.ts hashed its Chronolog OS inputs cleanly.`)
+  else {
+    console.error(findings.map(finding => `  ${finding.kind}: ${finding.file}: ${finding.detail}`).join('\n'))
+    process.exitCode = 1
+  }
 } else if (values.manifest) {
   const result = await writeManifest(dirs)
   console.log(`${here(dirs.manifest)}: ${result.count} files; added ${result.added.length}, changed ${result.changed.length}, removed ${result.removed.length}`)

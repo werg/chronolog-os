@@ -14,7 +14,7 @@ import { boardText, findMove, moveText, plyColor } from './chess-text.ts'
 // The Desktop's words for trust (kit helpers/trust.ts) and its design system, bundled from the
 // Tendriller checkout the app is built for (chess.ts aliases), so a badge reads the same here
 import { runVerify, trustBadge, verifySummary } from 'chronolog-trust'
-import { badge, button, installDesign } from 'chronolog-desktop-design'
+import { badge, button } from 'chronolog-desktop-design'
 
 interface ChessAssets {
   wasm: string
@@ -636,8 +636,7 @@ $<HTMLSelectElement>('#new-game').onchange = () => {
   if (opening) local({ type: 'new', opening }, { trigger: false })
 }
 $('#proof .verify-row').append(verifyButton, verifyProgress)
-// The Desktop's design tokens follow the Desktop theme the bridge reports
-installDesign(document)
+// The Desktop's design tokens (copied into the page by chess.ts) follow the Desktop theme the bridge reports
 const root = document.documentElement
 const followTheme = () => { root.dataset.theme = root.dataset.desktopTheme === 'dark' ? 'dark' : 'light' }
 new MutationObserver(followTheme).observe(root, { attributes: true, attributeFilter: ['data-desktop-theme'] })

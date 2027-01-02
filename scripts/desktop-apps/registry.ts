@@ -143,6 +143,8 @@ export const apps: AppEntry[] = [
       },
       packages: ['chess.js', 'cm-chessboard'],
       tendrillerPackages: ['esbuild'],
+      // The app runs in its own frame, so it carries the Desktop's design CSS
+      excerpts: [{ file: `${T}templates/desktop/index.html`, mark: 'os-design' }],
     },
     async build({ tendriller }) {
       const { fetchUpstream, writeChess } = await import('./chess.ts')

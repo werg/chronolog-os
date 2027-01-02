@@ -5,6 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { checkRegistryInputs } from '../scripts/desktop-apps/bundles.ts'
 import { compareRecords, scanSource, sourceInputs, sourceRecord } from '../scripts/desktop-apps/provenance.ts'
 import { tempDir } from './temp-dir.ts'
 
@@ -124,4 +125,52 @@ test('the hash is the same on every run and changes with the code of any input, 
     'scripts/desktop-apps/more.mjs': 'export const more = 1\n' })
   const grown = compareRecords(first, await hash())
   assert.deepEqual(grown.added, ['chronolog-os/scripts/desktop-apps/more.mjs'])
+})
+
+test('TypeScript type-only imports and type edits are ignored, while runtime imports remain classified', async t => {
+  const root = tempDir(t, 'provenance-ts-')
+  const repoRoot = join(root, 'os')
+  await write(repoRoot, {
+    'package-lock.json': { packages: {} },
+    'scripts/desktop-apps/app.ts': [
+      "import type { ExternalType } from '@chronolog/peer-session/kernel'",
+      "export type { OtherType } from '@chronolog/peer-session'",
+      "import { helper } from './helper.ts'",
+      "export type Shape = import('./types-only.ts').Shape",
+      'export function run(x: number, _unused?: ExternalType): number { return helper(x) }',
+    ].join('\n') + '\n',
+    'scripts/desktop-apps/helper.ts': 'export const helper = (n: number): number => n + 1\n',
+    'scripts/desktop-apps/types-only.ts': "export type Shape = import('chronolog/reducer').Shape\n",
+  })
+  const spec = { modules: ['scripts/desktop-apps/app.ts'] }
+  const first = sourceRecord(await sourceInputs(spec, { repo: repoRoot, repoOnly: true }))
+  assert.deepEqual(Object.keys(first.files), [
+    'chronolog-os/scripts/desktop-apps/app.ts',
+    'chronolog-os/scripts/desktop-apps/helper.ts',
+  ], 'type-only relative imports are not followed')
+
+  // Changing only a type annotation leaves the runtime hash unchanged
+  await write(repoRoot, {
+    'scripts/desktop-apps/helper.ts': 'export const helper = (n: number | bigint): number => Number(n) + 1\n',
+  })
+  const runtimeChanged = sourceRecord(await sourceInputs(spec, { repo: repoRoot, repoOnly: true }))
+  assert.notEqual(runtimeChanged.sha256, first.sha256, 'a runtime change updates the hash')
+  await write(repoRoot, {
+    'scripts/desktop-apps/helper.ts': 'type Num = number\nexport const helper = (n: Num): Num => n + 1\n',
+  })
+  const typeOnly = sourceRecord(await sourceInputs(spec, { repo: repoRoot, repoOnly: true }))
+  assert.equal(typeOnly.sha256, first.sha256, 'a type-only change leaves the hash unchanged')
+
+  // An unclassified runtime import is still rejected
+  await write(repoRoot, {
+    'scripts/desktop-apps/helper.ts': "import { x } from 'unclassified-pkg'\nexport const helper = (n: number): number => n + x\n",
+  })
+  await assert.rejects(
+    sourceInputs(spec, { repo: repoRoot, repoOnly: true }),
+    /imports 'unclassified-pkg', which the registry does not classify/,
+  )
+})
+
+test('every Desktop app in the real registry hashes its Chronolog OS inputs cleanly', async () => {
+  assert.deepEqual(await checkRegistryInputs(), [])
 })

@@ -94,6 +94,28 @@ export async function checkBundles({ tendriller, repo = defaultRepo, apps = regi
   return findings
 }
 
+/**
+ * Verifies every compile stage and app in the registry can hash its Chronolog OS inputs (every
+ * local file exists, every non-builtin runtime import is classified, every locked package resolves),
+ * without requiring a Tendriller checkout.
+ */
+export async function checkRegistryInputs({ repo = defaultRepo, apps = registry.apps, compiles = registry.compiles, ids }: { repo?: string, apps?: AppEntry[], compiles?: Record<string, CompileStage>, ids?: string[] } = {}): Promise<BundleFinding[]> {
+  const findings: BundleFinding[] = []
+  for (const [id, compile] of Object.entries(compiles)) {
+    if (ids && !ids.includes(id)) continue
+    try { await sourceInputs(compile.inputs, { repo, repoOnly: true }) } catch (error) {
+      findings.push({ app: id, file: `compile:${id}`, kind: 'cannot-compute', detail: `cannot hash its inputs: ${(error as Error).message}` })
+    }
+  }
+  for (const app of apps.filter(candidate => !ids || ids.includes(candidate.id))) {
+    const inputs = mergeInputs(app.compile ? compiles[app.compile]?.inputs : undefined, app.inputs)
+    try { await sourceInputs(inputs, { repo, repoOnly: true }) } catch (error) {
+      findings.push({ app: app.id, file: app.id, kind: 'cannot-compute', detail: `cannot hash its inputs: ${(error as Error).message}` })
+    }
+  }
+  return findings
+}
+
 /** The findings as lines (one per kind of problem, naming every bundle), then the command that fixes the apps among them. */
 export function describeFindings(findings: BundleFinding[], options?: { chronologOs?: string | null, tendriller?: string }) {
   if (!findings.length) return ''
