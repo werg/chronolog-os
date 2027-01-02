@@ -2,7 +2,7 @@
 //! Runs the standing tasks in which this device has a seat, and says in one beat for each period what came of them
 //! (Chronolog's docs/PRIVATE_COMPUTE_PHASE2-4.md §4; docs/STANDING_TASKS.md here).
 //!
-//!   const desk = tasksDesk(buildersDesk(app), tasksProgram(app, { beatMs, rootOf }))
+//!   const desk = tasksDesk(buildersDesk(app), tasksProgram(app))
 //!   await runTasks(desk, { secretKeys, journal, signal })      // until `signal`
 //!   const { done } = await slotsDone(desk, id, key)            // what its owner gets of it
 //!
@@ -14,11 +14,12 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import {
   MAX_RUN_CONTENT_BYTES, openOutput, RunFormatError, runSalt, saidOf, sealOutput, unitsOf, type RunOutput, type RunRefusal, type RunWork,
 } from '@chronolog/derivations/runs'
-import { bytesToHex, equalBytes, hexToBytes, sha256Sync, type CborValue } from '@chronolog/peer-session/canonical'
+import { preloadStateTree, signHostRequest } from '@chronolog/peer-session'
+import { bytesToHex, encodeCanonicalCbor, equalBytes, hexToBytes, sha256Sync, type CborValue } from '@chronolog/peer-session/canonical'
 import { casRef, ContentAddressedStore, MemoryBytesStore, parseCasRef, putBlobDag, putPackageDag, readBlobDag, type JsonValue } from '@chronolog/peer-session/kernel'
 import {
-  due, freshOf, leafOf, MAX_TASK_MS, noAct, openTaskWork, openTaskWorkWith, readTask, recordOf, seatsOf, TASK_FORMAT, TaskFormatError, taskSlotKey, taskWorkKey,
-  type SlotInput, type SlotRow, type StandingTask, type TaskRow,
+  freshOf, leafOf, MAX_TASK_MS, noAct, openTaskWork, openTaskWorkWith, readTask, recordOf, seatsOf, TASK_FORMAT, TaskFormatError, taskSlotKey, taskWorkKey,
+  u64be, type SlotInput, type SlotRow, type StandingTask, type TaskRow,
 } from '@chronolog/derivations/standing'
 import { base64ToBytes, bytesToBase64 } from './base64.ts'
 import { batchTopic, hashOfRef, type BatchApp } from './batch-topic.ts'
@@ -29,7 +30,8 @@ import { LEAF_COMMAND_FUEL } from './program-limits.ts'
 import { outputRootOf, putBundleContent, readRunRecord, resultOfRun, runIdOf, type RunBundle } from './run-record.ts'
 import { runSandbox, type RunSandbox } from './run-sandbox.ts'
 import { workOfRecord } from './run-work.ts'
-import { beatDoes, endOf, goesOnUntil, keeps, periodOf, restAfter, slotDoes, sooner, stepsInAt, TASK_TRIES, wakeAt } from './task-step.ts'
+import type { OsSubmission, Session } from './shapes.ts'
+import { asksFinal, beatDoes, endOf, goesOnUntil, keeps, knownAt, noticedAt, periodOf, restAfter, rowDoes, slotDoes, sooner, stepsInAt, TASK_TRIES, wakeAt } from './task-step.ts'
 
 // --- The log's side ----------------------------------------------------------------------------------
 
@@ -40,7 +42,13 @@ export interface OpenTask {
   readonly beganMs: number
   /** The date of its `end`; null while it runs. */
   readonly endedMs: number | null
+  /** Of a task that goes by a row: how many slots it has had so far, and the hash of the value that the log goes by (`RowNow.value`), null before the first. */
+  readonly row: { readonly slots: number, readonly seenMs: number, readonly value: string | null } | null
 }
+/** When a slot is due, and from when turns and beats count it: later for a slot of a row, which the log has to be shown first. */
+export interface TaskSlot { readonly dueMs: number, readonly fromMs: number }
+/** A row in the newest state that its log signed: `value` is its hash as the program makes it, of its absence too, and `shown` is what an entry shows. */
+export interface RowNow { readonly value: string, readonly shown: NonNullable<OsSubmission['shown']> }
 /** What the log has about standing tasks. */
 export interface TasksState {
   /** Up to when it is final. */
@@ -55,6 +63,7 @@ export type TaskMessage =
   /** The program's entry has count and root of the leaves, which whoever writes it works out from them. */
   | { readonly beat: { readonly period: number, readonly leaves: readonly Uint8Array[], readonly file: string } }
   | { readonly end: { readonly task: string } }
+  | { readonly change: { readonly task: string, readonly shown: RowNow['shown'] } }
 
 /** How the log's program `tasks` is spoken to (§4.7): all that the rest of this file knows of it. */
 export interface TasksProgram {
@@ -62,6 +71,14 @@ export interface TasksProgram {
   state(): Promise<TasksState | null>
   /** The reference of the file of a seat's beat, as far as that is final; null where there is none, or no more: the last 256 periods are kept. */
   beat(seat: string, period: number): Promise<string | null>
+  /** Slot `n` of a task that goes by a row, as far as it is final. */
+  slot(task: string, n: number): Promise<TaskSlot | null>
+  /** The row that a task goes by. Null while its log has signed no state that can be shown here. */
+  row(row: TaskRow): Promise<RowNow | null>
+  /** Whether this device has the log with that id open, so that it can show its rows. */
+  sees(log: string): boolean
+  /** Asks those who vote to make the log final up to `atMs`. */
+  close(atMs: number): Promise<void>
   /** Enters a message, which declares `contents`. The same id again is the same entry. Throws `RunEntryRefused`. */
   enter(operationId: string, message: TaskMessage, contents: readonly string[]): Promise<void>
   /**
@@ -80,24 +97,31 @@ export interface TasksDesk extends TasksProgram, Pick<BuildersDesk, 'content' | 
 /** The contents, the news and the member are those of the log on which runs are asked for. */
 export const tasksDesk = ({ app, content, store, passes, report }: BuildersDesk, program: TasksProgram): TasksDesk => ({
   id: app.id, logId: app.logId, content, store, passes, report,
-  state: () => program.state(), beat: (seat, period) => program.beat(seat, period), enter: (id, message, contents) => program.enter(id, message, contents),
+  state: () => program.state(), beat: (seat, period) => program.beat(seat, period), slot: (task, n) => program.slot(task, n), row: row => program.row(row), sees: log => program.sees(log), close: atMs => program.close(atMs), enter: (id, message, contents) => program.enter(id, message, contents),
   ...(program.rows === undefined ? {} : { rows: (reads: readonly TaskRow[], dueMs: number) => program.rows!(reads, dueMs) }),
 })
 
-/**
- * The program `tasks` of Chronolog (rust/private/tasks-program), as a batch program at `topic`. `beatMs` is what its config says. `rootOf`: the root of a list of hashes by
- * Chronolog's state tree, which is BLAKE3; no package gives that yet.
- */
-export function tasksProgram(app: BatchApp, { topic = 'tasks', beatMs, rootOf }: { readonly topic?: string, readonly beatMs: number, readonly rootOf: (leaves: readonly Uint8Array[]) => Uint8Array }): TasksProgram {
+export interface TasksSetup {
+  /** The topic of the program: `tasks` unless said otherwise. */
+  readonly topic?: string
+  /** Sessions of other logs whose rows tasks go by. */
+  readonly logs?: readonly RowsApp[]
+}
+type RowsApp = Pick<Session, 'logId' | 'show'>
+export type TasksApp = BatchApp & RowsApp & Pick<Session, 'session'>
+
+/** The program `tasks` of Chronolog (rust/private/tasks-program), as a batch program at `topic`. */
+export function tasksProgram(app: TasksApp, { topic = 'tasks', logs = [] }: TasksSetup = {}): TasksProgram {
   const program = batchTopic(app, topic, 'tasks')
   const row = async (table: string, ...keys: Uint8Array[]) => (await program.row(table, ...keys))?.value as readonly CborValue[] | Uint8Array | undefined ?? null
-  /** Of a task these stay as they are. */
+  /** These stay as they are, as long as the log has the task. */
+  const slots = new Map<string, TaskSlot>()
   const records = new Map<string, StandingTask>()
   async function recordOfTask(id: string): Promise<StandingTask | null> {
     const known = records.get(id)
     if (known !== undefined) return known
     const pieces: Uint8Array[] = []
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < RECORD_PIECES; i++) {
       const piece = await row('record', hexToBytes(id), Uint8Array.of(i))
       if (!(piece instanceof Uint8Array)) break
       pieces.push(piece)
@@ -107,86 +131,144 @@ export function tasksProgram(app: BatchApp, { topic = 'tasks', beatMs, rootOf }:
     records.set(id, task)
     return task
   }
-  const entryOf = (message: TaskMessage): readonly [string, ...CborValue[]] => {
+  const entryOf = async (message: TaskMessage): Promise<readonly [string, ...CborValue[]]> => {
     if ('begin' in message) {
       const { format: _, ...task } = message.begin.task
       return ['begin', utf8(canonicalJson(task))]
     }
     if ('end' in message) return ['end', hexToBytes(message.end.task)]
+    if ('change' in message) return ['change', hexToBytes(message.change.task)]
     const { period, leaves, file } = message.beat
-    return ['beat', BigInt(period), BigInt(leaves.length), rootOf(leaves), hashOfRef(file)]
+    return ['beat', BigInt(period), BigInt(leaves.length), await rootOf(leaves), hashOfRef(file)]
   }
   return {
     async state() {
-      const all = await program.ids()
-      if (all === null) return null
+      const all = await program.ids(), config = await program.config() as readonly CborValue[] | null
+      if (all === null || config === null) return null
       const tasks: Record<string, OpenTask> = {}
       for (const key of all.ids) {
         const id = bytesToHex(key), [kept, task] = [await row('task', key), await recordOfTask(id)]
         // It was cleared in the meantime
         if (kept === null || kept instanceof Uint8Array || task === null) continue
-        const ended = kept[7] as bigint | null
-        tasks[id] = { task, owner: bytesToHex(kept[0] as Uint8Array), beganMs: Number(kept[6]), endedMs: ended === null ? null : Number(ended) }
+        const ended = kept[7] as bigint | null, value = kept[13] as Uint8Array | null
+        tasks[id] = { task, owner: bytesToHex(kept[0] as Uint8Array), beganMs: Number(kept[6]), endedMs: ended === null ? null : Number(ended), row: 'row' in task.when ? { slots: Number(kept[9]), seenMs: Number(kept[12]), value: value === null ? null : bytesToHex(value) } : null }
       }
       for (const id of records.keys()) if (tasks[id] === undefined) records.delete(id)
-      return { atMs: all.atMs, beatMs, tasks }
+      for (const at of slots.keys()) if (tasks[at.slice(0, 64)] === undefined) slots.delete(at)
+      return { atMs: all.atMs, beatMs: Number(config[0]), tasks }
     },
     async beat(seat, period) {
       const kept = await row('beats', hexToBytes(seat), Uint8Array.of(period % KEPT_BEATS))
       return kept === null || kept instanceof Uint8Array || Number(kept[0]) !== period ? null : kept[3] as string
     },
-    enter: (operationId, message, contents) => program.enter(operationId, entryOf(message), contents),
+    async slot(task, n) {
+      const at = `${task}/${n}`, known = slots.get(at)
+      if (known !== undefined) return known
+      const kept = await row('slot', hexToBytes(task), u64be(n))
+      if (kept === null || kept instanceof Uint8Array) return null
+      const slot = { dueMs: Number(kept[0]), fromMs: Number(kept[1]) }
+      slots.set(at, slot)
+      return slot
+    },
+    async row({ log, domain, path }) {
+      const here = log === app.logId, from = here ? app : logs.find(({ logId }) => logId === log)
+      if (from === undefined) return null
+      // The program reads only what says by itself of which log it is
+      const shown = await from.show(domain === '/' ? domain : domain.slice(1), [{ path, taker: null }], here ? { self: true } : {}), part = shown?.rows[0]
+      if (shown === null || part === undefined || !(part.proof instanceof Uint8Array)) return null
+      return { value: await valueAt(part.root, path, part.proof), shown }
+    },
+    sees: log => log === app.logId || logs.some(({ logId }) => logId === log),
+    async close(atMs) {
+      const { session } = app, { host, identity, logId } = session, domain = session.domainOf(topic)
+      // Those who are linked with this device hear of it, and it votes itself if it may
+      session.heardAsk(domain, atMs, identity.id)
+      if (host === null || !session.online) return
+      const { nowMs } = await host.info()
+      await host.askClosing(logId, signHostRequest({ action: 'ask_closing', to: host.address, logId, body: { domain, times: [atMs] }, issuedAtMs: nowMs, signer: identity }))
+    },
+    enter: async (operationId, message, contents) => { await program.enter(operationId, await entryOf(message), contents, 'change' in message ? message.change.shown : undefined) },
   }
 }
 /** So many periods of a seat are kept in the log. */
 const KEPT_BEATS = 256
+/** In so many pieces the program keeps a task's record at most: 65,536 bytes, 4,096 in each. */
+const RECORD_PIECES = 16
+
+/** Chronolog's state tree. It gives it out for suites alone, under this name. */
+async function stateTree() {
+  const [{ Tree }] = await Promise.all([import('@chronolog/peer-session/testing'), preloadStateTree()])
+  return Tree
+}
+/** The root of a list of hashes. */
+async function rootOf(leaves: readonly Uint8Array[]): Promise<Uint8Array> {
+  const tree = (await stateTree()).of(leaves)
+  try { return tree.root } finally { tree.release() }
+}
+/** The hash by which the program tells one value of a row from another (its shown.rs): of what was found and the value, as it is handed them. */
+async function valueAt(root: Uint8Array, path: TaskRow['path'], proof: Uint8Array): Promise<string> {
+  // The proof is this device's own, or was checked with the signatures of its log
+  const tree = (await stateTree()).open(root, proof, { maxBytes: proof.length, maxNodes: 516 * path.length + 2 })
+  try {
+    const at = tree.get(path)
+    if (at.found === 'missing') throw new Error('TASK_ROW_NOT_SHOWN')
+    const value = at.found === false ? null : at.found === 'value' ? at.value : at.found === 'record' ? at.bytes : at.count
+    return bytesToHex(sha256Sync(concatBytes([encodeCanonicalCbor(at.found), encodeCanonicalCbor(typeof value === 'number' ? BigInt(Math.trunc(value)) : value)])))
+  } finally { tree.release() }
+}
 
 // --- Seats and slots -----------------------------------------------------------------------------------
 
 /** When a seat has a slot, and in which of its periods the slot's leaf goes. */
 interface Turn { readonly begins: number, readonly until: number, readonly period: number }
 
-/** The turns of the seats up to `seat`, for a slot that is due at `dueMs`. Which beat a leaf goes in the program says: that of the period in which the seat's turn comes, however late it begins. */
-function turnsUpTo(task: StandingTask, { beatMs }: TasksState, seat: number, dueMs: number): readonly Turn[] {
-  const seats = seatsOf(task), periods = seats.map((_, i) => periodOf(dueMs + i * task.graceMs, beatMs)), begins: number[] = []
-  for (let i = 0; i < seats.length; i++) begins.push(i === 0 ? dueMs : stepsInAt(dueMs + i * task.graceMs, periods[i - 1]!, beatMs))
+/** The turns of the seats up to `seat`, for a slot that counts from `fromMs`. Which beat a leaf goes in the program says: that of the period in which the seat's turn comes, however late it begins. */
+function turnsUpTo(task: StandingTask, { beatMs }: TasksState, seat: number, fromMs: number): readonly Turn[] {
+  const seats = seatsOf(task), periods = seats.map((_, i) => periodOf(fromMs + i * task.graceMs, beatMs)), begins: number[] = []
+  for (let i = 0; i < seats.length; i++) begins.push(i === 0 ? fromMs : stepsInAt(fromMs + i * task.graceMs, periods[i - 1]!, beatMs))
   return begins.slice(0, seat + 1).map((at, i) => ({ begins: at, until: goesOnUntil(at, begins[i + 1] ?? null, periods[i]!, beatMs), period: periods[i]! }))
 }
 
-/** After this no slot of it is due. */
-const lastMs = ({ task: { untilMs }, endedMs }: OpenTask): number => Math.min(untilMs, endedMs === null ? untilMs : endedMs - 1)
-/** When slot `n` is due; null where it is none: the task has ended by then, or it hadn't begun. */
-function dueOf(open: OpenTask, n: number): number | null {
-  const { task: { when }, beganMs } = open
-  if ('row' in when) return null
-  const at = due(when, lastMs(open), n)
-  return at === null || at < beganMs ? null : at
+/** The slots of a task so far: from the first one after its beginning to before the first one after its end, and of a row those that the log has. */
+interface Slots { readonly from: number, readonly to: number, at(n: number): Promise<TaskSlot> }
+function slotsOf(desk: Pick<TasksProgram, 'slot'>, id: string, { task: { when, untilMs }, beganMs, endedMs, row }: OpenTask): Slots {
+  if ('row' in when) {
+    return {
+      from: 0, to: row?.slots ?? 0,
+      async at(n) {
+        const slot = await desk.slot(id, n)
+        if (slot === null) throw new Error(`TASK_SLOT_MISSING:${id}/${n}`)
+        return slot
+      },
+    }
+  }
+  const { first, every } = when, last = Math.min(untilMs, endedMs === null ? untilMs : endedMs - 1)
+  return {
+    // One that is due when the task begins is none of it
+    from: beganMs < first ? 0 : Math.floor((beganMs - first) / every) + 1, to: last < first ? 0 : Math.floor((last - first) / every) + 1,
+    at: n => Promise.resolve({ dueMs: first + n * every, fromMs: first + n * every }),
+  }
 }
+/** Nothing of it is due any more, as far as the log is final. */
+const isOver = ({ task: { untilMs }, endedMs }: OpenTask, { atMs }: TasksState): boolean => endedMs !== null || atMs > untilMs
 
 /** The first number from `from` on, and below `to`, that `holds` is false for. It is true for all before that one. */
-function firstNot(from: number, to: number, holds: (n: number) => boolean): number {
+async function firstNot(from: number, to: number, holds: (n: number) => Promise<boolean>): Promise<number> {
   let low = from, high = to
   while (low < high) {
     const middle = low + Math.floor((high - low) / 2)
-    if (holds(middle)) low = middle + 1
+    if (await holds(middle)) low = middle + 1
     else high = middle
   }
   return low
 }
 
-/** The numbers of a task's slots: from the first one after its beginning to before the first one after its end. */
-function slotsOf(open: OpenTask): readonly [from: number, to: number] {
-  const { task: { when }, beganMs } = open, end = lastMs(open)
-  if ('row' in when) return [0, 0]
-  return [Math.max(0, Math.ceil((beganMs - when.first) / when.every)), end < when.first ? 0 : Math.floor((end - when.first) / when.every) + 1]
-}
-
 /** Why this device can't do its part in a task, or null. What can't be done whole is not begun. */
-export function unfit(open: OpenTask, desk: Pick<TasksProgram, 'rows'>, maxFuel: number): string | null {
+export function unfit(open: OpenTask, desk: Pick<TasksProgram, 'rows' | 'sees'>, maxFuel: number): string | null {
   const { task, beganMs } = open
   if (task.untilMs > beganMs + MAX_TASK_MS) return 'it has no end within a year'
   if (task.maxFuel > maxFuel) return 'it takes more fuel than this device allows'
-  if ('row' in task.when) return 'tasks that wait for a row to change can\'t be run yet'
+  if ('row' in task.when && !desk.sees(task.when.row.log)) return `it goes by a row of the log ${task.when.row.log}, which isn't open here`
   if (task.reads.length > 0 && desk.rows === undefined) return 'rows of other domains can\'t be read yet'
   if (task.fetch.length > 0) return 'tasks that ask the network can\'t be run yet'
   if (task.act !== null) return 'tasks that act can\'t be run yet'
@@ -336,14 +418,16 @@ interface Found extends Pick<DoneSlot, 'output' | 'carry'> { readonly sealed: st
 export async function slotsDone(desk: TasksDesk, id: string, key: Uint8Array | null, { before = Infinity }: { readonly before?: number } = {}): Promise<TaskSlots> {
   const state = await desk.state(), open = state?.tasks[id]
   if (state === null || open === undefined) return { done: [], astray: [] }
-  const { task } = open, { beatMs } = state, seats = seatsOf(task), [from, to] = slotsOf(open), end = Math.min(to, before), newest = periodOf(state.atMs, beatMs)
+  const { task } = open, { beatMs } = state, seats = seatsOf(task), { from, to, at: slotAt } = slotsOf(desk, id, open), end = Math.min(to, before), newest = periodOf(state.atMs, beatMs)
   const files = new Map<string, Beat | null>()
   /** The slots that stand in a beat that is there, if that seat did them: those whose turn lies in its period. */
   const places: { readonly n: number, readonly seat: number, readonly beat: Beat }[] = []
   for (const [seat, executor] of seats.entries()) {
-    const periodFor = (n: number) => periodOf(dueOf(open, n)! + seat * task.graceMs, beatMs)
-    for (let n = firstNot(from, end, each => periodFor(each) <= newest - KEPT_BEATS); n < end && periodFor(n) < newest; n++) {
-      const period = periodFor(n), at = `${executor}/${period}`
+    const periodFor = async (n: number) => periodOf((await slotAt(n)).fromMs + seat * task.graceMs, beatMs)
+    for (let n = await firstNot(from, end, async each => await periodFor(each) <= newest - KEPT_BEATS); n < end; n++) {
+      const period = await periodFor(n)
+      if (period >= newest) break
+      const at = `${executor}/${period}`
       let beat = files.get(at)
       if (beat === undefined) {
         const ref = await desk.beat(executor, period), bytes = ref === null ? null : await desk.content(ref)
@@ -358,7 +442,7 @@ export async function slotsDone(desk: TasksDesk, id: string, key: Uint8Array | n
 
   const last = new Map<number, Found>(), done: DoneSlot[] = [], astray: { n: number, by: string }[] = []
   for (const { n, seat, beat } of places) {
-    const at = dueOf(open, n)!, by = seats[seat]!
+    const at = (await slotAt(n)).dueMs, by = seats[seat]!
     const salt = saltOfSlot(key, n), own = await openedFrom(beat, keyOfSlot(key, n), salt, id, task), same = last.get(seat)
     const rows = await rowsOf(desk, task, at)
     if (rows === null) continue
@@ -655,6 +739,32 @@ export async function runTasks(desk: TasksDesk, options: RunTasksOptions): Promi
     desk.report(what, new Error(`${id}: ${why}`))
   }
 
+  /** Up to when somebody was asked to close the log, and when they are asked again. */
+  let asked = { forMs: -1, againMs: 0 }
+  /** The rows that tasks go by: since when one differs from what the log has, which state the log was shown by then, and when it is looked at next. */
+  const watched = new Map<string, { readonly noticed: number | null, readonly seenMs: number, readonly nextMs: number }>()
+
+  /** Looks at the row of a task, shows the log that it has changed, and says when to look at it again. */
+  async function watch(id: string, its: OpenTask, row: TaskRow, seat: number, over: boolean): Promise<number> {
+    const now = Date.now(), seenMs = its.row?.seenMs ?? 0, was = watched.get(id) ?? { noticed: null, seenMs, nextMs: 0 }
+    if (over) return Infinity
+    if (now < was.nextMs) return was.nextMs
+    const nextMs = now + LONGEST_REST_MS
+    watched.set(id, { ...was, nextMs })
+    try {
+      const is = await desk.row(row)
+      if (is === null) return nextMs
+      const noticed = noticedAt(was.noticed, is.value !== its.row?.value, seenMs !== was.seenMs, now)
+      watched.set(id, { noticed, seenMs, nextMs })
+      if (rowDoes({ now, noticed, seat, graceMs: its.task.graceMs, over }) !== 'show') return nextMs
+      await desk.enter(`task.change.${id}.${now.toString(36)}`, { change: { task: id, shown: is.shown } }, [])
+    } catch (error) {
+      // Somebody else showed this state or a later one
+      if (!(error instanceof RunEntryRefused && error.code === 'shown')) desk.report('a change is not shown', error)
+    }
+    return nextMs
+  }
+
   /** Looks at everything once, sets going what is to be done, and says when something is due next. */
   async function look(): Promise<number> {
     const state = await desk.state()
@@ -672,14 +782,16 @@ export async function runTasks(desk: TasksDesk, options: RunTasksOptions): Promi
     }
 
     const gone: string[] = []
+    let closing = -1
     for (const [id, its] of Object.entries(state.tasks)) {
-      const { task } = its, seat = seatsOf(task).indexOf(desk.id)
+      const { task } = its, seat = seatsOf(task).indexOf(desk.id), over = isOver(its, state)
       if (seat === -1) continue
       const why = unfit(its, desk, maxFuel)
       if (why !== null) { tellOnce('a task is not run', id, why); continue }
-      const [from, to] = slotsOf(its), turnsAt = (n: number) => turnsUpTo(task, state, seat, dueOf(its, n)!)
-      const after = firstNot(from, to, n => turnsAt(n)[seat]!.begins <= now), n = after - 1
-      if (after < to) at(turnsAt(after)[seat]!.begins)
+      if ('row' in task.when) at(await watch(id, its, task.when.row, seat, over))
+      const { from, to, at: slotAt } = slotsOf(desk, id, its), turnsAt = async (n: number) => turnsUpTo(task, state, seat, (await slotAt(n)).fromMs)
+      const after = await firstNot(from, to, async n => (await turnsAt(n))[seat]!.begins <= now), n = after - 1
+      if (after < to) at((await turnsAt(after))[seat]!.begins)
 
       const flight = flying.get(id)
       if (flight !== undefined) {
@@ -693,15 +805,19 @@ export async function runTasks(desk: TasksDesk, options: RunTasksOptions): Promi
         continue
       }
       if (n < from) continue
-      const turns = turnsAt(n), turn = turns[seat]!, which = `${id}/${n}`
+      const turns = await turnsAt(n), turn = turns[seat]!, which = `${id}/${n}`
       const does = slotDoes({
-        now: seat === 0 ? now : Math.min(now, state.atMs), begins: turn.begins, until: turn.until, closed: turn.period <= disk.through || await said(turn.period), kept: disk.has(id, n),
+        now: knownAt(seat, now, state.atMs), begins: turn.begins, until: turn.until, closed: turn.period <= disk.through || await said(turn.period), kept: disk.has(id, n),
         earlier: (await Promise.all(turns.slice(0, seat).map(({ period }, i) => desk.beat(seatsOf(task)[i]!, period)))).some(ref => ref !== null), tries: tries.get(which) ?? 0,
       })
-      // Its time has come, and the log isn't final up to then: the next news say more
-      if (does === 'wait') { at(now + LONGEST_REST_MS); continue }
+      // Its time has come, and the log isn't final up to then
+      if (does === 'wait') {
+        if (asksFinal(now, turn.begins)) closing = Math.max(closing, turn.begins)
+        at(now + LONGEST_REST_MS)
+        continue
+      }
       if (does === 'leave') {
-        if (after >= to && disk.beats.length === 0) gone.push(id)
+        if (after >= to && (over || !('row' in task.when)) && disk.beats.length === 0) gone.push(id)
         continue
       }
       open.set(turn.period, (open.get(turn.period) ?? 0) + 1)
@@ -713,6 +829,12 @@ export async function runTasks(desk: TasksDesk, options: RunTasksOptions): Promi
       flying.set(id, { n, turn, stop, done })
     }
     for (const id of disk.known) if (state.tasks[id] === undefined) gone.push(id)
+    for (const id of watched.keys()) if (state.tasks[id] === undefined) watched.delete(id)
+    if (closing > asked.forMs || closing !== -1 && now >= asked.againMs) {
+      asked = { forMs: closing, againMs: now + LONGEST_REST_MS }
+      // It is made known in the log's own time, so nobody waits for it here
+      await desk.close(closing).catch((error: unknown) => { desk.report('nobody could be asked to close the log', error) })
+    }
 
     let older = false
     for (const period of [...new Set([...disk.beats, ...disk.periods, ...open.keys()])].sort((a, b) => a - b)) {
@@ -773,7 +895,7 @@ export async function runTasks(desk: TasksDesk, options: RunTasksOptions): Promi
   async function perform(id: string, its: OpenTask, seat: number, n: number, turn: Turn, ends: AbortSignal): Promise<RunRefusal | null> {
     const { task } = its, opened = await opens(id, task, seat)
     if (typeof opened === 'string') return opened
-    const dueMs = dueOf(its, n)!, last = disk.last(id), rows = await rowsOf(desk, task, dueMs)
+    const { dueMs } = await slotsOf(desk, id, its).at(n), last = disk.last(id), rows = await rowsOf(desk, task, dueMs)
     if (rows === null) throw new Error('TASK_ROWS_NOT_KNOWN')
     const given: SlotGiven = { n, due: dueMs, ...rows, carry: task.carry ? await carriedTo(id, its, n, last, opened.key) : null }
     const ran = await sandbox.run(await slotWork(opened.work, given), {

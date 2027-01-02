@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: MIT
 //! Has members run a program again and again while this device is away (docs/STANDING_TASKS.md).
 //!
-//!   const id = await askEvery(builders, desk, program, { on: 'bob', standby: ['carol'], everyMs, tasks, confirm })
+//!   const id = await askEvery(builders, desk, program, { on: 'bob', standby: ['carol'], when: { everyMs }, tasks, confirm })
 //!   const { done } = await collectEvery(desk, id, { tasks })
 //!   await endEvery(desk, id)
 //!
 //! As with `run-on.ts` nothing takes another way by itself: what can't be sealed to every seat isn't sent, and nobody runs it but those who were named and shown.
 
-import { MAX_TASK_MS, MAX_TASK_STANDBYS, MIN_TASK_EVERY_MS, MIN_TASK_GRACE_MS, sealTaskWork, standingTask, taskId, type StandingTask } from '@chronolog/derivations/standing'
+import { MAX_TASK_MS, MAX_TASK_STANDBYS, MIN_TASK_EVERY_MS, MIN_TASK_GRACE_MS, sealTaskWork, standingTask, taskId, type StandingTask, type TaskRow } from '@chronolog/derivations/standing'
 import { base64ToBytes, bytesToBase64 } from './base64.ts'
 import { RunEntryRefused, type BuildersDesk, type BuildersState, type ExecutorOffer } from './builders-desk.ts'
 import type { RunJournal } from './executor.ts'
+import { canonicalJson } from './internal/util.ts'
 import { LEAF_COMMAND_FUEL } from './program-limits.ts'
 import { devicesOf, FINAL_MS, pathLine, RunOnError, shownIn, type RunPath, type RunProgram } from './run-on.ts'
 import { workOf } from './run-work.ts'
@@ -21,9 +22,8 @@ export interface EveryOptions {
   readonly on: string
   /** Who steps in, in this order, if those before them don't say that they did it. At most three. */
   readonly standby?: readonly string[]
-  readonly everyMs: number
-  /** When the first one is due: in a minute, unless said otherwise. */
-  readonly firstMs?: number
+  /** Again and again, the first time in a minute unless said otherwise. Or whenever a row has another value, `atMost` so many times in each `perMs`. */
+  readonly when: { readonly everyMs: number, readonly firstMs?: number } | { readonly row: TaskRow, readonly atMost: number, readonly perMs: number }
   /** How long it goes on: 30 days unless said otherwise, a year at most. */
   readonly forMs?: number
   /** How long after a seat's turn that of the next one comes: a period of beats unless said otherwise, and no less where somebody stands by, since who did a slot is said after its period. */
@@ -49,8 +49,9 @@ const FIRST_MS = 60_000, FOR_MS = 30 * 24 * 3_600_000
 
 /** Asks the named members to run a program again and again, and gives the task's id once the log took it. Throws `RunOnError` where it isn't sent. */
 export async function askEvery(builders: BuildersDesk, desk: TasksDesk, { module, args, input }: RunProgram, options: EveryOptions): Promise<string> {
-  const { on, standby = [], everyMs, forMs = FOR_MS, carry = false, tasks, confirm } = options
-  if (!(everyMs >= MIN_TASK_EVERY_MS)) throw new RunOnError('TASK_TIME_INVALID', 'it can be run once a minute at most')
+  const { on, standby = [], when, forMs = FOR_MS, carry = false, tasks, confirm } = options
+  if ('everyMs' in when && !(when.everyMs >= MIN_TASK_EVERY_MS)) throw new RunOnError('TASK_TIME_INVALID', 'it can be run once a minute at most')
+  if ('row' in when && !(when.atMost >= 1 && when.perMs >= 1)) throw new RunOnError('TASK_TIME_INVALID', 'say how often it can be run at most')
   if (!(forMs > 0 && forMs <= MAX_TASK_MS)) throw new RunOnError('TASK_TIME_INVALID', 'it can go on for a year at most')
   if (standby.length > MAX_TASK_STANDBYS) throw new RunOnError('TASK_SEATS_INVALID', `at most ${MAX_TASK_STANDBYS} can stand by`)
   const signal = options.signal ?? new AbortController().signal, state = await finalOf(builders, builders.topic, signal), seats = [on, ...standby].map(name => seatNamed(builders, state, name)), ids = seats.map(([id]) => id)
@@ -60,12 +61,12 @@ export async function askEvery(builders: BuildersDesk, desk: TasksDesk, { module
   const { beatMs } = await finalOf(desk, 'tasks', signal), graceMs = options.graceMs ?? Math.max(MIN_TASK_GRACE_MS, beatMs)
   if (!(graceMs >= (standby.length === 0 ? MIN_TASK_GRACE_MS : beatMs))) throw new RunOnError('TASK_TIME_INVALID', `who stands by can step in after ${beatMs / 60_000} minutes at the earliest`)
 
-  if (await confirm(readersOf(builders, ids, everyMs, beatMs, options.path)) !== true) throw new RunOnError('RUN_NOT_CONFIRMED', 'nothing was sent')
+  if (await confirm(readersOf(builders, ids, when, beatMs, options.path)) !== true) throw new RunOnError('RUN_NOT_CONFIRMED', 'nothing was sent')
 
-  const now = Date.now(), first = options.firstMs ?? now + FIRST_MS, [executor, ...others] = ids
+  const now = Date.now(), [executor, ...others] = ids
   const { work, runId } = await workOf(module, args, input, { maxFuel, ...(options.maxMemoryBytes === undefined ? {} : { maxMemoryBytes: options.maxMemoryBytes }) })
   const sealed = await sealTaskWork(work, runId, {
-    maxFuel, runs: { mode: 'trusted', executor: executor!, standby: others }, when: { every: everyMs, first }, reads: [], fetch: [], carry,
+    maxFuel, runs: { mode: 'trusted', executor: executor!, standby: others }, when: 'row' in when ? { row: when.row, atMost: when.atMost, per: when.perMs } : { every: when.everyMs, first: when.firstMs ?? now + FIRST_MS }, reads: [], fetch: [], carry,
     untilMs: now + forMs, graceMs, act: null,
   }, seats.map(([, { key }]) => base64ToBytes(key)))
   const ref = await desk.store(sealed.box), task = standingTask(sealed.draft, ref), id = taskId(task)
@@ -139,7 +140,7 @@ function seatNamed({ app }: BuildersDesk, state: BuildersState, on: string): rea
 }
 
 /** Who will be able to read what, in lines for a person. */
-function readersOf({ app, visibility }: BuildersDesk, ids: readonly string[], everyMs: number, beatMs: number, path: RunPath | undefined): string[] {
+function readersOf({ app, visibility }: BuildersDesk, ids: readonly string[], when: EveryOptions['when'], beatMs: number, path: RunPath | undefined): string[] {
   const named = shownIn(app), [executor, ...standby] = ids
   return [
     `${ids.map(named).join(', ')} will read the program, its arguments and its input now, and every output. They could show them to others.`,
@@ -147,7 +148,7 @@ function readersOf({ app, visibility }: BuildersDesk, ids: readonly string[], ev
     standby.length === 0 ? `If ${named(executor!)} doesn't do it, nobody does.`
       : `${named(executor!)} runs it. If they don't say that they did, the next one steps in: ${standby.map(named).join(', then ')}.`,
     'Nobody else checks what they say came out.',
-    `${visibility === 'public' ? 'Everybody' : 'Every reader of this log'} sees that you asked them, that it is run every ${everyMs / 1000} seconds, and when each of them did something, in periods of ${beatMs / 60_000} minutes. They don't see of which task an output is.`,
+    `${visibility === 'public' ? 'Everybody' : 'Every reader of this log'} sees that you asked them, that it is run ${'row' in when ? `when the row ${canonicalJson(when.row.path)} of ${when.row.domain} changes` : `every ${when.everyMs / 1000} seconds`}, and when each of them did something, in periods of ${beatMs / 60_000} minutes. They don't see of which task an output is.`,
     pathLine(path),
   ]
 }

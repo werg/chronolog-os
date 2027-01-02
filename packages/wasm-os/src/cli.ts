@@ -44,6 +44,8 @@ chronolog run fetch <request id> --private --session host.mjs [--out file]
 chronolog every <1h> <module.wasm|starter-package> [args...] --on <member> [--standby <member>]... --session host.mjs
   [--in file] [--for 30d] [--grace 1h] [--carry] [--fuel N] [--memory MB] [--relay] [--yes]   (they run it again and again while
   you are away, sealed to them; who stands by steps in. --carry: what it writes to /mnt/carry the next one finds in /pkg/slot/carry)
+chronolog every change <module.wasm|starter-package> [args...] --row <path as JSON> [--domain </>] [--log <id>] [--limit 24/1d] --on <member> ...
+  (they run it when that row of a log's signed state has another value, so many times at most)
 chronolog every fetch <task id> --session host.mjs [--out file]   (what it has brought so far; --out: what the last one printed)
 chronolog every end <task id> --session host.mjs
 chronolog serve --executor --session host.mjs [--max-fuel N] [--parallel N] [--memory MB] [--no-checks] [--part 0.02] [--new-key]
@@ -174,8 +176,8 @@ export interface CliOwner {
   ociMirrors?: import('./env.ts').LockEnvOptions['ociMirrors']
   /** How this session reaches its service, where it does so through a relay: the `review` of the client of `@chronolog/relay` whose `fetch` it was given. */
   path?: import('./run-on.ts').RunPath
-  /** The log's program for standing tasks (`tasksProgram` of task-runner.ts), where it has one. */
-  tasks?: import('./task-runner.ts').TasksProgram
+  /** Where the log has the program `tasks`, for standing tasks (docs/STANDING_TASKS.md): `{}`, or its topic if that isn't called `tasks`, and the sessions of other logs whose rows tasks go by. */
+  tasks?: import('./task-runner.ts').TasksSetup
   /** Where the log has the program `groups`, for runs on hidden data (docs/PRIVATE_RUNS.md): `{}`, or its topic if that isn't called `groups`. */
   split?: import('./groups-desk.ts').SplitSetup
   close?: () => unknown
@@ -380,13 +382,28 @@ async function runPrivate(args: string[], openSession?: OpenSession, signal?: Ab
   }
 }
 
-/** Has named members run a program again and again, fetches what it brought, or ends it (docs/STANDING_TASKS.md). */
+const ROW_OPTIONS = ['row', 'domain', 'log', 'limit'] as const
+/** The path of a row, as JSON. */
+function rowNamed(raw: string): import('@chronolog/derivations/standing').TaskRow['path'] {
+  let path: unknown
+  try { path = JSON.parse(raw) } catch { path = null }
+  if (!Array.isArray(path) || path.length === 0) throw new Error(`RUN_CLI_INVALID: --row must be a path like '["topic","prices","tea"]' (got "${raw}")`)
+  return path as import('@chronolog/derivations/standing').TaskRow['path']
+}
+/** So many times in such a time. */
+function often(raw: string): { readonly atMost: number, readonly perMs: number } {
+  const [, most, per] = /^([1-9][0-9]{0,5})\/([0-9]+[smhd])$/u.exec(raw) ?? []
+  if (most === undefined || per === undefined) throw new Error(`RUN_CLI_INVALID: --limit must be like 24/1d (got "${raw}")`)
+  return { atMost: Number(most), perMs: span(per, 'limit') }
+}
+
+/** Has named members run a program again and again, or when a row changes, fetches what it brought, or ends it (docs/STANDING_TASKS.md). */
 async function runEvery(args: string[], openSession?: OpenSession, signal?: AbortSignal) {
   const { values, positionals: [when, what, ...more] } = parseArgs({
     args, allowPositionals: true,
     options: {
       on: { type: 'string' }, standby: { type: 'string', multiple: true }, in: { type: 'string' }, out: { type: 'string' }, for: { type: 'string' }, grace: { type: 'string' },
-      carry: { type: 'boolean' }, private: { type: 'boolean' }, fuel: { type: 'string' }, memory: { type: 'string' }, 'may-pay': { type: 'string' }, 'at-most': { type: 'string' },
+      carry: { type: 'boolean' }, row: { type: 'string' }, domain: { type: 'string' }, log: { type: 'string' }, limit: { type: 'string' }, private: { type: 'boolean' }, fuel: { type: 'string' }, memory: { type: 'string' }, 'may-pay': { type: 'string' }, 'at-most': { type: 'string' },
       relay: { type: 'boolean' }, yes: { type: 'boolean' }, session: { type: 'string' }, topic: { type: 'string' }, store: { type: 'string', default: '.chronolog/tasks' }, help: { type: 'boolean', short: 'h' },
     },
   })
@@ -395,18 +412,20 @@ async function runEvery(args: string[], openSession?: OpenSession, signal?: Abor
   if (values['may-pay'] !== undefined || values['at-most'] !== undefined) throw new Error('TASK_ACTS_UNAVAILABLE: a task can\'t pay or act yet (--may-pay, --at-most). Nothing was sent')
   if (values.private) throw new Error('TASK_PRIVATE_UNAVAILABLE: a task can\'t be run on hidden data yet, since its input has to be dealt anew each time. Nothing was sent')
   const asking = when !== 'fetch' && when !== 'end'
-  if (when === undefined || what === undefined || !asking && (more.length > 0 || (['on', 'standby', 'in', 'for', 'grace', 'carry', 'fuel', 'memory', 'yes'] as const).some(name => values[name] !== undefined))) throw new Error(help)
+  if (when === undefined || what === undefined || !asking && (more.length > 0 || (['on', 'standby', 'in', 'for', 'grace', 'carry', 'fuel', 'memory', 'yes', ...ROW_OPTIONS] as const).some(name => values[name] !== undefined))) throw new Error(help)
   if (asking && values.on === undefined) throw new Error('RUN_ON_REQUIRED: say who runs it with --on <member>. Nothing was sent')
   if (values.out !== undefined && when !== 'fetch') throw new Error(help)
-  const everyMs = asking ? span(when, 'every') : 0
+  const changes = when === 'change'
+  if (changes !== (values.row !== undefined) || !changes && ROW_OPTIONS.some(name => values[name] !== undefined)) throw new Error('RUN_CLI_INVALID: --row says which row "every change" goes by, and --domain, --log and --limit belong to it. Nothing was sent')
+  const everyMs = asking && !changes ? span(when, 'every') : 0, row = changes ? rowNamed(values.row!) : null, limit = often(values.limit ?? '24/1d')
   const owner = await (await sessionOpener(values.session, openSession))?.()
   try {
     if (!owner?.app) throw new Error(SESSION_REQUIRED)
     if (values.relay && owner.path === undefined) throw new Error('RUN_RELAY_MISSING: this session goes through no relay (its openSession returns no "path"). Nothing was sent')
     if (owner.tasks === undefined) throw new Error('TASK_PROGRAM_MISSING: this session has no program for standing tasks (its openSession returns no "tasks"). Nothing was sent')
     await owner.app.caughtUp()
-    const [{ buildersDesk }, { tasksDesk }, { askFiles }, { askEvery, collectEvery, endEvery }] = await Promise.all([import('./builders-desk.ts'), import('./task-runner.ts'), import('./run-on.ts'), import('./every.ts')])
-    const builders = buildersDesk(owner.app, { report: reportProblem, ...(values.topic === undefined ? {} : { topic: values.topic }) }), desk = tasksDesk(builders, owner.tasks)
+    const [{ buildersDesk }, { tasksDesk, tasksProgram }, { askFiles }, { askEvery, collectEvery, endEvery }] = await Promise.all([import('./builders-desk.ts'), import('./task-runner.ts'), import('./run-on.ts'), import('./every.ts')])
+    const builders = buildersDesk(owner.app, { report: reportProblem, ...(values.topic === undefined ? {} : { topic: values.topic }) }), desk = tasksDesk(builders, tasksProgram(owner.app, owner.tasks))
     const tasks = askFiles(resolve(values.store))
     if (when === 'end') { await endEvery(desk, what); return { task: what, ended: true } }
     if (when === 'fetch') {
@@ -420,7 +439,8 @@ async function runEvery(args: string[], openSession?: OpenSession, signal?: Abor
       module: await readCommandBytes(what, 'RUN_PROGRAM_UNKNOWN'), args: [commandName(what), ...more],
       input: values.in === undefined ? new Uint8Array(0) : new Uint8Array(values.in === '-' ? (await import('node:fs')).readFileSync(0) : await readFile(values.in)),
     }, {
-      on: values.on!, standby: values.standby ?? [], everyMs, carry: values.carry === true, tasks, ...(signal === undefined ? {} : { signal }),
+      on: values.on!, standby: values.standby ?? [], carry: values.carry === true, tasks, ...(signal === undefined ? {} : { signal }),
+      when: row === null ? { everyMs } : { row: { log: values.log ?? owner.app.logId, domain: values.domain ?? '/', path: row }, ...limit },
       ...(values.for === undefined ? {} : { forMs: span(values.for, 'for') }), ...(values.grace === undefined ? {} : { graceMs: span(values.grace, 'grace') }),
       ...(values.fuel === undefined ? {} : { maxFuel: count(values.fuel, 'fuel') }), ...(values.memory === undefined ? {} : { maxMemoryBytes: megabytes(values.memory, 'memory') }),
       ...(owner.path === undefined ? {} : { path: owner.path }),
@@ -504,8 +524,8 @@ async function runServe(args: string[], openSession?: OpenSession, signal?: Abor
       const { secretKeys } = await serveKeys(journal, { renew: options.newKey })
       parts.push(serveRuns(desk, { ...given, newKey: false }))
       if (execute && owner.tasks !== undefined) {
-        const { runTasks, tasksDesk } = await import('./task-runner.ts')
-        parts.push(runTasks(tasksDesk(desk, owner.tasks), { ...given, secretKeys, slots: new RunSlots(options.parallel ?? 1) }))
+        const { runTasks, tasksDesk, tasksProgram } = await import('./task-runner.ts')
+        parts.push(runTasks(tasksDesk(desk, tasksProgram(owner.app, owner.tasks)), { ...given, secretKeys, slots: new RunSlots(options.parallel ?? 1) }))
       }
     }
     if (groups !== null && seats !== null) {

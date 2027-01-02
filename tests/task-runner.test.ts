@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Standing tasks over a log in memory and a clock that the test moves: what is run when, what stands in a beat, what its owner gets of it, and what a restart
-// and a lost answer change about that: nothing. That it holds in every order of events is the models' to show (tests/task-model.test.ts).
+// and a lost answer change about that: nothing.
+// That the program does as this log in memory is tests/task-program.test.ts's to show, and that it holds in every order of events the models' (tests/task-model.test.ts).
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { generateMlKemKeyPair } from '@chronolog/crypto'
+import { batchConfig } from '@chronolog/peer-session'
+import { Tree } from '@chronolog/peer-session/testing'
 import { casRef, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { bytesToHex, decodeCanonicalCbor, DEFAULT_DECODE_LIMITS, encodeCanonicalCbor, hexToBytes, sha256Sync, type CborValue } from '@chronolog/peer-session/canonical'
 import type { StandingTask } from '@chronolog/derivations/standing'
@@ -15,7 +18,7 @@ import { canonicalJson } from '../packages/wasm-os/src/internal/util.ts'
 import { printedBy, RunOnError } from '../packages/wasm-os/src/run-on.ts'
 import type { RunSandbox } from '../packages/wasm-os/src/run-sandbox.ts'
 import { runWork } from '../packages/wasm-os/src/run-work.ts'
-import { decodeBeat, encodeBeat, runTasks, tasksProgram, unfit, type DoneSlot, type OpenTask, type RunTasksOptions, type TaskMessage, type TasksDesk, type TasksState } from '../packages/wasm-os/src/task-runner.ts'
+import { decodeBeat, encodeBeat, runTasks, tasksProgram, unfit, type DoneSlot, type OpenTask, type RowNow, type RunTasksOptions, type TaskMessage, type TasksDesk, type TaskSlot, type TasksState } from '../packages/wasm-os/src/task-runner.ts'
 import { promptly } from './helpers.ts'
 import { present } from './present.ts'
 import { assemble, SHOUT } from './zk-fixture.ts'
@@ -25,6 +28,8 @@ const MINUTE = 60_000, HOUR = 60 * MINUTE, MAX_FUEL = 1_000_000
 const T0 = 500_000 * HOUR, PERIOD = 500_000
 /** A little after the full hour: the beat of the hour before is made by then. */
 const BEAT = 10_000
+/** A log whose rows tasks go by, and which every device here has open. */
+const OTHER = '11'.repeat(32)
 const seat = (byte: string) => ({ id: byte.repeat(32), keys: generateMlKemKeyPair() })
 const alice = seat('aa'), bob = seat('bb'), carol = seat('cc'), people = { alice, bob, carol }
 type Seat = typeof alice
@@ -51,23 +56,39 @@ function openLog(t: test.TestContext, answers: (message: TaskMessage) => void = 
   t.mock.timers.enable({ apis: ['Date'], now: T0 })
   const contents = new Map<string, Uint8Array>(), heard = new Set<() => void>(), entries: { by: string, operationId: string, message: TaskMessage }[] = [], problems: string[] = []
   const tasks: Record<string, OpenTask> = {}, beats: Record<string, Map<number, string>> = {}
-  /** How far the log is behind the clock. */
-  const log = { lagMs: 0 }
+  /** Up to when it is final: an entry closes the time up to itself, and otherwise nothing does unless somebody asks. `row`: what the row that tasks go by is in the newest signed state, and up to when that has everything. */
+  const log: { finalMs: number, deaf: boolean, readonly asked: number[], row: { readonly value: string, readonly atMs: number } | null } = { finalMs: T0, deaf: false, asked: [], row: null }
+  const slots: Record<string, TaskSlot[]> = {}
   const news = () => { for (const each of heard) each() }
   const desk = ({ id }: Seat): TasksDesk => ({
     id, logId: 'log', report: (what, error) => { problems.push(`${what}: ${String(error)}`) },
     content: ref => Promise.resolve(contents.get(ref) ?? null),
     store: bytes => { const ref = casRef(bytesToHex(sha256Sync(bytes))); contents.set(ref, bytes.slice()); return Promise.resolve(ref) },
-    state: () => Promise.resolve(structuredClone({ atMs: Date.now() - log.lagMs, beatMs: HOUR, tasks }) satisfies TasksState),
+    state: () => Promise.resolve(structuredClone({ atMs: log.finalMs, beatMs: HOUR, tasks }) satisfies TasksState),
     beat: (executor, period) => Promise.resolve(beats[executor]?.get(period) ?? null),
+    slot: (task, n) => Promise.resolve(slots[task]?.[n] ?? null),
+    row: () => Promise.resolve(log.row === null ? null : { value: log.row.value, shown: log.row as unknown as RowNow['shown'] }),
+    sees: each => each === OTHER,
+    close: atMs => {
+      log.asked.push(atMs)
+      if (!log.deaf && atMs <= Date.now()) { log.finalMs = Math.max(log.finalMs, atMs); news() }
+      return Promise.resolve()
+    },
     enter: (operationId, message, declared) => {
       for (const ref of declared) assert.ok(contents.has(ref), 'what an entry declares is there')
       entries.push({ by: id, operationId, message })
-      if ('begin' in message) tasks[taskOf(operationId)] = { task: message.begin.task, owner: id, beganMs: Date.now(), endedMs: null }
+      if ('begin' in message) tasks[taskOf(operationId)] = { task: message.begin.task, owner: id, beganMs: Date.now(), endedMs: null, row: 'row' in message.begin.task.when ? { slots: 0, seenMs: 0, value: null } : null }
       else if ('end' in message) {
         const open = tasks[message.end.task]
         if (open?.owner !== id) return Promise.reject(new RunEntryRefused('end', 'not_the_owner'))
         tasks[message.end.task] = { ...open, endedMs: Date.now() }
+      } else if ('change' in message) {
+        // As the program has it: the first value is what it starts from, and each other one after it a slot
+        const { task: of, shown } = message.change, open = present(tasks[of]), was = present(open.row), is = shown as unknown as NonNullable<typeof log.row>
+        if (open.endedMs !== null) return Promise.reject(new RunEntryRefused('change', 'over'))
+        if (is.atMs <= was.seenMs) return Promise.reject(new RunEntryRefused('change', 'shown'))
+        if (was.value !== null && was.value !== is.value) (slots[of] ??= []).push({ dueMs: is.atMs, fromMs: Date.now() })
+        tasks[of] = { ...open, row: { slots: slots[of]?.length ?? 0, seenMs: is.atMs, value: is.value } }
       } else {
         // As the program has it: in the next period alone, and once
         const { period, file } = message.beat, mine = beats[id] ??= new Map()
@@ -77,6 +98,7 @@ function openLog(t: test.TestContext, answers: (message: TaskMessage) => void = 
         if (mine.has(period)) return Promise.reject(new RunEntryRefused('beat', 'again'))
         mine.set(period, file)
       }
+      log.finalMs = Date.now()
       try { answers(message) } catch (error) { return Promise.reject(error as Error) }
       news()
       return Promise.resolve()
@@ -115,19 +137,22 @@ test('the program of the log is spoken to as it reads and answers', async t => {
     queryFinal: (_topic: string, { name, ask: asked }: { name: string, ask: Uint8Array }) => {
       const [table, ...keys] = name === 'tasks/all/1' ? ['all'] : decodeCanonicalCbor(asked, DEFAULT_DECODE_LIMITS) as [string, ...Uint8Array[]]
       const row = rows.get([table, ...keys.map(each => bytesToHex(each))].join('/'))
-      return Promise.resolve({ kind: 'final', value: row === undefined ? new Uint8Array(0) : encodeCanonicalCbor(row), cut: { throughMs: T0 + 9 } })
+      return Promise.resolve({ kind: 'final', value: row === undefined ? new Uint8Array(0) : encodeCanonicalCbor(row), cut: { throughMs: T0 + 9 }, binding: { config: batchConfig(encodeCanonicalCbor([BigInt(HOUR), 600_000n, []])) } })
     },
     submit: (submission: (typeof written)[number]) => { written.push(submission); return Promise.resolve({ stored: true, outcomes: [{ outcome: 'accepted' }] }) },
   } as unknown as Parameters<typeof tasksProgram>[0]
-  const program = tasksProgram(app, { beatMs: HOUR, rootOf: leaves => present(leaves[0]) })
-  assert.deepEqual(await program.state(), { atMs: T0 + 9, beatMs: HOUR, tasks: { [id]: { task, owner: alice.id, beganMs: T0, endedMs: T0 + 7 } } })
+  const program = tasksProgram(app)
+  assert.deepEqual(await program.state(), { atMs: T0 + 9, beatMs: HOUR, tasks: { [id]: { task, owner: alice.id, beganMs: T0, endedMs: T0 + 7, row: null } } })
   // The place of a period is used again after 256 of them
   assert.deepEqual([await program.beat(bob.id, PERIOD), await program.beat(bob.id, PERIOD + 256), await program.beat(carol.id, PERIOD)], [file, null, null])
   await program.enter('1', { begin: { task } }, [])
   await program.enter('2', { beat: { period: PERIOD, leaves: [key], file } }, [file])
   await program.enter('3', { end: { task: id } }, [])
-  assert.deepEqual(written.map(({ updates: [update] }) => decodeCanonicalCbor(present(update).input as Uint8Array, DEFAULT_DECODE_LIMITS)), [['begin', json], ['beat', BigInt(PERIOD), 1n, key, hexToBytes('5a'.repeat(32))], ['end', key]])
+  // No log is open here, so this works only because the runner loaded the state tree for the beat
+  const tree = Tree.of([key])
+  assert.deepEqual(written.map(({ updates: [update] }) => decodeCanonicalCbor(present(update).input as Uint8Array, DEFAULT_DECODE_LIMITS)), [['begin', json], ['beat', BigInt(PERIOD), 1n, tree.root, hexToBytes('5a'.repeat(32))], ['end', key]])
   assert.equal(written[1]?.content?.length, 1)
+  tree.release()
 })
 
 /** In this process, in place of the sandbox, and counted. */
@@ -162,8 +187,8 @@ const builders = (log: Log): BuildersDesk => {
     app: { id: alice.id, members: () => Object.entries(people).map(([accountId, { id }]) => ({ accountId, principalHex: id })) },
   } as unknown as BuildersDesk
 }
-const ask = (log: Log, tasks: MemoryBytesStore, { module = COUNT, input = '', ...more }: Partial<EveryOptions> & { module?: Uint8Array, input?: string } = {}) =>
-  askEvery(builders(log), log.desk(alice), { module, args: ['program'], input: new TextEncoder().encode(input) }, { on: 'bob', everyMs: 30 * MINUTE, firstMs: T0 + MINUTE, tasks, confirm: () => true, ...more })
+const ask = (log: Log, tasks: MemoryBytesStore, { module = COUNT, input = '', everyMs = 30 * MINUTE, firstMs = T0 + MINUTE, ...more }: Partial<EveryOptions> & { module?: Uint8Array, input?: string, everyMs?: number, firstMs?: number } = {}) =>
+  askEvery(builders(log), log.desk(alice), { module, args: ['program'], input: new TextEncoder().encode(input) }, { on: 'bob', when: { everyMs, firstMs }, tasks, confirm: () => true, ...more })
 const printed = async ({ output }: DoneSlot) => new TextDecoder().decode(present(await printedBy(output)).stdout)
 const printedAll = async (done: readonly DoneSlot[]) => await Promise.all(done.map(printed))
 
@@ -252,12 +277,14 @@ test('a standby steps in once the one before it is silent, and not before the lo
   const id = await ask(log, tasks, { standby: ['carol'], everyMs: day })
   serving(t, log, carol, { sandbox })
   for (const at of [T0 + MINUTE, T0 + HOUR + BEAT, steps - 1]) { log.to(at); await quiet() }
-  log.log.lagMs = MINUTE
+  assert.deepEqual(log.log.asked, [], 'nobody is asked for a time that is still to come')
+  log.log.deaf = true
   log.to(steps)
+  await until('nobody writes here, so carol asks for the time', () => log.log.asked.length > 0)
   await quiet()
-  assert.equal(sandbox.runs, 0, 'bob may have said something that isn’t final yet')
-  log.log.lagMs = 0
-  log.to(steps)
+  assert.deepEqual([log.log.asked, sandbox.runs], [[steps], 0], 'bob may have said something that isn’t final yet')
+  log.log.deaf = false
+  log.to(steps + MINUTE)
   await until('carol runs it', () => sandbox.runs === 1)
   log.to(T0 + 2 * HOUR + BEAT)
   await until('and says so', () => log.beats(carol).length === 1)
@@ -324,6 +351,67 @@ test('what was missed is not made up for: of each task the newest slot is run', 
   assert.deepEqual((await collectEvery(log.desk(alice), id, { tasks })).done.map(({ n }) => n), [5])
 })
 
+test('the slot that is due as the task begins is none of it', { timeout: 60_000 }, async t => {
+  const log = openLog(t), tasks = new MemoryBytesStore(), sandbox = here(), id = await ask(log, tasks, { firstMs: T0 })
+  serving(t, log, bob, { sandbox })
+  log.to(T0 + MINUTE)
+  await quiet()
+  assert.equal(sandbox.runs, 0)
+  log.to(T0 + 30 * MINUTE)
+  await until('the next one is run', () => sandbox.runs === 1)
+  log.to(T0 + HOUR + BEAT)
+  await until('the beat', () => log.beats(bob).length === 1)
+  assert.deepEqual((await collectEvery(log.desk(alice), id, { tasks })).done.map(({ n }) => n), [1])
+})
+
+const onRow = (log: Log, tasks: MemoryBytesStore, more: Parameters<typeof ask>[2] = {}) =>
+  ask(log, tasks, { module: SHOUT, input: 'hello', when: { row: { log: OTHER, domain: '/', path: ['topic', 'prices', 'tea'] }, atMost: 5, perMs: HOUR }, ...more })
+const changesOf = (log: Log) => log.entries.flatMap(({ by, message }) => 'change' in message ? [by] : [])
+
+test('a task that goes by a row is run when its signed value is another, and not when the same is signed again', { timeout: 60_000 }, async t => {
+  const log = openLog(t), tasks = new MemoryBytesStore(), sandbox = here(), id = await onRow(log, tasks)
+  serving(t, log, bob, { sandbox })
+  await quiet()
+  assert.deepEqual(changesOf(log), [], 'nothing is signed yet')
+  log.log.row = { value: 'a', atMs: T0 + MINUTE }
+  log.to(T0 + 2 * MINUTE)
+  await until('what it starts from is shown', () => changesOf(log).length === 1)
+  log.log.row = { value: 'a', atMs: T0 + 3 * MINUTE }
+  log.to(T0 + 4 * MINUTE)
+  await quiet()
+  assert.deepEqual([changesOf(log).length, sandbox.runs], [1, 0])
+  log.log.row = { value: 'b', atMs: T0 + 5 * MINUTE }
+  log.to(T0 + 7 * MINUTE)
+  await until('the change is run', () => sandbox.runs === 1)
+  log.to(T0 + HOUR + BEAT)
+  await until('the beat', () => log.beats(bob).length === 1)
+  const { done } = await collectEvery(log.desk(alice), id, { tasks })
+  assert.deepEqual([done.map(({ n, due, by }) => [n, due - T0, by]), await printedAll(done)], [[[0, 5 * MINUTE, bob.id]], ['HELLO']])
+  assert.deepEqual(log.problems, [])
+
+  await endEvery(log.desk(alice), id)
+  log.log.row = { value: 'c', atMs: T0 + HOUR + MINUTE }
+  log.to(T0 + HOUR + 5 * MINUTE)
+  await quiet()
+  assert.deepEqual([changesOf(log).length, sandbox.runs], [2, 1], 'an ended task is left alone')
+})
+
+test('a standby shows a change only if the one before it has not', { timeout: 60_000 }, async t => {
+  const log = openLog(t), tasks = new MemoryBytesStore()
+  await onRow(log, tasks, { standby: ['carol'] })
+  log.log.row = { value: 'a', atMs: T0 }
+  const end = serving(t, log, bob)
+  serving(t, log, carol)
+  await until('bob shows it', () => changesOf(log).length === 1)
+  await end()
+  log.log.row = { value: 'b', atMs: T0 + MINUTE }
+  for (const minutes of [2, 30, 61]) { log.to(T0 + minutes * MINUTE); await quiet() }
+  assert.deepEqual(changesOf(log), [bob.id], 'carol saw it after two minutes, and waits for an hour')
+  log.to(T0 + 62 * MINUTE)
+  await until('carol shows it', () => changesOf(log).length === 2)
+  assert.deepEqual(changesOf(log), [bob.id, carol.id])
+})
+
 test('a slot that fails is tried three times, and the others of its period are said without it', { timeout: 60_000 }, async t => {
   const log = openLog(t), tasks = new MemoryBytesStore()
   await ask(log, tasks, { everyMs: 24 * HOUR })
@@ -352,11 +440,13 @@ test('nothing is due after a task was ended, and only its owner ends it', { time
 
 test('a task that can’t be done whole is not begun', async t => {
   const log = openLog(t), id = await ask(log, new MemoryBytesStore()), open = present(log.tasks[id])
-  const row = { log: '11'.repeat(32), domain: '/bank', path: ['ann'] }, other = (change: Partial<StandingTask>): OpenTask => ({ ...open, task: { ...open.task, ...change } })
-  assert.equal(unfit(open, {}, MAX_FUEL), null)
+  const row = { log: OTHER, domain: '/bank', path: ['ann'] }, seen = { sees: () => true }, unseen = { sees: () => false }, changes = { when: { row, atMost: 1, per: HOUR } }, other = (change: Partial<StandingTask>): OpenTask => ({ ...open, task: { ...open.task, ...change } })
+  assert.equal(unfit(open, unseen, MAX_FUEL), null)
+  assert.equal(unfit(other(changes), seen, MAX_FUEL), null)
+  assert.match(String(unfit(other(changes), unseen, MAX_FUEL)), /isn't open here/u)
   for (const change of [
-    { when: { row, atMost: 1, per: HOUR } }, { reads: [row] }, { fetch: ['prices'] }, { act: { most: 1, waitMs: 0, lateMs: 1 } }, { maxFuel: MAX_FUEL + 1 }, { untilMs: T0 + 400 * 24 * HOUR },
-  ]) assert.notEqual(unfit(other(change), {}, MAX_FUEL), null, JSON.stringify(change))
+    { reads: [row] }, { fetch: ['prices'] }, { act: { most: 1, waitMs: 0, lateMs: 1 } }, { maxFuel: MAX_FUEL + 1 }, { untilMs: T0 + 400 * 24 * HOUR },
+  ]) assert.notEqual(unfit(other(change), seen, MAX_FUEL), null, JSON.stringify(change))
 })
 
 test('the file of a beat says nothing of the length or the order of what is in it', () => {
@@ -383,7 +473,7 @@ test('whoever asks is told who will read it, and without their yes nothing is se
 })
 
 test('what can’t be asked for is refused, and nothing is sent', async t => {
-  const log = openLog(t), tasks = new MemoryBytesStore(), refused = async (code: string, more: Partial<EveryOptions>) => {
+  const log = openLog(t), tasks = new MemoryBytesStore(), refused = async (code: string, more: NonNullable<Parameters<typeof ask>[2]>) => {
     await assert.rejects(ask(log, tasks, more), (error: unknown) => error instanceof RunOnError && error.code === code, code)
   }
   await refused('RUN_EXECUTOR_UNKNOWN', { on: 'dave' })
@@ -391,6 +481,7 @@ test('what can’t be asked for is refused, and nothing is sent', async t => {
   await refused('TASK_SEATS_INVALID', { standby: ['bob'] })
   await refused('TASK_SEATS_INVALID', { standby: ['carol', 'carol', 'carol', 'carol'] })
   await refused('TASK_TIME_INVALID', { everyMs: MINUTE - 1 })
+  await refused('TASK_TIME_INVALID', { when: { row: { log: OTHER, domain: '/', path: ['x'] }, atMost: 0, perMs: HOUR } })
   await refused('TASK_TIME_INVALID', { forMs: 400 * 24 * HOUR })
   await refused('TASK_TIME_INVALID', { standby: ['carol'], graceMs: HOUR - 1 })
   await refused('RUN_FUEL_OVER', { maxFuel: MAX_FUEL + 1 })
@@ -401,7 +492,7 @@ test('a task that the log refuses leaves no key behind', async t => {
   const log = openLog(t), tasks = new MemoryBytesStore(), desk = log.desk(alice), kept: string[] = []
   const journal = { get: (key: string) => tasks.get(key), put: (key: string, bytes: Uint8Array) => { kept.push(key); return tasks.put(key, bytes) }, delete: (key: string) => tasks.delete(key) }
   await assert.rejects(askEvery(builders(log), { ...desk, enter: () => Promise.reject(new RunEntryRefused('begin', 'too_many')) }, { module: SHOUT, args: ['shout'], input: new Uint8Array(0) },
-    { on: 'bob', everyMs: HOUR, tasks: journal, confirm: () => true }), { code: 'TASK_REFUSED' })
+    { on: 'bob', when: { everyMs: HOUR }, tasks: journal, confirm: () => true }), { code: 'TASK_REFUSED' })
   assert.equal(kept.length, 1)
   assert.equal(await tasks.get(present(kept[0])), null)
 })
@@ -409,6 +500,10 @@ test('a task that the log refuses leaves no key behind', async t => {
 test('the command refuses what it can’t do in place of leaving it out', async () => {
   await assert.rejects(runCli(['every', '1h', 'x.wasm', '--on', 'bob', '--may-pay', 'shop']), /TASK_ACTS_UNAVAILABLE/u)
   await assert.rejects(runCli(['every', '1h', 'x.wasm']), /RUN_ON_REQUIRED/u)
+  await assert.rejects(runCli(['every', 'change', 'x.wasm', '--on', 'bob']), /--row says which row/u)
+  await assert.rejects(runCli(['every', '1h', 'x.wasm', '--on', 'bob', '--row', '["a"]']), /--row says which row/u)
+  await assert.rejects(runCli(['every', 'change', 'x.wasm', '--on', 'bob', '--row', 'topic/prices']), /--row must be a path/u)
+  await assert.rejects(runCli(['every', 'change', 'x.wasm', '--on', 'bob', '--row', '["a"]', '--limit', '0/1d']), /--limit must be/u)
   await assert.rejects(runCli(['every', 'sometimes', 'x.wasm', '--on', 'bob']), /RUN_CLI_INVALID/u)
   await assert.rejects(runCli(['every', '1h', 'x.wasm', '--on', 'bob'], { openSession: () => ({ app: {} as never }) }), /TASK_PROGRAM_MISSING/u)
 })

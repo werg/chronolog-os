@@ -1,6 +1,6 @@
 {
   "name": "@chronolog/wasm-os",
-  "version": "0.27.0",
+  "version": "0.27.1",
   "type": "module",
   "sideEffects": false,
   "license": "MIT",

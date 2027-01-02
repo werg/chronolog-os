@@ -4,8 +4,10 @@
 
 import { decodeCanonicalCbor, DEFAULT_DECODE_LIMITS, encodeCanonicalCbor, hexToBytes, type CborValue } from '@chronolog/peer-session/canonical'
 import { parseCasRef } from '@chronolog/peer-session/kernel'
+import type { BatchBindingConfig } from '@chronolog/peer-session'
 import { RunEntryRefused, type BuildersDesk } from './builders-desk.ts'
 import { write } from './operation.ts'
+import type { OsSubmission } from './shapes.ts'
 
 export type BatchApp = Pick<BuildersDesk['app'], 'queryFinal'> & Parameters<typeof write>[0]
 
@@ -14,19 +16,19 @@ export interface BatchTopic {
   ids(): Promise<{ readonly ids: readonly Uint8Array[], readonly atMs: number } | null>
   /** A row, with the time up to which it is final. Null where there is none, or nothing is final. */
   row(table: string, ...keys: readonly Uint8Array[]): Promise<{ readonly value: CborValue, readonly atMs: number } | null>
-  /** What the program goes by, as it was bound, where it says so. Null while nothing is final. */
+  /** The program's config, as it is bound now. Null while nothing is final. */
   config(): Promise<CborValue | null>
-  /** Enters a list, which declares `contents`. The same id again is the same entry. Throws `RunEntryRefused`. */
-  enter(operationId: string, entry: readonly [string, ...CborValue[]], contents?: readonly string[]): Promise<void>
+  /** Enters a list, which declares `contents` and shows rows. The same id again is the same entry. Throws `RunEntryRefused`. */
+  enter(operationId: string, entry: readonly [string, ...CborValue[]], contents?: readonly string[], shown?: OsSubmission['shown']): Promise<void>
 }
 
 /** `name` is what the program calls itself in its queries. */
 export function batchTopic(app: BatchApp, topic: string, name: string): BatchTopic {
-  const ask = async (query: string, asked: CborValue): Promise<{ readonly value: Uint8Array, readonly atMs: number } | null> => {
-    const answer = await app.queryFinal(topic, { name: `${name}/${query}/1`, ask: encodeCanonicalCbor(asked) }) as { readonly kind: 'final', readonly value: unknown, readonly cut: { readonly throughMs: number } } | { readonly kind: 'pending' }
+  const ask = async (query: string, asked: CborValue): Promise<{ readonly value: Uint8Array, readonly atMs: number, readonly config: unknown } | null> => {
+    const answer = await app.queryFinal(topic, { name: `${name}/${query}/1`, ask: encodeCanonicalCbor(asked) })
     if (answer.kind !== 'final') return null
     if (!(answer.value instanceof Uint8Array)) throw new Error(`BATCH_PROGRAM_OTHER: "${topic}" doesn't answer as the program "${name}"`)
-    return { value: answer.value, atMs: answer.cut.throughMs }
+    return { value: answer.value, atMs: answer.cut.throughMs, config: answer.binding.config }
   }
   const decode = (bytes: Uint8Array) => decodeCanonicalCbor(bytes, DEFAULT_DECODE_LIMITS)
   return {
@@ -39,12 +41,12 @@ export function batchTopic(app: BatchApp, topic: string, name: string): BatchTop
       return found === null || found.value.length === 0 ? null : { value: decode(found.value), atMs: found.atMs }
     },
     async config() {
-      const found = await ask('config', null)
-      return found === null ? null : decode(found.value)
+      const found = await ask('all', null)
+      return found === null ? null : decode(hexToBytes((found.config as BatchBindingConfig).program))
     },
-    async enter(operationId, entry, contents = []) {
+    async enter(operationId, entry, contents = [], shown) {
       const { accepted, reason } = await write(app, {
-        operationId, updates: [{ topic, command: 'entry', input: encodeCanonicalCbor([...entry]) }], ...(contents.length === 0 ? {} : { content: contents.map(parseCasRef) }),
+        operationId, updates: [{ topic, command: 'entry', input: encodeCanonicalCbor([...entry]) }], ...(contents.length === 0 ? {} : { content: contents.map(parseCasRef) }), ...(shown === undefined ? {} : { shown }),
       })
       if (!accepted) throw new RunEntryRefused(entry[0], String(reason))
     },

@@ -57,9 +57,9 @@ function models(model: string, least: number, controls: readonly Control[]) {
   }
 }
 /** What comes to pass at some time, and is no invariant. */
-const LIVELY = ['aComes', 'cComes']
+const LIVELY = ['aComes', 'cComes', 'isShown', 'isRun']
 
-const RUNNER = 'verification/tla/TaskRunner.tla.ts', TIMER = 'verification/tla/TaskRunnerTimer.tla.ts'
+const RUNNER = 'verification/tla/TaskRunner.tla.ts', TIMER = 'verification/tla/TaskRunnerTimer.tla.ts', ROW = 'verification/tla/TaskRunnerRow.tla.ts', QUIET = 'verification/tla/TaskRunnerQuiet.tla.ts'
 
 models(RUNNER, 1_000, [
   { name: 'a slot is run whose beat is made', breaks: 'notAgain', from: "  if (s.closed) return 'leave'\n", to: '' },
@@ -83,4 +83,19 @@ models(TIMER, 500, [
   { name: 'a look takes no rest', breaks: 'neverSpins', from: 'Math.max(due, restsUntil)', to: 'due' },
   { name: 'rests do not grow', breaks: 'seldom', from: 'least * 2 ** vain)', to: 'least)' },
   { name: 'rests have no end', breaks: 'again', from: 'Math.min(most, least * 2 ** vain)', to: 'least * 2 ** vain' },
+])
+
+models(ROW, 200, [
+  { name: 'an ended task is still looked after', breaks: 'notAfterEnd', from: "  if (r.over) return 'leave'\n", to: '' },
+  { name: 'nobody asks whether anything is new', breaks: 'onlyNews', from: "  if (r.noticed === null) return 'leave'\n", to: "  if (r.noticed === null) return 'show'\n" },
+  { name: 'a standby does not wait', breaks: 'oneShows', from: "  if (r.now < r.noticed + r.seat * r.graceMs) return 'wait'\n", to: '' },
+  { name: 'what was shown stays noticed', breaks: 'onlyNews', from: 'was ?? now : null', to: 'was ?? now : was' },
+  { name: 'each look begins to wait anew', breaks: 'isShown', from: 'was ?? now : null', to: 'now : null' },
+  { name: 'the next change counts from the one before', breaks: 'oneShows', from: 'moved ? now : was ?? now', to: 'was ?? now' },
+])
+
+models(QUIET, 20, [
+  { name: 'a standby goes by its own clock', breaks: 'notNeedless', from: 'seat === 0 ? now : Math.min(now, final)', to: 'now' },
+  { name: 'nobody is asked to close the log', breaks: 'isRun', from: 'boolean => now >= begins', to: 'boolean => now < 0' },
+  { name: 'they are asked before it has passed', breaks: 'askedInTime', from: 'boolean => now >= begins', to: 'boolean => now >= 0' },
 ])

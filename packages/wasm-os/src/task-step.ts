@@ -35,7 +35,7 @@ export const goesOnUntil = (beginsMs: number, nextMs: number | null, period: num
 // --- One slot ----------------------------------------------------------------------------------------
 
 export interface SlotSeen {
-  /** For a standby the time up to which the log is final, if that is earlier: only then it knows that no beat is there. */
+  /** What this seat goes by as the time (`knownAt`). */
   readonly now: number
   /** From when on it is this seat's. */
   readonly begins: number
@@ -50,6 +50,11 @@ export interface SlotSeen {
   /** How often it failed here. */
   readonly tries: number
 }
+
+/** What a seat goes by as the time. A standby by the time up to which the log is final, if that is earlier: only then it knows that no beat is there. */
+export const knownAt = (seat: number, now: number, final: number): number => seat === 0 ? now : Math.min(now, final)
+/** Whether a seat that waits for its slot asks those who vote to close the log up to then. Where nobody writes they don't do so by themselves, and a standby would wait for ever. */
+export const asksFinal = (now: number, begins: number): boolean => now >= begins
 
 /** `run` as long as it is to be done, also while it is being done. */
 export function slotDoes(s: SlotSeen): 'wait' | 'run' | 'leave' {
@@ -92,6 +97,28 @@ export function beatDoes(b: BeatSeen): 'wait' | 'make' | 'say' | 'over' {
   if (b.open > 0) return 'wait'
   if (b.kept === 0) return 'over'
   return 'make'
+}
+
+// --- A row that a task goes by ---------------------------------------------------------------------------
+
+/** Since when this device has seen that the row's signed value isn't the one that the log goes by. Null while it is. `moved`: the log was shown one since the last look, so this is another change. */
+export const noticedAt = (was: number | null, differs: boolean, moved: boolean, now: number): number | null => differs ? moved ? now : was ?? now : null
+
+export interface RowSeen {
+  readonly now: number
+  /** `noticedAt`. */
+  readonly noticed: number | null
+  readonly seat: number
+  readonly graceMs: number
+  /** The task has ended. */
+  readonly over: boolean
+}
+/** Whether a seat shows the log that the row has changed: one after the other, so that one entry does as long as all are there. */
+export function rowDoes(r: RowSeen): 'wait' | 'show' | 'leave' {
+  if (r.over) return 'leave'
+  if (r.noticed === null) return 'leave'
+  if (r.now < r.noticed + r.seat * r.graceMs) return 'wait'
+  return 'show'
 }
 
 // --- The next look -------------------------------------------------------------------------------------
