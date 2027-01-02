@@ -121,6 +121,29 @@ export function rowDoes(r: RowSeen): 'wait' | 'show' | 'leave' {
   return 'show'
 }
 
+// --- What a run asks of the outside ------------------------------------------------------------------------
+
+/** One request of a run that has no answer on disk yet. */
+export interface AskSeen {
+  /** This device was about to send it before, and doesn't know what came of it. */
+  readonly sent: boolean
+  /** To send it twice does no harm: it only reads. */
+  readonly safe: boolean
+  /** How often this run has asked the same before, and how often it may. */
+  readonly before: number
+  readonly most: number
+  /** How often this device has sent something to that site today, and how often it does so at most. */
+  readonly today: number
+  readonly perDay: number
+}
+/** `send`: counted and marked on disk first. `unknown`: the program is told that it may have been sent, since a second one could be paid for twice. */
+export function askDoes(a: AskSeen): 'send' | 'deny' | 'unknown' {
+  if (a.sent && !a.safe) return 'unknown'
+  if (a.before >= a.most) return 'deny'
+  if (a.today >= a.perDay) return 'deny'
+  return 'send'
+}
+
 // --- The next look -------------------------------------------------------------------------------------
 
 /** What is due first. Null is nothing. */

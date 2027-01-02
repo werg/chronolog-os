@@ -59,7 +59,7 @@ function models(model: string, least: number, controls: readonly Control[]) {
 /** What comes to pass at some time, and is no invariant. */
 const LIVELY = ['aComes', 'cComes', 'isShown', 'isRun']
 
-const RUNNER = 'verification/tla/TaskRunner.tla.ts', TIMER = 'verification/tla/TaskRunnerTimer.tla.ts', ROW = 'verification/tla/TaskRunnerRow.tla.ts', QUIET = 'verification/tla/TaskRunnerQuiet.tla.ts'
+const RUNNER = 'verification/tla/TaskRunner.tla.ts', TIMER = 'verification/tla/TaskRunnerTimer.tla.ts', ROW = 'verification/tla/TaskRunnerRow.tla.ts', QUIET = 'verification/tla/TaskRunnerQuiet.tla.ts', ASK = 'verification/tla/TaskRunnerAsk.tla.ts'
 
 models(RUNNER, 1_000, [
   { name: 'a slot is run whose beat is made', breaks: 'notAgain', from: "  if (s.closed) return 'leave'\n", to: '' },
@@ -98,4 +98,13 @@ models(QUIET, 20, [
   { name: 'a standby goes by its own clock', breaks: 'notNeedless', from: 'seat === 0 ? now : Math.min(now, final)', to: 'now' },
   { name: 'nobody is asked to close the log', breaks: 'isRun', from: 'boolean => now >= begins', to: 'boolean => now < 0' },
   { name: 'they are asked before it has passed', breaks: 'askedInTime', from: 'boolean => now >= begins', to: 'boolean => now >= 0' },
+])
+
+models(ASK, 20, [
+  { name: 'what may have been sent is sent again', breaks: 'paidOnce', from: "  if (a.sent && !a.safe) return 'unknown'\n", to: '' },
+  { name: 'nobody counts what a run asks', breaks: 'withinTask', from: "  if (a.before >= a.most) return 'deny'\n", to: '' },
+  { name: 'nobody counts what a day had', breaks: 'withinDay', from: "  if (a.today >= a.perDay) return 'deny'\n", to: '' },
+  // Rules of the runner and not of a function: what goes out is marked and counted on disk before
+  { name: 'a request is not marked before it goes out', breaks: 'paidOnce', in: ASK, from: '    marked[ask] = true\n', to: '' },
+  { name: 'a request is not counted before it goes out', breaks: 'withinDay', in: ASK, from: '    counted += 1\n', to: '' },
 ])

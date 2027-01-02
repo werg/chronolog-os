@@ -10,7 +10,7 @@ chronolog every end <task id> --session host.mjs
 chronolog serve --executor --session host.mjs                                                    # bob and carol: runs tasks beside single runs
 ```
 
-It goes on for 30 days unless `--for` says otherwise, a year at most. `--carry` lets each run go on from the one before.
+It goes on for 30 days unless `--for` says otherwise, a year at most. `--carry` lets each run go on from the one before. With `--ask` it can ask a model or another service: [MODEL_RECEIPTS.md](MODEL_RECEIPTS.md) says who sees that and what it can cost.
 
 ## Who can read it
 
@@ -57,9 +57,9 @@ Time goes in periods, an hour each unless the log's program is set up otherwise.
 
 ## What is kept on disk
 
-The owner's device keeps the key of each task in `.chronolog/tasks`. Without it nobody there can read what comes back. `serve` keeps in its store the keys of the tasks it serves, results that wait for their beat, and beats that aren't final in the log. Each is on disk before the next step is taken. So after a crash nothing that was kept is run again, and a beat is said again with the same bytes. One `serve` to a store: two could say two things of one slot.
+The owner's device keeps the key of each task in `.chronolog/tasks`. Without it nobody there can read what comes back. `serve` keeps in its store the keys of the tasks it serves, what a run has asked outside and got, results that wait for their beat, and beats that aren't final in the log. Each is on disk before the next step is taken. So after a crash nothing that was kept is run again, and a beat is said again with the same bytes. One `serve` to a store: two could say two things of one slot.
 
-What is done next, and when to look again, is decided by the functions in `packages/wasm-os/src/task-step.ts`. Four models run these very functions in every order of events up to a bound: one seat with crashes and lost entries, its timer, a standby in a log in which nobody writes, and two seats that watch a row (`verification/tla/TaskRunner*.tla.ts`, `tests/task-model.test.ts`). The models know nothing of what a beat's file says or how the disk works. `tests/task-runner.test.ts` is about that, over a log in memory, and `tests/task-program.test.ts` runs it with Chronolog's program in a real log.
+What is done next, and when to look again, is decided by the functions in `packages/wasm-os/src/task-step.ts`. Five models run these very functions in every order of events up to a bound: one seat with crashes and lost entries, its timer, a standby in a log in which nobody writes, two seats that watch a row, and a run that asks the outside (`verification/tla/TaskRunner*.tla.ts`, `tests/task-model.test.ts`). The models know nothing of what a beat's file says or how the disk works. `tests/task-runner.test.ts` is about that, over a log in memory, and `tests/task-program.test.ts` runs it with Chronolog's program in a real log.
 
 ## The session
 
@@ -69,7 +69,7 @@ What is done next, and when to look again, is decided by the functions in `packa
 return { app, tasks: {}, close: () => app.close() }
 ```
 
-`tasks` can name the `topic`, if that isn't called `tasks`, and `logs`: open sessions of other logs whose rows tasks go by. How long a period is stands in the program's config. Without `tasks` the command `every` refuses, and `serve` runs single runs only.
+`tasks` can name the `topic`, if that isn't called `tasks`, `logs`: open sessions of other logs whose rows tasks go by, and `outside`: what tasks that run here may ask ([MODEL_RECEIPTS.md](MODEL_RECEIPTS.md)). How long a period is stands in the program's config. Without `tasks` the command `every` refuses, and `serve` runs single runs only.
 
 ## The file of a beat
 
@@ -84,5 +84,5 @@ So its owner finds an output by the slot's salt, and the length isn't told to ot
 ## What it doesn't do yet
 
 - Pay or act: `--may-pay` and `--at-most` are refused.
-- Give a run rows as they stood when it was due, or ask the network. `serve` leaves such tasks alone and says so once.
+- Give a run rows as they stood when it was due. `serve` leaves such tasks alone and says so once.
 - Question an executor about a slot that is missing (the program's `question` and `answer`).

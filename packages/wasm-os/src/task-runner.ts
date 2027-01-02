@@ -12,13 +12,13 @@
 
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
-  MAX_RUN_CONTENT_BYTES, openOutput, RunFormatError, runSalt, saidOf, sealOutput, unitsOf, type RunOutput, type RunRefusal, type RunWork,
+  MAX_RUN_CONTENT_BYTES, openOutput, RunFormatError, runSalt, saidOf, sealOutput, unitsOf, type RunNode, type RunOutput, type RunRefusal, type RunWork,
 } from '@chronolog/derivations/runs'
 import { preloadStateTree, signHostRequest } from '@chronolog/peer-session'
 import { bytesToHex, encodeCanonicalCbor, equalBytes, hexToBytes, sha256Sync, type CborValue } from '@chronolog/peer-session/canonical'
-import { casRef, ContentAddressedStore, MemoryBytesStore, parseCasRef, putBlobDag, putPackageDag, readBlobDag, type JsonValue } from '@chronolog/peer-session/kernel'
+import { ContentAddressedStore, MemoryBytesStore, parseCasRef, putBlobDag, putPackageDag, readBlobDag, type JsonValue } from '@chronolog/peer-session/kernel'
 import {
-  freshOf, leafOf, MAX_TASK_MS, noAct, openTaskWork, openTaskWorkWith, readTask, recordOf, seatsOf, TASK_FORMAT, TaskFormatError, taskSlotKey, taskWorkKey,
+  freshOf, leafOf, MAX_SLOT_RECEIPTS, MAX_TASK_MS, noAct, openTaskWork, openTaskWorkWith, readTask, recordOf, seatsOf, TASK_FORMAT, TaskFormatError, taskSlotKey, taskWorkKey,
   u64be, type SlotInput, type SlotRow, type StandingTask, type TaskRow,
 } from '@chronolog/derivations/standing'
 import { base64ToBytes, bytesToBase64 } from './base64.ts'
@@ -26,12 +26,16 @@ import { batchTopic, hashOfRef, type BatchApp } from './batch-topic.ts'
 import { RunEntryRefused, type BuildersDesk } from './builders-desk.ts'
 import { RunSlots, type RunJournal } from './executor.ts'
 import { canonicalJson, concatBytes } from './internal/util.ts'
+import { answerOf, NOTHING_ASKED, putReceipts, receiptOf, receiptsIn, refOf, withReceipts, type Answered, type Asked, type AskedList } from './outside-receipt.ts'
 import { LEAF_COMMAND_FUEL } from './program-limits.ts'
+import { devicesOf } from './run-on.ts'
 import { outputRootOf, putBundleContent, readRunRecord, resultOfRun, runIdOf, type RunBundle } from './run-record.ts'
 import { runSandbox, type RunSandbox } from './run-sandbox.ts'
 import { workOfRecord } from './run-work.ts'
-import type { OsSubmission, Session } from './shapes.ts'
-import { asksFinal, beatDoes, endOf, goesOnUntil, keeps, knownAt, noticedAt, periodOf, restAfter, rowDoes, slotDoes, sooner, stepsInAt, TASK_TRIES, wakeAt } from './task-step.ts'
+import type { AskedRequest, OsSubmission, Session } from './shapes.ts'
+import { askOutside, checkOutside, MAX_ANSWERS_BYTES, namedRequest, notAllowed, requestsOf, type TaskOutside, type TaskRequests } from './task-requests.ts'
+import { askDoes, asksFinal, beatDoes, endOf, goesOnUntil, keeps, knownAt, noticedAt, periodOf, restAfter, rowDoes, slotDoes, sooner, stepsInAt, TASK_TRIES, wakeAt } from './task-step.ts'
+import type { HeaderList } from './vault.ts'
 
 // --- The log's side ----------------------------------------------------------------------------------
 
@@ -93,10 +97,12 @@ export interface TaskRowRead { readonly root: string, readonly value: Uint8Array
 export interface TasksDesk extends TasksProgram, Pick<BuildersDesk, 'content' | 'store' | 'passes' | 'report'> {
   readonly id: string
   readonly logId: string
+  /** The key ids of an account of the log, or of the device with this id. */
+  devices(name: string): readonly string[]
 }
 /** The contents, the news and the member are those of the log on which runs are asked for. */
 export const tasksDesk = ({ app, content, store, passes, report }: BuildersDesk, program: TasksProgram): TasksDesk => ({
-  id: app.id, logId: app.logId, content, store, passes, report,
+  id: app.id, logId: app.logId, content, store, passes, report, devices: name => devicesOf(app, name),
   state: () => program.state(), beat: (seat, period) => program.beat(seat, period), slot: (task, n) => program.slot(task, n), row: row => program.row(row), sees: log => program.sees(log), close: atMs => program.close(atMs), enter: (id, message, contents) => program.enter(id, message, contents),
   ...(program.rows === undefined ? {} : { rows: (reads: readonly TaskRow[], dueMs: number) => program.rows!(reads, dueMs) }),
 })
@@ -106,6 +112,8 @@ export interface TasksSetup {
   readonly topic?: string
   /** Sessions of other logs whose rows tasks go by. */
   readonly logs?: readonly RowsApp[]
+  /** What tasks that this device runs may ask of the outside (docs/MODEL_RECEIPTS.md). Without it those that ask anything are left alone. */
+  readonly outside?: TaskOutside
 }
 type RowsApp = Pick<Session, 'logId' | 'show'>
 export type TasksApp = BatchApp & RowsApp & Pick<Session, 'session'>
@@ -264,13 +272,13 @@ async function firstNot(from: number, to: number, holds: (n: number) => Promise<
 }
 
 /** Why this device can't do its part in a task, or null. What can't be done whole is not begun. */
-export function unfit(open: OpenTask, desk: Pick<TasksProgram, 'rows' | 'sees'>, maxFuel: number): string | null {
+export function unfit(open: OpenTask, desk: Pick<TasksProgram, 'rows' | 'sees'>, maxFuel: number, outside?: TaskOutside): string | null {
   const { task, beganMs } = open
   if (task.untilMs > beganMs + MAX_TASK_MS) return 'it has no end within a year'
   if (task.maxFuel > maxFuel) return 'it takes more fuel than this device allows'
   if ('row' in task.when && !desk.sees(task.when.row.log)) return `it goes by a row of the log ${task.when.row.log}, which isn't open here`
   if (task.reads.length > 0 && desk.rows === undefined) return 'rows of other domains can\'t be read yet'
-  if (task.fetch.length > 0) return 'tasks that ask the network can\'t be run yet'
+  if (task.fetch.length > 0 && outside === undefined) return 'it asks the network, and this session names no sites that tasks may ask (tasks.outside)'
   if (task.act !== null) return 'tasks that act can\'t be run yet'
   return null
 }
@@ -282,12 +290,13 @@ export interface SlotGiven extends Pick<SlotInput, 'n' | 'due'> {
   /** The content of each of `rows`, and of the slot before's file `carry`. */
   readonly values: readonly (Uint8Array | null)[]
   readonly carry: Uint8Array | null
+  /** What it has asked of the outside so far, with what came. Null where the task may ask nothing. */
+  readonly asked: readonly Asked[] | null
 }
 
-const refOf = async (bytes: Uint8Array): Promise<string> => casRef((await putBlobDag(new ContentAddressedStore({ store: new MemoryBytesStore() }), bytes, 'public')).hash)
 /** What `recordOf` adds to the run. */
-async function inputOf({ n, due: at, rows, carry }: SlotGiven): Promise<SlotInput> {
-  return { n, due: at, rows, receipts: [], carry: carry === null ? null : await refOf(carry) }
+async function inputOf({ n, due: at, rows, carry }: Pick<SlotGiven, 'n' | 'due' | 'rows' | 'carry'>, receipts: readonly string[]): Promise<SlotInput> {
+  return { n, due: at, rows, receipts, carry: carry === null ? null : await refOf(carry) }
 }
 
 /**
@@ -297,10 +306,13 @@ async function inputOf({ n, due: at, rows, carry }: SlotGiven): Promise<SlotInpu
  *   /pkg/slot/carry       the file /mnt/carry of the slot before, if there is one
  *   /pkg/slot/rows/0      the content of each row that was found
  *
- * Its clock stands at `due`, and its random numbers come from the slot's record.
+ * Its clock stands at `due`, and its random numbers come from the slot's record. What it asks by /dev/http gets the answers of `asked`, one after the other. At the
+ * first request without one the run ends and says what it asks: it is made again with that answer added, and comes to the same point.
  */
 export async function slotWork(work: RunWork, given: SlotGiven): Promise<RunWork> {
-  const record = readRunRecord(recordOf(work.record, await inputOf(given))), own = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const own = new ContentAddressedStore({ store: new MemoryBytesStore() }), slot = await inputOf(given, [])
+  // The random numbers stay the same while answers come in, or the program would ask something else each time
+  const asks = runIdOf(readRunRecord(recordOf(work.record, slot))), record = readRunRecord(recordOf(work.record, { ...slot, receipts: await putReceipts(own, given.asked ?? []) }))
   // The record names these, so they have to be there
   for (const bytes of [given.carry, ...given.values]) if (bytes !== null) await putBlobDag(own, bytes, 'public')
   const { ref } = await putPackageDag(own, {
@@ -313,7 +325,9 @@ export async function slotWork(work: RunWork, given: SlotGiven): Promise<RunWork
   })
   const inputs = record.inputs as { readonly [name: string]: JsonValue }, packages = inputs.packages as { readonly [name: string]: JsonValue } | undefined
   const nodes = new Map(work.nodes.map(node => [node.hash, node]))
-  return await workOfRecord({ ...record, inputs: { ...inputs, timeMs: given.due, intentId: runIdOf(record), packages: { ...packages, slot: ref } } }, async hash => {
+  return await workOfRecord({ ...record, inputs: {
+    ...inputs, timeMs: given.due, intentId: asks, packages: { ...packages, slot: ref }, ...(given.asked === null ? {} : { answers: given.asked.map(({ receipt }) => answerOf(receipt)) }),
+  } }, async hash => {
     const node = nodes.get(hash)
     return node === undefined ? await own.get(hash, 'public') : { bytes: base64ToBytes(node.base64), links: node.links }
   })
@@ -332,6 +346,22 @@ export async function carryOf({ output, nodes }: Pick<RunOutput, 'output' | 'nod
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   await putBundleContent({ nodes } as unknown as RunBundle, cas)
   return await readBlobDag(cas, parseCasRef(wrote.casRef), 'public')
+}
+
+/** The headers and the body of a request, which a run gives by reference where they are long. */
+async function wholeOf({ headers, body }: AskedRequest, nodes: readonly RunNode[]): Promise<{ readonly headers: HeaderList, readonly body: Uint8Array | null }> {
+  if (!('ref' in headers) && body === null) return { headers, body: null }
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  await putBundleContent({ nodes } as unknown as RunBundle, cas)
+  const read = async (ref: string) => {
+    const bytes = await readBlobDag(cas, parseCasRef(ref), 'public')
+    if (bytes === null) throw new Error('TASK_REQUEST_LOST')
+    return bytes
+  }
+  return {
+    headers: 'ref' in headers ? JSON.parse(new TextDecoder().decode(await read(headers.ref))) as HeaderList : headers,
+    body: body === null ? null : concatBytes(await Promise.all(body.refs.map(read))),
+  }
 }
 
 // --- The file of a beat -----------------------------------------------------------------------------------
@@ -399,6 +429,8 @@ export interface DoneSlot {
   readonly by: string
   readonly output: Pick<RunOutput, 'output' | 'nodes'>
   readonly carry: Uint8Array | null
+  /** What it asked of the outside, and what came: the word of whoever did it. */
+  readonly asked: readonly Asked[]
 }
 export interface TaskSlots {
   readonly done: readonly DoneSlot[]
@@ -409,7 +441,7 @@ export interface TaskSlots {
 const keyOfSlot = (key: Uint8Array | null, n: number): Uint8Array | null => key === null ? null : taskSlotKey(key, n)
 const saltOfSlot = (key: Uint8Array | null, n: number): Uint8Array => runSalt(keyOfSlot(key, n))
 
-interface Found extends Pick<DoneSlot, 'output' | 'carry'> { readonly sealed: string, readonly result: Uint8Array, readonly units: number }
+interface Found extends Pick<DoneSlot, 'output' | 'carry'> { readonly sealed: string, readonly result: Uint8Array, readonly units: number, /** With none, and those that are in the output. */ readonly lists: readonly AskedList[] }
 
 /**
  * All slots of a task that stand in the log, for whoever has its key: each leaf is worked out again, so what comes back is what was said. A beat that can't be
@@ -447,13 +479,19 @@ export async function slotsDone(desk: TasksDesk, id: string, key: Uint8Array | n
     const rows = await rowsOf(desk, task, at)
     if (rows === null) continue
     const leaves = new Set(beat.leaves.map(leaf => bytesToHex(leaf))), carries = task.carry ? [...[...last.values()].map(({ carry }) => carry), null] : [null]
-    const freshs = await Promise.all(carries.map(async carry => freshOf(await inputOf({ n, due: at, ...rows, carry }))))
-    // One that is left out is the same as the one before it, of the same seat
-    const found = [...own, ...(same === undefined ? [] : [same])].find(({ result, units, sealed }) => freshs.some(fresh =>
-      leaves.has(bytesToHex(leafOf({ salt, task: id, n, fresh, said: saidOf(salt, result, units), output: hexToBytes(sealed), act: noAct() })))))
-    if (found !== undefined) {
+    // One that is left out is the same as the one before it, of the same seat, and asked nothing
+    const meant = [...own, ...(same === undefined ? [] : [{ ...same, lists: [NOTHING_ASKED] }])].flatMap(found => found.lists.flatMap(list => carries.map(carry => ({ found, list, carry }))))
+    let match: (typeof meant)[number] | undefined
+    for (const each of meant) {
+      const { found: { result, units, sealed }, list: { refs }, carry } = each, fresh = freshOf(await inputOf({ n, due: at, rows: rows.rows, carry }, refs))
+      if (!leaves.has(bytesToHex(leafOf({ salt, task: id, n, fresh, said: saidOf(salt, result, units), output: hexToBytes(sealed), act: noAct() })))) continue
+      match = each
+      break
+    }
+    if (match !== undefined) {
+      const { found, list: { asked } } = match
       last.set(seat, found)
-      done.push({ n, due: at, by, output: found.output, carry: found.carry })
+      done.push({ n, due: at, by, output: found.output, carry: found.carry, asked })
       // The outputs of a public task open whichever slot they are of
     } else if (key !== null && own[0] !== undefined) {
       // The next ones may go on from it all the same
@@ -474,7 +512,7 @@ async function openedFrom({ places }: Beat, key: Uint8Array | null, salt: Uint8A
       const output = await openOutput(key, id, sealed), outputRoot = await outputRootOf(new ContentAddressedStore({ store: new MemoryBytesStore() }), output.output)
       found.push({
         output, sealed: bytesToHex(sha256Sync(sealed)), result: resultOfRun({ output: output.output, outputRoot }), units: unitsOf(output.output, task.maxFuel),
-        carry: task.carry ? await carryOf(output) : null,
+        carry: task.carry ? await carryOf(output) : null, lists: [NOTHING_ASKED, ...(task.fetch.length === 0 ? [] : await receiptsIn(output.nodes))],
       })
     } catch (error) {
       // That of another slot, whose hidden length happens to fit
@@ -510,6 +548,16 @@ interface Kept {
   readonly carried: boolean
 }
 type Last = Pick<Kept, 'n' | 'period' | 'result' | 'output' | 'written' | 'carried'>
+/** What the run of a slot asked so far. There is one for a task, and it is gone once the slot's result is on disk. */
+interface Asking {
+  readonly n: number
+  /** What the slot was given first. A run that is made again is given the same, or it might ask something else. */
+  readonly carry: string | null
+  readonly asked: readonly { readonly receipt: Asked['receipt'], readonly body: string | null }[]
+  /** The request after these may have been sent. */
+  readonly sent: boolean
+}
+interface Sent { readonly day: number, readonly sites: Readonly<Record<string, number>> }
 interface Index {
   readonly v: 1
   /** Up to this period all beats are made. */
@@ -578,7 +626,29 @@ class TaskDisk {
       await this.#save({ results: [...new Set([...this.#index.results, key])] })
       await this.#journal.put(key, concatBytes([utf8(JSON.stringify({ head: kept, sealed: sealed.length }) + '\n'), sealed, carry ?? new Uint8Array(0)]), strict)
       this.#kept.set(key, kept)
+      await this.#journal.delete?.(askingKey(kept.task))
       return true
+    })
+  }
+
+  /** What slot `n` of a task asked so far; null where it has asked nothing. */
+  async asking(task: string, n: number): Promise<Asking | null> {
+    const bytes = await this.#journal.get(askingKey(task)), asking = bytes === null ? null : JSON.parse(new TextDecoder().decode(bytes)) as Asking
+    return asking?.n === n ? asking : null
+  }
+  /** What came of a request. */
+  answered(task: string, asking: Asking): Promise<void> {
+    return this.#then(async () => { await this.#journal.put(askingKey(task), utf8(JSON.stringify(asking)), strict) })
+  }
+  /** What `does` says of a request to a site that had `today` of them. One that is sent is counted and marked first, so that a crash can't make two of it that nobody knows of. */
+  sends(task: string, asking: Asking, site: string, does: (today: number) => ReturnType<typeof askDoes>): Promise<ReturnType<typeof askDoes>> {
+    return this.#then(async () => {
+      const day = Math.floor(Date.now() / DAY_MS), bytes = await this.#journal.get(SENT), sent = bytes === null ? null : JSON.parse(new TextDecoder().decode(bytes)) as Sent
+      const sites = sent?.day === day ? sent.sites : {}, today = sites[site] ?? 0, what = does(today)
+      if (what !== 'send') return what
+      await this.#journal.put(SENT, utf8(JSON.stringify({ day, sites: { ...sites, [site]: today + 1 } } satisfies Sent)), strict)
+      await this.#journal.put(askingKey(task), utf8(JSON.stringify({ ...asking, sent: true } satisfies Asking)), strict)
+      return what
     })
   }
 
@@ -630,7 +700,7 @@ class TaskDisk {
       const waiting = new Set([...this.#kept.values()].map(({ task }) => task)), gone = goneTasks.filter(task => this.#index.tasks[task] !== undefined && !waiting.has(task))
       if (gone.length === 0) return
       await this.#save({ tasks: Object.fromEntries(Object.entries(this.#index.tasks).filter(([task]) => !gone.includes(task))) })
-      for (const task of gone) await this.#journal.delete?.(carryKey(task))
+      for (const key of gone.flatMap(task => [carryKey(task), askingKey(task)])) await this.#journal.delete?.(key)
     })
   }
   get known(): readonly string[] { return Object.keys(this.#index.tasks) }
@@ -655,6 +725,9 @@ class TaskDisk {
 const resultKey = (task: string, n: number) => `${PREFIX}/result/${task}/${n}`
 const carryKey = (task: string) => `${PREFIX}/carry/${task}`
 const beatKey = (period: number) => `${PREFIX}/beat/${period}`
+const askingKey = (task: string) => `${PREFIX}/asking/${task}`
+/** How often each site was asked today. */
+const SENT = `${PREFIX}/sent`, DAY_MS = 24 * 3_600_000
 
 // --- The timer ---------------------------------------------------------------------------------------------
 
@@ -718,6 +791,8 @@ export interface RunTasksOptions {
   readonly slots?: RunSlots
   /** The least rest between two looks, and the first after something failed. */
   readonly restMs?: number
+  /** What tasks may ask of the outside. Nothing unless said otherwise. */
+  readonly outside?: TaskOutside
 }
 const TIMEOUT_MS = 10 * 60_000, LEAST_REST_MS = 250, LONGEST_REST_MS = 60_000
 /** So long after the end of its period a beat is said: the log refuses one that comes before, and its dates aren't this device's. */
@@ -727,7 +802,9 @@ const SAID_AGAIN = 24
 
 /** Runs what is due and says what came of it, until `signal`. What was missed in the meantime isn't made up for: of each task only the newest slot is run. */
 export async function runTasks(desk: TasksDesk, options: RunTasksOptions): Promise<void> {
-  const { journal, signal, restMs = LEAST_REST_MS, maxFuel = LEAF_COMMAND_FUEL } = options, bell = new Bell(), disk = await TaskDisk.open(journal)
+  const { journal, signal, outside, restMs = LEAST_REST_MS, maxFuel = LEAF_COMMAND_FUEL } = options
+  if (outside !== undefined) checkOutside(outside)
+  const bell = new Bell(), disk = await TaskDisk.open(journal)
   const sandbox = options.sandbox ?? await runSandbox(), slots = options.slots ?? new RunSlots()
   const flying = new Map<string, { readonly n: number, readonly turn: Turn, readonly stop: AbortController, readonly done: Promise<void> }>()
   const tries = new Map<string, number>(), told = new Set<string>()
@@ -786,7 +863,7 @@ export async function runTasks(desk: TasksDesk, options: RunTasksOptions): Promi
     for (const [id, its] of Object.entries(state.tasks)) {
       const { task } = its, seat = seatsOf(task).indexOf(desk.id), over = isOver(its, state)
       if (seat === -1) continue
-      const why = unfit(its, desk, maxFuel)
+      const why = unfit(its, desk, maxFuel, outside)
       if (why !== null) { tellOnce('a task is not run', id, why); continue }
       if ('row' in task.when) at(await watch(id, its, task.when.row, seat, over))
       const { from, to, at: slotAt } = slotsOf(desk, id, its), turnsAt = async (n: number) => turnsUpTo(task, state, seat, (await slotAt(n)).fromMs)
@@ -876,7 +953,7 @@ export async function runTasks(desk: TasksDesk, options: RunTasksOptions): Promi
       if (failed > 0) await sleep(Math.min(restMs * 4 ** failed, LONGEST_REST_MS), undefined, { signal: ends })
       const free = await slots.take(ends, true)
       if (free === null) return
-      let why: RunRefusal | null
+      let why: string | null
       try { why = await perform(id, its, seat, n, turn, ends) } finally { free() }
       if (why === null) { tries.delete(which); return }
       // It would come to the same again
@@ -892,25 +969,36 @@ export async function runTasks(desk: TasksDesk, options: RunTasksOptions): Promi
     }
   }
 
-  async function perform(id: string, its: OpenTask, seat: number, n: number, turn: Turn, ends: AbortSignal): Promise<RunRefusal | null> {
+  async function perform(id: string, its: OpenTask, seat: number, n: number, turn: Turn, ends: AbortSignal): Promise<string | null> {
     const { task } = its, opened = await opens(id, task, seat)
     if (typeof opened === 'string') return opened
+    const requests = task.fetch.length === 0 || outside === undefined ? null : requestsOf(opened.work, task)
+    if (task.fetch.length > 0 && requests === null) return 'unreadable'
+    const no = requests === null || outside === undefined ? null : notAllowed(requests, outside, its.owner, name => desk.devices(name))
+    if (no !== null) return no
+    const asking = requests === null ? null : await disk.asking(id, n)
     const { dueMs } = await slotsOf(desk, id, its).at(n), last = disk.last(id), rows = await rowsOf(desk, task, dueMs)
     if (rows === null) throw new Error('TASK_ROWS_NOT_KNOWN')
-    const given: SlotGiven = { n, due: dueMs, ...rows, carry: task.carry ? await carriedTo(id, its, n, last, opened.key) : null }
-    const ran = await sandbox.run(await slotWork(opened.work, given), {
+    const carried = asking !== null ? asking.carry === null ? null : base64ToBytes(asking.carry) : task.carry ? await carriedTo(id, its, n, last, opened.key) : null
+    const given = { n, due: dueMs, ...rows, carry: carried }
+    const run = async (work: RunWork) => await sandbox.run(work, {
       maxFuel: task.maxFuel, timeoutMs: Math.max(1, Math.min(options.timeoutMs ?? TIMEOUT_MS, turn.until - Date.now())), signal: ends,
     })
+    const came = requests === null || outside === undefined ? { ran: await run(await slotWork(opened.work, { ...given, asked: null })), asked: [] }
+      : await runAsking(id, opened.work, given, { requests, outside, before: asking, run, ends })
+    if (typeof came === 'string') return came
+    const { ran, asked } = came
     if ('failed' in ran) return ran.failed
     const units = unitsOf(ran.output, task.maxFuel), result = resultOfRun(ran), key = keyOfSlot(opened.key, n), salt = runSalt(key)
     if (units > task.maxFuel) return 'too_much'
     try {
       // Its owner has to find the output that is meant: in this same beat, or in one that the log took and still keeps when they look
-      const same = last !== null && last.result === bytesToHex(result) && turn.period - last.written < SAID_AGAIN && (last.period === turn.period || await desk.beat(desk.id, last.period) !== null)
-      const sealed = same ? new Uint8Array(0) : await sealOutput(key, id, ran)
+      const same = last !== null && asked.length === 0 && last.result === bytesToHex(result) && turn.period - last.written < SAID_AGAIN && (last.period === turn.period || await desk.beat(desk.id, last.period) !== null)
+      const whole = await withReceipts(ran, asked), sealed = same ? new Uint8Array(0) : await sealOutput(key, id, whole)
       if (!same && BEAT_TAG.length + 4 + 32 + 1 + 2 ** placeOf(sealed.length) > MAX_RUN_CONTENT_BYTES) return 'too_much'
-      const output = same ? last.output : bytesToHex(sha256Sync(sealed)), carry = task.carry ? await carryOf(ran) : null
-      const leaf = leafOf({ salt, task: id, n, fresh: freshOf(await inputOf(given)), said: saidOf(salt, result, units), output: hexToBytes(output), act: noAct() })
+      const output = same ? last.output : bytesToHex(sha256Sync(sealed)), carry = task.carry ? await carryOf(whole) : null
+      const receipts = await putReceipts(new ContentAddressedStore({ store: new MemoryBytesStore() }), asked)
+      const leaf = leafOf({ salt, task: id, n, fresh: freshOf(await inputOf(given, receipts)), said: saidOf(salt, result, units), output: hexToBytes(output), act: noAct() })
       ends.throwIfAborted()
       await disk.keep({ task: id, n, period: turn.period, leaf: bytesToHex(leaf), result: bytesToHex(result), output, same, written: same ? last.written : turn.period, carried: carry !== null }, sealed, carry)
       return null
@@ -918,6 +1006,44 @@ export async function runTasks(desk: TasksDesk, options: RunTasksOptions): Promi
       // More than one content holds, or a file `carry` that can't be read
       if (error instanceof RunFormatError) return 'too_much'
       throw error
+    }
+  }
+
+  /** Runs a slot that may ask something: until it asks for what has no answer yet, then again with that answer, up to its end. A request goes out once its owner and this device have named it. */
+  async function runAsking(id: string, work: RunWork, given: Omit<SlotGiven, 'asked'>, { requests, outside: sites, before, run, ends }: {
+    readonly requests: TaskRequests, readonly outside: TaskOutside, readonly before: Asking | null, readonly run: (work: RunWork) => ReturnType<RunSandbox['run']>, readonly ends: AbortSignal
+  }): Promise<{ readonly ran: Awaited<ReturnType<RunSandbox['run']>>, readonly asked: readonly Asked[] } | string> {
+    const asked: Asked[] = (before?.asked ?? []).map(({ receipt, body }) => ({ receipt, body: body === null ? null : base64ToBytes(body) }))
+    /** The next request was sent by this device before, and what came of it is lost. */
+    let sent = before?.sent ?? false
+    const asking = (): Asking => ({
+      n: given.n, carry: given.carry === null ? null : bytesToBase64(given.carry), asked: asked.map(({ receipt, body }) => ({ receipt, body: body === null ? null : bytesToBase64(body) })), sent,
+    })
+    const answerTo = async (wants: AskedRequest, nodes: readonly RunNode[]): Promise<{ readonly name: string | null, readonly answer: Answered }> => {
+      const named = namedRequest(requests, wants.method, wants.url)
+      if (named === null) return { name: null, answer: { error: 'denied', detail: `the task doesn't name ${wants.method} ${wants.url}`.slice(0, 300) } }
+      const { name, request, address } = named, { perDay } = sites.sites[address.origin]!, earlier = asked.filter(({ receipt }) => receipt.name === name).length
+      const { headers, body } = await wholeOf(wants, nodes)
+      const does = await disk.sends(id, asking(), address.origin, today => askDoes({ sent, safe: request.method === 'GET', before: earlier, most: request.most, today, perDay }))
+      if (does === 'unknown') return { name, answer: { error: 'uncertain', detail: 'it may have been sent before this device stopped, so it isn\'t sent again' } }
+      if (does === 'deny') {
+        const detail = earlier >= request.most ? `a run may ask this ${request.most} times` : `${address.origin} is asked no more today`
+        desk.report('a request is not sent', new Error(`${id}/${given.n}: ${detail}`))
+        return { name, answer: { error: 'denied', detail } }
+      }
+      sent = true
+      const room = MAX_ANSWERS_BYTES - asked.reduce((sum, each) => sum + (each.body?.length ?? 0), 0)
+      return { name, answer: await askOutside(sites, { address, headers, body, request, room }, ends) }
+    }
+    for (;;) {
+      const now = await slotWork(work, { ...given, asked }), ran = await run(now)
+      const wants = 'failed' in ran ? undefined : (ran.output as { readonly asks?: AskedRequest } | null)?.asks
+      if ('failed' in ran || wants === undefined) return { ran, asked }
+      if (asked.length >= MAX_SLOT_RECEIPTS) return 'too_much'
+      const { name, answer } = await answerTo(wants, [...now.nodes, ...ran.nodes])
+      asked.push(await receiptOf({ name, method: wants.method, url: wants.url, request: wants.digest }, Date.now(), answer))
+      sent = false
+      await disk.answered(id, asking())
     }
   }
 

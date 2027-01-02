@@ -13,8 +13,10 @@ import { RunEntryRefused, type BuildersDesk, type BuildersState, type ExecutorOf
 import type { RunJournal } from './executor.ts'
 import { canonicalJson } from './internal/util.ts'
 import { LEAF_COMMAND_FUEL } from './program-limits.ts'
+import { readRunRecord, runIdOf } from './run-record.ts'
 import { devicesOf, FINAL_MS, pathLine, RunOnError, shownIn, type RunPath, type RunProgram } from './run-on.ts'
 import { workOf } from './run-work.ts'
+import { namesOf, readTaskRequests, TaskRequestError, withRequests, type TaskRequests } from './task-requests.ts'
 import { slotsDone, type DoneSlot, type OpenTask, type TasksDesk, type TaskSlots } from './task-runner.ts'
 
 export interface EveryOptions {
@@ -30,6 +32,8 @@ export interface EveryOptions {
   readonly graceMs?: number
   /** What a slot writes to /mnt/carry the next one finds in /pkg/slot/carry. */
   readonly carry?: boolean
+  /** What the program may ask of the outside by /dev/http, by names that the log shows (docs/MODEL_RECEIPTS.md). Nothing unless said otherwise. */
+  readonly outside?: TaskRequests
   /** For each slot. */
   readonly maxFuel?: number
   readonly maxMemoryBytes?: number
@@ -53,6 +57,7 @@ export async function askEvery(builders: BuildersDesk, desk: TasksDesk, { module
   if ('everyMs' in when && !(when.everyMs >= MIN_TASK_EVERY_MS)) throw new RunOnError('TASK_TIME_INVALID', 'it can be run once a minute at most')
   if ('row' in when && !(when.atMost >= 1 && when.perMs >= 1)) throw new RunOnError('TASK_TIME_INVALID', 'say how often it can be run at most')
   if (!(forMs > 0 && forMs <= MAX_TASK_MS)) throw new RunOnError('TASK_TIME_INVALID', 'it can go on for a year at most')
+  const outside = options.outside === undefined ? null : requestsNamed(options.outside)
   if (standby.length > MAX_TASK_STANDBYS) throw new RunOnError('TASK_SEATS_INVALID', `at most ${MAX_TASK_STANDBYS} can stand by`)
   const signal = options.signal ?? new AbortController().signal, state = await finalOf(builders, builders.topic, signal), seats = [on, ...standby].map(name => seatNamed(builders, state, name)), ids = seats.map(([id]) => id)
   if (new Set(ids).size !== ids.length) throw new RunOnError('TASK_SEATS_INVALID', 'each seat has to be another device')
@@ -61,12 +66,13 @@ export async function askEvery(builders: BuildersDesk, desk: TasksDesk, { module
   const { beatMs } = await finalOf(desk, 'tasks', signal), graceMs = options.graceMs ?? Math.max(MIN_TASK_GRACE_MS, beatMs)
   if (!(graceMs >= (standby.length === 0 ? MIN_TASK_GRACE_MS : beatMs))) throw new RunOnError('TASK_TIME_INVALID', `who stands by can step in after ${beatMs / 60_000} minutes at the earliest`)
 
-  if (await confirm(readersOf(builders, ids, when, beatMs, options.path)) !== true) throw new RunOnError('RUN_NOT_CONFIRMED', 'nothing was sent')
+  if (await confirm(readersOf(builders, ids, when, beatMs, outside, options.path)) !== true) throw new RunOnError('RUN_NOT_CONFIRMED', 'nothing was sent')
 
   const now = Date.now(), [executor, ...others] = ids
-  const { work, runId } = await workOf(module, args, input, { maxFuel, ...(options.maxMemoryBytes === undefined ? {} : { maxMemoryBytes: options.maxMemoryBytes }) })
-  const sealed = await sealTaskWork(work, runId, {
-    maxFuel, runs: { mode: 'trusted', executor: executor!, standby: others }, when: 'row' in when ? { row: when.row, atMost: when.atMost, per: when.perMs } : { every: when.everyMs, first: when.firstMs ?? now + FIRST_MS }, reads: [], fetch: [], carry,
+  const made = await workOf(module, args, input, { maxFuel, ...(options.maxMemoryBytes === undefined ? {} : { maxMemoryBytes: options.maxMemoryBytes }) })
+  const work = outside === null ? made.work : withRequests(made.work, outside)
+  const sealed = await sealTaskWork(work, runIdOf(readRunRecord(work.record)), {
+    maxFuel, runs: { mode: 'trusted', executor: executor!, standby: others }, when: 'row' in when ? { row: when.row, atMost: when.atMost, per: when.perMs } : { every: when.everyMs, first: when.firstMs ?? now + FIRST_MS }, reads: [], fetch: outside === null ? [] : namesOf(outside), carry,
     untilMs: now + forMs, graceMs, act: null,
   }, seats.map(([, { key }]) => base64ToBytes(key)))
   const ref = await desk.store(sealed.box), task = standingTask(sealed.draft, ref), id = taskId(task)
@@ -129,6 +135,13 @@ async function finalOf<T>(desk: { passes(signal: AbortSignal): AsyncGenerator<vo
   throw new RunOnError('RUN_LOG_NOT_FINAL', `nothing of "${topic}" is final here, so nobody can be asked. Does this log have that topic?`)
 }
 
+function requestsNamed(outside: TaskRequests): TaskRequests {
+  try { return readTaskRequests(outside) } catch (error) {
+    if (!(error instanceof TaskRequestError)) throw error
+    throw new RunOnError('TASK_REQUESTS_INVALID', error.message, { cause: error })
+  }
+}
+
 /** Who is meant, by the rules of `askRun`. */
 function seatNamed({ app }: BuildersDesk, state: BuildersState, on: string): readonly [string, ExecutorOffer] {
   const [id, ...more] = devicesOf(app, on).filter(each => Object.hasOwn(state.executors, each)), offer = id === undefined ? undefined : state.executors[id]
@@ -140,7 +153,7 @@ function seatNamed({ app }: BuildersDesk, state: BuildersState, on: string): rea
 }
 
 /** Who will be able to read what, in lines for a person. */
-function readersOf({ app, visibility }: BuildersDesk, ids: readonly string[], when: EveryOptions['when'], beatMs: number, path: RunPath | undefined): string[] {
+function readersOf({ app, visibility }: BuildersDesk, ids: readonly string[], when: EveryOptions['when'], beatMs: number, outside: TaskRequests | null, path: RunPath | undefined): string[] {
   const named = shownIn(app), [executor, ...standby] = ids
   return [
     `${ids.map(named).join(', ')} will read the program, its arguments and its input now, and every output. They could show them to others.`,
@@ -148,6 +161,13 @@ function readersOf({ app, visibility }: BuildersDesk, ids: readonly string[], wh
     standby.length === 0 ? `If ${named(executor!)} doesn't do it, nobody does.`
       : `${named(executor!)} runs it. If they don't say that they did, the next one steps in: ${standby.map(named).join(', then ')}.`,
     'Nobody else checks what they say came out.',
+    ...(outside === null ? [] : [
+      ...Object.entries(outside).map(([name, { method, url, most, key }]) => `"${name}": a run may send ${method} ${url} up to ${most} times${key ? `, with the key that whoever runs it keeps for ${new URL(url).host}, who pays for it` : ''}.`),
+      `Whoever runs ${[...new Set(Object.values(outside).map(({ url }) => new URL(url).host))].join(', ')} reads what the program sends there, which can be all that it was given, and may keep it. They see the address of ${standby.length === 0 ? named(executor!) : 'whoever runs it'}, and not yours.`,
+      'That an answer came from there is the word of whoever ran it. Who doesn\'t allow these requests doesn\'t run it. No other address is asked in the place of one that fails.',
+      ...(standby.length === 0 ? [] : ['Who steps in asks anew, also where the one before them asked already and didn\'t say so.']),
+      `${visibility === 'public' ? 'Everybody' : 'Every reader of this log'} sees the names ${namesOf(outside).map(name => `"${name}"`).join(', ')}, and not the addresses.`,
+    ]),
     `${visibility === 'public' ? 'Everybody' : 'Every reader of this log'} sees that you asked them, that it is run ${'row' in when ? `when the row ${canonicalJson(when.row.path)} of ${when.row.domain} changes` : `every ${when.everyMs / 1000} seconds`}, and when each of them did something, in periods of ${beatMs / 60_000} minutes. They don't see of which task an output is.`,
     pathLine(path),
   ]

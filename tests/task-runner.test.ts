@@ -16,9 +16,14 @@ import { runCli } from '../packages/wasm-os/src/cli.ts'
 import { askEvery, collectEvery, endEvery, type EveryOptions } from '../packages/wasm-os/src/every.ts'
 import { canonicalJson } from '../packages/wasm-os/src/internal/util.ts'
 import { printedBy, RunOnError } from '../packages/wasm-os/src/run-on.ts'
+import { RunSlots } from '../packages/wasm-os/src/executor.ts'
 import type { RunSandbox } from '../packages/wasm-os/src/run-sandbox.ts'
-import { runWork } from '../packages/wasm-os/src/run-work.ts'
-import { decodeBeat, encodeBeat, runTasks, tasksProgram, unfit, type DoneSlot, type OpenTask, type RowNow, type RunTasksOptions, type TaskMessage, type TasksDesk, type TaskSlot, type TasksState } from '../packages/wasm-os/src/task-runner.ts'
+import { modelSaid, receiptOf } from '../packages/wasm-os/src/outside-receipt.ts'
+import { readStarterPackageBytes } from '../packages/wasm-os/src/packages.ts'
+import { runWork, workOf } from '../packages/wasm-os/src/run-work.ts'
+import type { AskedRequest } from '../packages/wasm-os/src/shapes.ts'
+import { checkOutside, readTaskRequests, TaskRequestError, withRequests, type TaskOutside, type TaskRequest } from '../packages/wasm-os/src/task-requests.ts'
+import { decodeBeat, encodeBeat, runTasks, slotWork, tasksProgram, unfit, type DoneSlot, type OpenTask, type RowNow, type RunTasksOptions, type TaskMessage, type TasksDesk, type TaskSlot, type TasksState } from '../packages/wasm-os/src/task-runner.ts'
 import { promptly } from './helpers.ts'
 import { present } from './present.ts'
 import { assemble, SHOUT } from './zk-fixture.ts'
@@ -69,6 +74,7 @@ function openLog(t: test.TestContext, answers: (message: TaskMessage) => void = 
     slot: (task, n) => Promise.resolve(slots[task]?.[n] ?? null),
     row: () => Promise.resolve(log.row === null ? null : { value: log.row.value, shown: log.row as unknown as RowNow['shown'] }),
     sees: each => each === OTHER,
+    devices: name => Object.entries(people).filter(([account]) => account === name).map(([, { id: key }]) => key),
     close: atMs => {
       log.asked.push(atMs)
       if (!log.deaf && atMs <= Date.now()) { log.finalMs = Math.max(log.finalMs, atMs); news() }
@@ -460,6 +466,162 @@ test('the file of a beat says nothing of the length or the order of what is in i
   for (const wrong of [unsorted, short.subarray(0, -1), short.subarray(1), new Uint8Array(0), encodeBeat([], [])]) assert.equal(decodeBeat(wrong), null)
 })
 
+// --- The outside ------------------------------------------------------------------------------------------
+
+/** Sends its standard input to /dev/http so many times, and prints what comes each time. */
+const asker = (times: number) => assemble(`(module
+  (import "wasi_snapshot_preview1" "path_open" (func $open (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32)))
+  (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
+  (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 200) "/dev/http")
+  (func (export "_start") (local $length i32) (local $left i32)
+    (i32.store (i32.const 0) (i32.const 1024)) (i32.store (i32.const 4) (i32.const 4096))
+    (drop (call $read (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 8)))
+    (local.set $length (i32.load (i32.const 8)))
+    (local.set $left (i32.const ${times}))
+    (loop $again
+      (drop (call $open (i32.const 3) (i32.const 0) (i32.const 200) (i32.const 9) (i32.const 0) (i64.const 66) (i64.const 66) (i32.const 0) (i32.const 12)))
+      (i32.store (i32.const 4) (local.get $length))
+      (drop (call $write (i32.load (i32.const 12)) (i32.const 0) (i32.const 1) (i32.const 8)))
+      (block $done
+        (loop $more
+          (i32.store (i32.const 16) (i32.const 8192)) (i32.store (i32.const 20) (i32.const 4096)) (i32.store (i32.const 8) (i32.const 0))
+          (drop (call $read (i32.load (i32.const 12)) (i32.const 16) (i32.const 1) (i32.const 8)))
+          (br_if $done (i32.eqz (i32.load (i32.const 8))))
+          (i32.store (i32.const 20) (i32.load (i32.const 8)))
+          (drop (call $write (i32.const 1) (i32.const 16) (i32.const 1) (i32.const 8)))
+          (br $more)))
+      (local.set $left (i32.sub (local.get $left) (i32.const 1)))
+      (br_if $again (local.get $left)))))`)
+const SITE = 'https://model.example', KEY = 'sk-test-0123456789abcdef', PROMPT = '{"model":"small","prompt":"midnight harvest"}'
+const lineOf = (method: string, url: string, body = '') => `${JSON.stringify({ method, url, headers: [['content-type', 'application/json'], ['authorization', 'Bearer of the program']], length: body.length })}\n${body}`
+/** Once an hour: one slot in the first beat. */
+const model = (more: Partial<TaskRequest> = {}) => ({ everyMs: HOUR, outside: { model: { method: 'POST', url: `${SITE}/v1`, most: 1, key: true, ...more } satisfies TaskRequest } })
+type Sent = { readonly url: string, readonly init: RequestInit }
+/** A site that answers as `answers` says, and what it got. */
+function site(answers: (sent: Sent) => Promise<Response> | Response, more: Partial<TaskOutside['sites'][string]> = {}) {
+  const got: Sent[] = [], fetchFn = (async (url: string, init: RequestInit) => { const sent = { url, init }; got.push(sent); return await answers(sent) }) as unknown as typeof fetch
+  return { got, outside: { sites: { [SITE]: { for: ['alice'], perDay: 100, key: { header: 'Authorization', value: `Bearer ${KEY}` }, ...more } }, fetchFn } satisfies TaskOutside }
+}
+const answering = () => Response.json({ model: 'small-1', text: `you came with Bearer ${KEY}`, usage: { input_tokens: 7, output_tokens: 5 } }, { headers: { 'set-cookie': 'a=b' } })
+/** Answers nothing until whoever asks goes away. */
+const silent = ({ init }: Sent) => new Promise<Response>((_, reject) => { init.signal?.addEventListener('abort', () => { reject(init.signal?.reason as Error) }) })
+/** Bob's beat of the first hour, and what alice gets of it. */
+async function firstHour(log: Log, id: string, tasks: MemoryBytesStore) {
+  log.to(T0 + HOUR + BEAT)
+  await until('the beat', () => log.beats(bob).length === 1)
+  const { done, astray } = await collectEvery(log.desk(alice), id, { tasks })
+  assert.deepEqual([done.length, astray], [1, []])
+  return present(done[0])
+}
+
+test('a model is asked with the key of whoever runs the task, and its owner gets the answer and a receipt, without the key', { timeout: 60_000 }, async t => {
+  const log = openLog(t), tasks = new MemoryBytesStore(), sandbox = here(), { got, outside } = site(answering)
+  const id = await ask(log, tasks, { module: asker(1), input: lineOf('POST', `${SITE}/v1`, PROMPT), ...model() })
+  assert.deepEqual(present(log.tasks[id]).task.fetch, ['model'], 'the log has the name, and no address')
+  serving(t, log, bob, { sandbox, outside })
+  log.to(T0 + MINUTE)
+  await until('it is run with the answer', () => sandbox.runs === 2)
+  const slot = await firstHour(log, id, tasks), sent = present(got[0])
+  assert.deepEqual([got.length, sent.url, sent.init.method, new Headers(sent.init.headers).get('authorization'), new TextDecoder().decode(sent.init.body as Uint8Array)], [1, `${SITE}/v1`, 'POST', `Bearer ${KEY}`, PROMPT])
+
+  const said = await printed(slot), [head, body] = said.split('\n'), { receipt, body: bytes } = present(slot.asked[0])
+  assert.deepEqual(JSON.parse(present(head)), { status: 200, url: `${SITE}/v1`, headers: [['content-type', 'application/json']] })
+  assert.match(present(body), /you came with Bearer \[key\]/u)
+  assert.equal(new TextDecoder().decode(present(bytes)), body)
+  assert.deepEqual([slot.asked.length, receipt.name, receipt.method, receipt.url, receipt.atMs], [1, 'model', 'POST', `${SITE}/v1`, T0 + MINUTE])
+  assert.deepEqual(modelSaid(bytes), { model: 'small-1', tokensIn: 7, tokensOut: 5 })
+  const all = [JSON.stringify(slot), ...slot.output.nodes.map(({ base64 }) => Buffer.from(base64, 'base64').toString('latin1')), ...[...log.contents.values()].map(content => Buffer.from(content).toString('latin1'))].join('\n')
+  assert.ok(!all.includes(KEY), 'the key is nowhere in what bob gave away')
+  assert.deepEqual(log.problems, [])
+})
+
+test('what was paid for is not sent again after a crash, and what only reads is', { timeout: 60_000 }, async t => {
+  const log = openLog(t), tasks = new MemoryBytesStore(), journal = new MemoryBytesStore()
+  let answers: Parameters<typeof site>[0] = silent
+  const { got, outside } = site(sent => answers(sent)), paid = await ask(log, tasks, { module: asker(1), input: lineOf('POST', `${SITE}/v1`, PROMPT), ...model() })
+  const read = await ask(log, tasks, { module: asker(1), input: lineOf('GET', `${SITE}/price`), ...model({ method: 'GET', url: `${SITE}/*`, key: false }) })
+  const methods = () => got.map(({ init }) => init.method).sort(), slots = new RunSlots(2), end = serving(t, log, bob, { journal, outside, slots })
+  log.to(T0 + MINUTE)
+  await until('both are asked', () => got.length === 2)
+  await end()
+  answers = answering
+  serving(t, log, bob, { journal, outside, slots: new RunSlots(2) })
+  await until('the one that reads is asked again', () => got.length === 3)
+  await quiet()
+  const first = await firstHour(log, paid, tasks), second = present((await collectEvery(log.desk(alice), read, { tasks })).done[0])
+  assert.deepEqual(methods(), ['GET', 'GET', 'POST'])
+  assert.match(await printed(first), /"error":"uncertain"/u)
+  assert.match(await printed(second), /"status":200/u)
+})
+
+test('a run that fails after its answer came goes on with that answer', { timeout: 60_000 }, async t => {
+  let runs = 0
+  const log = openLog(t), tasks = new MemoryBytesStore(), sandbox = here(() => { if (++runs === 2) throw new Error('no memory left') }), { got, outside } = site(answering)
+  const id = await ask(log, tasks, { module: asker(1), input: lineOf('POST', `${SITE}/v1`, PROMPT), ...model() })
+  serving(t, log, bob, { sandbox, outside })
+  log.to(T0 + MINUTE)
+  await until('it is run again', () => sandbox.runs === 3)
+  assert.match(await printed(await firstHour(log, id, tasks)), /"status":200/u)
+  assert.equal(got.length, 1)
+})
+
+test('a request goes out as often as the task and the device allow, and to no address that the task doesn’t name', { timeout: 60_000 }, async t => {
+  for (const [url, most, perDay, sent, why] of [[`${SITE}/v1`, 1, 100, 1, /a run may ask this 1 times/u], [`${SITE}/v1`, 2, 1, 1, /no more today/u], [`${SITE}/v1/other`, 2, 100, 0, /doesn't name/u]] as const) {
+    await t.test(`${url} ${most} ${perDay}`, async t2 => {
+      const log = openLog(t2), tasks = new MemoryBytesStore(), { got, outside } = site(answering, { perDay }), id = await ask(log, tasks, { module: asker(2), input: lineOf('POST', url, PROMPT), ...model({ most }) })
+      serving(t2, log, bob, { outside })
+      log.to(T0 + MINUTE)
+      await until('what may be asked is', () => got.length === sent)
+      await quiet()
+      const slot = await firstHour(log, id, tasks)
+      assert.equal(got.length, sent)
+      assert.match(await printed(slot), why)
+      assert.equal(slot.asked.length, 2, 'what was refused has a receipt too')
+    })
+  }
+})
+
+test('a task is not run where its requests aren’t allowed, and nothing is asked in their place', { timeout: 60_000 }, async t => {
+  for (const [more, why] of [[{ for: ['carol'] }, /may not have https:\/\/model\.example asked/u], [{ key: undefined }, /this device has none/u]] as const) {
+    await t.test(String(why), async t2 => {
+      const log = openLog(t2), { got, outside: { sites, fetchFn } } = site(answering), sandbox = here(), { key: _, ...plain } = present(sites[SITE])
+      await ask(log, new MemoryBytesStore(), { module: asker(1), input: lineOf('POST', `${SITE}/v1`, PROMPT), ...model() })
+      serving(t2, log, bob, { sandbox, outside: { fetchFn, sites: { [SITE]: 'for' in more ? { ...present(sites[SITE]), ...more } : plain } } })
+      log.to(T0 + MINUTE)
+      await until('bob is told why', () => log.problems.some(problem => why.test(problem)))
+      assert.deepEqual([sandbox.runs, got.length], [0, 0])
+    })
+  }
+})
+
+test('a site is named whole, and no key is said where it is wrong', () => {
+  const good = { for: ['alice'], perDay: 1 }, names = (url: string, more: object = {}) => ({ model: { method: 'POST', url, most: 1, key: false, ...more } })
+  for (const url of ['https://a.example/v1', 'https://a.example/v1?q=*', 'http://127.0.0.1:11434/api/chat']) assert.equal(readTaskRequests(names(url)).model?.url, url)
+  for (const bad of [names('http://a.example/'), names('https://me:word@a.example/'), names('https://a.example/#x'), names('ftp://a.example/'), names('https://a.example/', { most: 0 }), names('https://a.example/', { most: 257 }),
+    names('https://a.example/', { method: 'TRACE' }), {}, { 'A name': names('https://a.example/').model }]) assert.throws(() => readTaskRequests(bad), TaskRequestError, JSON.stringify(bad))
+  checkOutside({ sites: { [SITE]: good, 'http://localhost:11434': good } })
+  const wrong: TaskOutside['sites'][] = [{ 'http://a.example': good }, { [`${SITE}/v1`]: good }, { [SITE]: { ...good, for: [] } }, { [SITE]: { ...good, perDay: 0 } }, { [SITE]: { ...good, key: { header: 'x-api-key', value: `${KEY}\n` } } }, { [SITE]: { ...good, key: { header: 'x-api-key', value: 'short' } } }]
+  for (const sites of wrong) {
+    assert.throws(() => { checkOutside({ sites }) }, (error: unknown) => error instanceof TypeError && !error.message.includes(KEY) && !error.message.includes('short'))
+  }
+})
+
+test('the curl of this package asks a model in a task', { timeout: 120_000 }, async () => {
+  const url = `${SITE}/v1`, fuel = 10_000_000_000, args = ['chronolog-tools', 'curl', '-s', url, '-H', 'content-type: application/json', '--data-binary', '@-']
+  const { work } = await workOf(present(readStarterPackageBytes('chronolog-tools')), args, new TextEncoder().encode(PROMPT), { maxFuel: fuel }), allowed = withRequests(work, model().outside)
+  const slot = { n: 0, due: T0, rows: [], values: [], carry: null }, first = await runWork(await slotWork(allowed, { ...slot, asked: [] }), { maxFuel: fuel })
+  assert.ok('output' in first, JSON.stringify(first))
+  const { asks } = first.output as unknown as { asks: AskedRequest }
+  assert.deepEqual([asks.method, asks.url, asks.body?.bytes], ['POST', url, PROMPT.length])
+  const answer = await receiptOf({ name: 'model', method: asks.method, url: asks.url, request: asks.digest }, T0, { status: 200, headers: [], body: new TextEncoder().encode('{"text":"hi"}') })
+  const second = await runWork(await slotWork(allowed, { ...slot, asked: [answer] }), { maxFuel: fuel })
+  assert.ok('output' in second, JSON.stringify(second))
+  // The answer came with the work, so an output that names it doesn't bring it: this one is short and stands in the output itself
+  assert.equal(new TextDecoder().decode(present(await printedBy(second)).stdout), '{"text":"hi"}')
+})
+
 // --- Asking ---------------------------------------------------------------------------------------------
 
 test('whoever asks is told who will read it, and without their yes nothing is sealed, stored or kept', async t => {
@@ -469,6 +631,9 @@ test('whoever asks is told who will read it, and without their yes nothing is se
   assert.match(told, new RegExp(`bob \\(${bob.id}\\), carol \\(${carol.id}\\) will read the program`, 'u'))
   assert.match(told, /could also run it at other times/u)
   assert.match(told, /goes through no relay/u)
+  assert.doesNotMatch(told, /may send/u)
+  await assert.rejects(ask(log, tasks, { standby: ['carol'], ...model(), confirm: readers => { told = readers.join('\n'); return false } }), { code: 'RUN_NOT_CONFIRMED' })
+  for (const line of [/may send POST https:\/\/model\.example\/v1 up to 1 times, with the key that whoever runs it keeps/u, /Whoever runs model\.example reads what the program sends/u, /is the word of whoever ran it/u, /asks anew/u, /sees the names "model"/u]) assert.match(told, line)
   assert.deepEqual([log.contents.size, log.entries.length], [0, 0])
 })
 
@@ -485,6 +650,7 @@ test('what can’t be asked for is refused, and nothing is sent', async t => {
   await refused('TASK_TIME_INVALID', { forMs: 400 * 24 * HOUR })
   await refused('TASK_TIME_INVALID', { standby: ['carol'], graceMs: HOUR - 1 })
   await refused('RUN_FUEL_OVER', { maxFuel: MAX_FUEL + 1 })
+  await refused('TASK_REQUESTS_INVALID', model({ url: 'http://model.example/' }))
   assert.deepEqual([log.contents.size, log.entries.length], [0, 0])
 })
 
@@ -504,6 +670,9 @@ test('the command refuses what it can’t do in place of leaving it out', async 
   await assert.rejects(runCli(['every', '1h', 'x.wasm', '--on', 'bob', '--row', '["a"]']), /--row says which row/u)
   await assert.rejects(runCli(['every', 'change', 'x.wasm', '--on', 'bob', '--row', 'topic/prices']), /--row must be a path/u)
   await assert.rejects(runCli(['every', 'change', 'x.wasm', '--on', 'bob', '--row', '["a"]', '--limit', '0/1d']), /--limit must be/u)
+  await assert.rejects(runCli(['every', '1h', 'x.wasm', '--on', 'bob', '--ask', 'model=https://a.example/']), /--ask must be like/u)
+  await assert.rejects(runCli(['every', '1h', 'x.wasm', '--on', 'bob', '--with-key', 'model']), /belong to --ask/u)
+  await assert.rejects(runCli(['every', '1h', 'x.wasm', '--on', 'bob', '--ask', 'model=POST https://a.example/', '--with-key', 'other']), /no --ask is named/u)
   await assert.rejects(runCli(['every', 'sometimes', 'x.wasm', '--on', 'bob']), /RUN_CLI_INVALID/u)
   await assert.rejects(runCli(['every', '1h', 'x.wasm', '--on', 'bob'], { openSession: () => ({ app: {} as never }) }), /TASK_PROGRAM_MISSING/u)
 })

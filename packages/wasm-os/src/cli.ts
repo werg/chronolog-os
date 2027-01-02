@@ -44,6 +44,8 @@ chronolog run fetch <request id> --private --session host.mjs [--out file]
 chronolog every <1h> <module.wasm|starter-package> [args...] --on <member> [--standby <member>]... --session host.mjs
   [--in file] [--for 30d] [--grace 1h] [--carry] [--fuel N] [--memory MB] [--relay] [--yes]   (they run it again and again while
   you are away, sealed to them; who stands by steps in. --carry: what it writes to /mnt/carry the next one finds in /pkg/slot/carry)
+  [--ask '<name>=POST https://…']... [--asks 1] [--with-key <name>]...   (what the program may ask by /dev/http, and how often in one
+  run; no other address is asked. --with-key: with the key that whoever runs it keeps for that site. Options of the program after --)
 chronolog every change <module.wasm|starter-package> [args...] --row <path as JSON> [--domain </>] [--log <id>] [--limit 24/1d] --on <member> ...
   (they run it when that row of a log's signed state has another value, so many times at most)
 chronolog every fetch <task id> --session host.mjs [--out file]   (what it has brought so far; --out: what the last one printed)
@@ -176,7 +178,7 @@ export interface CliOwner {
   ociMirrors?: import('./env.ts').LockEnvOptions['ociMirrors']
   /** How this session reaches its service, where it does so through a relay: the `review` of the client of `@chronolog/relay` whose `fetch` it was given. */
   path?: import('./run-on.ts').RunPath
-  /** Where the log has the program `tasks`, for standing tasks (docs/STANDING_TASKS.md): `{}`, or its topic if that isn't called `tasks`, and the sessions of other logs whose rows tasks go by. */
+  /** Where the log has the program `tasks`, for standing tasks (docs/STANDING_TASKS.md): `{}`, or its topic if that isn't called `tasks`, the sessions of other logs whose rows tasks go by, and what tasks that run here may ask of the outside (docs/MODEL_RECEIPTS.md). */
   tasks?: import('./task-runner.ts').TasksSetup
   /** Where the log has the program `groups`, for runs on hidden data (docs/PRIVATE_RUNS.md): `{}`, or its topic if that isn't called `groups`. */
   split?: import('./groups-desk.ts').SplitSetup
@@ -383,6 +385,22 @@ async function runPrivate(args: string[], openSession?: OpenSession, signal?: Ab
 }
 
 const ROW_OPTIONS = ['row', 'domain', 'log', 'limit'] as const
+const ASK_OPTIONS = ['ask', 'asks', 'with-key'] as const
+/** What a task may ask of the outside, or nothing. */
+function requestsNamed({ ask, asks, 'with-key': keys = [] }: { ask?: string[] | undefined, asks?: string | undefined, 'with-key'?: string[] | undefined }): { outside?: import('./task-requests.ts').TaskRequests } {
+  if (ask === undefined) {
+    if (asks !== undefined || keys.length > 0) throw new Error('RUN_CLI_INVALID: --asks and --with-key belong to --ask. Nothing was sent')
+    return {}
+  }
+  const named = ask.map(raw => {
+    const [, name, method, url] = /^([^=\s]+)=([A-Z]+) (\S+)$/u.exec(raw) ?? []
+    if (name === undefined || method === undefined || url === undefined) throw new Error(`RUN_CLI_INVALID: --ask must be like 'model=POST https://api.example.org/v1' (got "${raw}"). Nothing was sent`)
+    return [name, { method: method as import('./http-policy.ts').HttpMethod, url, most: count(asks ?? '1', 'asks'), key: keys.includes(name) }] as const
+  }), names = named.map(([name]) => name), unknown = keys.find(key => !names.includes(key))
+  if (new Set(names).size !== names.length) throw new Error('RUN_CLI_INVALID: each --ask has another name. Nothing was sent')
+  if (unknown !== undefined) throw new Error(`RUN_CLI_INVALID: no --ask is named "${unknown}". Nothing was sent`)
+  return { outside: Object.fromEntries(named) }
+}
 /** The path of a row, as JSON. */
 function rowNamed(raw: string): import('@chronolog/derivations/standing').TaskRow['path'] {
   let path: unknown
@@ -403,7 +421,7 @@ async function runEvery(args: string[], openSession?: OpenSession, signal?: Abor
     args, allowPositionals: true,
     options: {
       on: { type: 'string' }, standby: { type: 'string', multiple: true }, in: { type: 'string' }, out: { type: 'string' }, for: { type: 'string' }, grace: { type: 'string' },
-      carry: { type: 'boolean' }, row: { type: 'string' }, domain: { type: 'string' }, log: { type: 'string' }, limit: { type: 'string' }, private: { type: 'boolean' }, fuel: { type: 'string' }, memory: { type: 'string' }, 'may-pay': { type: 'string' }, 'at-most': { type: 'string' },
+      carry: { type: 'boolean' }, row: { type: 'string' }, domain: { type: 'string' }, log: { type: 'string' }, limit: { type: 'string' }, ask: { type: 'string', multiple: true }, asks: { type: 'string' }, 'with-key': { type: 'string', multiple: true }, private: { type: 'boolean' }, fuel: { type: 'string' }, memory: { type: 'string' }, 'may-pay': { type: 'string' }, 'at-most': { type: 'string' },
       relay: { type: 'boolean' }, yes: { type: 'boolean' }, session: { type: 'string' }, topic: { type: 'string' }, store: { type: 'string', default: '.chronolog/tasks' }, help: { type: 'boolean', short: 'h' },
     },
   })
@@ -412,12 +430,12 @@ async function runEvery(args: string[], openSession?: OpenSession, signal?: Abor
   if (values['may-pay'] !== undefined || values['at-most'] !== undefined) throw new Error('TASK_ACTS_UNAVAILABLE: a task can\'t pay or act yet (--may-pay, --at-most). Nothing was sent')
   if (values.private) throw new Error('TASK_PRIVATE_UNAVAILABLE: a task can\'t be run on hidden data yet, since its input has to be dealt anew each time. Nothing was sent')
   const asking = when !== 'fetch' && when !== 'end'
-  if (when === undefined || what === undefined || !asking && (more.length > 0 || (['on', 'standby', 'in', 'for', 'grace', 'carry', 'fuel', 'memory', 'yes', ...ROW_OPTIONS] as const).some(name => values[name] !== undefined))) throw new Error(help)
+  if (when === undefined || what === undefined || !asking && (more.length > 0 || (['on', 'standby', 'in', 'for', 'grace', 'carry', 'fuel', 'memory', 'yes', ...ROW_OPTIONS, ...ASK_OPTIONS] as const).some(name => values[name] !== undefined))) throw new Error(help)
   if (asking && values.on === undefined) throw new Error('RUN_ON_REQUIRED: say who runs it with --on <member>. Nothing was sent')
   if (values.out !== undefined && when !== 'fetch') throw new Error(help)
   const changes = when === 'change'
   if (changes !== (values.row !== undefined) || !changes && ROW_OPTIONS.some(name => values[name] !== undefined)) throw new Error('RUN_CLI_INVALID: --row says which row "every change" goes by, and --domain, --log and --limit belong to it. Nothing was sent')
-  const everyMs = asking && !changes ? span(when, 'every') : 0, row = changes ? rowNamed(values.row!) : null, limit = often(values.limit ?? '24/1d')
+  const everyMs = asking && !changes ? span(when, 'every') : 0, row = changes ? rowNamed(values.row!) : null, limit = often(values.limit ?? '24/1d'), requests = requestsNamed(values)
   const owner = await (await sessionOpener(values.session, openSession))?.()
   try {
     if (!owner?.app) throw new Error(SESSION_REQUIRED)
@@ -429,9 +447,9 @@ async function runEvery(args: string[], openSession?: OpenSession, signal?: Abor
     const tasks = askFiles(resolve(values.store))
     if (when === 'end') { await endEvery(desk, what); return { task: what, ended: true } }
     if (when === 'fetch') {
-      const { done, astray, endedMs } = await collectEvery(desk, what, { tasks }), last = done.at(-1)
+      const { done, astray, endedMs } = await collectEvery(desk, what, { tasks }), last = done.at(-1), { shownReceipt } = await import('./outside-receipt.ts')
       return {
-        task: what, ended: endedMs !== null, done: done.map(({ n, due, by }) => ({ n, due: new Date(due).toISOString(), by })), ...(astray.length === 0 ? {} : { astray }),
+        task: what, ended: endedMs !== null, done: done.map(({ n, due, by, asked }) => ({ n, due: new Date(due).toISOString(), by, ...(asked.length === 0 ? {} : { asked: asked.map(shownReceipt) }) })), ...(astray.length === 0 ? {} : { astray }),
         ...(last === undefined ? {} : { last: { n: last.n, ...await shown(last.output, values.out, `task-${what.slice(0, 12)}-${last.n}.out`) } }),
       }
     }
@@ -439,7 +457,7 @@ async function runEvery(args: string[], openSession?: OpenSession, signal?: Abor
       module: await readCommandBytes(what, 'RUN_PROGRAM_UNKNOWN'), args: [commandName(what), ...more],
       input: values.in === undefined ? new Uint8Array(0) : new Uint8Array(values.in === '-' ? (await import('node:fs')).readFileSync(0) : await readFile(values.in)),
     }, {
-      on: values.on!, standby: values.standby ?? [], carry: values.carry === true, tasks, ...(signal === undefined ? {} : { signal }),
+      on: values.on!, standby: values.standby ?? [], carry: values.carry === true, tasks, ...requests, ...(signal === undefined ? {} : { signal }),
       when: row === null ? { everyMs } : { row: { log: values.log ?? owner.app.logId, domain: values.domain ?? '/', path: row }, ...limit },
       ...(values.for === undefined ? {} : { forMs: span(values.for, 'for') }), ...(values.grace === undefined ? {} : { graceMs: span(values.grace, 'grace') }),
       ...(values.fuel === undefined ? {} : { maxFuel: count(values.fuel, 'fuel') }), ...(values.memory === undefined ? {} : { maxMemoryBytes: megabytes(values.memory, 'memory') }),
@@ -524,8 +542,9 @@ async function runServe(args: string[], openSession?: OpenSession, signal?: Abor
       const { secretKeys } = await serveKeys(journal, { renew: options.newKey })
       parts.push(serveRuns(desk, { ...given, newKey: false }))
       if (execute && owner.tasks !== undefined) {
-        const { runTasks, tasksDesk, tasksProgram } = await import('./task-runner.ts')
-        parts.push(runTasks(tasksDesk(desk, tasksProgram(owner.app, owner.tasks)), { ...given, secretKeys, slots: new RunSlots(options.parallel ?? 1) }))
+        const { runTasks, tasksDesk, tasksProgram } = await import('./task-runner.ts'), { outside } = owner.tasks
+        for (const [site, { for: whose, perDay, key }] of Object.entries(outside?.sites ?? {})) process.stderr.write(`tasks of ${whose.join(', ')} may ask ${site}, ${perDay} times a day${key === undefined ? '' : ', with your key'}\n`)
+        parts.push(runTasks(tasksDesk(desk, tasksProgram(owner.app, owner.tasks)), { ...given, ...(outside === undefined ? {} : { outside }), secretKeys, slots: new RunSlots(options.parallel ?? 1) }))
       }
     }
     if (groups !== null && seats !== null) {
