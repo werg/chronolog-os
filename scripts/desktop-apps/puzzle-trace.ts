@@ -20,18 +20,19 @@ interface PuzzlePosition {
   statepos: number
 }
 type PuzzleHint =
-  | { kind: 'menu', action: keyof typeof menus }
+  | { kind: 'menu', action: 'new' | 'restart' | 'undo' | 'redo' | 'solve' }
   | { kind: 'settings', summary: string, command: string }
   | { kind: 'key', key: string, location: number, shift: boolean, ctrl: boolean }
   | { kind: 'pointer', x: number, y: number, button: number, drag: boolean }
   | { kind: 'move' }
 
-const menus = {
-  new: 'Start a new game', restart: 'Restart the game', undo: 'Undo the last move',
-  redo: 'Redo the next move', solve: 'Solve the puzzle',
-}
-
+// The builder ships this function into each puzzle as its own source text, so it may use
+// nothing declared outside itself.
 export function puzzleTrace({ name, ready, read, click, menu, key }: PuzzleTraceOptions) {
+  const menus = {
+    new: 'Start a new game', restart: 'Restart the game', undo: 'Undo the last move',
+    redo: 'Redo the next move', solve: 'Solve the puzzle',
+  }
   const pointers = ['left', 'middle', 'right']
   const fifteen = name === 'Fifteen'
   const scope = name + ' board'
