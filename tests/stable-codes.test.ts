@@ -94,7 +94,7 @@ test('a run\'s fuel goes by who signed it, unless the page or its policy names a
 test("members install, but the image's programs and guests stay out of it, and where administrators do so do members", () => {
   const ref = 'cas:sha256-' + '4'.repeat(64), jobs = { python3: { descriptor: ref } }
   const install = (name: string, config: object, who: object = {}) => os.reduce(osTopicState(), { author: 'a'.repeat(64), opId: 'op-1', operationId: 'o-1', authorTimestampMs: 0, clockMs: 0,
-    intent: 'installPackage', payload: { name, ref }, updates: [], updateIndex: 0, ...who }, { config, topic: () => ({}), can: (role: string) => role === 'writer' })
+    intent: 'installPackage', payload: { name, ref }, updates: [], updateIndex: 0, ...who }, { config, topic: () => ({}), can: (word: string) => word === 'write' })
   const open = osTopicConfig(ref, { jobs }), refused = { ok: false, code: 'os:admin_only' }
   assert.equal(install('hello', open).state.packages.hello.ref, ref)
   assert.deepEqual(install('python3', open), refused)
@@ -114,7 +114,7 @@ test('a run installs only what its write brings, under the names its signer may 
     stubs.derive = request => { inputs = (request as { inputs: typeof inputs }).inputs; return { output: { exitCode: 0, writes: { 'os/dev': staged } }, reads: null } }
     return os.reduce(state, { author: mine, opId: 'op-1', operationId: 'o-1', authorTimestampMs: 0, clockMs: 0, intent: 'run',
       payload: { command: { cmd: 'pkg' }, ...(brings === undefined ? {} : { brings }), ...input }, updates: [{ topic: 'os/dev', input: {} }], updateIndex: 0, ...who },
-    { config, topic: () => ({}), can: (role: string) => role === 'writer' })
+    { config, topic: () => ({}), can: (word: string) => word === 'write' })
   }
   const add = (name: string, ref = two) => ({ command: 'installPackage', arguments: { name, ref } }), remove = (name: string) => ({ command: 'removePackage', arguments: { name } })
 

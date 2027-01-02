@@ -72,9 +72,9 @@ export function identityKind(tx: Partial<AccountTx> | null | undefined) {
   return tx?.guest ? 'signed-in' : 'member'
 }
 
-/** Whether the signer administers the log. Without the runtime's `ctx.can` nobody does. */
+/** Whether the signer administers what runs here: they may `bind` its topic. Without the runtime's `ctx.can` nobody does. */
 export function isAdmin(tx: AccountTx, ctx: AccountContext | null | undefined) {
-  return typeof ctx?.can === 'function' && ctx.can('administrator', tx.author) === true
+  return typeof ctx?.can === 'function' && ctx.can('bind') === true
 }
 
 export function mayWrite(tx: AccountTx, ctx: AccountContext) {

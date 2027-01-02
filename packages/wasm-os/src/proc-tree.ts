@@ -69,7 +69,6 @@ export interface ProcTreeSetup {
   rootPid?: string // binds that process's own tree topic (`processTreeTopic`)
   topic?: string
   programs?: readonly ProcProgramSpec[] | null // in place of a single program's fields
-  allowPublicWrite?: boolean
   capabilities?: ProcCapabilities // the ceiling of every process
   descriptors?: readonly CasRef[]
 }
@@ -82,8 +81,8 @@ export interface BoundProcTree {
   programs: Record<string, StoredProgram> // by name
 }
 /**
- * Compile the programs that need it and make a `chronolog/proc-tree` topic on `app`. A tree for all processes (`procs`, or `proc-tree/*`) is the log's, so its
- * administrators bind it. A process's own tree (`rootPid`) is introduced by whoever may write.
+ * Compile the programs that need it and make a `chronolog/proc-tree` topic on `app`. A tree for all processes (`procs`, or `proc-tree/*`) is the log's, so
+ * whoever may `bind` there binds it. A process's own tree (`rootPid`) is introduced by whoever may write.
  */
 export async function bindProcTree(app: BindApp, {
   rootPid,
@@ -96,7 +95,6 @@ export async function bindProcTree(app: BindApp, {
   // for (a descriptor below it is refused), and source bytes are compiled for 16 MiB.
   maxMemoryBytes = null,
   maxFuel = 500_000,
-  allowPublicWrite = false,
   capabilities,
   // Descriptors already stored, such as an OS's job builds (`jobDescriptors(osConfig)`).
   descriptors: extraDescriptors = [],
@@ -144,7 +142,6 @@ export async function bindProcTree(app: BindApp, {
     takesFrom: COMMAND_SENDERS,
     ...RUN_CLOCK,
     ...(capabilities ? { capabilities } : {}),
-    ...(allowPublicWrite ? { allowPublicWrite: true } : {}),
   } }
   if (isProcessTreeTopic(topic)) {
     // A process's own tree is whoever's starts it, with the programs they bring: nobody has to allow either

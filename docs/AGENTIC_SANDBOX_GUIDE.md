@@ -740,7 +740,7 @@ trees as they were when it began. Two questions to the log make the list, and on
 command that wants it asks them.
 
 Everybody sees all processes. A signal needs the process's `signal` permission: its owner
-has it, whomever the process names, and an administrator of the log, who is root here.
+has it, whomever the process names, and whoever may `bind` the OS's topic, who is root here.
 Anybody else reads `Operation not permitted`. The signal leaves with the command's other
 writes, and the process's tree judges it as the command's author's. So a root run after a
 `sudo` vote ends no more than its author could. A live process (`openLive`) ends by any

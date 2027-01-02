@@ -45,7 +45,7 @@ export type OsLog = Partial<Pick<LogSession, 'authority' | 'identity' | 'domainO
  */
 export type OsApp = Omit<LogPlace, 'submit' | 'content' | 'onChange'> & { submit(submission: OsSubmission): Promise<Submitted>,
      onChange(listener: (change?: import('@chronolog/peer-session').LogChange) => void): () => void } &
-   Partial<Pick<Session, 'sync' | 'caughtUp' | 'publicKeyHex' | 'logId' | 'applicationId' | 'genesis' | 'cas' | 'isReader' |
+   Partial<Pick<Session, 'sync' | 'caughtUp' | 'publicKeyHex' | 'logId' | 'applicationId' | 'genesis' | 'cas' | 'isMember' |
      'members' | 'operations' | 'status' | 'show' | 'prefetch' | 'prefetchWasiDescriptor' | 'warmCompute'>> &
    { session?: OsLog, content?: Pick<Session['content'], 'get'> & Partial<Pick<Session['content'], 'visibilityFor'>>,
      scopeOperationId?(operationId: string): string, stoppedCommands?(): Promise<readonly import('./stopped.ts').StoppedCommand[]> }
@@ -127,7 +127,8 @@ export type ProcStatus = 'running' | 'ready' | 'yielded' | 'waiting' | 'exited' 
 /** `http:<id>`: for nothing but that answer */
 /** `writer`: nothing goes on until a device of one of the accounts in `waitsFor` signs a step. */
 export type ProcWaitReason = 'quantum' | 'stdin' | 'input' | 'writer' | 'http' | `http:${string}`
-export type PermissionRule = 'owner' | 'writers' | 'members' | 'admins' | 'anyone' | { principals: readonly string[] }
+/** `writers` and `members`: in an OS's process tree both are members alone, never a guest. `binders`: nobody but who may `bind` there, who may always. */
+export type PermissionRule = 'owner' | 'writers' | 'members' | 'binders' | 'anyone' | { principals: readonly string[] }
 export type ProcPermissions = { compute: PermissionRule, deliver: PermissionRule, signal: PermissionRule, fork: PermissionRule }
 /** a missing field is unrestricted */
 export type ProcCapabilities = { vfsAllow?: readonly string[], topicWrites?: readonly string[], fuelBudget?: number }
@@ -402,9 +403,9 @@ export type WriteResult<T> = Readonly<{ factId: string, operationId: string, aut
  * What a reducer reads besides its state: its configuration as `C`, other topics' states and queries
  * as the caller names them.
  */
-export type OsContext<C = unknown> = Omit<ReducerContext, 'config' | 'topic' | 'query' | 'can' | 'results' | 'resultOf'> & { config: C,
+export type OsContext<C = unknown> = Omit<ReducerContext, 'config' | 'topic' | 'query' | 'results' | 'resultOf'> & { config: C,
    topic<T = unknown>(name: string): T | undefined, query<T = unknown>(topic: string, input?: unknown): T,
-   can(capability: string, actor?: string): boolean, results<T = unknown>(): readonly WriteResult<T>[] | null, resultOf<T = unknown>(updateIndex: number): T | null }
+   results<T = unknown>(): readonly WriteResult<T>[] | null, resultOf<T = unknown>(updateIndex: number): T | null }
 /** A row of another domain that a program asks for (shown-rows.ts). `domain` is as its caller names it, a bytes step of the path `{ hex }`. */
 export interface WantedRow { domain: string, path: readonly (string | number | { hex: string })[] }
 export type Refusal = { ok: false, code: string, detail?: string }

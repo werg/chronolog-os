@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
-import { MemoryBytesStore } from '@chronolog/records'
+import { MemoryBytesStore, parseCasRef } from '@chronolog/records'
 import { execOnOs, listProcesses, processTreeTopic, putJobProgram } from '../packages/wasm-os/src/jobs.ts'
 import { openLiveProcessIn, openLiveSession, takeSeat } from '../packages/wasm-os/src/live-session.ts'
 import { createOs, jobDescriptors, PREINSTALLED_DIR, runOnOs, SHELL_WASM_PATH } from '../packages/wasm-os/src/os.ts'
@@ -139,7 +139,8 @@ test('who doesn\'t look at the processes reads nothing of them, and who does ask
     assert.ok(run.result, run.code ?? undefined)
     const ran = admin.session.derivationAnswers().filter(answer => !known.has(answer.keys.drvHash))
     assert.ok(ran.length > 0, 'the run is not among the answers')
-    return ran.flatMap(answer => (answer.reads as { log?: Asked[] } | null)?.log ?? [])
+    const reads = await Promise.all(ran.map(async ({ readsRoot }) => JSON.parse(new TextDecoder().decode(present(await admin.cas.get(parseCasRef(readsRoot))).bytes)) as { log?: Asked[] } | null))
+    return reads.flatMap(read => read?.log ?? [])
   }
   for (const quiet of ['echo hi > /mnt/a; ls /mnt; id -un', 'sleep 5 & kill $!; ps -p $$; kill -0 77 2>/dev/null; true']) assert.deepEqual(await asks(quiet), [], quiet)
   for (const looks of ['ps -e > /dev/null', 'pgrep freedoom; ps aux; cat /proc/procs']) {

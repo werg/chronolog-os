@@ -25,7 +25,7 @@ export type Launch = { source: string, spawn: JobSpawn }
 /** a signed command's fields, each checked before use */
 export type ProcCommand = Record<string, unknown> & { action?: string }
 export type ProcTx = import('./shapes.ts').OsTx<ProcCommand>
-export type ProcContext = import('./shapes.ts').OsContext<{ derive?: { descriptors?: readonly string[] }, capabilities?: unknown } | null>
+export type ProcContext = import('./shapes.ts').OsContext<{ derive?: { descriptors?: readonly string[] }, capabilities?: unknown, policy?: { at?: string, word?: string } } | null>
 export type ProcDone = { ok: true, state: TreeState, events: TopicEvent[], applies?: readonly SentCommands[] }
 /** `applies`: what its programs wrote, for the topics that take it right after it */
 export type ProcOutcome = { ok: true, state: TreeState, events?: readonly TopicEvent[], applies?: readonly SentCommands[] } | Refusal
@@ -72,12 +72,26 @@ function withRoom<T extends { pid?: string, incarnation: number }>(records: Reco
   }))
 }
 
+/**
+ * Whether the signer stands above the processes' own rules, as the pinned component has it: they may `bind` here or at the config's `policy.at`, or
+ * have the word, circle, `agent` or `confirmed` that it names in place of `bind` (`policy.word`), which a guest never has.
+ */
+function binds(tx: ProcTx, ctx: ProcContext): boolean {
+  const { at, word } = ctx.config?.policy ?? {}
+  const asking = at === undefined ? {} : { at }
+  if (word === undefined) return ctx.can('bind', asking)
+  if (tx.guest !== undefined) return false
+  if (word === 'agent') return tx.agent === true
+  if (word === 'confirmed') return tx.confirmed === true
+  return word.startsWith('circle:') ? ctx.inCircle(word) : ctx.can(word as Parameters<ProcContext['can']>[0], asking)
+}
+
 function watch(state: TreeState, tx: ProcTx, ctx: ProcContext): ProcOutcome {
   const { pid, digest, subject, prefix } = tx.payload
   const { incarnation, sequence } = (tx.payload as { incarnation: number, sequence: number }) // checked below
   const key = watchKey(tx.payload)
   const proc = procOf(state, pid)
-  if (proc === null ? !ctx.can('administrator', tx.author) : !permits('owner', proc, tx, ctx)) return refuse('watch_denied')
+  if (proc === null ? !binds(tx, ctx) : !permits('owner', proc, tx, ctx)) return refuse('watch_denied')
   if (!key || typeof digest !== 'string' || !hex.test(digest) || !Number.isSafeInteger(sequence) || sequence < -1) return refuse('invalid_watch')
   if (!liveProc(proc) || incarnation !== proc.incarnation) return refuse('watch_incarnation_changed')
   const held = state.watchCursors ?? {}, cursors = own(held, key) ? held : withRoom(held, state)
@@ -112,8 +126,8 @@ function virtualEffect(proc: ProcRecord | null): VirtualEffect | null {
 
 function permits(rule: import('./shapes.ts').PermissionRule | undefined, proc: ProcRecord, tx: ProcTx, ctx: ProcContext) {
   const principal = tx.account || tx.author
-  return ctx.can('administrator', tx.author) || rule === 'anyone' ||
-    (rule === 'writers' && tx.guest === undefined && ctx.can('writer', tx.author)) ||
+  return binds(tx, ctx) || rule === 'anyone' ||
+    ((rule === 'writers' || rule === 'members') && tx.guest === undefined) ||
     (rule === 'owner' && (proc.owner === principal || proc.ownerKey === tx.author)) ||
     (typeof rule === 'object' && Array.isArray(rule?.principals) && (rule.principals.includes(principal) || rule.principals.includes(tx.author)))
 }
@@ -151,8 +165,8 @@ function virtualHttpAction(state: TreeState, tx: ProcTx, ctx: ProcContext): Proc
     virtualHttp: { ...records, [pid]: { ...record, status: 'completed', receiptDigest: sha256(data) } } } }
 }
 
-// The pinned component's general data-write gate includes admitted guests.
-// A process's explicit 'writers' permission is narrower than data admission.
+// To the pinned component whoever may write the topic is one of its 'writers', guests too.
+// Here a process's explicit 'writers' permission is for members alone.
 function reduceProc(state: TreeState, tx: ProcTx, ctx: ProcContext, virtualReceipt: boolean = false, tick: boolean = false): ProcDone | Refusal {
   const { action, pid, parentPid, step, signal, immediate } = tx.payload
   // What a live process reads is its ticks (live-tree.ts). Anything else would end the game, or make it another one than the players have
@@ -176,7 +190,7 @@ function reduceProc(state: TreeState, tx: ProcTx, ctx: ProcContext, virtualRecei
       if (['type', 'action', 'op', 'kind'].some(key => data?.[key] === 'http_response')) return refuse('virtual_http_receipt_required')
     } catch { return refuse('virtual_http_receipt_required') }
   }
-  if (!ctx.can('administrator', tx.author) && (tx.guest !== undefined || !ctx.can('writer', tx.author))) {
+  if (tx.guest !== undefined && !binds(tx, ctx)) {
     const proc = procOf(state, action === 'spawn' ? parentPid : pid)
     const permissions = proc?.permissions
     if (permissions) {

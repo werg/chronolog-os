@@ -202,7 +202,7 @@ test('selective user reads preserve an unchanged derivation and invalidate a loo
     const derive = new DerivationTable({ cas, sandbox, allowed: new Set([descriptor]),
       policy, onUse: a => { answer = a as unknown as DerivationAnswer }, claims: key => claims.claims(key) })
     const result = await sandbox.invoke({ moduleSpecifier: binding.module, exportName: 'default',
-      imports: binding.imports, config: binding.config as import('@chronolog/peer-session/kernel').JsonValue, builtins: DEFAULT_PROGRAM_BUILTINS, derive, method: 'reduce', state: state as import('@chronolog/peer-session/kernel').JsonValue, logId: genesis.logId,
+      imports: binding.imports, config: binding.config as import('@chronolog/peer-session/kernel').JsonValue, builtins: DEFAULT_PROGRAM_BUILTINS, derive, method: 'reduce', topic, state: state as import('@chronolog/peer-session/kernel').JsonValue, logId: genesis.logId,
       topics: { vfs: drive as import('@chronolog/peer-session/kernel').JsonValue }, payload: { command: { cmd } }, tx: { intent: 'run',
         author: creator.id, operationId: 'account-lookup', opId: 'a'.repeat(64), authorTimestampMs: 42, clockMs: 42 },
       cas, casPartition: 'public', readOnly: false, 
@@ -329,7 +329,7 @@ test('signed proc actions enforce writer and owner rules and ignore forged VFS b
   const fixture = await openSession(t)
   const { app, host, genesis, creator } = fixture
   await createOs(app, { packages: {}, name: 'dev' })
-  const bound = await bindProcTree(app, { allowPublicWrite: true, programs: [
+  const bound = await bindProcTree(app, { programs: [
     { name: 'canvas', compiledProgram: await canvasFixtureProgram(), maxFuel: 2_000_000 },
   ] })
   for (const [pid, rule] of [['writer', 'writers'], ['private', 'owner'], ['open', 'anyone']] as [string, PermissionRule][]) {
@@ -374,11 +374,11 @@ test('signed proc actions enforce writer and owner rules and ignore forged VFS b
   assert.equal(present((await signalProc(app, { pid: 'private', signal: 'SIGKILL' }))).status, 'killed')
 })
 
-test('whoever started a process has it watch something, and nobody else but an administrator', async t => {
+test('whoever started a process has it watch something, and nobody else but who stands above the tree', async t => {
   const fixture = await openSession(t)
   const { app, host, genesis, creator } = fixture
   await createOs(app, { packages: {}, name: 'dev' })
-  const bound = await bindProcTree(app, { allowPublicWrite: true, programs: [
+  const bound = await bindProcTree(app, { programs: [
     { name: 'canvas', compiledProgram: await canvasFixtureProgram(), maxFuel: 2_000_000 },
   ] })
   const memberId = createLogIdentity()
@@ -398,6 +398,27 @@ test('whoever started a process has it watch something, and nobody else but an a
   const watched = await watch(member, 'own-shell')
   assert.equal(watched.outcome, 'accepted', watched.rejectionCode ?? undefined)
   assert.equal((await watch(member, 'ann-shell')).rejectionCode, 'proc:watch_denied')
+
+  // Who may bind this topic alone stands above its processes, and above nothing else
+  await app.grant({ subject: memberId.id, role: 'admin', target: 'topic:procs' })
+  await member.sync()
+  assert.equal((await watch(member, 'ann-shell')).outcome, 'accepted')
+  assert.equal((await submitUpdates(member, [update('vfs', 'writeFile', { path: '/system/a', text: 'a' })])).rejectionCode, 'vfs:admin_only')
+
+  // A word in place of `bind`: then who may bind no longer stands there
+  await app.session.submitAuthority([{ relation: 'capability', name: 'desk.run', label: 'Runs the desk' }])
+  const { module, imports, config } = present(app.session.authority?.latest().registers.bindings.get('procs'))
+  const rebound = await app.session.bindTopic({ topic: 'procs', module, imports, config: { ...config as object, policy: { word: 'desk.run' } } })
+  assert.equal(rebound.ok, true)
+  await app.sync()
+  await member.sync()
+  assert.equal((await spawn(member, 'second-shell')).outcome, 'accepted')
+  await member.sync()
+  await app.sync()
+  assert.equal((await watch(app, 'second-shell')).rejectionCode, 'proc:watch_denied')
+  await app.defineRole('runner', { label: 'Runner', caps: ['desk.run'] })
+  await app.grant({ subject: creator.id, role: 'runner', target: 'topic:procs' })
+  assert.equal((await watch(app, 'second-shell')).outcome, 'accepted')
 })
 
 test('a precompiled program binds with the memory it was compiled for', async t => {
@@ -531,7 +552,7 @@ test('anonymous guests decide no derivations unless a grant gives them decide, t
   await app.sync()
 
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS, allowPublicWrite: true } })).ok, true)
+  assert.equal((await app.session.bindTopic({ topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   const created = await createOs(app, { packages: {}, name: 'demo', anonymousNames: 'allow' })
   // Guests decide derivations only by a grant of a role with `decide` to @anyone or @signed-in
@@ -648,7 +669,7 @@ test('a member starts a process in a tree of its own, with a program nobody else
   }
   const [member, other, reader] = [await join('writer'), await join('writer'), await join('reader')]
   const programs = [{ name: 'canvas', compiledProgram: await canvasFixtureProgram(), maxFuel: 2_000_000 }], topic = processTreeTopic('mine')
-  await assert.rejects(bindProcTree(reader, { rootPid: 'mine', programs }), /REFUSED|UNAUTHORIZED/u, 'who may not write starts nothing')
+  await assert.rejects(bindProcTree(reader, { rootPid: 'mine', programs }), /REFUSED|AUTHORITY_ASK|REQUEST_UNAUTHORIZED:write/u, 'who may not write starts nothing')
   const { descriptorRef } = present((await bindProcTree(member, { rootPid: 'mine', programs })).programs.canvas)
   const halt = { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 2_000_000 } as const
   const spawned = await submitUpdates(member, [update(topic, 'spawn', { pid: 'mine', descriptorRef, halt, runFirstQuantum: true })])

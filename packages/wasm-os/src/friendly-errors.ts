@@ -105,7 +105,7 @@ export const ERROR_MESSAGES = Object.freeze(({
   'os:admin_only': denied('Only an admin of this page can do that.'),
   'os:not_owner': denied('Only the person who started this can change it.', 'Ask them, or open your own copy.'),
   'os:write_denied': denied('You cannot change files here.', 'Open a local terminal to work on your own copy, or ask the owner or an admin of this page.'),
-  UNAUTHORIZED_WRITE: denied('You cannot change that part of the page.', 'Open a local terminal to work on your own copy, or ask the owner or an admin of this page.'),
+  AUTHORITY_ASK: denied('You cannot change that part of the page.', 'Open a local terminal to work on your own copy, or ask the owner or an admin of this page.'),
   'os:undeclared_write': denied('This command tried to change something it did not ask for.', 'Run it in a local terminal.'),
   'os:refused': denied('The OS refused this command.'),
   'os:sudo_exec_unsupported': denied('A terminal program cannot run as root.', 'Run it without sudo.'),

@@ -698,7 +698,7 @@ export type UpgradeOsOptions = Omit<OsImageDigestOptions, 'maxFuel'> & { name: s
  * OS reducer, descriptors, job builds and program limits, and the topic is bound again with them in
  * one authority fact. The topic keeps its state (accounts, installed packages, results) and its
  * settings (owners, anonymous names, sudo, process tree, fuel ceiling). Binding needs the log's
- * `bind` right (publisher or administrator): anyone else's upgrade is refused by the authority.
+ * `bind` right, on the page or at these topics: anyone else's upgrade is refused by the authority.
  *
  * Runs already settled keep their results; runs after the fact use the new binding. The process
  * tree is bound to this build's program and to the new job descriptors, and keeps the old ones, so a process

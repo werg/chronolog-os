@@ -78,7 +78,7 @@ return tx?.guest ? 'signed-in' : 'member'
 
 
 export function isAdmin(tx , ctx ) {
-return typeof ctx?.can === 'function' && ctx.can('administrator', tx.author) === true
+return typeof ctx?.can === 'function' && ctx.can('bind') === true
 }
 
 export function mayWrite(tx , ctx ) {
@@ -1249,7 +1249,7 @@ return true
 
 
 const installs = (tx , ctx ) => isAdmin(tx, ctx) ||
-(ctx.config?.installs !== 'administrators' && tx.guest === undefined && ctx.can?.('writer', tx.author) === true)
+(ctx.config?.installs !== 'administrators' && tx.guest === undefined)
 
 
 
@@ -1950,12 +1950,26 @@ return liveProc(proc) && proc.incarnation === record.incarnation
 }))
 }
 
+
+
+
+
+function binds(tx , ctx ) {
+const { at, word } = ctx.config?.policy ?? {}
+const asking = at === undefined ? {} : { at }
+if (word === undefined) return ctx.can('bind', asking)
+if (tx.guest !== undefined) return false
+if (word === 'agent') return tx.agent === true
+if (word === 'confirmed') return tx.confirmed === true
+return word.startsWith('circle:') ? ctx.inCircle(word) : ctx.can(word , asking)
+}
+
 function watch(state , tx , ctx ) {
 const { pid, digest, subject, prefix } = tx.payload
 const { incarnation, sequence } = (tx.payload )
 const key = watchKey(tx.payload)
 const proc = procOf(state, pid)
-if (proc === null ? !ctx.can('administrator', tx.author) : !permits('owner', proc, tx, ctx)) return refuse('watch_denied')
+if (proc === null ? !binds(tx, ctx) : !permits('owner', proc, tx, ctx)) return refuse('watch_denied')
 if (!key || typeof digest !== 'string' || !hex.test(digest) || !Number.isSafeInteger(sequence) || sequence < -1) return refuse('invalid_watch')
 if (!liveProc(proc) || incarnation !== proc.incarnation) return refuse('watch_incarnation_changed')
 const held = state.watchCursors ?? {}, cursors = own(held, key) ? held : withRoom(held, state)
@@ -1990,8 +2004,8 @@ return { id: sha256(canonicalJson([proc.pid, proc.incarnation, digest])), digest
 
 function permits(rule , proc , tx , ctx ) {
 const principal = tx.account || tx.author
-return ctx.can('administrator', tx.author) || rule === 'anyone' ||
-(rule === 'writers' && tx.guest === undefined && ctx.can('writer', tx.author)) ||
+return binds(tx, ctx) || rule === 'anyone' ||
+((rule === 'writers' || rule === 'members') && tx.guest === undefined) ||
 (rule === 'owner' && (proc.owner === principal || proc.ownerKey === tx.author)) ||
 (typeof rule === 'object' && Array.isArray(rule?.principals) && (rule.principals.includes(principal) || rule.principals.includes(tx.author)))
 }
@@ -2054,7 +2068,7 @@ const data = typeof tx.payload.data === 'string' ? JSON.parse(tx.payload.data) :
 if (['type', 'action', 'op', 'kind'].some(key => data?.[key] === 'http_response')) return refuse('virtual_http_receipt_required')
 } catch { return refuse('virtual_http_receipt_required') }
 }
-if (!ctx.can('administrator', tx.author) && (tx.guest !== undefined || !ctx.can('writer', tx.author))) {
+if (tx.guest !== undefined && !binds(tx, ctx)) {
 const proc = procOf(state, action === 'spawn' ? parentPid : pid)
 const permissions = proc?.permissions
 if (permissions) {

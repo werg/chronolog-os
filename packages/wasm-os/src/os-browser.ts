@@ -658,13 +658,13 @@ function writeCapCacheFor(app: OsApp): WriteCapCache | null {
  *
  * It is the upper bound of what the write touches besides the drive, so it is also what this
  * device checks before submitting: a member is never offered a topic it may not write (the fold
- * would refuse the run's apply to it, `UNAUTHORIZED_WRITE`). A guest's standing depends on the
+ * would refuse the run's apply to it, `AUTHORITY_ASK:write@topic:<topic>`). A guest's standing depends on the
  * credential its write carries, so the fold alone decides it.
  */
 export async function osWriteCapability(app: OsApp, topic: string, writes: readonly string[] | null = null) {
   const authority = app.session?.authority
   const me = app.publicKeyHex ?? app.session?.identity?.publicKeyHex
-  const joined = typeof app.isReader === 'function' && app.isReader()
+  const joined = typeof app.isMember === 'function' && app.isMember()
   const mayWrite = (t: string) => !joined || typeof authority?.can !== 'function' || typeof me !== 'string' ||
     authority.can(me, 'write', t, Number.MAX_SAFE_INTEGER)
   if (writes !== null) return [...new Set(writes.map(String))].filter(mayWrite).sort()

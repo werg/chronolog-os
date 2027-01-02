@@ -213,7 +213,7 @@ test('a release is trusted only from a trusted publisher with a quorum of matchi
   const partial = verifyRelease(await resolve(), trust)
   assert.deepEqual([partial.ok, partial.builders], [false, [principalOf(alice.publicKeyHex)]],
     'only trusted builders who rebuilt the same recipe for the same runtime count')
-  await assert.rejects(attestBuild(await log.replica(), { outputRef: ref, drvRef, runtime: 'wasi-proc-v3' }), /REGISTRY_ATTEST_REFUSED:UNAUTHORIZED_WRITE/u,
+  await assert.rejects(attestBuild(await log.replica(), { outputRef: ref, drvRef, runtime: 'wasi-proc-v3' }), /REGISTRY_ATTEST_REFUSED:AUTHORITY_ASK:write@topic:packages/u,
     'who may not write to the registry vouches for nothing in it')
   await assert.rejects(installFromRegistry(publisher, { registryApp: publisher, osName: 'dev', pkgName: 'hello', trust }),
     /REGISTRY_RELEASE_UNTRUSTED:rebuild-quorum/u, 'install refuses a release short of the rebuild quorum')

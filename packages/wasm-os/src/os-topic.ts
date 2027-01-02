@@ -279,7 +279,7 @@ function validPolicy(policy: unknown, limit = MEMBER_MAX_FUEL): policy is OsPoli
 
 /** Whether the signer may install packages under free names: a member may, unless the OS leaves it to its `administrators`. */
 const installs = (tx: RunTx, ctx: RunContext): boolean => isAdmin(tx, ctx) ||
-  (ctx.config?.installs !== 'administrators' && tx.guest === undefined && ctx.can?.('writer', tx.author) === true)
+  (ctx.config?.installs !== 'administrators' && tx.guest === undefined)
 
 /**
  * Whether the signer may say what `/pkg/<name>` is. A member may for a name that nothing has yet, neither a package nor one of
@@ -420,7 +420,7 @@ export interface CommandEnvOptions {
   sudo: string | null // the approved request of a root run
   self: string | null // this topic
   needsVote: readonly string[] // the names this command can't install or remove by itself
-  admin: boolean // the signer administers the log
+  admin: boolean // the signer may bind the OS's topic (`isAdmin`)
   pure: boolean // nothing of who runs it or when
 }
 /** The rows that came with a command, as its program reads them; null: more than an environment holds. */

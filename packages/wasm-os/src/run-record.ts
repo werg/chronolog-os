@@ -102,7 +102,7 @@ export function readRunRecord(value: unknown): RunRecord {
 
 type Answers = LogApplicationSession['session'] extends { derivationAnswers(): readonly (infer A)[] } ? A : never
 /** A log this device holds, folded with the program that ran. */
-export type RunSource = Pick<LogApplicationSession, 'session' | 'readView' | 'readViewAt' | 'history'>
+export type RunSource = Pick<LogApplicationSession, 'session' | 'cas' | 'readView' | 'readViewAt' | 'history'>
 
 /**
  * The runs behind one entry of the log (`factId`), as records with what came of each: a command, or
@@ -115,15 +115,17 @@ export async function recordsOf(app: RunSource, { factId, intentId }: { factId: 
   const attestation = app.session.factAttestation(factId)
   if (attestation === null) throw new RunRecordError('RUN_RECORD_UNKNOWN_ENTRY', factId)
   const steps = new Set(attestation.steps.map(step => step.drvHash))
-  const found = app.session.derivationAnswers().filter(answer => answer.profile === 'wasi-proc-v3' && steps.has(answer.keys.drvHash) &&
-    (intentId === undefined || (isRecord(answer.request.inputs) && answer.request.inputs.intentId === intentId)))
+  const found = app.session.derivationAnswers().filter(answer => answer.profile === 'wasi-proc-v3' && steps.has(answer.keys.drvHash)).map(answer => {
+    const { request } = answer
+    if (request === undefined) throw new RunRecordError('RUN_RECORD_REQUEST_NOT_KEPT', factId)
+    return { answer, request }
+  }).filter(({ request }) => intentId === undefined || (isRecord(request.inputs) && request.inputs.intentId === intentId))
   // One derivation over two drives: the entry doesn't say which of them it used
-  if (new Set(found.map(answer => answer.keys.drvHash)).size !== found.length) throw new RunRecordError('RUN_RECORD_AMBIGUOUS', factId)
+  if (new Set(found.map(({ answer }) => answer.keys.drvHash)).size !== found.length) throw new RunRecordError('RUN_RECORD_AMBIGUOUS', factId)
   const { ask, release } = asker(app, factId, attestation.domain)
   try {
-    return await Promise.all(found.map(async answer => {
-      const { fn, inputs, context } = answer.request
-      const record: RunRecord = { format: RUN_RECORD_FORMAT, fn, inputs, context, answers: await answersOf(answer, ask) }
+    return await Promise.all(found.map(async ({ answer, request: { fn, inputs, context } }) => {
+      const record: RunRecord = { format: RUN_RECORD_FORMAT, fn, inputs, context, answers: await answersOf(await readsOf(app, answer), ask) }
       return { runId: runIdOf(record), record, outputRoot: answer.outputRoot }
     }))
   } finally {
@@ -187,8 +189,14 @@ async function previousEntry(app: RunSource, factId: string, domain: string): Pr
   }
 }
 
-async function answersOf(answer: Answers, ask: Ask): Promise<RunAnswer[]> {
-  const reads = answer.reads
+/** What a run read, which its answer names by its root. */
+async function readsOf(app: RunSource, { readsRoot }: Pick<Answers, 'readsRoot'>): Promise<JsonValue> {
+  const node = await app.cas.get(parseCasRef(readsRoot))
+  if (node === null) throw new RunRecordError('RUN_RECORD_READS_LOST', readsRoot)
+  return JSON.parse(new TextDecoder().decode(node.bytes)) as JsonValue
+}
+
+async function answersOf(reads: JsonValue, ask: Ask): Promise<RunAnswer[]> {
   const log = isRecord(reads) && Array.isArray(reads.log) ? reads.log as unknown as { topic: string, query: JsonValue, answer: string }[] : []
   const out = new Map<string, RunAnswer>()
   for (const { topic, query, answer: digest } of log) {
