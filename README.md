@@ -59,7 +59,7 @@ Open the **[demo desktop](https://chronolog-os.tendriller.site/)**. No account i
 **Rewind and fork in one minute:**
 
 1. Open **[the replay link](https://chronolog-os.tendriller.site/?demo=replay#/fifteen=9.13.11)**. The end of the URL, `9.13.11`, is a game of Fifteen so far: three slides. Your browser replays them on the bundled starting board.
-2. Open **History**, select **Slide 9 left**, then choose **Fork** in the window's title bar. Make a different move in the copy. Choose **Latest** in the original window to compare the two boards.
+2. Open **History**, select **Slide 9 left**, then choose **Fork** in the window's title bar. Make a different move in the copy. The original window returns to the latest move, so you can compare the two boards.
 3. Go back to the **[Desktop](https://chronolog-os.tendriller.site/)** and invite someone: **Share** in a shared window's title bar, or **Invite people** under the **Shared VM** chip at the top, gives a link and a QR code. Or open **Freedoom** and choose **Invite friends**.
 
 To make your own Desktop page, follow Tendriller's [Desktop setup guide](https://github.com/werg/tendriller/blob/main/docs/WASM_OS_INTEGRATION.md). To use a Desktop from a terminal or connect an agent, see [Use a Desktop from your terminal](docs/TERMINAL.md) and [Configure a sandbox](docs/AGENTIC_SANDBOX_GUIDE.md). [Desktop apps](docs/DESKTOP_APPS.md) describes every app and what each one guarantees.

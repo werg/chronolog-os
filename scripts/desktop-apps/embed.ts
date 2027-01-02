@@ -40,7 +40,7 @@ export async function embed(directory: string, destination: string) {
     </style>`)
     .replace(/<p>\s*Slide the tiles[\s\S]*?towards the hole\./, `
       <div class="tip"><strong>One board, two futures</strong>
-        Choose an earlier move in History, then <b>Fork here</b>.<br>
+        Choose an earlier move in History, then <b>Fork</b> in the title bar.<br>
         Try a different tile in the copy. Both boards stay playable.</div>
       <p>Arrange tiles 1 to 15 in order with the space at bottom right.</p>`)
     .replace(/<nav class="game-nav".*?<\/nav>/, '<nav class="game-nav"></nav>')
